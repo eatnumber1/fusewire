@@ -131,6 +131,19 @@ TEST_F(AnswerInitTest, ASlotIsNeverSmallerThanTheKernelsLeast) {
                   FUSE_MIN_READ_BUFFER, 32 * bedrock::syscalls::page_size())));
 }
 
+TEST_F(AnswerInitTest, ASlotHoldsAWriteLargerThanThePages) {
+  constexpr uint32_t kMaxWrite = 1 << 20;
+  Offer(kMinor, kOffered);
+  EXPECT_THAT(
+      AnswerInit(
+          device(),
+          [](const dcfs::InitOffer &offer) -> absl::StatusOr<dcfs::InitChoice> {
+            return dcfs::InitChoice{.grants = dcfs::InitGrants(offer),
+                                    .limits = {.max_write = kMaxWrite}};
+          }),
+      IsOkAndHolds(kMaxWrite));
+}
+
 TEST_F(AnswerInitTest, AnswersNothingWithoutTheRing) {
   Offer(kMinor, kOffered & ~FUSE_OVER_IO_URING);
   EXPECT_THAT(AnswerInit(device(), ChoosePages(1)),

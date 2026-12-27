@@ -10,11 +10,31 @@
 #include <span>
 
 #include "absl/status/status.h"
+#include "absl/status/statusor.h"
 #include "bedrock/fd.h"
 #include "bedrock/span_of.h"
 #include "ringwork/co.h"
 
 namespace fusewire {
+
+class RingSlot;
+
+// What answers the requests of a connection.
+class RequestServer {
+ public:
+  RequestServer() = default;
+  RequestServer(const RequestServer &) = delete;
+  RequestServer &operator=(const RequestServer &) = delete;
+  RequestServer(RequestServer &&) = delete;
+  RequestServer &operator=(RequestServer &&) = delete;
+  virtual ~RequestServer();
+
+  // Writes the reply to the request in `slot` over its `reply_payload()`, and
+  // returns its size; or an error, whose errno the program gets
+  // (bedrock::StatusToErrno). `slot` has the request only until the first
+  // write.
+  virtual co::Co<absl::StatusOr<size_t>> Serve(RingSlot &slot) = 0;
+};
 
 // Memory that the kernel puts one request at a time into and takes its reply
 // from: an entry of FUSE over io_uring (fs/fuse/dev_uring.c, Linux v6.18).
@@ -53,6 +73,11 @@ class RingSlot {
   co::Co<absl::Status> Reply(size_t size);
   // The same with an errno, which is positive.
   co::Co<absl::Status> ReplyErrno(int error);
+
+  // All of the above for as long as the connection lasts: has `server` serve
+  // each request, one after the other, and sends its replies. Returns how the
+  // last command ended. `server` and this outlive the co::Request that runs it.
+  co::Co<absl::Status> Serve(RequestServer &server);
 
   // The request, until its reply. The parts that /dev/fuse gives as one message
   // are apart here.
