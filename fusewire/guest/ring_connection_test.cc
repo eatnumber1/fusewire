@@ -328,6 +328,16 @@ TEST_F(RingConnectionTest, AStopEndsTheConnectionAndItsThreads) {
   EXPECT_EQ(StatErrno(Path(kFileName)), ENOTCONN);
 }
 
+TEST_F(RingConnectionTest, TheEndCancelsTheRequestsThatAreServed) {
+  StatProgram program(Path(kStuckName));
+  ASSERT_THAT(program.Start(signal_), IsOk());
+  files_.WaitUntilStuck();
+  ASSERT_THAT(Abort(), IsOk());
+  EXPECT_EQ(program.Errno(), ECONNABORTED);
+  // Would wait for the request for ever.
+  server_.reset();
+}
+
 TEST_F(RingConnectionTest, AnUnmountEndsTheConnectionAndItsThreads) {
   ASSERT_THAT(bedrock::BackingUmount2(mountpoint_, 0), IsOk());
   mountpoint_.clear();
