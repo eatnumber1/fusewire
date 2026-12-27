@@ -284,6 +284,12 @@ class FakeFileSystem final : public FileSystem {
     co_return called;
   }
 
+  void Forget(std::span<const dcfs::ForgetOne> forgets) override {
+    for (const dcfs::ForgetOne &forget : forgets) {
+      calls.push_back(absl::StrCat("Forget ", forget.nodeid));
+    }
+  }
+
  private:
   absl::Status Called(std::string_view method, const Header &header) {
     calls.push_back(absl::StrCat(method, " ", header.nodeid));
@@ -545,6 +551,12 @@ TEST_F(FileSystemTest, EachRequestGetsTheReplyOfItsMethod) {
     EXPECT_THAT(Error(), Eq(EDQUOT));
     EXPECT_THAT(queue_.reply(), IsEmpty());
   }
+}
+
+TEST_F(FileSystemTest, AForgetGoesToTheFileSystem) {
+  dcfs::ForgetOne forget = {.nodeid = kNode, .nlookup = 1};
+  server_.Forget(std::span(&forget, 1));
+  EXPECT_THAT(files_.calls, ElementsAre(absl::StrCat("Forget ", kNode)));
 }
 
 TEST_F(FileSystemTest, OnlyAnOperationNobodyServesIsNotAskedForAgain) {

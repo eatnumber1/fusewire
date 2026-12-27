@@ -13,6 +13,7 @@
 #include "absl/status/statusor.h"
 #include "bedrock/fd.h"
 #include "bedrock/span_of.h"
+#include "fusewire/fuse_wire.h"
 #include "ringwork/co.h"
 
 namespace fusewire {
@@ -34,6 +35,12 @@ class RequestServer {
   // (bedrock::StatusToErrno). `slot` has the request only until the first
   // write.
   virtual co::Co<absl::StatusOr<size_t>> Serve(RingSlot &slot) = 0;
+
+  // The kernel has dropped `forgets`: it no longer counts these lookups of
+  // these nodes. It may say so before the coroutine that replied with the
+  // lookup has gone on, so a lookup counts before its reply. Called on one of
+  // the threads, which it must not block: work that waits is left to others.
+  virtual void Forget(std::span<const dcfs::ForgetOne> forgets) = 0;
 };
 
 // Memory that the kernel puts one request at a time into and takes its reply
