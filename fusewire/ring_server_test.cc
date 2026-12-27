@@ -186,10 +186,6 @@ class Holder final : public RequestServer {
     };
     mutex_.Await(absl::Condition(&enough));
   }
-  size_t count() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
-    absl::MutexLock lock(mutex_);
-    return count_;
-  }
   void GoOn() { go_on_.Set(); }
 
  private:
@@ -203,7 +199,7 @@ class Holder final : public RequestServer {
   size_t count_ ABSL_GUARDED_BY(mutex_) = 0;
 };
 
-TEST_F(RingServerTest, EachQueueServesAsManyRequestsAsItHasSlots) {
+TEST_F(RingServerTest, AQueueGetsASlotWhenAllOfItsOwnServe) {
   ASSERT_OK_AND_ASSIGN(bedrock::FileDescriptor device,
                        bedrock::syscalls::open("/dev/null", O_RDWR));
   size_t queues = 0;
@@ -212,11 +208,12 @@ TEST_F(RingServerTest, EachQueueServesAsManyRequestsAsItHasSlots) {
   std::optional<RingServer> threads(std::in_place, device, kPayloadSize, server,
                                     *pool_, [](const absl::Status &) {});
   ASSERT_THAT(threads->Start(plan_), IsOk());
-  server.WaitFor(queues * kSlotsOfQueue);
+  // chosen: a few more than it starts with.
+  constexpr size_t kAdded = 8;
+  server.WaitFor(queues * (kSlotsOfQueue + kAdded));
   ASSERT_THAT(bedrock::syscalls::dup2(file_, device), IsOk());
   server.GoOn();
   threads.reset();
-  EXPECT_EQ(server.count(), queues * kSlotsOfQueue);
 }
 
 TEST_F(RingServerTest, AStartThatTheKernelRefusesFails) {
