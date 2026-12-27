@@ -19,16 +19,18 @@ _KERNELS = {
 _LIMITS = {
     "kernel_facts_fuse_cache_test": ("short", 5, 4.5, 7.4, "2026-12-26", "plain"),
     "kernel_facts_fuse_checks_test": ("short", 5, 6.1, 13.3, "2026-12-25", "plain"),
+    "kernel_facts_fuse_handles_test": ("short", 6, 5, 6, "2026-12-25", "plain"),
     "kernel_facts_fuse_init_test": ("short", 5, 7, 8, "2026-12-21", "plain"),
     "kernel_facts_fuse_replies_test": ("short", 5, 4.2, 5.7, "2026-12-26", "asan"),
     "kernel_facts_fuse_requests_test": ("moderate", 5, 18, 29.9, "2026-12-24", "plain"),
+    "kernel_facts_fuse_stacked_test": ("moderate", 5, 19.4, 21.1, "2026-12-26", "plain"),
+    "kernel_facts_fusectl_test": ("moderate", 20, 23.5, 60, "2026-12-21", "coverage"),
 }
 
-# The tests mount FUSE themselves. guest_filesystem wants a daemon all the same;
-# qemu_cc_test puts it in a guest only with `dcfs = True`, so nothing builds it.
+# The tests mount FUSE themselves.
 _NO_DAEMON = guest_filesystem(
     name = "none",
-    daemons = {"plain": "//kernel/facts:no_daemon"},
+    daemons = {},
     limits = {
         "//kernel/facts:" + name + suffix: limit
         for name, limit in _LIMITS.items()
@@ -36,17 +38,20 @@ _NO_DAEMON = guest_filesystem(
     },
 )
 
-def kernel_facts_test(name, **kwargs):
+def kernel_facts_test(name, expected_skips_by_kernel = {}, **kwargs):
     """Declares `name` on Linux 6.18, `name`_6_12 and `name`_latest.
 
     Args:
         name: of the test on 6.18. It has a row in _LIMITS.
+        expected_skips_by_kernel: qemu_cc_test's expected_skips on a kernel, by
+            the kernel's name.
         **kwargs: the arguments of fsgauntlet's qemu_cc_test.
     """
     for kernel, suffix in _KERNELS.items():
         qemu_cc_test(
             name = name + suffix,
             fs = _NO_DAEMON,
+            expected_skips = expected_skips_by_kernel.get(kernel, {}),
             kernel = "@fsgauntlet//test/env:kernel_" + kernel,
             kernel_series = "a kernel facts test declares its kernels itself",
             **kwargs
