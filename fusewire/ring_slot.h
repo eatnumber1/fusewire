@@ -1,0 +1,90 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+#ifndef FUSEWIRE_RING_SLOT_H_
+#define FUSEWIRE_RING_SLOT_H_
+
+#include <linux/fuse.h>
+
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <span>
+
+#include "absl/status/status.h"
+#include "bedrock/fd.h"
+#include "bedrock/span_of.h"
+#include "ringwork/co.h"
+
+namespace fusewire {
+
+// Memory that the kernel puts one request at a time into and takes its reply
+// from: an entry of FUSE over io_uring (fs/fuse/dev_uring.c, Linux v6.18).
+//
+//   absl::Status status = co_await slot.Register();
+//   while (status.ok()) {
+//     ... reads the request, and writes the reply over its payload ...
+//     status = co_await slot.Reply(size);
+//   }
+//
+// The kernel writes to it while one of the three coroutines waits, and
+// io_uring cannot cancel them: they end with a request, or with ENOTCONN once
+// the connection has ended.
+class RingSlot {
+ public:
+  // For the kernel's queue `queue`, which is that of the CPU of this number.
+  // `device` is the FUSE device and outlives this. The kernel refuses a
+  // `payload_size` below the largest request or reply of the connection.
+  RingSlot(const bedrock::FileDescriptor &device, uint16_t queue,
+           size_t payload_size);
+  RingSlot(const RingSlot &) = delete;
+  RingSlot &operator=(const RingSlot &) = delete;
+  RingSlot(RingSlot &&) = delete;
+  RingSlot &operator=(RingSlot &&) = delete;
+  ~RingSlot() = default;
+
+  // Gives this to the kernel, once, and waits for the first request. EAGAIN
+  // before the reply to FUSE_INIT has granted FUSE_OVER_IO_URING.
+  co::Co<absl::Status> Register();
+
+  // Replies with the first `size` bytes of `reply_payload()`, and waits for the
+  // next request. The status is not about the reply: the kernel fails the call
+  // of a program with EIO or EINVAL when it cannot use the reply, and says
+  // nothing here.
+  co::Co<absl::Status> Reply(size_t size);
+  // The same with an errno, which is positive.
+  co::Co<absl::Status> ReplyErrno(int error);
+
+  // The request, until its reply. The parts that /dev/fuse gives as one message
+  // are apart here.
+  const fuse_in_header &header() const { return header_; }
+  // The struct of the opcode. The kernel leaves an older request's bytes here
+  // when the opcode has none, as FUSE_LOOKUP.
+  std::span<const char> op_header() const { return buffers_->op_in; }
+  // All that follows it: names, or the data of a write.
+  std::span<const char> payload() const {
+    return bedrock::SpanOf(payload_.get(),
+                           buffers_->ring_ent_in_out.payload_sz);
+  }
+
+  // Where to write the reply. It is the memory of `payload()`.
+  std::span<char> reply_payload() {
+    return bedrock::SpanOf(payload_.get(), payload_size_);
+  }
+
+ private:
+  // Sends the reply, whose header has `error`, 0 or a negative errno.
+  co::Co<absl::Status> Commit(int error, size_t size);
+  // Takes in the request that the kernel has written.
+  void TakeRequest();
+
+  const bedrock::FileDescriptor &device_;
+  const uint16_t queue_;
+  const size_t payload_size_;
+  const std::unique_ptr<fuse_uring_req_header> buffers_;
+  // Not zeroed: the size is of address space, and memory comes with its use.
+  const std::unique_ptr<char[]> payload_;
+  fuse_in_header header_ = {};
+};
+
+}  // namespace fusewire
+
+#endif  // FUSEWIRE_RING_SLOT_H_
