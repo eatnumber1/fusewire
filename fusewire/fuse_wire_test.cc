@@ -281,6 +281,108 @@ TEST(FuseWireDecodeTest, EveryOpcodeHeaderCutShortIsRefused) {
   }
 }
 
+// ---- A request of the ring, in three parts ----
+
+// What the kernel leaves behind the opcode header: an older request's bytes.
+constexpr char kStale = '\x5a';
+
+// Decodes the request `opcode` with the arguments `op` and `payload`, each part
+// in a block of exactly its size.
+struct RingRequest {
+  RingRequest(uint32_t opcode, std::string_view op, std::string_view data)
+      : message(Message(opcode, std::string(op) + std::string(data))),
+        header(message.substr(0, sizeof(fuse_in_header))),
+        op_header(std::string(op) +
+                  std::string(FUSE_URING_OP_IN_OUT_SZ - op.size(), kStale)),
+        payload_size(data.size()),
+        payload(ExactCopy(std::string(data))) {}
+
+  absl::StatusOr<DecodedRequest> Decode() const {
+    return DecodeRingRequest(header, op_header,
+                             SpanOf(payload.get(), payload_size));
+  }
+
+  std::string message;
+  std::string header;
+  std::string op_header;
+  size_t payload_size;
+  std::unique_ptr<char[]> absl_nonnull payload;
+};
+
+void ExpectRefused(const RingRequest &request) {
+  absl::StatusOr<DecodedRequest> decoded = request.Decode();
+  EXPECT_EQ(StatusToErrno(decoded.status()), EIO) << decoded.status();
+}
+
+TEST(FuseWireRingTest, EveryFixedRequestIsDecodedAsFromTheDevice) {
+  for (const Fixed &request : FixedRequests()) {
+    if (!AwaitsReply(request.opcode)) continue;  // Never on the ring.
+    SCOPED_TRACE(request.opcode);
+    RingRequest ring(request.opcode, request.args, "");
+    absl::StatusOr<DecodedRequest> decoded = ring.Decode();
+    ASSERT_THAT(decoded, IsOk());
+    absl::StatusOr<DecodedRequest> device = Decode(ring.message);
+    ASSERT_THAT(device, IsOk());
+    EXPECT_EQ(decoded->body.index(), device->body.index());
+    EXPECT_EQ(decoded->header.unique, kUnique);
+    EXPECT_EQ(decoded->header.nodeid, kNode);
+  }
+}
+
+TEST(FuseWireRingTest, ANameIsInThePayload) {
+  RingRequest ring(FUSE_LOOKUP, "", Name("name"));
+  absl::StatusOr<DecodedRequest> decoded = ring.Decode();
+  ASSERT_THAT(decoded, IsOk());
+  const auto *lookup = std::get_if<LookupRequest>(&decoded->body);
+  ASSERT_NE(lookup, nullptr);
+  EXPECT_EQ(lookup->name, "name");
+}
+
+TEST(FuseWireRingTest, AWriteHasItsStructApartFromItsData) {
+  fuse_write_in in = {};
+  in.fh = kFh;
+  in.size = static_cast<uint32_t>(kData.size());
+  RingRequest ring(FUSE_WRITE, Raw(in), kData);
+  absl::StatusOr<DecodedRequest> decoded = ring.Decode();
+  ASSERT_THAT(decoded, IsOk());
+  const auto *write = std::get_if<WriteRequest>(&decoded->body);
+  ASSERT_NE(write, nullptr);
+  EXPECT_EQ(write->fh, kFh);
+  EXPECT_EQ(std::string_view(write->data.data(), write->data.size()), kData);
+}
+
+// With nothing after it, a struct's growth is a later kernel's, as from the
+// device.
+TEST(FuseWireRingTest, AGrownStructIsReadByItsPrefix) {
+  RingRequest ring(FUSE_OPEN, Raw(fuse_open_in{}) + "more", "");
+  EXPECT_THAT(ring.Decode(), IsOk());
+}
+
+TEST(FuseWireRingTest, AMalformedRequestIsRefused) {
+  std::string open = Raw(fuse_open_in{});
+  std::string mknod = Raw(fuse_mknod_in{});
+  ExpectRefused(RingRequest(FUSE_OPEN, open.substr(1), ""));
+  ExpectRefused(RingRequest(FUSE_MKNOD, mknod + "more", Name("name")));
+  ExpectRefused(RingRequest(FUSE_MKNOD, mknod, "name"));
+  ExpectRefused(RingRequest(FUSE_MKNOD, "", mknod + Name("name")));
+  ExpectRefused(RingRequest(FUSE_LOOKUP, "stray", Name("name")));
+  ExpectRefused(RingRequest(FUSE_INIT, Raw(fuse_init_in{}), ""));
+}
+
+// The header's len says how much of the 128 bytes is this request's.
+TEST(FuseWireRingTest, ALenThatNoPartsHaveIsRefused) {
+  for (size_t len : {size_t{0}, sizeof(fuse_in_header) - 1,
+                     sizeof(fuse_in_header) + FUSE_URING_OP_IN_OUT_SZ + 1}) {
+    SCOPED_TRACE(len);
+    RingRequest ring(FUSE_OPEN, Raw(fuse_open_in{}), "");
+    fuse_in_header in = {};
+    in.len = static_cast<uint32_t>(len);
+    in.opcode = FUSE_OPEN;
+    ring.header = Raw(in);
+    ExpectRefused(ring);
+  }
+}
+
 // NamedValidBits gives each flag of the changes its own bit of the kernel's
 // valid word, and no other: each alone, and all together.
 TEST(FuseWireDecodeTest, NamedValidBitsAreTheKernelsBitsOfTheChanges) {

@@ -199,6 +199,43 @@ TEST_F(RingSlotTest, AnErrnoGoesOutNegativeAndWithoutAPayload) {
   EXPECT_THAT(second.result(), EndedWith(ENOTCONN));
 }
 
+// Answers a READLINK, and nothing else.
+class ReadlinkServer final : public RequestServer {
+ public:
+  static constexpr std::string_view kTarget = "target";
+
+  // RingSlot::Serve awaits it where it calls it.
+  // NOLINTNEXTLINE(cppcoreguidelines-avoid-reference-coroutine-parameters)
+  co::Co<absl::StatusOr<size_t>> Serve(RingSlot &slot) override {
+    if (slot.header().opcode != FUSE_READLINK) {
+      co_return bedrock::ErrnoToStatus(ENOENT, "served");
+    }
+    std::ranges::copy(kTarget, slot.reply_payload().begin());
+    co_return kTarget.size();
+  }
+};
+
+TEST_F(RingSlotTest, ServeRepliesToEachRequestUntilTheConnectionEnds) {
+  ReadlinkServer server;
+  co::Request<absl::Status> serving(queue_, slot_.Serve(server));
+  serving.Start();
+  EXPECT_THAT(queue_.entry().cmd_op, Eq(FUSE_IO_URING_CMD_REGISTER));
+
+  queue_.Send(FUSE_READLINK, kUnique, "", "");
+  EXPECT_THAT(queue_.entry().cmd_op, Eq(FUSE_IO_URING_CMD_COMMIT_AND_FETCH));
+  EXPECT_THAT(queue_.reply_header().unique, Eq(kUnique));
+  EXPECT_THAT(queue_.reply_header().error, Eq(0));
+  EXPECT_THAT(queue_.reply(), Eq(ReadlinkServer::kTarget));
+
+  queue_.Send(FUSE_LOOKUP, kUnique + 1, "", "name");
+  EXPECT_THAT(queue_.reply_header().unique, Eq(kUnique + 1));
+  EXPECT_THAT(queue_.reply_header().error, Eq(-ENOENT));
+  EXPECT_THAT(serving.result(), Eq(std::nullopt));
+
+  queue_.Fail(ENOTCONN);
+  EXPECT_THAT(serving.result(), EndedWith(ENOTCONN));
+}
+
 TEST_F(RingSlotTest, WithoutARingThereIsNoCommand) {
   co::FakeIo calls;
   calls.FinishAtOnce();
