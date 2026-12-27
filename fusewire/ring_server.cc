@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #include "fusewire/ring_server.h"
 
+#include <sched.h>
+
 #include <cerrno>
 #include <cstddef>
 #include <cstdint>
@@ -81,13 +83,31 @@ class RingServer::Lane {
     return absl::OkStatus();
   }
 
-  // Hands the kernel the slots of `queue`, with the next RunOnce.
+  // Hands the kernel the first slots of `queue`, with the next RunOnce.
   void Add(const bedrock::FileDescriptor &device, uint16_t queue,
            size_t payload_size, RequestServer &server) {
+    Queue &added = queues_.emplace_back(Queue{.number = queue});
     for (size_t i = 0; i < kSlotsOfQueue; ++i) {
-      slots_.push_back(std::make_unique<Served>(*ring_, device, queue,
-                                                payload_size, server));
-      slots_.back()->request.Start();
+      AddSlot(added, device, payload_size, server);
+    }
+  }
+
+  // Gives each queue whose slots all serve a request one more. After RunOnce.
+  void AddFreeSlots(const bedrock::FileDescriptor &device, size_t payload_size,
+                    RequestServer &server)
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    if (CancelsAll()) return;
+    for (Queue &queue : queues_) {
+      if (absl::c_all_of(queue.slots, [](const std::unique_ptr<Served> &slot) {
+            return slot->slot.serving();
+          })) {
+        AddSlot(queue, device, payload_size, server);
+        queue.added = true;
+        // The next RunOnce hands it over and returns.
+        Wake();
+      } else if (std::exchange(queue.added, false)) {
+        TakeWaiting(queue, device);
+      }
     }
   }
 
@@ -127,22 +147,28 @@ class RingServer::Lane {
   // completion, and RunOnce returns with none left.
   void HandleInterrupts() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
     for (uint64_t unique : TakeInterrupts()) {
-      for (const std::unique_ptr<Served> &slot : slots_) {
-        slot->slot.Interrupt(unique);
+      for (const Queue &queue : queues_) {
+        for (const std::unique_ptr<Served> &slot : queue.slots) {
+          slot->slot.Interrupt(unique);
+        }
       }
     }
     if (!CancelsAll()) return;
-    for (const std::unique_ptr<Served> &slot : slots_) {
-      slot->slot.Interrupt(slot->slot.header().unique);
+    for (const Queue &queue : queues_) {
+      for (const std::unique_ptr<Served> &slot : queue.slots) {
+        slot->slot.Interrupt(slot->slot.header().unique);
+      }
     }
   }
 
   // How those ended that have, of the slots and the reader of the device: the
   // first one's status that `counts`.
   absl::Status Ended(absl::FunctionRef<bool(const absl::Status &)> counts) {
-    for (const std::unique_ptr<Served> &slot : slots_) {
-      std::optional<absl::Status> &ended = slot->request.result();
-      if (ended.has_value() && counts(*ended)) return *ended;
+    for (const Queue &queue : queues_) {
+      for (const std::unique_ptr<Served> &slot : queue.slots) {
+        std::optional<absl::Status> &ended = slot->request.result();
+        if (ended.has_value() && counts(*ended)) return *ended;
+      }
     }
     if (reader_.has_value()) {
       std::optional<absl::Status> &ended = reader_->request.result();
@@ -154,12 +180,43 @@ class RingServer::Lane {
     if (reader_.has_value() && !reader_->request.result().has_value()) {
       return false;
     }
-    return absl::c_all_of(slots_, [](const std::unique_ptr<Served> &slot) {
-      return slot->request.result().has_value();
+    return absl::c_all_of(queues_, [](const Queue &queue) {
+      return absl::c_all_of(queue.slots,
+                            [](const std::unique_ptr<Served> &slot) {
+                              return slot->request.result().has_value();
+                            });
     });
   }
 
  private:
+  // One of the kernel's queues, and its slots.
+  struct Queue {
+    uint16_t number;
+    std::vector<std::unique_ptr<Served>> slots = {};
+    // Whether it has a slot more, and TakeWaiting has not followed.
+    bool added = false;
+  };
+
+  void AddSlot(Queue &queue, const bedrock::FileDescriptor &device,
+               size_t payload_size, RequestServer &server) {
+    queue.slots.push_back(std::make_unique<Served>(*ring_, device, queue.number,
+                                                   payload_size, server));
+    queue.slots.back()->request.Start();
+  }
+
+  // Has a free slot of `queue` take a request that found none.
+  void TakeWaiting(const Queue &queue, const bedrock::FileDescriptor &device) {
+    // The kernel puts what this asks for on the queue of this CPU.
+    if (sched_getcpu() != queue.number) return;
+    for (const std::unique_ptr<Served> &slot : queue.slots) {
+      if (slot->slot.serving() &&
+          TakeWaitingRequest(device, slot->slot.header().nodeid, taken_++)
+              .ok()) {
+        return;
+      }
+    }
+  }
+
   std::vector<uint64_t> TakeInterrupts()
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
     absl::MutexLock lock(mutex_);
@@ -176,7 +233,9 @@ class RingServer::Lane {
   // Set by Open.
   std::optional<co::PoolIo> blocking_;
   absl_nullable std::unique_ptr<co::Ring> ring_;
-  std::vector<std::unique_ptr<Served>> slots_;
+  std::vector<Queue> queues_;
+  // How often TakeWaiting has asked.
+  uint64_t taken_ = 0;
   std::optional<Reader> reader_;
   absl::Mutex mutex_;
   std::vector<uint64_t> interrupts_ ABSL_GUARDED_BY(mutex_);
@@ -274,6 +333,7 @@ absl::Status RingServer::RunToEnd(Lane &lane, bool reported) {
     if (!failure.ok() && !std::exchange(reported, true)) on_failure_(failure);
     if (!lane.Ended(&IsEnd).ok() && !std::exchange(ended, true)) CancelAll();
     if (lane.AllEnded()) return absl::OkStatus();
+    lane.AddFreeSlots(device_, payload_size_, in_order_);
     if (absl::Status ran = lane.RunOnce(); !ran.ok()) {
       if (!reported) on_failure_(ran);
       return ran;

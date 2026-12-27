@@ -95,14 +95,18 @@ class RingSlot {
   co::Co<absl::Status> ReplyErrno(int error);
 
   // All of the above for as long as the connection lasts: has `server` serve
-  // each request, one after the other, and sends its replies. Returns how the
-  // last command ended. `server` and this outlive the co::Request that runs it.
+  // each request, one after the other, and sends its replies. It answers a
+  // FUSE_NOTIFY_REPLY itself, which only a TakeWaitingRequest asks for. Returns
+  // how the last command ended. `server` and this outlive the co::Request that
+  // runs it.
   co::Co<absl::Status> Serve(RequestServer &server);
 
   // Cancels the server's coroutine if Serve waits for one that answers the
   // request `unique`, and otherwise does nothing. On the thread of Serve, and
   // not from a coroutine.
   void Interrupt(uint64_t unique);
+  // Whether Serve waits for the server's coroutine. On the thread of Serve.
+  bool serving() const { return serving_.has_value(); }
 
   // The request, until its reply. The parts that /dev/fuse gives as one message
   // are apart here.
@@ -139,6 +143,16 @@ class RingSlot {
   // Whether that request was interrupted.
   bool interrupted_ = false;
 };
+
+// Has a free slot of the caller's CPU take a request that waits because it
+// found none: only the answer to another request makes the kernel look for such
+// a one (fs/fuse/dev_uring.c:fuse_uring_next_fuse_req, Linux v6.18). So this
+// has the kernel send a request of its own, FUSE_NOTIFY_REPLY, to that slot.
+//
+// `node` is a regular file that the kernel has, else this fails with EINVAL or
+// ENOENT. `count` differs from call to call.
+absl::Status TakeWaitingRequest(const bedrock::FileDescriptor &device,
+                                uint64_t node, uint64_t count);
 
 }  // namespace fusewire
 

@@ -45,6 +45,7 @@
 #include "fusewire/fuse_wire.h"
 #include "fusewire/init_choice.h"
 #include "fusewire/kernel_ring.h"
+#include "fusewire/ring_server.h"
 #include "fusewire/ring_slot.h"
 #include "fusewire/ring_threads.h"
 #include "gmock/gmock.h"
@@ -140,9 +141,12 @@ class TwoFiles final : public RequestServer {
     absl::MutexLock lock(mutex_);
     return std::exchange(cpus_, {});
   }
-  void WaitUntilStuck() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+  void WaitUntilStuckStats(int count) ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
     absl::MutexLock lock(mutex_);
-    mutex_.Await(absl::Condition(&stuck_));
+    auto enough = [&]() ABSL_SHARED_LOCKS_REQUIRED(mutex_) {
+      return stuck_stats_ == count;
+    };
+    mutex_.Await(absl::Condition(&enough));
   }
   void WaitUntilStuckLookups(int count) ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
     absl::MutexLock lock(mutex_);
@@ -169,7 +173,9 @@ class TwoFiles final : public RequestServer {
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
     absl::MutexLock lock(mutex_);
     cpus_.push_back(sched_getcpu());
-    if (header.opcode == FUSE_GETATTR && header.nodeid == kStuck) stuck_ = true;
+    if (header.opcode == FUSE_GETATTR && header.nodeid == kStuck) {
+      ++stuck_stats_;
+    }
   }
   void BlockThread() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
     absl::MutexLock lock(mutex_);
@@ -193,7 +199,7 @@ class TwoFiles final : public RequestServer {
   absl::Mutex mutex_;
   std::vector<int> cpus_ ABSL_GUARDED_BY(mutex_);
   uint64_t lookups_ ABSL_GUARDED_BY(mutex_) = 0;
-  bool stuck_ ABSL_GUARDED_BY(mutex_) = false;
+  int stuck_stats_ ABSL_GUARDED_BY(mutex_) = 0;
   bool blocked_ ABSL_GUARDED_BY(mutex_) = false;
   int stuck_lookups_ ABSL_GUARDED_BY(mutex_) = 0;
 };
@@ -395,6 +401,27 @@ TEST_F(RingConnectionTest, ABurstOfRequestsThatWaitDoesNotHoldUpItsCpu) {
   }
 }
 
+TEST_F(RingConnectionTest, ARequestIsServedHoweverManyOfItsCpuWait) {
+  cpu_set_t cpu = OnlyCpu(plan_.front().cpu);
+  // chosen: a few more than the slots that it starts with.
+  constexpr int kBurst = static_cast<int>(kSlotsOfQueue) + 8;
+  Gate gate(kBurst);
+  std::vector<std::unique_ptr<StatProgram>> waiting;
+  for (int i = 0; i < kBurst; ++i) {
+    waiting.push_back(std::make_unique<StatProgram>(Path(kStuckName), &gate));
+    ASSERT_THAT(waiting.back()->Start(signal_, cpu), IsOk());
+  }
+  ASSERT_THAT(gate.Open(cpu), IsOk());
+  files_.WaitUntilStuckStats(kBurst);
+  StatProgram program(Path(kFileName));
+  ASSERT_THAT(program.Start(signal_, cpu), IsOk());
+  EXPECT_EQ(program.Errno(), 0);
+  ASSERT_THAT(Stop(), IsOk());
+  for (const std::unique_ptr<StatProgram> &each : waiting) {
+    EXPECT_EQ(each->Errno(), ECONNABORTED);
+  }
+}
+
 TEST_F(RingConnectionTest, EachLookupIsForgotten) {
   // chosen: a few lookups of one name, whose number the kernel sends in one.
   constexpr int kStats = 5;
@@ -433,7 +460,7 @@ TEST_F(RingConnectionTest, ASignalCancelsTheRequestOfItsProgram) {
   ASSERT_THAT(bedrock::syscalls::sigaction(SIGUSR1, [](int) {}), IsOk());
   StatProgram program(Path(kStuckName));
   ASSERT_THAT(program.Start(signal_), IsOk());
-  files_.WaitUntilStuck();
+  files_.WaitUntilStuckStats(1);
   // Only the program's thread takes it.
   ASSERT_THAT(bedrock::syscalls::kill(bedrock::syscalls::getpid(), SIGUSR1),
               IsOk());
@@ -453,7 +480,7 @@ TEST_F(RingConnectionTest, AStopEndsTheConnectionAndItsThreads) {
 TEST_F(RingConnectionTest, TheEndCancelsTheRequestsThatAreServed) {
   StatProgram program(Path(kStuckName));
   ASSERT_THAT(program.Start(signal_), IsOk());
-  files_.WaitUntilStuck();
+  files_.WaitUntilStuckStats(1);
   ASSERT_THAT(Stop(), IsOk());
   EXPECT_EQ(program.Errno(), ECONNABORTED);
   // Would wait for the request for ever.
@@ -463,7 +490,7 @@ TEST_F(RingConnectionTest, TheEndCancelsTheRequestsThatAreServed) {
 TEST_F(RingConnectionTest, AThreadThatFailsEndsTheConnection) {
   StatProgram served(Path(kStuckName));
   ASSERT_THAT(served.Start(signal_), IsOk());
-  files_.WaitUntilStuck();
+  files_.WaitUntilStuckStats(1);
   // A file that refuses the next command of a slot, the reply to the stat.
   ASSERT_OK_AND_ASSIGN(bedrock::FileDescriptor file,
                        bedrock::BackingOpenat(bedrock::DirFd::Cwd(),
