@@ -90,7 +90,7 @@ and an include `"fusewire/fuse_wire.h"`.
 of `fuse_request` and `session_loop` need both. They are in dircachefs, which has
 the harness that boots a kernel for them.
 `--config=sanitize` adds the address and undefined-behaviour sanitizers. They
-leave out what needs Clang.
+leave out the proofs and what needs Clang.
 
 Without BuildBuddy the first run compiles Clang, which takes long. To leave out
 what needs it, add `--build_tag_filters=-clang_libraries
