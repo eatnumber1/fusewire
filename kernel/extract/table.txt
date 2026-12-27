@@ -118,10 +118,13 @@
 # there is a pair for each such list, where it has more than one. A copy
 # in no such class is a refusal, as it may hand over any request.
 # `to the ring` is in a function that has an entry of the io_uring queue: the
-# call is as it is written, so that a kernel that puts something in another part
-# of the ring, or in another order, changes the row. A person read them:
-# `fuse_uring_args_to_ring` puts the first argument in `op_in` and the others in
-# the payload, which fusewire's decoder relies on (fusewire/ring_split_test.cc).
+# call is as it is written, so that a kernel that writes it otherwise changes the
+# row. A person read them: `fuse_uring_args_to_ring` puts the first argument in
+# `op_in` and the others in the payload, which fusewire's decoder relies on
+# (fusewire/ring_split_test.cc). Two things that decide it are not in the rows,
+# and a kernel that changes one has to be read again: which field each
+# FUSE_URING_HEADER_* is (ring_header_type_offset), and the `in_args++;
+# num_args--` that leaves the first argument out of the payload.
 #   KERNEL FILE:FUNC reply#N if `COND` | then END | else END | for=NAME, NAME
 #   KERNEL FILE:FUNC reply#N holds if `COND` | for=NAME, NAME
 #   KERNEL rule NAME | FILE:FUNC FILE:FUNC | WORDS
