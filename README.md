@@ -53,6 +53,7 @@ and an include `"fusewire/fuse_wire.h"`.
 `bazel test //...` runs the tests that need neither root nor a kernel. The tests
 of `fuse_request` and `session_loop` need both. They are in dircachefs, which has
 the harness that boots a kernel for them, and so are the proofs of the decoder.
+`--config=sanitize` adds the address and undefined-behaviour sanitizers.
 
 ## BuildBuddy
 
