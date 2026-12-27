@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-#include "fusewire/testonly/observed.h"
+#include "kernel/observed/observed.h"
 
 #include <linux/fuse.h>
 
@@ -370,14 +370,14 @@ absl::StatusOr<std::string> RegeneratedTable(
   if (!unpinned.empty()) {
     return absl::FailedPreconditionError(absl::StrCat(
         "the logs have a block for a kernel that is not pinned: ", unpinned,
-        " (kPinnedReleases in fusewire/testonly/observed.h)"));
+        " (kPinnedReleases in kernel/observed/observed.h)"));
   }
   std::string missing = MissingReleases(table);
   if (!missing.empty()) {
     return absl::NotFoundError(
         absl::StrCat("the logs have no block for the pinned kernels: ", missing,
                      "; a kernel was bumped, so kPinnedReleases in "
-                     "fusewire/testonly/observed.h comes first"));
+                     "kernel/observed/observed.h comes first"));
   }
   return RenderTable(HeaderOf(old_table), table);
 }

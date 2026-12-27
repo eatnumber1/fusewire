@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# Clang's libraries, which dircachefs builds from LLVM's source. Only fusewire's
+# own build has them (MODULE.bazel): nothing that another project uses may
+# depend on these.
+alias(
+    name = "analysis",
+    actual = "@dircachefs//third_party/llvm:clang_analysis",
+    tags = ["clang_libraries"],
+    visibility = ["//kernel:__subpackages__"],
+)
+
+alias(
+    name = "tooling",
+    actual = "@dircachefs//third_party/llvm:clang_tooling",
+    tags = ["clang_libraries"],
+    visibility = ["//kernel:__subpackages__"],
+)

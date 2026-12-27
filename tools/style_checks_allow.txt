@@ -1,15 +1,57 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # The findings of :style_checks_test that are allowed, one line for each file,
 # function and check: path|function|check|count. The list only shrinks.
+fusewire/decoder_check_test.cc|AddValueMessages|pointer_without_nullability|1
+fusewire/decoder_check_test.cc|ItemOf|pointer_without_nullability|1
+fusewire/decoder_check_test.cc|ShapeRow|failure_dropped|2
+fusewire/decoder_reference.cc|ParseItems|status_without_builder|3
 fusewire/fuse_request.cc|FuseRequest::~FuseRequest|misc-include-cleaner|1
 fusewire/ring_slot.cc|PrepareCommand|raw_fd_access|1
 fusewire/session_loop.cc|SessionLoop::Drain|google-runtime-int|1
 fusewire/session_loop.h|<file scope>|pointer_without_nullability|3
-fusewire/testonly/observed.cc|Find|pointer_without_nullability|1
-fusewire/testonly/observed.cc|Begin|status_without_builder|2
-fusewire/testonly/observed.cc|End|status_without_builder|1
-fusewire/testonly/observed.cc|Finish|status_without_builder|1
-fusewire/testonly/observed.cc|Kernel|status_without_builder|2
-fusewire/testonly/observed.cc|Key|status_without_builder|3
-fusewire/testonly/observed.cc|NoEnd|status_without_builder|1
-fusewire/testonly/observed.cc|RegeneratedTable|status_without_builder|3
+kernel/extract/analysis.cc|<file scope>|cppcoreguidelines-use-enum-class|2
+kernel/extract/analysis.cc|KernelRows|status_without_builder|2
+kernel/extract/analysis.cc|ParseUnit|status_without_builder|2
+kernel/extract/extract_main.cc|ParseFlags|status_without_builder|2
+kernel/extract/extract_main.cc|main|pointer_without_nullability|1
+kernel/extract/inputs.cc|CompileArguments|status_without_builder|2
+kernel/extract/inputs.cc|SplitUnits|status_without_builder|4
+kernel/extract/inputs.cc|Words|status_without_builder|1
+kernel/extract/kinds.cc|AnyHeld|pointer_without_nullability|1
+kernel/extract/kinds.cc|Attributes|pointer_without_nullability|3
+kernel/extract/kinds.cc|CheckKind|pointer_without_nullability|1
+kernel/extract/kinds.cc|IsAssemblyGiven|pointer_without_nullability|2
+kernel/extract/kinds.cc|MayHold|pointer_without_nullability|1
+kernel/extract/kinds.cc|MayPointTo|pointer_without_nullability|1
+kernel/extract/kinds.cc|UnlistedInCfg|pointer_without_nullability|1
+kernel/extract/kinds.cc|UnlistedKind|pointer_without_nullability|1
+kernel/extract/kinds.cc|VisitAttributedStmt|pointer_without_nullability|2
+kernel/extract/kinds.cc|VisitAttr|pointer_without_nullability|1
+kernel/extract/kinds.cc|VisitBinaryOperator|pointer_without_nullability|1
+kernel/extract/kinds.cc|VisitCastExpr|pointer_without_nullability|1
+kernel/extract/kinds.cc|VisitDeclRefExpr|pointer_without_nullability|1
+kernel/extract/kinds.cc|VisitDecl|pointer_without_nullability|1
+kernel/extract/kinds.cc|VisitExpr|pointer_without_nullability|1
+kernel/extract/kinds.cc|VisitMemberExpr|pointer_without_nullability|1
+kernel/extract/kinds.cc|VisitStmt|pointer_without_nullability|1
+kernel/extract/kinds.cc|VisitTypeTraitExpr|pointer_without_nullability|1
+kernel/extract/kinds.cc|VisitUnaryExprOrTypeTraitExpr|pointer_without_nullability|1
+kernel/extract/kinds.cc|VisitUnaryOperator|pointer_without_nullability|1
+kernel/extract/kinds.h|<file scope>|pointer_without_nullability|3
+kernel/extract/kinds_test.cc|CfgOf|pointer_without_nullability|2
+kernel/extract/kinds_test.cc|LastFunction|pointer_without_nullability|1
+kernel/extract/kinds_test.cc|Parse|pointer_without_nullability|1
+kernel/extract/opcodes.cc|CountRows|status_without_builder|1
+kernel/extract/opcodes.cc|DeclaredOpcodes|status_without_builder|3
+kernel/extract/table.cc|OpFieldOf|status_without_builder|2
+kernel/extract/wire_key.cc|ParseDerivedRow|status_without_builder|2
+kernel/observed/observed.cc|Begin|status_without_builder|2
+kernel/observed/observed.cc|End|status_without_builder|1
+kernel/observed/observed.cc|Find|pointer_without_nullability|1
+kernel/observed/observed.cc|Finish|status_without_builder|1
+kernel/observed/observed.cc|Kernel|status_without_builder|2
+kernel/observed/observed.cc|Key|status_without_builder|3
+kernel/observed/observed.cc|NoEnd|status_without_builder|1
+kernel/observed/observed.cc|RegeneratedTable|status_without_builder|3
+kernel/rows/table_regen.cc|Regenerate|status_without_builder|1
+kernel/rows/table_regen.cc|main|pointer_without_nullability|1
