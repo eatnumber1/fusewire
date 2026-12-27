@@ -40,6 +40,15 @@ source, for Linux 6.12.122, 6.18.68 and 7.3.9.
 table. After a change of the analysis, `bazel run //kernel/rows:table_regen`
 writes the table again.
 
+## Proofs
+
+`//proofs` has the proofs, by crux-llvm, that the decoder accepts and refuses a
+request exactly as the table says, for every message up to a length, and that
+the encoders write what each kernel takes. For each there are planted mistakes
+that the tool must find. `//proofs:shapes_test` fails when a request that
+fusewire decodes has neither a proof nor a reason in
+[unproved.txt](proofs/unproved.txt).
+
 The kernels and Clang's libraries come from dircachefs, which only fusewire's own
 build depends on. A project that uses fusewire gets neither.
 
@@ -82,9 +91,9 @@ and an include `"fusewire/fuse_wire.h"`.
 
 `bazel test //...` runs the tests that need neither root nor a kernel. The tests
 of `fuse_request` and `session_loop` need both. They are in dircachefs, which has
-the harness that boots a kernel for them, and so are the proofs of the decoder.
+the harness that boots a kernel for them.
 `--config=sanitize` adds the address and undefined-behaviour sanitizers. They
-leave out what needs Clang.
+leave out the proofs and what needs Clang.
 
 Without BuildBuddy the first run compiles Clang, which takes long. To leave out
 what needs it, add `--build_tag_filters=-clang_libraries
