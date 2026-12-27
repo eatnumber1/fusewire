@@ -1,0 +1,128 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+"""The proofs of the wire format: a target set per request shape, and canaries.
+
+`proof_shape` makes, for one harness and its defines: a library of the harness,
+its bitcode, the module crux-llvm reads, crux-llvm's output, and a test that is
+green only if that output says "Valid" with every goal proved. `canary` does the
+same with a copy of fusewire/fuse_wire.cc that has one planted break, and a test
+that is green only if the tool finds it: a tool that stops finding things turns
+the canary red. The rules and the stand-ins are bedrock's (bedrock/proof).
+"""
+
+load("@bedrock//bedrock/proof:bitcode.bzl", "bitcode")
+load("@bedrock//bedrock/proof:crux.bzl", "crux_module", "crux_run")
+load("@bedrock//bedrock/proof:verdict_test.bzl", "plant_source", "verdict_test")
+load("@rules_cc//cc:defs.bzl", "cc_library")
+
+def _defines(name_max):
+    return ["NAME_MAX_LEN=%d" % name_max]
+
+def _harness(name, source, defines, overrides, deps = [], keep = None):
+    cc_library(
+        name = name + "_lib",
+        srcs = [source],
+        hdrs = ["harness_common.h"],
+        local_defines = defines,
+        deps = [
+            "@bedrock//bedrock/proof:crucible",
+            ":expectations",
+            ":row_shapes_lib",
+            "//fusewire:fuse_wire",
+            "//fusewire:linux_uapi_fuse",
+            "@bedrock//bedrock:span_of",
+            "//fusewire:decoder_reference_lib",
+            "@absl//absl/status:statusor",
+        ] + deps,
+    )
+    bitcode(
+        name = name + "_bc",
+        dep = ":" + name + "_lib",
+        overrides = [
+            "@bedrock//bedrock/proof:stubs",
+            "@bedrock//bedrock/proof:heap_stubs",
+        ] + overrides,
+        only_needed = True,
+    )
+    crux_module(name + "_module", ":" + name + "_bc", extract = False)
+    crux_run(name + "_crux", ":" + name + "_module", keep = keep)
+
+def proof_shape(
+        name,
+        source,
+        opcode = None,
+        defines = [],
+        name_max = 8,
+        vacuity = True,
+        deps = []):
+    """A shape proved: `source` for the opcode, one run, any length it needs.
+
+    `opcode` is the FUSE_ name of the one opcode the shape proves: the harness
+    gets it as OPCODE, so the name here and the harness's are one, and the
+    completeness test of shapes_test.cc reads it; none for a shape of the
+    header. Unless `vacuity` is false, two more runs of the harness, one with
+    `check(false)` on the accepting side and one on the refusing side (of an
+    answer's header: a success and an error), are
+    tests that must find them: a proof with no message on a side is no proof.
+    """
+    all_defines = _defines(name_max) + defines
+    if opcode:
+        all_defines = all_defines + ["OPCODE=" + opcode]
+    _harness(name, source, all_defines, [], deps)
+    verdict_test(name + "_proof_test", name, ["valid"])
+    if vacuity:
+        for side in ["accept", "refuse"]:
+            vacuous = "%s_vacuity_%s" % (name, side)
+            _harness(
+                vacuous,
+                source,
+                all_defines + ["VACUITY_%s=1" % side.upper()],
+                [],
+                deps,
+            )
+            verdict_test(vacuous + "_test", vacuous, ["found", "vacuity-" + side])
+
+def _kept(what):
+    # crux prints its whole memory for each such find (crux_run's `keep`).
+    return what if what in ["memory", "memory-store"] else None
+
+def canary(
+        name,
+        shape_source,
+        plant,
+        src,
+        defines = [],
+        name_max = 8,
+        mode = "found",
+        what = "",
+        deps = []):
+    """A shape's harness run over a fuse_wire.cc with one break planted.
+
+    `plant` is the dict of substitutions in `src` (//fusewire:fuse_wire.cc). The
+    test is green only if the tool disproves the check `what` names (the tag
+    of a `check` of the harness, or text of the tool's output).
+    """
+    plant_source(
+        name = name + "_plant",
+        src = src,
+        substitutions = plant,
+    )
+    cc_library(
+        name = name + "_plant_lib",
+        srcs = [":" + name + "_plant"],
+        deps = ["//fusewire:fuse_wire", "@bedrock//bedrock:status"] + deps,
+    )
+    _harness(
+        name,
+        shape_source,
+        _defines(name_max) + defines,
+        [":" + name + "_plant_lib"],
+        deps,
+        # A run that prints its whole memory for each find keeps the lines the
+        # verdict reads (crux_run).
+        keep = _kept(what),
+    )
+    verdict_test(
+        name + "_canary_test",
+        name,
+        [mode] + ([what] if what else []),
+    )

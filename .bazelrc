@@ -111,3 +111,10 @@ build:sanitize --copt=-g
 build:sanitize --copt=-fno-omit-frame-pointer
 build:sanitize --linkopt=-fsanitize=address,undefined
 build:sanitize --linkopt=-fsanitize-link-c++-runtime
+# The proofs read the code as it is compiled without sanitizers: with this,
+# bedrock's rules skip them.
+build:sanitize --@bedrock//tools/build_settings:sanitizer=asan
+# Clang's libraries, instrumented, would be thousands of actions of code that is
+# not ours.
+build:sanitize --build_tag_filters=-clang_libraries
+test:sanitize --test_tag_filters=-clang_libraries

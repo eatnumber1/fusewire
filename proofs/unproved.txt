@@ -1,0 +1,4 @@
+# Opcodes fusewire serves whose request has no proof in proofs, each with why.
+# The list only shrinks (shapes_test.cc, kMaxUnproved). NAME | reason.
+# shrink-only: bars:1
+

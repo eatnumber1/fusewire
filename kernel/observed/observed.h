@@ -7,8 +7,8 @@
 // comment). The guest test (guest/kernel_facts_fuse_requests_test.cc) keeps
 // the set of keys each kernel sent in observed_shapes.txt, byte for
 // byte; this library is pure, so its tests run on the host.
-#ifndef FUSEWIRE_TESTONLY_OBSERVED_H_
-#define FUSEWIRE_TESTONLY_OBSERVED_H_
+#ifndef KERNEL_OBSERVED_OBSERVED_H_
+#define KERNEL_OBSERVED_OBSERVED_H_
 
 #include <array>
 #include <cstdint>
@@ -133,4 +133,4 @@ std::string KernelDifferences(const ShapeTable &table);
 
 }  // namespace dcfs
 
-#endif  // FUSEWIRE_TESTONLY_OBSERVED_H_
+#endif  // KERNEL_OBSERVED_OBSERVED_H_

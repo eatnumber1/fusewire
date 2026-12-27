@@ -2,6 +2,7 @@
 module(name = "fusewire", version = "0.1.0")
 
 bazel_dep(name = "abseil-cpp", version = "20260817.0", repo_name = "absl")
+bazel_dep(name = "bazel_skylib", version = "1.9.2")
 bazel_dep(name = "bedrock")
 bazel_dep(name = "googletest", version = "1.18.0.bcr.1")
 bazel_dep(name = "liburing", version = "2.15")
@@ -22,6 +23,16 @@ git_override(
     module_name = "ringwork",
     commit = "9512ded5581cb57ec34e41de02d353e0d42bae1c",
     remote = "https://github.com/eatnumber1/ringwork.git",
+)
+
+# The kernels that //kernel/rows analyses, the rule that prepares their source,
+# and Clang's libraries (//third_party/clang). A dev dependency: a project that
+# depends on fusewire gets none of it.
+bazel_dep(name = "dircachefs", dev_dependency = True)
+git_override(
+    module_name = "dircachefs",
+    commit = "befe7be9d85da58edc16e68eeaea6088373a6ebf",
+    remote = "https://github.com/eatnumber1/dircachefs.git",
 )
 
 # The compiler. Without these lines Bazel takes the machine's, without a word.
