@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+# What the tests of //kernel/facts hold, for a project whose comments name a
+# case as the reason for its code. It is not in that package, whose rules come
+# from a dev dependency, so another module cannot load it.
+exports_files(
+    ["fact_cases.txt"],
+    visibility = ["//visibility:public"],
+)

@@ -98,6 +98,14 @@ cc_test(
     ],
 )
 
+# What each tested kernel offers in FUSE_INIT.
+cc_library(
+    name = "fuse_init_offers",
+    hdrs = ["fuse_init_offers.h"],
+    visibility = ["//visibility:public"],
+    deps = ["//fusewire:linux_uapi_fuse"],
+)
+
 # A FUSE server of a small tree on a mount of its own, which keeps every message
 # it reads (raw_fuse.h). The guest tests of the kernel's facts are its tests.
 cc_library(

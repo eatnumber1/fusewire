@@ -1,16 +1,9 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 load("@bedrock//tools:style_checks.bzl", "style_findings_here")
-load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
-load(":guests.bzl", "kernel_facts_test")
+load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
+load(":guests.bzl", "FACT_KERNELS", "kernel_facts_test")
 
 package(default_testonly = 1)
-
-# What each kernel offers in FUSE_INIT.
-cc_library(
-    name = "fuse_init_offers",
-    hdrs = ["fuse_init_offers.h"],
-    deps = ["//fusewire:linux_uapi_fuse"],
-)
 
 # The kernel that runs offers what fuse_init_offers.h says.
 kernel_facts_test(
@@ -24,7 +17,7 @@ kernel_facts_test(
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:files",
-        ":fuse_init_offers",
+        "//fusewire/testonly:fuse_init_offers",
         "//fusewire:linux_uapi_fuse",
         "@absl//absl/cleanup",
         "@absl//absl/container:fixed_array",
@@ -96,7 +89,7 @@ kernel_facts_test(
         "@bedrock//bedrock:syscalls_process",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:files",
-        ":fuse_init_offers",
+        "//fusewire/testonly:fuse_init_offers",
         "@bedrock//bedrock/testonly:process",
         "@absl//absl/cleanup",
         "@absl//absl/container:btree",
@@ -210,7 +203,7 @@ kernel_facts_test(
         "@bedrock//bedrock:syscalls_process",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:files",
-        ":fuse_init_offers",
+        "//fusewire/testonly:fuse_init_offers",
         "@bedrock//bedrock/testonly:process",
         "@absl//absl/algorithm:container",
         "@absl//absl/cleanup",
@@ -320,6 +313,33 @@ cc_binary(
         "@bedrock//bedrock:environment",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock/testonly:files",
+    ],
+)
+
+# //kernel:fact_cases.txt, which other projects read, against the tests here.
+cc_test(
+    name = "fact_cases_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["fact_cases_test.cc"],
+    data = ["//kernel:fact_cases.txt"] + glob(["kernel_facts_*_test.cc"]),
+    env = {
+        "FACT_CASES": "$(rootpath //kernel:fact_cases.txt)",
+        "KERNELS": " ".join(FACT_KERNELS),
+        "SOURCES": " ".join([
+            "$(rootpath %s)" % source
+            for source in glob(["kernel_facts_*_test.cc"])
+        ]),
+    },
+    deps = [
+        "//fusewire/testonly:test_environment",
+        "@absl//absl/container:btree",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
     ],
 )
 
