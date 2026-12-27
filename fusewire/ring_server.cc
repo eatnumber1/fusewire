@@ -19,6 +19,7 @@
 #include "absl/base/nullability.h"
 #include "absl/base/thread_annotations.h"
 #include "absl/debugging/leak_check.h"
+#include "absl/functional/any_invocable.h"
 #include "absl/functional/function_ref.h"
 #include "absl/status/status.h"
 #include "absl/status/status_macros.h"
@@ -59,14 +60,32 @@ struct Served {
 // The coroutine that reads the device.
 struct Reader {
   Reader(co::Io &io, const bedrock::FileDescriptor &device, size_t payload_size,
-         RequestServer &server)
-      : request(io, ServeDevice(device, payload_size, server)) {}
+         RequestServer &server, absl::AnyInvocable<void(uint64_t)> on_interrupt)
+      : request(io, ServeDevice(device, payload_size, server,
+                                std::move(on_interrupt))) {}
 
   co::Request<absl::Status> request;
 };
 
-// What one thread serves with.
-class Lane {
+// Whether `ended`, a slot's or the reader's, is something else than the
+// connection's end.
+bool IsFailure(const absl::Status &ended) {
+  int error = bedrock::StatusToErrno(ended);
+  return error != ENOTCONN && error != ECONNABORTED && error != ENODEV;
+}
+
+cpu_set_t Only(int cpu) {
+  constexpr size_t kBits = std::numeric_limits<uint64_t>::digits;
+  // What CPU_SET writes: -Wunsafe-buffer-usage refuses that macro.
+  std::array<uint64_t, CPU_SETSIZE / kBits> words = {};
+  auto bit = static_cast<size_t>(cpu);
+  words.at(bit / kBits) = uint64_t{1} << (bit % kBits);
+  return std::bit_cast<cpu_set_t>(words);
+}
+
+}  // namespace
+
+class RingServer::Lane {
  public:
   // Makes the ring.
   absl::Status Open(co::ThreadPool &pool) {
@@ -88,8 +107,10 @@ class Lane {
 
   // Starts to read what the device says beside the ring.
   void ReadDevice(const bedrock::FileDescriptor &device, size_t payload_size,
-                  RequestServer &server) {
-    reader_.emplace(*ring_, device, payload_size, server);
+                  RequestServer &server,
+                  absl::AnyInvocable<void(uint64_t)> on_interrupt) {
+    reader_.emplace(*ring_, device, payload_size, server,
+                    std::move(on_interrupt));
     reader_->request.Start();
   }
 
@@ -99,6 +120,26 @@ class Lane {
                          "a wake of a ring's thread");
   }
   absl::Status RunOnce() { return ring_->RunOnce(); }
+
+  // Has the thread interrupt the request `unique` if it has it. From any
+  // thread.
+  void Interrupt(uint64_t unique) ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    {
+      absl::MutexLock lock(mutex_);
+      interrupts_.push_back(unique);
+    }
+    Wake();
+  }
+  // Does what the calls of Interrupt asked for. After RunOnce and not within
+  // it: the kernel lets a request be interrupted a moment before this thread
+  // has its completion, and RunOnce returns with none left.
+  void HandleInterrupts() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    for (uint64_t unique : TakeInterrupts()) {
+      for (const std::unique_ptr<Served> &slot : slots_) {
+        slot->slot.Interrupt(unique);
+      }
+    }
+  }
 
   // How those ended that have, of the slots and the reader of the device: the
   // first one's status that `counts`.
@@ -123,6 +164,12 @@ class Lane {
   }
 
  private:
+  std::vector<uint64_t> TakeInterrupts()
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    absl::MutexLock lock(mutex_);
+    return std::exchange(interrupts_, {});
+  }
+
   bedrock::FileDescriptor wake_;
   // What other threads answered.
   co::Inbox inbox_{[this] { Wake(); }};
@@ -131,25 +178,9 @@ class Lane {
   absl_nullable std::unique_ptr<co::Ring> ring_;
   std::vector<std::unique_ptr<Served>> slots_;
   std::optional<Reader> reader_;
+  absl::Mutex mutex_;
+  std::vector<uint64_t> interrupts_ ABSL_GUARDED_BY(mutex_);
 };
-
-// Whether `ended`, a slot's or the reader's, is something else than the
-// connection's end.
-bool IsFailure(const absl::Status &ended) {
-  int error = bedrock::StatusToErrno(ended);
-  return error != ENOTCONN && error != ECONNABORTED && error != ENODEV;
-}
-
-cpu_set_t Only(int cpu) {
-  constexpr size_t kBits = std::numeric_limits<uint64_t>::digits;
-  // What CPU_SET writes: -Wunsafe-buffer-usage refuses that macro.
-  std::array<uint64_t, CPU_SETSIZE / kBits> words = {};
-  auto bit = static_cast<size_t>(cpu);
-  words.at(bit / kBits) = uint64_t{1} << (bit % kBits);
-  return std::bit_cast<cpu_set_t>(words);
-}
-
-}  // namespace
 
 absl::Status RingServer::Start(std::span<const RingThread> plan) {
   for (const RingThread &thread : plan) {
@@ -181,6 +212,11 @@ void RingServer::Started(const absl::Status &status) {
   --starting_;
 }
 
+void RingServer::Interrupt(uint64_t unique) {
+  absl::MutexLock lock(mutex_);
+  for (Lane *lane : lanes_) lane->Interrupt(unique);
+}
+
 void RingServer::Run(const RingThread &thread, bool reads_device) {
   auto lane = std::make_unique<Lane>();
   if (absl::Status opened = lane->Open(pool_); !opened.ok()) {
@@ -189,6 +225,11 @@ void RingServer::Run(const RingThread &thread, bool reads_device) {
   }
   for (uint16_t queue : thread.queues) {
     lane->Add(device_, queue, payload_size_, server_);
+  }
+  // Before the kernel has the slots, so before it has a request to interrupt.
+  {
+    absl::MutexLock lock(mutex_);
+    lanes_.push_back(lane.get());
   }
   // The kernel answers a registration that it refuses at once, and any other
   // only with a request. So this has the first RunOnce return when it has
@@ -201,19 +242,31 @@ void RingServer::Run(const RingThread &thread, bool reads_device) {
 
   // Its end is no failure of the start, which is about the queues.
   if (started.ok() && reads_device) {
-    lane->ReadDevice(device_, payload_size_, server_);
+    lane->ReadDevice(device_, payload_size_, server_,
+                     [this](uint64_t unique) { Interrupt(unique); });
   }
-  bool reported = !started.ok();
-  while (true) {
-    absl::Status failure = ran.ok() ? lane->Ended(&IsFailure) : ran;
-    if (!failure.ok() && !std::exchange(reported, true)) on_failure_(failure);
-    if (!ran.ok() || lane->AllEnded()) break;
-    ran = lane->RunOnce();
+  if (ran.ok()) ran = RunToEnd(*lane, !started.ok());
+  {
+    absl::MutexLock lock(mutex_);
+    std::erase(lanes_, lane.get());
   }
   // Without its ring the kernel may still write to the slots, so they stay.
   if (!ran.ok()) {
     bedrock::LogIfFailed(ran, "the memory of a thread's slots");
     absl::IgnoreLeak(lane.release());
+  }
+}
+
+absl::Status RingServer::RunToEnd(Lane &lane, bool reported) {
+  while (true) {
+    lane.HandleInterrupts();
+    absl::Status failure = lane.Ended(&IsFailure);
+    if (!failure.ok() && !std::exchange(reported, true)) on_failure_(failure);
+    if (lane.AllEnded()) return absl::OkStatus();
+    if (absl::Status ran = lane.RunOnce(); !ran.ok()) {
+      if (!reported) on_failure_(ran);
+      return ran;
+    }
   }
 }
 

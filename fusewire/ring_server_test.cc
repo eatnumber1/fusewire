@@ -34,6 +34,7 @@
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "ringwork/co.h"
+#include "ringwork/event.h"
 #include "ringwork/pool.h"
 
 namespace fusewire {
@@ -45,17 +46,15 @@ using ::testing::UnorderedElementsAreArray;
 
 constexpr size_t kPayloadSize = 8192;
 
-// Records the CPU of each request, and replies with nothing.
-class CpuRecorder final : public RequestServer {
+// The CPUs that something happened on.
+class CpuSet {
  public:
-  co::Co<absl::StatusOr<size_t>> Serve(RingSlot &) override
-      ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
-    Record();
-    co_return size_t{0};
+  void Record() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    absl::MutexLock lock(mutex_);
+    cpus_.insert(sched_getcpu());
   }
-  void Forget(std::span<const dcfs::ForgetOne>) override {}
 
-  // Waits until requests were served on `count` CPUs.
+  // Waits until it has `count` CPUs.
   absl::btree_set<int> WaitFor(size_t count)
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
     absl::MutexLock lock(mutex_);
@@ -67,13 +66,23 @@ class CpuRecorder final : public RequestServer {
   }
 
  private:
-  void Record() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
-    absl::MutexLock lock(mutex_);
-    cpus_.insert(sched_getcpu());
-  }
-
   absl::Mutex mutex_;
   absl::btree_set<int> cpus_ ABSL_GUARDED_BY(mutex_);
+};
+
+// Records the CPU of each request, and replies with nothing.
+class CpuRecorder final : public RequestServer {
+ public:
+  co::Co<absl::StatusOr<size_t>> Serve(RingSlot &) override {
+    served_.Record();
+    co_return size_t{0};
+  }
+  void Forget(std::span<const dcfs::ForgetOne>) override {}
+
+  absl::btree_set<int> WaitFor(size_t count) { return served_.WaitFor(count); }
+
+ private:
+  CpuSet served_;
 };
 
 class RingServerTest : public ::testing::Test {
@@ -116,6 +125,46 @@ TEST_F(RingServerTest, EachThreadServesOnItsCpuAndReportsItsFailure) {
   std::vector<int> expected(plan_.size() - 1, EOPNOTSUPP);
   expected.push_back(EIO);
   EXPECT_THAT(failures, UnorderedElementsAreArray(expected));
+}
+
+// Has each request wait, and records the CPU of each that is cancelled.
+class InterruptRecorder final : public RequestServer {
+ public:
+  co::Co<absl::StatusOr<size_t>> Serve(RingSlot &) override {
+    absl::Status waited = co_await go_on_.Wait();
+    if (!waited.ok()) {
+      cancelled_.Record();
+      co_return waited;
+    }
+    co_return size_t{0};
+  }
+  void Forget(std::span<const dcfs::ForgetOne>) override {}
+
+  absl::btree_set<int> WaitForCancelled(size_t count) {
+    return cancelled_.WaitFor(count);
+  }
+  void GoOn() { go_on_.Set(); }
+
+ private:
+  co::Event go_on_;
+  CpuSet cancelled_;
+};
+
+TEST_F(RingServerTest, AnInterruptReachesEachThread) {
+  ASSERT_OK_AND_ASSIGN(bedrock::FileDescriptor device,
+                       bedrock::syscalls::open("/dev/null", O_RDWR));
+  absl::btree_set<int> cpus;
+  for (const RingThread &thread : plan_) cpus.insert(thread.cpu);
+  InterruptRecorder server;
+  std::optional<RingServer> threads(std::in_place, device, kPayloadSize, server,
+                                    *pool_, [](const absl::Status &) {});
+  ASSERT_THAT(threads->Start(plan_), IsOk());
+  // The number that every request of /dev/null has.
+  threads->Interrupt(0);
+  EXPECT_EQ(server.WaitForCancelled(cpus.size()), cpus);
+  ASSERT_THAT(bedrock::syscalls::dup2(file_, device), IsOk());
+  server.GoOn();
+  threads.reset();
 }
 
 TEST_F(RingServerTest, AStartThatTheKernelRefusesFails) {

@@ -19,6 +19,7 @@
 #include <utility>
 #include <vector>
 
+#include "absl/functional/any_invocable.h"
 #include "absl/status/status.h"
 #include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
@@ -96,6 +97,12 @@ class DeviceMessagesTest : public ::testing::Test {
                 IsOkAndHolds(message.size()));
   }
 
+  // Writes down the interrupts.
+  absl::AnyInvocable<void(uint64_t)> Record() {
+    return [this](uint64_t unique) { interrupted_.push_back(unique); };
+  }
+
+  std::vector<uint64_t> interrupted_;
   bedrock::FileDescriptor kernel_;
   bedrock::FileDescriptor device_;
   ForgetRecorder server_;
@@ -110,7 +117,7 @@ TEST_F(DeviceMessagesTest, ReadsAllThatIsThereAndThenWaits) {
        Raw(two) + Raw(fuse_forget_one{.nodeid = kNode + 1, .nlookup = 1}) +
            Raw(fuse_forget_one{.nodeid = kNode + 2, .nlookup = 2}));
   co::Request<absl::Status> request(
-      io_, ServeDevice(device_, kPayloadSize, server_));
+      io_, ServeDevice(device_, kPayloadSize, server_, Record()));
   request.Start();
   EXPECT_THAT(server_.forgets,
               ElementsAre(Pair(kNode, kLookups), Pair(kNode + 1, 1),
@@ -118,8 +125,9 @@ TEST_F(DeviceMessagesTest, ReadsAllThatIsThereAndThenWaits) {
   ASSERT_THAT(io_.in_flight(), Eq(1));
 
   // An interrupt leaves it waiting, like a forget.
-  Send(FUSE_INTERRUPT, Raw(fuse_interrupt_in{.unique = kUnique}));
+  Send(FUSE_INTERRUPT, Raw(fuse_interrupt_in{.unique = kUnique + 1}));
   io_.Finish(0);
+  EXPECT_THAT(interrupted_, ElementsAre(kUnique + 1));
   ASSERT_THAT(io_.in_flight(), Eq(1));
   Send(FUSE_FORGET, Raw(one));
   io_.Finish(0);
@@ -137,7 +145,7 @@ TEST_F(DeviceMessagesTest, ARequestThatBelongsOnARingIsAnsweredEio) {
   // One that the decoder refuses, too.
   Send(FUSE_OPEN, "");
   co::Request<absl::Status> request(
-      io_, ServeDevice(device_, kPayloadSize, server_));
+      io_, ServeDevice(device_, kPayloadSize, server_, Record()));
   request.Start();
   for (int i = 0; i < 2; ++i) {
     std::array<char, sizeof(fuse_out_header)> reply = {};
@@ -153,7 +161,7 @@ TEST_F(DeviceMessagesTest, ARequestThatBelongsOnARingIsAnsweredEio) {
 
 TEST_F(DeviceMessagesTest, AWaitThatFailsEndsIt) {
   co::Request<absl::Status> request(
-      io_, ServeDevice(device_, kPayloadSize, server_));
+      io_, ServeDevice(device_, kPayloadSize, server_, Record()));
   request.Start();
   io_.FinishWith(0, -ENOMEM);
   EXPECT_THAT(request.result(),

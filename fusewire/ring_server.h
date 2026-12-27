@@ -64,13 +64,25 @@ class RingServer {
   absl::Status Start(std::span<const RingThread> plan)
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_);
 
+  // Cancels the coroutine that answers the request `unique`, on whichever
+  // thread it is, and does nothing when none does. The kernel's own interrupts
+  // come here. From any thread, and it does not wait for the coroutine.
+  void Interrupt(uint64_t unique) ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_);
+
  private:
+  // What one thread serves with.
+  class Lane;
+
   // What a thread does. Says once, by Started, how its start went. One of them
   // reads the device.
   void Run(const RingThread &thread, bool reads_device)
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_);
   void Started(const absl::Status &status)
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_);
+  // Runs `lane` until its coroutines have ended, or until its ring fails, which
+  // it returns. Calls on_failure_ with the first failure unless one was
+  // `reported`.
+  absl::Status RunToEnd(Lane &lane, bool reported);
 
   const bedrock::FileDescriptor &device_;
   const size_t payload_size_;
@@ -82,6 +94,8 @@ class RingServer {
   int starting_ ABSL_GUARDED_BY(mutex_) = 0;
   // The first failure of a start.
   absl::Status started_ ABSL_GUARDED_BY(mutex_);
+  // Of the threads that serve.
+  std::vector<Lane *> lanes_ ABSL_GUARDED_BY(mutex_);
   // Last: they use the members above until they are joined.
   std::vector<bedrock::Thread> threads_;
 };

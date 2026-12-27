@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 
 #include "absl/status/status.h"
@@ -34,6 +35,12 @@ class RequestServer {
   // returns its size; or an error, whose errno the program gets
   // (bedrock::StatusToErrno). `slot` has the request only until the first
   // write.
+  //
+  // It is cancelled when a signal interrupts the program: what it awaits then
+  // gives ECANCELED, and if it returns that the program gets EINTR. A change
+  // that is made has to be answered as made, so what follows it is
+  // co::Shielded. Linux v6.18 says nothing of a signal from before the request
+  // is sent, so a program may still wait for the whole of it.
   virtual co::Co<absl::StatusOr<size_t>> Serve(RingSlot &slot) = 0;
 
   // The kernel has dropped `forgets`: it no longer counts these lookups of
@@ -86,6 +93,11 @@ class RingSlot {
   // last command ended. `server` and this outlive the co::Request that runs it.
   co::Co<absl::Status> Serve(RequestServer &server);
 
+  // Cancels the server's coroutine if Serve waits for one that answers the
+  // request `unique`, and otherwise does nothing. On the thread of Serve, and
+  // not from a coroutine.
+  void Interrupt(uint64_t unique);
+
   // The request, until its reply. The parts that /dev/fuse gives as one message
   // are apart here.
   const fuse_in_header &header() const { return header_; }
@@ -116,6 +128,10 @@ class RingSlot {
   // Not zeroed: the size is of address space, and memory comes with its use.
   const std::unique_ptr<char[]> payload_;
   fuse_in_header header_ = {};
+  // Of the request that Serve has the server answer. Empty between requests.
+  std::optional<co::CancelSource> serving_;
+  // Whether that request was interrupted.
+  bool interrupted_ = false;
 };
 
 }  // namespace fusewire

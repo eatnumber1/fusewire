@@ -5,7 +5,9 @@
 #define FUSEWIRE_DEVICE_MESSAGES_H_
 
 #include <cstddef>
+#include <cstdint>
 
+#include "absl/functional/any_invocable.h"
 #include "absl/status/status.h"
 #include "bedrock/fd.h"
 #include "fusewire/ring_slot.h"
@@ -14,14 +16,17 @@
 namespace fusewire {
 
 // Reads the messages of `device` for as long as the connection lasts, and tells
-// `server` of the forgets. One coroutine does this for a connection, once its
-// FUSE_INIT is answered. `payload_size` is AnswerInit's.
+// `server` of the forgets. `on_interrupt` gets the `unique` of each request
+// whose program a signal has interrupted, answered or not. One coroutine does
+// this for a connection, once its FUSE_INIT is answered. `payload_size` is
+// AnswerInit's.
 //
 // It makes the device non-blocking, waits for it through the ring, and then
 // reads until nothing is left. Returns ENODEV or ECONNABORTED once the
 // connection has ended.
-co::Co<absl::Status> ServeDevice(const bedrock::FileDescriptor &device,
-                                 size_t payload_size, RequestServer &server);
+co::Co<absl::Status> ServeDevice(
+    const bedrock::FileDescriptor &device, size_t payload_size,
+    RequestServer &server, absl::AnyInvocable<void(uint64_t)> on_interrupt);
 
 }  // namespace fusewire
 
