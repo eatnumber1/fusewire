@@ -21,6 +21,7 @@
 #include "absl/status/statusor.h"
 #include "bedrock/proof/crucible.h"
 #include "bedrock/span_of.h"
+#include "fusewire/decoder_reference.h"
 #include "fusewire/fuse_wire.h"
 #include "proofs/expectations.h"
 
@@ -66,6 +67,25 @@ struct Symbolic {
     return std::span<const char>(bytes).last(n);
   }
 };
+
+inline constexpr size_t kTail = 8;  // bytes a struct row may be followed by
+
+// The most a part of a row takes: a struct as it is, a name of `name_max`
+// bytes and its NUL, or a payload of that many items (bytes, or
+// BATCH_FORGET's 16-byte forgets).
+constexpr size_t Room(const RowItem &item, size_t name_max) {
+  switch (item.kind) {
+    case RowItemKind::kStruct:
+      return item.size;
+    case RowItemKind::kString:
+      return name_max + 1;
+    case RowItemKind::kPayload:
+    case RowItemKind::kExtension:
+    case RowItemKind::kUnsaid:
+      return name_max * item.size;
+  }
+  return 0;
+}
 
 // The opcode of the message's header, assumed; the rest of it is the
 // expectation's (ExpectedByHeader).

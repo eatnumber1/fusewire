@@ -908,12 +908,15 @@ absl::StatusOr<DecodedRequest> DecodeRingRequest(
   }
   if (in.opcode == FUSE_INIT) return Malformed(in.opcode, "a second INIT");
   size_t rest = sizeof(in) + payload.size();
-  if (in.len < rest || in.len - rest > op_header.size()) {
+  // What `len` leaves for the opcode header. A `len` that is too small wraps
+  // round to more than any `op_header` has.
+  size_t op_size = in.len - rest;
+  if (op_size > op_header.size()) {
     return Malformed(in.opcode,
                      absl::StrCat("len ", in.len, " with ", payload.size(),
                                   " bytes of payload"));
   }
-  ArgReader reader(in.opcode, op_header.first(in.len - rest), payload);
+  ArgReader reader(in.opcode, op_header.first(op_size), payload);
   ASSIGN_OR_RETURN(RequestBody body, DecodeBody(reader, in.opcode));
   return DecodedRequest{.header = ToRequestHeader(in), .body = std::move(body)};
 }
