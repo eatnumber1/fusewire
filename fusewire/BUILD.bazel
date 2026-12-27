@@ -378,6 +378,36 @@ cc_test(
     ],
 )
 
+cc_library(
+    name = "ring_threads",
+    srcs = ["ring_threads.cc"],
+    hdrs = ["ring_threads.h"],
+    deps = [
+        "@absl//absl/status:status_macros",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:proc_file",
+        "@bedrock//bedrock:ret_check",
+        "@bedrock//bedrock:syscalls_process",
+    ],
+)
+
+cc_test(
+    name = "ring_threads_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["ring_threads_test.cc"],
+    deps = [
+        ":ring_threads",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/status:status_matchers",
+        "@bedrock//bedrock:syscalls_process",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
 # Every C++ source of this package, for the checks of dircachefs that read them.
 filegroup(
     name = "all_cxx_sources",

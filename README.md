@@ -38,6 +38,7 @@ namespace `fusewire`, and nothing outside can use it yet:
 | Target | What it is for |
 | --- | --- |
 | `ring_slot` | The memory of one request at a time, and the commands that hand it to the kernel and back |
+| `ring_threads` | Which threads a server has, one for each CPU, and which queues of the kernel each serves |
 
 ## Using it
 
