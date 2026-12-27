@@ -31,7 +31,7 @@ git_override(
 bazel_dep(name = "dircachefs", dev_dependency = True)
 git_override(
     module_name = "dircachefs",
-    commit = "b9056ccd237159fe7d4f7a8d4b0bee9f4123d80a",
+    commit = "f7771a3c04f987681650e3c0cb55a69a5679e325",
     remote = "https://github.com/eatnumber1/dircachefs.git",
 )
 
