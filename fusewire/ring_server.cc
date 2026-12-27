@@ -14,7 +14,6 @@
 #include "absl/base/nullability.h"
 #include "absl/base/thread_annotations.h"
 #include "absl/debugging/leak_check.h"
-#include "absl/functional/any_invocable.h"
 #include "absl/functional/function_ref.h"
 #include "absl/status/status.h"
 #include "absl/status/status_macros.h"
@@ -54,10 +53,8 @@ struct Served {
 
 // The coroutine that reads the device.
 struct Reader {
-  Reader(co::Io &io, const bedrock::FileDescriptor &device, size_t payload_size,
-         RequestServer &server, absl::AnyInvocable<void(uint64_t)> on_interrupt)
-      : request(io, ServeDevice(device, payload_size, server,
-                                std::move(on_interrupt))) {}
+  Reader(co::Io &io, DeviceMessages &messages)
+      : request(io, messages.Serve()) {}
 
   co::Request<absl::Status> request;
 };
@@ -95,11 +92,8 @@ class RingServer::Lane {
   }
 
   // Starts to read what the device says beside the ring.
-  void ReadDevice(const bedrock::FileDescriptor &device, size_t payload_size,
-                  RequestServer &server,
-                  absl::AnyInvocable<void(uint64_t)> on_interrupt) {
-    reader_.emplace(*ring_, device, payload_size, server,
-                    std::move(on_interrupt));
+  void ReadDevice(DeviceMessages &messages) {
+    reader_.emplace(*ring_, messages);
     reader_->request.Start();
   }
 
@@ -193,6 +187,7 @@ class RingServer::Lane {
 };
 
 absl::Status RingServer::Start(std::span<const RingThread> plan) {
+  ABSL_RETURN_IF_ERROR(messages_.Open());
   for (const RingThread &thread : plan) {
     bool reads_device = &thread == &plan.front();
     {
@@ -239,7 +234,7 @@ void RingServer::Run(const RingThread &thread, bool reads_device) {
     return;
   }
   for (uint16_t queue : thread.queues) {
-    lane->Add(device_, queue, payload_size_, server_);
+    lane->Add(device_, queue, payload_size_, in_order_);
   }
   // Before the kernel has the slots, so before it has a request to interrupt.
   {
@@ -257,8 +252,7 @@ void RingServer::Run(const RingThread &thread, bool reads_device) {
 
   // Its end is no failure of the start, which is about the queues.
   if (started.ok() && reads_device) {
-    lane->ReadDevice(device_, payload_size_, server_,
-                     [this](uint64_t unique) { Interrupt(unique); });
+    lane->ReadDevice(messages_);
   }
   if (ran.ok()) ran = RunToEnd(*lane, !started.ok());
   {

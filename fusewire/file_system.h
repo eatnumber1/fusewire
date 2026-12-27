@@ -101,6 +101,8 @@ class FileSystem {
   // method above, Create, Tmpfile or Readdirplus gave it. As
   // RequestServer::Forget, which says when it may come. It has no reply.
   virtual void Forget(std::span<const dcfs::ForgetOne> forgets) = 0;
+  // As RequestServer::ForgetsFirst.
+  virtual bool ForgetsFirst() const = 0;
 
   // Nodes.
   virtual co::Co<absl::StatusOr<AttrReply>> Getattr(
@@ -186,6 +188,7 @@ class FileSystemServer final : public RequestServer {
   void Forget(std::span<const dcfs::ForgetOne> forgets) override {
     file_system_.Forget(forgets);
   }
+  bool ForgetsFirst() const override { return file_system_.ForgetsFirst(); }
 
  private:
   FileSystem &file_system_;

@@ -73,6 +73,8 @@ constexpr std::string_view kFileName = "file";
 constexpr std::string_view kStuckName = "stuck";
 // What the names start with whose lookup waits so. There is no such file.
 constexpr std::string_view kStuckLookup = "lookup";
+// A name whose lookup blocks its ring thread, which a server must not do.
+constexpr std::string_view kBlockName = "block";
 
 // Answers a stat of the two files, whose names and attributes the kernel may
 // not keep.
@@ -88,6 +90,7 @@ class TwoFiles final : public RequestServer {
         CountStuckLookup();
         co_return (co_await never_.Wait());
       }
+      if (name == kBlockName) BlockThread();
       if (name != kFileName && name != kStuckName) {
         co_return bedrock::ErrnoToStatus(ENOENT, name);
       }
@@ -118,6 +121,18 @@ class TwoFiles final : public RequestServer {
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
     absl::MutexLock lock(mutex_);
     for (const dcfs::ForgetOne &each : forgets) lookups_ -= each.nlookup;
+  }
+
+  bool ForgetsFirst() const override { return true; }
+
+  // Waits until a lookup blocks its thread.
+  void WaitUntilBlocked() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    absl::MutexLock lock(mutex_);
+    mutex_.Await(absl::Condition(&blocked_));
+  }
+  void Unblock() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    absl::MutexLock lock(mutex_);
+    blocked_ = false;
   }
 
   // The CPU that each request since the last call was served on.
@@ -156,6 +171,14 @@ class TwoFiles final : public RequestServer {
     cpus_.push_back(sched_getcpu());
     if (header.opcode == FUSE_GETATTR && header.nodeid == kStuck) stuck_ = true;
   }
+  void BlockThread() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    absl::MutexLock lock(mutex_);
+    blocked_ = true;
+    auto unblocked = [this]() ABSL_SHARED_LOCKS_REQUIRED(mutex_) {
+      return !blocked_;
+    };
+    mutex_.Await(absl::Condition(&unblocked));
+  }
   void CountLookup() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
     absl::MutexLock lock(mutex_);
     ++lookups_;
@@ -171,6 +194,7 @@ class TwoFiles final : public RequestServer {
   std::vector<int> cpus_ ABSL_GUARDED_BY(mutex_);
   uint64_t lookups_ ABSL_GUARDED_BY(mutex_) = 0;
   bool stuck_ ABSL_GUARDED_BY(mutex_) = false;
+  bool blocked_ ABSL_GUARDED_BY(mutex_) = false;
   int stuck_lookups_ ABSL_GUARDED_BY(mutex_) = 0;
 };
 
@@ -382,6 +406,26 @@ TEST_F(RingConnectionTest, EachLookupIsForgotten) {
   ASSERT_THAT(bedrock::WriteStringToFile("/proc/sys/vm/drop_caches", "2"),
               IsOk());
   files_.WaitUntilForgotten();
+}
+
+TEST_F(RingConnectionTest, ARequestIsServedAfterTheForgetsBeforeIt) {
+  ASSERT_GT(plan_.size(), 1);
+  ASSERT_EQ(StatErrno(Path(kFileName)), 0);
+  ASSERT_EQ(files_.lookups(), 1);
+  // The first thread reads the device, and now cannot.
+  StatProgram blocks(Path(kBlockName));
+  ASSERT_THAT(blocks.Start(signal_, OnlyCpu(plan_[0].cpu)), IsOk());
+  files_.WaitUntilBlocked();
+  // The names and inodes that nothing uses (proc_sys_vm(5)).
+  ASSERT_THAT(bedrock::WriteStringToFile("/proc/sys/vm/drop_caches", "2"),
+              IsOk());
+  // chosen: a name that is not there, so that the kernel keeps nothing of it.
+  StatProgram program(Path("other"));
+  ASSERT_THAT(program.Start(signal_, OnlyCpu(plan_[1].cpu)), IsOk());
+  EXPECT_EQ(program.Errno(), ENOENT);
+  EXPECT_EQ(files_.lookups(), 0);
+  files_.Unblock();
+  EXPECT_EQ(blocks.Errno(), ENOENT);
 }
 
 TEST_F(RingConnectionTest, ASignalCancelsTheRequestOfItsProgram) {

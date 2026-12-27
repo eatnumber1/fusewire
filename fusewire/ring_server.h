@@ -4,6 +4,7 @@
 #define FUSEWIRE_RING_SERVER_H_
 
 #include <cstddef>
+#include <cstdint>
 #include <span>
 #include <vector>
 
@@ -13,6 +14,7 @@
 #include "absl/synchronization/mutex.h"
 #include "bedrock/fd.h"
 #include "bedrock/thread.h"
+#include "fusewire/device_messages.h"
 #include "fusewire/ring_slot.h"
 #include "fusewire/ring_threads.h"
 #include "ringwork/pool.h"
@@ -60,7 +62,9 @@ class RingServer {
              [[clang::lifetimebound]])
       : device_(device),
         payload_size_(payload_size),
-        server_(server),
+        messages_(device, payload_size, server,
+                  [this](uint64_t unique) { Interrupt(unique); }),
+        in_order_(server, messages_),
         pool_(pool),
         on_failure_(on_failure) {}
   RingServer(const RingServer &) = delete;
@@ -104,7 +108,9 @@ class RingServer {
 
   const bedrock::FileDescriptor &device_;
   const size_t payload_size_;
-  RequestServer &server_;
+  // One of the threads reads them, and any that has to serve them first.
+  DeviceMessages messages_;
+  AfterForgets in_order_;
   co::ThreadPool &pool_;
   const absl::FunctionRef<void(const absl::Status &)> on_failure_;
   absl::Mutex mutex_;
