@@ -335,6 +335,49 @@ cc_library(
     ],
 )
 
+# The memory of one request at a time of FUSE over io_uring.
+cc_library(
+    name = "ring_slot",
+    srcs = ["ring_slot.cc"],
+    hdrs = ["ring_slot.h"],
+    deps = [
+        ":linux_uapi_fuse",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:fd_raw",
+        "@bedrock//bedrock:msan",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:syscalls",
+        "@liburing",
+        "@ringwork//ringwork:co",
+        "@ringwork//ringwork:io",
+    ],
+)
+
+cc_test(
+    name = "ring_slot_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["ring_slot_test.cc"],
+    deps = [
+        ":linux_uapi_fuse",
+        ":ring_slot",
+        "@absl//absl/base:nullability",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+        "@liburing",
+        "@ringwork//ringwork:co",
+        "@ringwork//ringwork:io",
+    ],
+)
+
 # Every C++ source of this package, for the checks of dircachefs that read them.
 filegroup(
     name = "all_cxx_sources",

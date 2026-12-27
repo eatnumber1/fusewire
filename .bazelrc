@@ -92,6 +92,9 @@ build --per_file_copt=\
 build --linkopt -Wl,--fatal-warnings
 build --dynamic_mode=off
 
+# The lint's: the old code is in dcfs, and the new in fusewire.
+build --@bedrock//tools/style_matchers:namespaces=dcfs,fusewire
+
 test --test_output=errors
 
 # `--config=remote` and `--config=local`.
