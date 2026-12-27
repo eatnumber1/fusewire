@@ -291,5 +291,12 @@ cc_library(
     ],
 )
 
+# Every C++ source of this package, for the checks of dircachefs that read them.
+filegroup(
+    name = "all_cxx_sources",
+    srcs = glob(["*.cc", "*.h"]),
+    visibility = ["//visibility:public"],
+)
+
 # Last: it takes the targets declared above it.
 style_findings_here()

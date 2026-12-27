@@ -7,11 +7,6 @@ load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
 
 package(default_testonly = 1)
 
-exports_files(
-    ["observed_shapes.txt"],
-    visibility = ["//visibility:public"],
-)
-
 # The buffer a FUSE server of a test's own reads /dev/fuse into, which a fork in
 # another thread does not copy (fuse_read_buffer.h).
 cc_library(
@@ -72,18 +67,15 @@ cc_test(
     size = "small",
     timeout = "short",
     srcs = ["observed_test.cc"],
-    data = ["observed_shapes.txt"],
     deps = [
         ":observed",
         "@bedrock//bedrock:span_of",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
-        "@bedrock//bedrock/testonly:files",
         "//fusewire:linux_uapi_fuse",
         "@absl//absl/status",
         "@absl//absl/status:status_matchers",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
-        "@absl//absl/strings:str_format",
         "@googletest//:gtest_main",
     ],
 )
@@ -115,6 +107,16 @@ cc_library(
         "@absl//absl/time",
         "@googletest//:gtest",
     ],
+)
+
+# Every C++ source of this package, for the checks of dircachefs that read them.
+filegroup(
+    name = "all_cxx_sources",
+    srcs = glob([
+        "*.cc",
+        "*.h",
+    ]),
+    visibility = ["//visibility:public"],
 )
 
 # Last: it takes the targets declared above it.

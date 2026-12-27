@@ -1,14 +1,12 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-// The shape keys of observed.h on hand-built messages, and the form of the
-// checked-in table (observed_shapes.txt). The kernels' own requests are
-// checked in guest/kernel_facts_fuse_requests_test.cc.
+// The shape keys of observed.h on hand-built messages. The kernels' own requests
+// are checked in dircachefs, test/qemu/guest/kernel_facts_fuse_requests_test.cc.
 #include "fusewire/testonly/observed.h"
 
 #include <linux/fuse.h>
 
 #include <cstddef>
 #include <cstdint>
-#include <cstdio>
 #include <initializer_list>
 #include <span>
 #include <string>
@@ -17,10 +15,8 @@
 #include "absl/status/status.h"
 #include "absl/status/status_matchers.h"
 #include "absl/strings/str_cat.h"
-#include "absl/strings/str_format.h"
 #include "bedrock/span_of.h"
 #include "bedrock/testonly/assert_ok_and_assign.h"
-#include "bedrock/testonly/files.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 
@@ -446,23 +442,6 @@ TEST(ShapeTableTest, TheDifferencesBetweenKernelsAreListedPerKey) {
   std::string differences = KernelDifferences(table);
   EXPECT_THAT(differences, HasSubstr("LOOKUP fixed=0 cstr=1: 6.12.122 7.3.9"));
   EXPECT_THAT(differences, Not(HasSubstr("GETATTR")));
-}
-
-// The checked-in table: the form of it, and, for information, where the
-// kernels differ. It does not judge what a kernel sent: the guest test does.
-TEST(ObservedShapesFileTest, HasTheThreePinnedKernelsInSortedForm) {
-  ASSERT_OK_AND_ASSIGN(std::string text,
-                       ReadFileToString(absl::StrCat(
-                           testing::SrcDir(),
-                           "/_main/fusewire/testonly/observed_shapes.txt")));
-  ASSERT_OK_AND_ASSIGN(ShapeTable table, ParseShapeTable(text));
-  EXPECT_THAT(MissingReleases(table), IsEmpty());
-  EXPECT_THAT(UnpinnedReleases(table), IsEmpty());
-  for (const auto &[release, keys] : table) {
-    EXPECT_FALSE(keys.empty()) << release;
-  }
-  absl::PrintF("keys the kernels do not all send:\n%s\n",
-               KernelDifferences(table));
 }
 
 }  // namespace
