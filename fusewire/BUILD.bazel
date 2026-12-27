@@ -347,6 +347,7 @@ cc_library(
         "@bedrock//bedrock:fd_raw",
         "@bedrock//bedrock:msan",
         "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
         "@liburing",
         "@ringwork//ringwork:co",

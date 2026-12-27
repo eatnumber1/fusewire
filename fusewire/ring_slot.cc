@@ -21,6 +21,7 @@
 #include "bedrock/fd_raw.h"
 #include "bedrock/msan.h"
 #include "bedrock/span_of.h"
+#include "bedrock/status.h"
 #include "ringwork/co.h"
 #include "ringwork/io.h"
 
@@ -48,6 +49,8 @@ void PrepareCommand(co::RingEntry &entry, const bedrock::FileDescriptor &device,
 int NoRing() { return -EOPNOTSUPP; }
 
 }  // namespace
+
+RequestServer::~RequestServer() = default;
 
 RingSlot::RingSlot(const bedrock::FileDescriptor &device, uint16_t queue,
                    size_t payload_size)
@@ -81,6 +84,21 @@ co::Co<absl::Status> RingSlot::Reply(size_t size) {
 
 co::Co<absl::Status> RingSlot::ReplyErrno(int error) {
   co_return co_await Commit(-error, 0);
+}
+
+// The header says who outlives it.
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-reference-coroutine-parameters)
+co::Co<absl::Status> RingSlot::Serve(RequestServer &server) {
+  absl::Status next = co_await Register();
+  while (next.ok()) {
+    absl::StatusOr<size_t> size = co_await server.Serve(*this);
+    if (size.ok()) {
+      next = co_await Reply(*size);
+    } else {
+      next = co_await ReplyErrno(bedrock::StatusToErrno(size.status()));
+    }
+  }
+  co_return next;
 }
 
 co::Co<absl::Status> RingSlot::Commit(int error, size_t size) {
