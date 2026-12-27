@@ -12,13 +12,11 @@ ring_guest_test(
     # More than one ring thread.
     cpus = 4,
     deps = [
-        "//fusewire:connection_end",
+        "//fusewire:connection",
         "//fusewire:fuse_wire",
-        "//fusewire:init_answer",
         "//fusewire:init_choice",
         "//fusewire:kernel_ring",
         "//fusewire:linux_uapi_fuse",
-        "//fusewire:ring_server",
         "//fusewire:ring_slot",
         "//fusewire:ring_threads",
         "@absl//absl/base:core_headers",
