@@ -19,6 +19,20 @@
 
 namespace fusewire {
 
+// How many requests of one CPU are served at a time. The kernel has all of the
+// slots from the start: a request that finds none free waits until another of
+// its CPU is answered, even if a slot is added meanwhile
+// (fs/fuse/dev_uring.c:fuse_uring_do_register, Linux v6.18).
+//
+// So one more than this waits too. If the others then wait for something that
+// only it brings, such as an unlock, all requests of that CPU hang until the
+// connection is aborted.
+// chosen: well above the few that wait for a disk at once. With buffers of 1
+// MiB, 31 slots that were never used took about 120 KiB for each CPU, a quarter
+// of it page tables (Linux 6.18.68, 2026-12-27). A slot keeps the memory that
+// its largest request or reply has used.
+inline constexpr size_t kSlotsOfQueue = 32;
+
 // clang needs it for the `!mutex_` of an annotation.
 using co::operator!;
 

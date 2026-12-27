@@ -84,12 +84,14 @@ class RingServer::Lane {
     return absl::OkStatus();
   }
 
-  // Hands the kernel a slot for `queue`, with the next RunOnce.
+  // Hands the kernel the slots of `queue`, with the next RunOnce.
   void Add(const bedrock::FileDescriptor &device, uint16_t queue,
            size_t payload_size, RequestServer &server) {
-    slots_.push_back(
-        std::make_unique<Served>(*ring_, device, queue, payload_size, server));
-    slots_.back()->request.Start();
+    for (size_t i = 0; i < kSlotsOfQueue; ++i) {
+      slots_.push_back(std::make_unique<Served>(*ring_, device, queue,
+                                                payload_size, server));
+      slots_.back()->request.Start();
+    }
   }
 
   // Starts to read what the device says beside the ring.
