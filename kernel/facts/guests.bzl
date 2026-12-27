@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 """kernel_facts_test: a test of what a kernel does, in a guest with each."""
 
-load("@fsgauntlet//test/env:kernel.bzl", "KERNEL_RELEASES")
+load("@bedrock//test/env:kernel.bzl", "KERNEL_RELEASES")
+load("@bedrock//test/qemu:guest_tables.bzl", "guest_tables")
 load("@fsgauntlet//test/qemu:guest_filesystem.bzl", "guest_filesystem")
 load("@fsgauntlet//test/qemu:qemu_cc_test.bzl", "qemu_cc_test")
 
-# The name of each kernel in fsgauntlet (//test/env:kernel_NAME), and what the
+# The name of each kernel in bedrock (//test/env:kernel_NAME), and what the
 # name of a test on it ends in.
 _KERNELS = {
     "6_18": "",
@@ -14,7 +15,7 @@ _KERNELS = {
 }
 
 # The timeout class of each test and what it was measured by, as a row of
-# fsgauntlet's GUEST_LIMITS (test/qemu/guest_limits.bzl there): class, runs,
+# bedrock's GUEST_LIMITS (test/qemu/guest_limits.bzl there): class, runs,
 # median and longest in seconds, date and build. A row serves the test on every
 # kernel, so it is that of the slowest. Measured in dircachefs.
 _LIMITS = {
@@ -38,11 +39,11 @@ FACT_KERNELS = sorted([
 _NO_DAEMON = guest_filesystem(
     name = "none",
     daemons = {},
-    limits = {
+    tables = guest_tables(limits = {
         "//kernel/facts:" + name + suffix: limit
         for name, limit in _LIMITS.items()
         for suffix in _KERNELS.values()
-    },
+    }),
 )
 
 def kernel_facts_test(name, expected_skips_by_kernel = {}, **kwargs):
@@ -59,7 +60,7 @@ def kernel_facts_test(name, expected_skips_by_kernel = {}, **kwargs):
             name = name + suffix,
             fs = _NO_DAEMON,
             expected_skips = expected_skips_by_kernel.get(kernel, {}),
-            kernel = "@fsgauntlet//test/env:kernel_" + kernel,
+            kernel = "@bedrock//test/env:kernel_" + kernel,
             kernel_series = "a kernel facts test declares its kernels itself",
             **kwargs
         )
