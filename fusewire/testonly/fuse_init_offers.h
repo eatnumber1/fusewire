@@ -2,8 +2,8 @@
 // What each tested kernel offers in FUSE_INIT, as kernel_facts_fuse_init_test
 // pins it on every kernel.
 // Includes the protocol header of //third_party/linux_uapi.
-#ifndef KERNEL_FACTS_FUSE_INIT_OFFERS_H_
-#define KERNEL_FACTS_FUSE_INIT_OFFERS_H_
+#ifndef FUSEWIRE_TESTONLY_FUSE_INIT_OFFERS_H_
+#define FUSEWIRE_TESTONLY_FUSE_INIT_OFFERS_H_
 
 #include <linux/fuse.h>
 
@@ -75,4 +75,4 @@ inline std::optional<InitOfferFacts> RecordedInitOffer(
 
 }  // namespace dcfs
 
-#endif  // KERNEL_FACTS_FUSE_INIT_OFFERS_H_
+#endif  // FUSEWIRE_TESTONLY_FUSE_INIT_OFFERS_H_

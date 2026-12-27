@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 """kernel_facts_test: a test of what a kernel does, in a guest with each."""
 
+load("@fsgauntlet//test/env:kernel.bzl", "KERNEL_RELEASES")
 load("@fsgauntlet//test/qemu:guest_filesystem.bzl", "guest_filesystem")
 load("@fsgauntlet//test/qemu:qemu_cc_test.bzl", "qemu_cc_test")
 
@@ -26,6 +27,12 @@ _LIMITS = {
     "kernel_facts_fuse_stacked_test": ("moderate", 5, 19.4, 21.1, "2026-12-26", "plain"),
     "kernel_facts_fusectl_test": ("moderate", 20, 23.5, 60, "2026-12-21", "coverage"),
 }
+
+# The series of the kernels, as in //kernel:fact_cases.txt.
+FACT_KERNELS = sorted([
+    ".".join(KERNEL_RELEASES[name].split(".")[:2])
+    for name in _KERNELS
+])
 
 # The tests mount FUSE themselves.
 _NO_DAEMON = guest_filesystem(
