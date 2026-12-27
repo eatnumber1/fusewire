@@ -409,6 +409,38 @@ cc_test(
     ],
 )
 
+# The kernel's own switch for FUSE over io_uring.
+cc_library(
+    name = "kernel_ring",
+    srcs = ["kernel_ring.cc"],
+    hdrs = ["kernel_ring.h"],
+    deps = [
+        "@absl//absl/status",
+        "@absl//absl/status:status_macros",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:proc_file",
+        "@bedrock//bedrock:status",
+    ],
+)
+
+cc_test(
+    name = "kernel_ring_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["kernel_ring_test.cc"],
+    deps = [
+        ":kernel_ring",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:proc_file",
+        "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
 # Every C++ source of this package, for the checks of dircachefs that read them.
 filegroup(
     name = "all_cxx_sources",
