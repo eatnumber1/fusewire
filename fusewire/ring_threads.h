@@ -3,6 +3,8 @@
 #ifndef FUSEWIRE_RING_THREADS_H_
 #define FUSEWIRE_RING_THREADS_H_
 
+#include <sched.h>
+
 #include <cstdint>
 #include <span>
 #include <string_view>
@@ -32,6 +34,9 @@ std::vector<RingThread> PlanRingThreads(int possible,
 
 // The plan for this machine and the CPUs that this thread may use.
 absl::StatusOr<std::vector<RingThread>> RingThreadsHere();
+
+// The mask with the one CPU `cpu`, which is below CPU_SETSIZE.
+cpu_set_t OnlyCpu(int cpu);
 
 // How many CPUs the list `text` has, which is in the form of
 // /sys/devices/system/cpu/possible: "0-3,8\n".

@@ -36,9 +36,10 @@ class RequestServer {
   // (bedrock::StatusToErrno). `slot` has the request only until the first
   // write.
   //
-  // It is cancelled when a signal interrupts the program: what it awaits then
-  // gives ECANCELED, and if it returns that the program gets EINTR. A change
-  // that is made has to be answered as made, so what follows it is
+  // It is cancelled when the connection has ended, and nobody gets its reply.
+  // It is also cancelled when a signal interrupts the program: what it awaits
+  // then gives ECANCELED, and if it returns that the program gets EINTR. A
+  // change that is made has to be answered as made, so what follows it is
   // co::Shielded. Linux v6.18 says nothing of a signal from before the request
   // is sent, so a program may still wait for the whole of it.
   virtual co::Co<absl::StatusOr<size_t>> Serve(RingSlot &slot) = 0;
