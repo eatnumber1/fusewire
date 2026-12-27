@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// The threads that serve a connection, one for each CPU, each with a ring.
+#ifndef FUSEWIRE_RING_SERVER_H_
+#define FUSEWIRE_RING_SERVER_H_
+
+#include <cstddef>
+#include <span>
+#include <vector>
+
+#include "absl/base/thread_annotations.h"
+#include "absl/functional/function_ref.h"
+#include "absl/status/status.h"
+#include "absl/synchronization/mutex.h"
+#include "bedrock/fd.h"
+#include "bedrock/thread.h"
+#include "fusewire/ring_slot.h"
+#include "fusewire/ring_threads.h"
+#include "ringwork/pool.h"
+
+namespace fusewire {
+
+// clang needs it for the `!mutex_` of an annotation.
+using co::operator!;
+
+// Serves a connection from its AnswerInit to its end:
+//
+//   RingServer threads(device, payload_size, server, pool, on_failure);
+//   absl::Status started = threads.Start(plan);
+//   ... if that failed, ends the connection ...
+//
+class RingServer {
+ public:
+  // `payload_size` is AnswerInit's. `server` answers the requests, on all the
+  // threads at once: a coroutine stays on the thread it started on, and must
+  // not block it. `pool` carries out what a ring cannot. All of them outlive
+  // this.
+  //
+  // `on_failure` gets what stopped a queue, after a good Start, while the
+  // connection had not ended: programs would wait for that queue for ever. So
+  // it ends the connection. It is called on any of the threads, perhaps on
+  // several at once.
+  RingServer(const bedrock::FileDescriptor &device, size_t payload_size,
+             RequestServer &server, co::ThreadPool &pool,
+             absl::FunctionRef<void(const absl::Status &)> on_failure
+             [[clang::lifetimebound]])
+      : device_(device),
+        payload_size_(payload_size),
+        server_(server),
+        pool_(pool),
+        on_failure_(on_failure) {}
+  RingServer(const RingServer &) = delete;
+  RingServer &operator=(const RingServer &) = delete;
+  RingServer(RingServer &&) = delete;
+  RingServer &operator=(RingServer &&) = delete;
+  // Waits for the threads, which end with the connection and not before: only
+  // the kernel can end the command of a slot. So the connection has ended, or
+  // is about to, also after a Start that failed.
+  ~RingServer() = default;
+
+  // Starts the threads of `plan`, once, and returns when the kernel has a slot
+  // for each queue: it then sends requests. Otherwise the first failure. The
+  // threads have the caller's signal mask.
+  absl::Status Start(std::span<const RingThread> plan)
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_);
+
+ private:
+  // What a thread does. Says once, by Started, how its start went.
+  void Run(const RingThread &thread) ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_);
+  void Started(const absl::Status &status)
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_);
+
+  const bedrock::FileDescriptor &device_;
+  const size_t payload_size_;
+  RequestServer &server_;
+  co::ThreadPool &pool_;
+  const absl::FunctionRef<void(const absl::Status &)> on_failure_;
+  absl::Mutex mutex_;
+  // How many threads have not called Started.
+  int starting_ ABSL_GUARDED_BY(mutex_) = 0;
+  // The first failure of a start.
+  absl::Status started_ ABSL_GUARDED_BY(mutex_);
+  // Last: they use the members above until they are joined.
+  std::vector<bedrock::Thread> threads_;
+};
+
+}  // namespace fusewire
+
+#endif  // FUSEWIRE_RING_SERVER_H_

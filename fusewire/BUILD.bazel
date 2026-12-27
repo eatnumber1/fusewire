@@ -483,6 +483,63 @@ cc_test(
     ],
 )
 
+# The threads that serve a connection.
+cc_library(
+    name = "ring_server",
+    srcs = ["ring_server.cc"],
+    hdrs = ["ring_server.h"],
+    deps = [
+        ":ring_slot",
+        ":ring_threads",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/base:core_headers",
+        "@absl//absl/base:nullability",
+        "@absl//absl/debugging:leak_check",
+        "@absl//absl/functional:function_ref",
+        "@absl//absl/status",
+        "@absl//absl/status:status_macros",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@absl//absl/synchronization",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock:thread",
+        "@ringwork//ringwork:co",
+        "@ringwork//ringwork:io",
+        "@ringwork//ringwork:pool",
+        "@ringwork//ringwork:ring",
+    ],
+)
+
+cc_test(
+    name = "ring_server_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["ring_server_test.cc"],
+    # BuildBuddy's executors have no io_uring: ENOSYS.
+    tags = ["no-remote-exec"],
+    deps = [
+        ":ring_server",
+        ":ring_slot",
+        ":ring_threads",
+        "@absl//absl/base:core_headers",
+        "@absl//absl/base:nullability",
+        "@absl//absl/container:btree",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/synchronization",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock:syscalls_process",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+        "@ringwork//ringwork:co",
+        "@ringwork//ringwork:pool",
+    ],
+)
+
 # Every C++ source of this package, for the checks of dircachefs that read them.
 filegroup(
     name = "all_cxx_sources",
