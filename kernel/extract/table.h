@@ -41,6 +41,10 @@ inline constexpr std::string_view kHandBuiltRow =
 // `opcode=any[STRUCT.FIELD]`, the bytes of that field.
 inline constexpr std::string_view kUnfilledRow = " | opcode=";
 
+// What ends such a row, before the name of the function that sends it, when a
+// person read that the object is always filled by then (counts.h).
+inline constexpr std::string_view kUnsent = " | unsent=";
+
 // The `op=N[TEXT]` field of a row.
 struct OpField {
   int64_t value = 0;
@@ -59,7 +63,8 @@ absl::StatusOr<std::optional<OpField>> OpFieldOf(std::string_view row);
 // the opcodes (in numeric order, or `-`) of every refusal and every
 // hand-built request (kHandBuiltRow) whose `op=` names one, and the number
 // of such rows that name none, each of which may be a send of any opcode, as
-// may a row of an unfilled object (kUnfilledRow), which is counted too.
+// may a row of an unfilled object (kUnfilledRow), which is counted too unless
+// it is never sent (kUnsent).
 // Fails as OpFieldOf does.
 absl::StatusOr<std::string> IncompleteRow(std::string_view kernel,
                                           std::span<const std::string> rows);

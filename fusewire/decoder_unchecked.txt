@@ -19,6 +19,5 @@
 # `no derived row` with a row of any kernel.
 #
 # Even an op checked fully agrees with the DERIVED shapes only: table.txt says
-# that while some rows name no op (C above 0 on every pinned kernel) no op's
-# rows are complete.
+# when they are complete.
 # shrink-only: bars:1

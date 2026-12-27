@@ -33,6 +33,7 @@ KERNELS = [
             '--excluded="$$exec_root/$(location //kernel/extract:excluded_%s.txt)" ' % short +
             '--read="$$exec_root/$(location //kernel/extract:user_memory_read.txt)" ' +
             '--rules="$$exec_root/$(location //kernel/extract:reply_rules_read.txt)" ' +
+            '--counts="$$exec_root/$(location //kernel/extract:counts_read.txt)" ' +
             '--compile-log="$$work/compile.log" ' +
             '>"$$exec_root/$(location rows_%s.txt)" ' % short +
             '2>"$$exec_root/$(location rows_%s.stats)" || {\n' % short +
@@ -45,6 +46,7 @@ KERNELS = [
             "rows_%s.stats" % short,
         ],
         srcs = [
+            "//kernel/extract:counts_read.txt",
             "//kernel/extract:excluded_%s.txt" % short,
             "//kernel/extract:reply_rules_read.txt",
             "//kernel/extract:user_memory_read.txt",

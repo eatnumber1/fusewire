@@ -3,7 +3,7 @@
 //   fuse_extract --kernel=LABEL --root=SRC --excluded=FILE --compile-log=FILE
 //       --synchronous=FUNCTION
 // `--read` is user_memory_read.txt, `--rules` reply_rules_read.txt
-// (read_functions.h).
+// and `--counts` counts_read.txt (read_functions.h).
 // `--excluded` lists the fs/fuse sources the config does not build (inputs.h),
 // `--compile-log` is `make V=1`'s output for the rest, `--synchronous` the
 // funnel member that waits for the reply (analysis.h). Run in the kernel's
@@ -33,6 +33,7 @@
 #include "clang/Frontend/ASTUnit.h"
 #include "kernel/extract/analysis.h"
 #include "kernel/extract/copies.h"
+#include "kernel/extract/counts.h"
 #include "kernel/extract/inputs.h"
 #include "kernel/extract/opcodes.h"
 #include "kernel/extract/read_functions.h"
@@ -51,7 +52,8 @@ namespace {
 
 constexpr char kUsage[] =
     "usage: fuse_extract --kernel=LABEL --root=DIR --excluded=FILE "
-    "--read=FILE --rules=FILE --compile-log=FILE --synchronous=FUNCTION\n";
+    "--read=FILE --rules=FILE --counts=FILE --compile-log=FILE "
+    "--synchronous=FUNCTION\n";
 
 // The post-funnel stage the call-site rows leave unapplied (the fact check:
 // dev.c's fuse_adjust_compat, called by the synchronous funnel only).
@@ -68,8 +70,9 @@ struct Flags {
   std::string kernel;
   std::string root;
   std::string excluded;
-  std::string read;   // user_memory_read.txt (read_functions.h)
-  std::string rules;  // reply_rules_read.txt, the same
+  std::string read;    // user_memory_read.txt (read_functions.h)
+  std::string rules;   // reply_rules_read.txt, the same
+  std::string counts;  // counts_read.txt, the same
   std::string compile_log;
   // The funnel member of this kernel that waits for the reply (analysis.h,
   // SliceOptions::synchronous): there is no default.
@@ -90,14 +93,15 @@ absl::StatusOr<Flags> ParseFlags(const std::vector<std::string> &arguments) {
     if (!value("--kernel=", flags.kernel) && !value("--root=", flags.root) &&
         !value("--excluded=", flags.excluded) &&
         !value("--read=", flags.read) && !value("--rules=", flags.rules) &&
+        !value("--counts=", flags.counts) &&
         !value("--compile-log=", flags.compile_log) &&
         !value("--synchronous=", flags.synchronous)) {
       return absl::InvalidArgumentError(absl::StrCat("unknown ", argument));
     }
   }
   if (flags.kernel.empty() || flags.root.empty() || flags.excluded.empty() ||
-      flags.read.empty() || flags.rules.empty() || flags.compile_log.empty() ||
-      flags.synchronous.empty()) {
+      flags.read.empty() || flags.rules.empty() || flags.counts.empty() ||
+      flags.compile_log.empty() || flags.synchronous.empty()) {
     return absl::InvalidArgumentError("every flag is required");
   }
   return flags;
@@ -186,6 +190,7 @@ absl::StatusOr<std::vector<std::string>> Run(const Flags &flags) {
                 split.analysed.size(), split.excluded.size());
   ASSIGN_OR_RETURN(std::string read_list, ReadFile(flags.read));
   ASSIGN_OR_RETURN(std::string rules_list, ReadFile(flags.rules));
+  ASSIGN_OR_RETURN(std::string counts_list, ReadFile(flags.counts));
   auto file = [&](const std::string &name) {
     return ReadFile(absl::StrCat(flags.root, "/", name));
   };
@@ -193,6 +198,8 @@ absl::StatusOr<std::vector<std::string>> Run(const Flags &flags) {
                    dcfs::ReadIn(read_list, flags.kernel, file));
   ASSIGN_OR_RETURN(dcfs::ReadFunctions rules,
                    dcfs::ReadIn(rules_list, flags.kernel, file));
+  ASSIGN_OR_RETURN(dcfs::ReadFunctions counts,
+                   dcfs::ReadIn(counts_list, flags.kernel, file));
   ASSIGN_OR_RETURN(Units parsed, ParseUnits(flags, split.analysed, log));
   std::vector<clang::ASTContext *> &contexts = parsed.contexts;
   std::vector<std::string> by_hand =
@@ -213,6 +220,8 @@ absl::StatusOr<std::vector<std::string>> Run(const Flags &flags) {
                    dcfs::KernelRows(flags.kernel, contexts, flags.root,
                                     {.stages = {kCompatStage},
                                      .synchronous = {flags.synchronous}}));
+  ASSIGN_OR_RETURN(rows, dcfs::Counted(flags.kernel, contexts, flags.root,
+                                       counts, std::move(rows)));
   ASSIGN_OR_RETURN(std::vector<dcfs::Opcode> declared,
                    dcfs::DeclaredOpcodes(flags.kernel, contexts));
   ASSIGN_OR_RETURN(std::vector<std::string> replies,
