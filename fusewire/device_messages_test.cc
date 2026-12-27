@@ -19,7 +19,6 @@
 #include <utility>
 #include <vector>
 
-#include "absl/functional/any_invocable.h"
 #include "absl/status/status.h"
 #include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
@@ -86,6 +85,7 @@ class DeviceMessagesTest : public ::testing::Test {
         bedrock::syscalls::socketpair(AF_UNIX, SOCK_SEQPACKET, 0));
     // A reply that is missing fails a test, and does not hang it.
     ASSERT_THAT(bedrock::syscalls::fcntl<F_SETFL>(kernel_, O_NONBLOCK), IsOk());
+    ASSERT_THAT(messages_.Open(), IsOk());
   }
 
   // Has the kernel's side send a message.
@@ -100,15 +100,13 @@ class DeviceMessagesTest : public ::testing::Test {
                 IsOkAndHolds(message.size()));
   }
 
-  // Writes down the interrupts.
-  absl::AnyInvocable<void(uint64_t)> Record() {
-    return [this](uint64_t unique) { interrupted_.push_back(unique); };
-  }
-
   std::vector<uint64_t> interrupted_;
   bedrock::FileDescriptor kernel_;
   bedrock::FileDescriptor device_;
   ForgetRecorder server_;
+  DeviceMessages messages_{
+      device_, kPayloadSize, server_,
+      [this](uint64_t unique) { interrupted_.push_back(unique); }};
   co::FakeIo io_;
 };
 
@@ -119,8 +117,7 @@ TEST_F(DeviceMessagesTest, ReadsAllThatIsThereAndThenWaits) {
   Send(FUSE_BATCH_FORGET,
        Raw(two) + Raw(fuse_forget_one{.nodeid = kNode + 1, .nlookup = 1}) +
            Raw(fuse_forget_one{.nodeid = kNode + 2, .nlookup = 2}));
-  co::Request<absl::Status> request(
-      io_, ServeDevice(device_, kPayloadSize, server_, Record()));
+  co::Request<absl::Status> request(io_, messages_.Serve());
   request.Start();
   EXPECT_THAT(server_.forgets,
               ElementsAre(Pair(kNode, kLookups), Pair(kNode + 1, 1),
@@ -143,14 +140,29 @@ TEST_F(DeviceMessagesTest, ReadsAllThatIsThereAndThenWaits) {
               Optional(ResultOf(&bedrock::StatusToErrno, Eq(EIO))));
 }
 
+TEST_F(DeviceMessagesTest, ACallerServesAllThatIsThere) {
+  EXPECT_THAT(messages_.ServeThoseThere(), IsOk());
+  // chosen: more than the coroutine reads in one go.
+  constexpr size_t kMany = 100;
+  for (size_t i = 0; i < kMany; ++i) {
+    Send(FUSE_FORGET, Raw(fuse_forget_in{.nlookup = kLookups}));
+  }
+  Send(FUSE_INTERRUPT, Raw(fuse_interrupt_in{.unique = kUnique + 1}));
+  EXPECT_THAT(messages_.ServeThoseThere(), IsOk());
+  EXPECT_THAT(server_.forgets.size(), Eq(kMany));
+  EXPECT_THAT(interrupted_, ElementsAre(kUnique + 1));
+  kernel_ = bedrock::FileDescriptor();
+  EXPECT_THAT(bedrock::GetErrnoFromStatus(messages_.ServeThoseThere()),
+              IsOkAndHolds(EIO));
+}
+
 TEST_F(DeviceMessagesTest, ManyMessagesLetOthersRunBetweenThem) {
   // chosen: several times what it reads in one go.
   constexpr size_t kMany = 100;
   for (size_t i = 0; i < kMany; ++i) {
     Send(FUSE_FORGET, Raw(fuse_forget_in{.nlookup = kLookups}));
   }
-  co::Request<absl::Status> request(
-      io_, ServeDevice(device_, kPayloadSize, server_, Record()));
+  co::Request<absl::Status> request(io_, messages_.Serve());
   request.Start();
   // It waits, though the device has more.
   EXPECT_THAT(server_.forgets.size(), AllOf(Gt(0), Lt(kMany)));
@@ -168,8 +180,7 @@ TEST_F(DeviceMessagesTest, ARequestThatBelongsOnARingIsAnsweredEio) {
   Send(FUSE_GETATTR, Raw(fuse_getattr_in{}));
   // One that the decoder refuses, too.
   Send(FUSE_OPEN, "");
-  co::Request<absl::Status> request(
-      io_, ServeDevice(device_, kPayloadSize, server_, Record()));
+  co::Request<absl::Status> request(io_, messages_.Serve());
   request.Start();
   for (int i = 0; i < 2; ++i) {
     std::array<char, sizeof(fuse_out_header)> reply = {};
@@ -184,8 +195,7 @@ TEST_F(DeviceMessagesTest, ARequestThatBelongsOnARingIsAnsweredEio) {
 }
 
 TEST_F(DeviceMessagesTest, AWaitThatFailsEndsIt) {
-  co::Request<absl::Status> request(
-      io_, ServeDevice(device_, kPayloadSize, server_, Record()));
+  co::Request<absl::Status> request(io_, messages_.Serve());
   request.Start();
   io_.FinishWith(0, -ENOMEM);
   EXPECT_THAT(request.result(),
