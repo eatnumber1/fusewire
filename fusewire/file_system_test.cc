@@ -289,6 +289,8 @@ class FakeFileSystem final : public FileSystem {
       calls.push_back(absl::StrCat("Forget ", forget.nodeid));
     }
   }
+  bool ForgetsFirst() const override { return forgets_first; }
+  bool forgets_first = false;
 
  private:
   absl::Status Called(std::string_view method, const Header &header) {
@@ -557,6 +559,9 @@ TEST_F(FileSystemTest, AForgetGoesToTheFileSystem) {
   dcfs::ForgetOne forget = {.nodeid = kNode, .nlookup = 1};
   server_.Forget(std::span(&forget, 1));
   EXPECT_THAT(files_.calls, ElementsAre(absl::StrCat("Forget ", kNode)));
+  EXPECT_FALSE(server_.ForgetsFirst());
+  files_.forgets_first = true;
+  EXPECT_TRUE(server_.ForgetsFirst());
 }
 
 TEST_F(FileSystemTest, OnlyAnOperationNobodyServesIsNotAskedForAgain) {

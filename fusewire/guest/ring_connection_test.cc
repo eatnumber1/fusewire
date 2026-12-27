@@ -6,7 +6,6 @@
 #include <bits/types/sigset_t.h>
 #include <fcntl.h>
 #include <linux/fuse.h>
-#include <linux/stat.h>
 #include <sched.h>
 // NOLINTNEXTLINE(modernize-deprecated-headers): the declarations' header.
 #include <signal.h>
@@ -42,12 +41,10 @@
 #include "bedrock/testonly/assert_ok_and_assign.h"
 #include "bedrock/testonly/files.h"
 #include "bedrock/thread.h"
-#include "fusewire/connection_end.h"
+#include "fusewire/connection.h"
 #include "fusewire/fuse_wire.h"
-#include "fusewire/init_answer.h"
 #include "fusewire/init_choice.h"
 #include "fusewire/kernel_ring.h"
-#include "fusewire/ring_server.h"
 #include "fusewire/ring_slot.h"
 #include "fusewire/ring_threads.h"
 #include "gmock/gmock.h"
@@ -61,6 +58,8 @@ namespace fusewire {
 namespace {
 
 using ::absl_testing::IsOk;
+using ::absl_testing::IsOkAndHolds;
+using ::testing::AnyOf;
 using ::testing::Each;
 using ::testing::Eq;
 using ::testing::IsEmpty;
@@ -74,6 +73,8 @@ constexpr std::string_view kFileName = "file";
 constexpr std::string_view kStuckName = "stuck";
 // What the names start with whose lookup waits so. There is no such file.
 constexpr std::string_view kStuckLookup = "lookup";
+// A name whose lookup blocks its ring thread, which a server must not do.
+constexpr std::string_view kBlockName = "block";
 
 // Answers a stat of the two files, whose names and attributes the kernel may
 // not keep.
@@ -89,6 +90,7 @@ class TwoFiles final : public RequestServer {
         CountStuckLookup();
         co_return (co_await never_.Wait());
       }
+      if (name == kBlockName) BlockThread();
       if (name != kFileName && name != kStuckName) {
         co_return bedrock::ErrnoToStatus(ENOENT, name);
       }
@@ -119,6 +121,18 @@ class TwoFiles final : public RequestServer {
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
     absl::MutexLock lock(mutex_);
     for (const dcfs::ForgetOne &each : forgets) lookups_ -= each.nlookup;
+  }
+
+  bool ForgetsFirst() const override { return true; }
+
+  // Waits until a lookup blocks its thread.
+  void WaitUntilBlocked() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    absl::MutexLock lock(mutex_);
+    mutex_.Await(absl::Condition(&blocked_));
+  }
+  void Unblock() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    absl::MutexLock lock(mutex_);
+    blocked_ = false;
   }
 
   // The CPU that each request since the last call was served on.
@@ -157,6 +171,14 @@ class TwoFiles final : public RequestServer {
     cpus_.push_back(sched_getcpu());
     if (header.opcode == FUSE_GETATTR && header.nodeid == kStuck) stuck_ = true;
   }
+  void BlockThread() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    absl::MutexLock lock(mutex_);
+    blocked_ = true;
+    auto unblocked = [this]() ABSL_SHARED_LOCKS_REQUIRED(mutex_) {
+      return !blocked_;
+    };
+    mutex_.Await(absl::Condition(&unblocked));
+  }
   void CountLookup() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
     absl::MutexLock lock(mutex_);
     ++lookups_;
@@ -172,6 +194,7 @@ class TwoFiles final : public RequestServer {
   std::vector<int> cpus_ ABSL_GUARDED_BY(mutex_);
   uint64_t lookups_ ABSL_GUARDED_BY(mutex_) = 0;
   bool stuck_ ABSL_GUARDED_BY(mutex_) = false;
+  bool blocked_ ABSL_GUARDED_BY(mutex_) = false;
   int stuck_lookups_ ABSL_GUARDED_BY(mutex_) = 0;
 };
 
@@ -257,11 +280,24 @@ class StatProgram {
   std::optional<bedrock::Thread> thread_;
 };
 
-struct ReportFailure {
-  void operator()(const absl::Status &status) const {
-    ADD_FAILURE() << "a ring thread failed: " << status;
-  }
-};
+absl::StatusOr<dcfs::InitChoice> GrantNothingMore(
+    const dcfs::InitOffer &offer) {
+  return dcfs::InitChoice{.grants = dcfs::InitGrants(offer), .limits = {}};
+}
+
+absl::StatusOr<bedrock::FileDescriptor> OpenDevice() {
+  return bedrock::BackingOpenat(bedrock::DirFd::Cwd(), "/dev/fuse", O_RDWR);
+}
+
+// Mounts the file system of `device` at a new directory, which it returns.
+absl::StatusOr<std::string> Mount(const bedrock::FileDescriptor &device) {
+  ABSL_ASSIGN_OR_RETURN(std::string mountpoint,
+                        bedrock::MakeTempDirectory(dcfs::TestTmp(), "ring"));
+  std::string data = bedrock::FuseMountData(device);
+  ABSL_RETURN_IF_ERROR(
+      bedrock::BackingMount("ring", mountpoint, "fuse", 0, data.c_str()));
+  return mountpoint;
+}
 
 class RingConnectionTest : public ::testing::Test {
  protected:
@@ -270,57 +306,32 @@ class RingConnectionTest : public ::testing::Test {
     sigemptyset(&signal_);
     sigaddset(&signal_, SIGUSR1);
     ASSERT_THAT(bedrock::syscalls::pthread_sigmask(SIG_BLOCK, signal_), IsOk());
-    ASSERT_OK_AND_ASSIGN(device_, bedrock::BackingOpenat(bedrock::DirFd::Cwd(),
-                                                         "/dev/fuse", O_RDWR));
+    ASSERT_OK_AND_ASSIGN(device_, OpenDevice());
     ASSERT_THAT(bedrock::WriteStringToFile(kKernelRingSwitch, "1"), IsOk());
     ASSERT_THAT(RequireKernelRing(), IsOk());
-    ASSERT_OK_AND_ASSIGN(mountpoint_,
-                         bedrock::MakeTempDirectory(dcfs::TestTmp(), "ring"));
-    std::string data = bedrock::FuseMountData(device_);
-    ASSERT_THAT(
-        bedrock::BackingMount("ring", mountpoint_, "fuse", 0, data.c_str()),
-        IsOk());
-    // Without a request to the server, which does not run yet.
-    ASSERT_OK_AND_ASSIGN(
-        struct statx root,
-        bedrock::BackingStatx(bedrock::DirFd::Cwd(), mountpoint_,
-                              AT_STATX_DONT_SYNC, STATX_TYPE));
-    ASSERT_OK_AND_ASSIGN(ConnectionAbort abort,
-                         ConnectionAbort::Open(root.stx_dev_minor));
-    abort_.emplace(std::move(abort));
-    ASSERT_OK_AND_ASSIGN(
-        size_t payload_size,
-        AnswerInit(device_, [](const dcfs::InitOffer &offer) {
-          return absl::StatusOr<dcfs::InitChoice>(
-              {.grants = dcfs::InitGrants(offer), .limits = {}});
-        }));
+    ASSERT_OK_AND_ASSIGN(mountpoint_, Mount(device_));
     ASSERT_OK_AND_ASSIGN(
         pool_, co::ThreadPool::Create({.name = "blocking", .threads = 1}));
     ASSERT_OK_AND_ASSIGN(plan_, RingThreadsHere());
     ASSERT_OK_AND_ASSIGN(stop_, bedrock::syscalls::eventfd(0));
-    server_.emplace(device_, payload_size, files_, *pool_, on_failure_);
-    ASSERT_THAT(server_->Start(plan_), IsOk());
+    ASSERT_OK_AND_ASSIGN(
+        connection_, Connection::Start(device_, mountpoint_, &GrantNothingMore,
+                                       files_, *pool_));
   }
 
   void TearDown() override {
-    if (abort_.has_value()) EXPECT_THAT(Abort(), IsOk());
-    server_.reset();
+    // No ring thread has failed, up to its end.
+    if (connection_ != nullptr) EXPECT_THAT(Stop(), IsOk());
+    connection_.reset();
     if (!mountpoint_.empty()) {
       EXPECT_THAT(bedrock::BackingUmount2(mountpoint_, MNT_DETACH), IsOk());
     }
   }
 
-  absl::Status Abort() const {
-    if (!abort_.has_value()) {
-      return bedrock::InternalErrorBuilder() << "no connection";
-    }
-    return abort_->Abort();
-  }
-  absl::Status WaitForTheEnd() const {
-    if (!abort_.has_value()) {
-      return bedrock::InternalErrorBuilder() << "no connection";
-    }
-    return WaitForEnd(device_, stop_, *abort_);
+  // Has the connection end, as a daemon's signal does.
+  absl::Status Stop() {
+    ABSL_RETURN_IF_ERROR(bedrock::syscalls::eventfd_write(stop_, 1));
+    return connection_->Serve(stop_);
   }
 
   std::string Path(std::string_view name) const {
@@ -331,12 +342,10 @@ class RingConnectionTest : public ::testing::Test {
   std::string mountpoint_;
   bedrock::FileDescriptor device_;
   bedrock::FileDescriptor stop_;
-  std::optional<ConnectionAbort> abort_;
   TwoFiles files_;
   absl_nullable std::unique_ptr<co::ThreadPool> pool_;
   std::vector<RingThread> plan_;
-  ReportFailure on_failure_;
-  std::optional<RingServer> server_;
+  absl_nullable std::unique_ptr<Connection> connection_;
 };
 
 TEST_F(RingConnectionTest, ARequestIsServedOnTheCpuOfItsProgram) {
@@ -359,7 +368,7 @@ TEST_F(RingConnectionTest, LookupsInOneDirectoryRunAtTheSameTime) {
   StatProgram second(Path(absl::StrCat(kStuckLookup, 2)));
   ASSERT_THAT(second.Start(signal_, OnlyCpu(plan_[1].cpu)), IsOk());
   files_.WaitUntilStuckLookups(2);
-  ASSERT_THAT(Abort(), IsOk());
+  ASSERT_THAT(Stop(), IsOk());
   EXPECT_EQ(first.Errno(), ECONNABORTED);
   EXPECT_EQ(second.Errno(), ECONNABORTED);
 }
@@ -380,7 +389,7 @@ TEST_F(RingConnectionTest, ABurstOfRequestsThatWaitDoesNotHoldUpItsCpu) {
   StatProgram program(Path(kFileName));
   ASSERT_THAT(program.Start(signal_, cpu), IsOk());
   EXPECT_EQ(program.Errno(), 0);
-  ASSERT_THAT(Abort(), IsOk());
+  ASSERT_THAT(Stop(), IsOk());
   for (const std::unique_ptr<StatProgram> &each : waiting) {
     EXPECT_EQ(each->Errno(), ECONNABORTED);
   }
@@ -399,6 +408,26 @@ TEST_F(RingConnectionTest, EachLookupIsForgotten) {
   files_.WaitUntilForgotten();
 }
 
+TEST_F(RingConnectionTest, ARequestIsServedAfterTheForgetsBeforeIt) {
+  ASSERT_GT(plan_.size(), 1);
+  ASSERT_EQ(StatErrno(Path(kFileName)), 0);
+  ASSERT_EQ(files_.lookups(), 1);
+  // The first thread reads the device, and now cannot.
+  StatProgram blocks(Path(kBlockName));
+  ASSERT_THAT(blocks.Start(signal_, OnlyCpu(plan_[0].cpu)), IsOk());
+  files_.WaitUntilBlocked();
+  // The names and inodes that nothing uses (proc_sys_vm(5)).
+  ASSERT_THAT(bedrock::WriteStringToFile("/proc/sys/vm/drop_caches", "2"),
+              IsOk());
+  // chosen: a name that is not there, so that the kernel keeps nothing of it.
+  StatProgram program(Path("other"));
+  ASSERT_THAT(program.Start(signal_, OnlyCpu(plan_[1].cpu)), IsOk());
+  EXPECT_EQ(program.Errno(), ENOENT);
+  EXPECT_EQ(files_.lookups(), 0);
+  files_.Unblock();
+  EXPECT_EQ(blocks.Errno(), ENOENT);
+}
+
 TEST_F(RingConnectionTest, ASignalCancelsTheRequestOfItsProgram) {
   // Not SIG_DFL, which ends the process.
   ASSERT_THAT(bedrock::syscalls::sigaction(SIGUSR1, [](int) {}), IsOk());
@@ -415,10 +444,9 @@ TEST_F(RingConnectionTest, ASignalCancelsTheRequestOfItsProgram) {
 
 TEST_F(RingConnectionTest, AStopEndsTheConnectionAndItsThreads) {
   EXPECT_EQ(StatErrno(Path(kFileName)), 0);
-  ASSERT_THAT(bedrock::syscalls::eventfd_write(stop_, 1), IsOk());
-  EXPECT_THAT(WaitForTheEnd(), IsOk());
+  EXPECT_THAT(Stop(), IsOk());
   // Waits for them.
-  server_.reset();
+  connection_.reset();
   EXPECT_EQ(StatErrno(Path(kFileName)), ENOTCONN);
 }
 
@@ -426,17 +454,51 @@ TEST_F(RingConnectionTest, TheEndCancelsTheRequestsThatAreServed) {
   StatProgram program(Path(kStuckName));
   ASSERT_THAT(program.Start(signal_), IsOk());
   files_.WaitUntilStuck();
-  ASSERT_THAT(Abort(), IsOk());
+  ASSERT_THAT(Stop(), IsOk());
   EXPECT_EQ(program.Errno(), ECONNABORTED);
   // Would wait for the request for ever.
-  server_.reset();
+  connection_.reset();
+}
+
+TEST_F(RingConnectionTest, AThreadThatFailsEndsTheConnection) {
+  StatProgram served(Path(kStuckName));
+  ASSERT_THAT(served.Start(signal_), IsOk());
+  files_.WaitUntilStuck();
+  // A file that refuses the next command of a slot, the reply to the stat.
+  ASSERT_OK_AND_ASSIGN(bedrock::FileDescriptor file,
+                       bedrock::BackingOpenat(bedrock::DirFd::Cwd(),
+                                              "/proc/self/exe", O_RDONLY));
+  ASSERT_THAT(bedrock::syscalls::dup2(file, device_), IsOk());
+  EXPECT_EQ(StatErrno(Path(kFileName)), ECONNABORTED);
+  // The reader of the device may only start now, and then its failure is first:
+  // the file holds no message.
+  EXPECT_THAT(bedrock::GetErrnoFromStatus(Stop()),
+              IsOkAndHolds(AnyOf(EOPNOTSUPP, EIO)));
+  EXPECT_EQ(served.Errno(), ECONNABORTED);
+  connection_.reset();
+}
+
+TEST_F(RingConnectionTest, AStartThatFailsEndsTheConnection) {
+  ASSERT_OK_AND_ASSIGN(bedrock::FileDescriptor device, OpenDevice());
+  ASSERT_OK_AND_ASSIGN(std::string mountpoint, Mount(device));
+  auto refuse = [](const dcfs::InitOffer &) {
+    return absl::StatusOr<dcfs::InitChoice>(
+        bedrock::ErrnoToStatus(EPROTO, "no choice"));
+  };
+  EXPECT_THAT(bedrock::GetErrnoFromStatus(
+                  Connection::Start(device, mountpoint, refuse, files_, *pool_)
+                      .status()),
+              IsOkAndHolds(EPROTO));
+  // `device` is still open.
+  EXPECT_EQ(StatErrno(mountpoint), ENOTCONN);
+  EXPECT_THAT(bedrock::BackingUmount2(mountpoint, MNT_DETACH), IsOk());
 }
 
 TEST_F(RingConnectionTest, AnUnmountEndsTheConnectionAndItsThreads) {
   ASSERT_THAT(bedrock::BackingUmount2(mountpoint_, 0), IsOk());
   mountpoint_.clear();
-  EXPECT_THAT(WaitForTheEnd(), IsOk());
-  server_.reset();
+  EXPECT_THAT(connection_->Serve(stop_), IsOk());
+  connection_.reset();
 }
 
 }  // namespace

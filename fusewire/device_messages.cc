@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <memory>
 #include <span>
+#include <utility>
 #include <variant>
 
 #include "absl/functional/any_invocable.h"
@@ -20,6 +21,7 @@
 #include "absl/status/status.h"
 #include "absl/status/status_macros.h"
 #include "absl/status/statusor.h"
+#include "absl/synchronization/mutex.h"
 #include "bedrock/fd.h"
 #include "bedrock/span_of.h"
 #include "bedrock/status.h"
@@ -39,11 +41,6 @@ constexpr size_t kHeaderRoom = 4096;
 // chosen: few enough that the requests of the same thread hardly wait, and
 // enough that a wait on the ring for each lot costs little.
 constexpr int kMessagesInOneGo = 16;
-
-absl::Status SetNonBlocking(const bedrock::FileDescriptor &device) {
-  ABSL_ASSIGN_OR_RETURN(int flags, bedrock::syscalls::fcntl<F_GETFL>(device));
-  return bedrock::syscalls::fcntl<F_SETFL>(device, flags | O_NONBLOCK);
-}
 
 // Waits until a read of `device` has something to say, its end included.
 co::Co<absl::Status> Readable(const bedrock::FileDescriptor &device) {
@@ -76,63 +73,89 @@ void Refuse(const bedrock::FileDescriptor &device,
                        "the answer to a request of /dev/fuse");
 }
 
-absl::Status Take(const bedrock::FileDescriptor &device,
-                  std::span<const char> message, RequestServer &server,
-                  absl::AnyInvocable<void(uint64_t)> &on_interrupt) {
+co::Co<absl::StatusOr<size_t>> Fail(absl::Status status) { co_return status; }
+
+}  // namespace
+
+DeviceMessages::DeviceMessages(const bedrock::FileDescriptor &device,
+                               size_t payload_size, RequestServer &server,
+                               absl::AnyInvocable<void(uint64_t)> on_interrupt)
+    : device_(device),
+      size_(payload_size + kHeaderRoom),
+      server_(server),
+      memory_(std::make_unique_for_overwrite<char[]>(size_)),
+      on_interrupt_(std::move(on_interrupt)) {}
+
+absl::Status DeviceMessages::Open() {
+  ABSL_ASSIGN_OR_RETURN(int flags, bedrock::syscalls::fcntl<F_GETFL>(device_));
+  return bedrock::syscalls::fcntl<F_SETFL>(device_, flags | O_NONBLOCK);
+}
+
+co::Co<absl::Status> DeviceMessages::Serve() {
+  int served = 0;
+  while (true) {
+    absl::StatusOr<bool> one = ServeOne();
+    if (!one.ok()) co_return one.status();
+    if (*one && ++served < kMessagesInOneGo) continue;
+    // Ends at once if there are more, and lets the thread's others run.
+    absl::Status readable = co_await Readable(device_);
+    if (!readable.ok()) co_return readable;
+    served = 0;
+  }
+}
+
+absl::Status DeviceMessages::ServeThoseThere() {
+  while (true) {
+    ABSL_ASSIGN_OR_RETURN(bool one, ServeOne());
+    if (!one) return absl::OkStatus();
+  }
+}
+
+absl::StatusOr<bool> DeviceMessages::ServeOne() {
+  absl::MutexLock lock(mutex_);
+  std::span<char> buffer = bedrock::SpanOf(memory_.get(), size_);
+  absl::StatusOr<size_t> read = dcfs::ReadFuseDevice(device_, buffer);
+  if (!read.ok()) {
+    if (bedrock::StatusToErrno(read.status()) == EAGAIN) return false;
+    return read.status();
+  }
+  ABSL_RETURN_IF_ERROR(Take(buffer.first(*read)));
+  return true;
+}
+
+absl::Status DeviceMessages::Take(std::span<const char> message) {
   ABSL_ASSIGN_OR_RETURN(dcfs::RequestHeader header,
                         dcfs::DecodeRequestHeader(message));
   absl::StatusOr<dcfs::DecodedRequest> decoded =
       dcfs::DecodeDeviceMessage(message, dcfs::SessionState::kInitialized);
   if (!decoded.ok()) {
-    Refuse(device, header, decoded.status());
+    Refuse(device_, header, decoded.status());
     return absl::OkStatus();
   }
   if (const auto *one = std::get_if<dcfs::ForgetRequest>(&decoded->body)) {
     dcfs::ForgetOne forget = {.nodeid = header.nodeid, .nlookup = one->nlookup};
-    server.Forget(bedrock::SpanOf(&forget, 1));
+    server_.Forget(bedrock::SpanOf(&forget, 1));
   } else if (const auto *batch =
                  std::get_if<dcfs::BatchForgetRequest>(&decoded->body)) {
-    server.Forget(batch->forgets);
+    server_.Forget(batch->forgets);
   } else if (const auto *interrupt =
                  std::get_if<dcfs::InterruptRequest>(&decoded->body)) {
-    on_interrupt(interrupt->target);
+    on_interrupt_(interrupt->target);
   } else {
-    Refuse(device, header,
+    Refuse(device_, header,
            bedrock::ErrnoToStatus(EIO, "the request belongs on a ring"));
   }
   return absl::OkStatus();
 }
 
-}  // namespace
-
-co::Co<absl::Status> ServeDevice(
-    const bedrock::FileDescriptor &device, size_t payload_size,
-    RequestServer &server, absl::AnyInvocable<void(uint64_t)> on_interrupt) {
-  absl::Status status = SetNonBlocking(device);
-  size_t size = payload_size + kHeaderRoom;
-  // Not zeroed: memory comes with its use, and a forget is small.
-  auto memory = std::make_unique_for_overwrite<char[]>(size);
-  std::span<char> buffer = bedrock::SpanOf(memory.get(), size);
-  int taken = 0;
-  while (status.ok()) {
-    if (taken == kMessagesInOneGo) {
-      // Ends at once if there are more, and lets the thread's others run.
-      status = co_await Readable(device);
-      taken = 0;
-      continue;
-    }
-    absl::StatusOr<size_t> read = dcfs::ReadFuseDevice(device, buffer);
-    if (read.ok()) {
-      status = Take(device, buffer.first(*read), server, on_interrupt);
-      ++taken;
-    } else if (bedrock::StatusToErrno(read.status()) == EAGAIN) {
-      status = co_await Readable(device);
-      taken = 0;
-    } else {
-      status = read.status();
-    }
+// No coroutine, so that a request costs no other than the server's.
+[[clang::coro_wrapper]] co::Co<absl::StatusOr<size_t>> AfterForgets::Serve(
+    RingSlot &slot) {
+  if (server_.ForgetsFirst()) {
+    absl::Status served = messages_.ServeThoseThere();
+    if (!served.ok()) return Fail(std::move(served));
   }
-  co_return status;
+  return server_.Serve(slot);
 }
 
 }  // namespace fusewire

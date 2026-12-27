@@ -49,6 +49,11 @@ class RequestServer {
   // lookup has gone on, so a lookup counts before its reply. Called on one of
   // the threads, which it must not block: work that waits is left to others.
   virtual void Forget(std::span<const dcfs::ForgetOne> forgets) = 0;
+
+  // Whether the request that comes next is to be served after every forget that
+  // the kernel queued before it. They come another way, so it may pass them.
+  // Asked before each request, on its thread.
+  virtual bool ForgetsFirst() const { return false; }
 };
 
 // Memory that the kernel puts one request at a time into and takes its reply

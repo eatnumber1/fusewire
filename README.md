@@ -65,6 +65,7 @@ namespace `fusewire`, and nothing outside can use it yet:
 
 | Target | What it is for |
 | --- | --- |
+| `connection` | Serves a mount from its INIT to its end, with the parts below |
 | `ring_slot` | The memory of one request at a time, and the commands that hand it to the kernel and back |
 | `init_answer` | The answer to the kernel's INIT, which grants FUSE over io_uring |
 | `kernel_ring` | Whether the kernel has FUSE over io_uring and it is turned on |
