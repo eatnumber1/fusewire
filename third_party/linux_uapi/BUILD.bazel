@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+# The pinned headers (MODULE.bazel) under the name a C program includes them
+# by, so that `#include <linux/fuse.h>` in a target that depends on one finds
+# it before the sysroot's older copy (README.md). :fuse_h is the one that
+# //fusewire speaks; //fusewire:fuse_layout_test compares the others with it.
+[genrule(
+    name = name,
+    srcs = ["@%s//file" % repository],
+    outs = [directory + "/linux/fuse.h"],
+    cmd = "cp $< $@",
+    visibility = ["//visibility:public"],
+) for name, repository, directory in [
+    ("fuse_h", "linux_uapi_fuse_h", "include"),
+    ("fuse_h_6_12", "linux_uapi_fuse_h_6_12", "kernel_6_12/include"),
+    ("fuse_h_6_18", "linux_uapi_fuse_h_6_18", "kernel_6_18/include"),
+    ("fuse_h_latest", "linux_uapi_fuse_h_latest", "kernel_latest/include"),
+]]

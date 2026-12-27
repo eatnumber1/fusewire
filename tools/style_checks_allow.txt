@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# The findings of :style_checks_test that are allowed, one line for each file,
+# function and check: path|function|check|count. The list only shrinks.
+fusewire/fuse_request.cc|FuseRequest::~FuseRequest|misc-include-cleaner|1
+fusewire/session_loop.cc|SessionLoop::Drain|google-runtime-int|1
+fusewire/session_loop.h|<file scope>|pointer_without_nullability|3
+fusewire/testonly/observed.cc|Find|pointer_without_nullability|1
+fusewire/testonly/observed.cc|Begin|status_without_builder|2
+fusewire/testonly/observed.cc|End|status_without_builder|1
+fusewire/testonly/observed.cc|Finish|status_without_builder|1
+fusewire/testonly/observed.cc|Kernel|status_without_builder|2
+fusewire/testonly/observed.cc|Key|status_without_builder|3
+fusewire/testonly/observed.cc|NoEnd|status_without_builder|1
+fusewire/testonly/observed.cc|RegeneratedTable|status_without_builder|3

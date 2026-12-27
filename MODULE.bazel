@@ -1,0 +1,53 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+module(name = "fusewire", version = "0.1.0")
+
+bazel_dep(name = "abseil-cpp", version = "20260817.0", repo_name = "absl")
+bazel_dep(name = "bedrock")
+bazel_dep(name = "googletest", version = "1.18.0.bcr.1")
+bazel_dep(name = "rules_cc", version = "0.2.25")
+
+# https://github.com/eatnumber1/bedrock. A project that depends on this one has
+# to write this override too: Bazel reads only the root module's.
+git_override(
+    module_name = "bedrock",
+    commit = "34c26c25fa0548d8c470ee04e033af434de052ca",
+    remote = "https://github.com/eatnumber1/bedrock.git",
+)
+
+# The compiler. Without these lines Bazel takes the machine's, without a word.
+llvm = use_extension("@bedrock//third_party/llvm:toolchain.bzl", "toolchain")
+use_repo(llvm, "llvm_toolchain")
+
+register_toolchains("@llvm_toolchain//:all")
+
+http_file = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_file")
+
+# The kernel's FUSE protocol header: see third_party/linux_uapi/README.md.
+http_file(
+    name = "linux_uapi_fuse_h",
+    downloaded_file_path = "fuse.h",
+    sha256 = "51b9f0f650fbfe85e93949eb499691b14f90336dada852258f22f680b2f37dd1",
+    urls = ["https://raw.githubusercontent.com/torvalds/linux/v7.3/include/uapi/linux/fuse.h"],
+)
+
+# The same file of each kernel that //fusewire:fuse_layout_test compares with.
+http_file(
+    name = "linux_uapi_fuse_h_6_12",
+    downloaded_file_path = "fuse.h",
+    sha256 = "3669b876c6376ed60fa249efcd7802c01795b05b700c11ee56d504b6c0b44d78",
+    urls = ["https://raw.githubusercontent.com/gregkh/linux/v6.12.122/include/uapi/linux/fuse.h"],
+)
+
+http_file(
+    name = "linux_uapi_fuse_h_6_18",
+    downloaded_file_path = "fuse.h",
+    sha256 = "5f6abd74663a746b8944086ed98a559f54041e6114a305cd980b6dfc3fed9b4b",
+    urls = ["https://raw.githubusercontent.com/gregkh/linux/v6.18.68/include/uapi/linux/fuse.h"],
+)
+
+http_file(
+    name = "linux_uapi_fuse_h_latest",
+    downloaded_file_path = "fuse.h",
+    sha256 = "51b9f0f650fbfe85e93949eb499691b14f90336dada852258f22f680b2f37dd1",
+    urls = ["https://raw.githubusercontent.com/gregkh/linux/v7.3.9/include/uapi/linux/fuse.h"],
+)

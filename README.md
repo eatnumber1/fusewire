@@ -1,0 +1,60 @@
+# fusewire
+
+A C++ library for FUSE servers on Linux. It speaks the kernel's protocol on
+`/dev/fuse` itself, without libfuse: it reads each request, decodes it, hands it
+to a file system and encodes the answer. It was split off from
+[dircachefs](https://github.com/eatnumber1/dircachefs), which uses it.
+
+## Libraries
+
+Each is a target of `//fusewire`, with a header of the same name, which has the
+details.
+
+| Target | What it is for |
+| --- | --- |
+| `fuse_wire` | The wire format: requests decoded, replies encoded. No system calls |
+| `fuse_request` | One request: its caller's credentials and its one reply |
+| `session_loop` | The loop that reads requests and hands them to a file system |
+| `init_choice` | What a file system answers to `FUSE_INIT`, and the bounds of that |
+| `fuse_mount` | The data of the `mount(2)` of a FUSE file system |
+| `kernel_cache` | Tells the kernel to drop what it has cached |
+| `interrupts` | Requests that the kernel has interrupted |
+| `proc_dir` | What `/proc` says of the thread that sent a request |
+| `linux_uapi_fuse` | The pinned `<linux/fuse.h>` ([linux_uapi](third_party/linux_uapi/README.md)) |
+
+`//fusewire/testonly` has helpers for tests: `raw_fuse`, a FUSE server of a small
+tree that keeps every message it reads, and `observed`, the shapes of the
+requests that kernels send.
+
+The code is still in the C++ namespace `dcfs`, and `fuse_mount` still names the
+file system type `fuse.dcfs`. A comment that names a file of `docs/`, `dcfs/` or
+`test/qemu/` means dircachefs's.
+
+## Using it
+
+fusewire is in no registry, so `MODULE.bazel` names a commit of it, and one of
+[bedrock](https://github.com/eatnumber1/bedrock), which it depends on:
+
+```starlark
+bazel_dep(name = "fusewire")
+git_override(
+    module_name = "fusewire",
+    commit = "...",
+    remote = "https://github.com/eatnumber1/fusewire.git",
+)
+```
+
+Copy the `git_override` of bedrock and the lines about the toolchain from the
+[MODULE.bazel](MODULE.bazel) here. A label is then `@fusewire//fusewire:fuse_wire`
+and an include `"fusewire/fuse_wire.h"`.
+
+## Tests
+
+`bazel test //...` runs the tests that need neither root nor a kernel. The tests
+of `fuse_request` and `session_loop` need both. They are in dircachefs, which has
+the harness that boots a kernel for them, and so are the proofs of the decoder.
+
+## Licence
+
+[PolyForm Noncommercial 1.0.0](LICENSE). A commercial use needs a licence of its
+own; the file says whom to ask.

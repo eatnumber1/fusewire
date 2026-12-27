@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+load("@bedrock//tools:style_checks_test.bzl", "style_checks_test")
+
+# clang-tidy and bedrock's own checks over every C++ target here. A new package
+# has to be named in `findings`.
+style_checks_test(
+    name = "style_checks_test",
+    allowed = "style_checks_allow.txt",
+    approved_macros = "approved_macros.txt",
+    findings = [
+        "//fusewire:style_findings",
+        "//fusewire/testonly:style_findings",
+    ],
+    thin_syscall_twin_sites = "thin_syscall_twin_sites.txt",
+    unordered_walk_sites = "unordered_walk_sites.txt",
+)
