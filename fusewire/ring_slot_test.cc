@@ -4,9 +4,12 @@
 
 #include <liburing/io_uring.h>
 #include <linux/fuse.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <cerrno>
 #include <cstddef>
 #include <cstdint>
@@ -23,6 +26,8 @@
 #include "bedrock/fd.h"
 #include "bedrock/status.h"
 #include "bedrock/syscalls.h"
+#include "bedrock/testonly/assert_ok_and_assign.h"
+#include "fusewire/fuse_device.h"
 #include "fusewire/fuse_wire.h"
 #include "fusewire/testonly/fake_queue.h"
 #include "gmock/gmock.h"
@@ -38,6 +43,7 @@ namespace {
 using ::absl_testing::IsOk;
 using ::absl_testing::IsOkAndHolds;
 using ::testing::Eq;
+using ::testing::Ge;
 using ::testing::Optional;
 using ::testing::SizeIs;
 
@@ -213,6 +219,28 @@ TEST_F(RingSlotTest, AnInterruptEndsItsRequestAloneWithEintr) {
   EXPECT_THAT(queue_.reply_header().unique, Eq(kUnique + 1));
   EXPECT_THAT(queue_.reply_header().error, Eq(0));
   queue_.Fail(ENOTCONN);
+}
+
+// The numbers must stay apart from the kernel's own, which are even and count
+// up from 0, also when it sends them again with FUSE_UNIQUE_RESEND set.
+TEST_F(RingSlotTest, ANumberOfOursIsNoneOfTheKernels) {
+  ASSERT_OK_AND_ASSIGN(
+      auto ends, bedrock::syscalls::socketpair(AF_UNIX, SOCK_SEQPACKET, 0));
+  auto &[kernel, device] = ends;
+  ASSERT_THAT(TakeWaitingRequest(device, /*node=*/1, /*count=*/3), IsOk());
+  struct Sent {
+    fuse_out_header header;
+    fuse_notify_retrieve_out retrieve;
+  };
+  std::array<char, sizeof(Sent)> buffer = {};
+  ASSERT_THAT(dcfs::ReadFuseDevice(kernel, buffer),
+              IsOkAndHolds(buffer.size()));
+  Sent sent = std::bit_cast<Sent>(buffer);
+  EXPECT_THAT(sent.header.error, Eq(FUSE_NOTIFY_RETRIEVE));
+  EXPECT_THAT(sent.retrieve.notify_unique & FUSE_UNIQUE_RESEND, Eq(0u));
+  EXPECT_THAT(sent.retrieve.notify_unique % 2, Eq(0u));
+  // chosen: more requests than a mount sees.
+  EXPECT_THAT(sent.retrieve.notify_unique, Ge(uint64_t{1} << 62));
 }
 
 TEST_F(RingSlotTest, WithoutARingThereIsNoCommand) {

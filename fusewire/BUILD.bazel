@@ -388,6 +388,7 @@ cc_test(
     timeout = "short",
     srcs = ["ring_slot_test.cc"],
     deps = [
+        ":fuse_device",
         ":fuse_wire",
         ":linux_uapi_fuse",
         ":ring_slot",
@@ -397,6 +398,7 @@ cc_test(
         "@absl//absl/strings",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@googletest//:gtest",
         "@googletest//:gtest_main",
         "//fusewire/testonly:fake_queue",
