@@ -1,0 +1,686 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# The analysis of the kernel's fs/fuse, and what it gives (table.txt). Nothing
+# here is loaded from the module that has Clang and the kernels, which only
+# fusewire's own build has: a project that depends on fusewire can read the
+# table. The rules that run the analysis over the kernels are in //kernel/rows.
+load("@bedrock//tools:style_checks.bzl", "style_findings_here")
+load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
+load(":asserting.bzl", "with_assertions")
+
+# The headers of Clang come through //third_party/clang, whose targets export
+# none of their own.
+package(features = ["-layering_check"])
+
+exports_files(
+    glob(["*.txt"]),
+    visibility = ["//visibility:public"],
+)
+
+# The kinds of C the analysis below has been written for (kinds.h).
+cc_library(
+    name = "kinds_lib",
+    srcs = ["kinds.cc"],
+    hdrs = ["kinds.h"],
+    tags = ["clang_libraries"],
+    visibility = ["//visibility:private"],
+    deps = [
+        "//third_party/clang:analysis",
+        "//third_party/clang:tooling",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/base:no_destructor",
+        "@absl//absl/container:flat_hash_set",
+        "@absl//absl/functional:function_ref",
+        "@absl//absl/strings",
+    ],
+)
+
+# The shapes of the requests the kernel's fs/fuse client sends, derived from
+# its source by an analysis of Clang's CFG made sound for one object
+# (analysis.h). It links Clang, whose targets are tagged and not for the
+# sanitizer builds (//third_party/clang:analysis), so these are too; the
+# coverage build measures them.
+cc_library(
+    name = "analysis_lib",
+    srcs = ["analysis.cc"],
+    hdrs = ["analysis.h"],
+    tags = ["clang_libraries"],
+    visibility = ["//visibility:private"],
+    deps = [
+        ":kinds_lib",
+        "//third_party/clang:analysis",
+        "//third_party/clang:tooling",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/base:nullability",
+        "@absl//absl/base:no_destructor",
+        "@absl//absl/container:btree",
+        "@absl//absl/container:flat_hash_map",
+        "@absl//absl/container:flat_hash_set",
+        "@absl//absl/container:node_hash_set",
+        "@absl//absl/functional:function_ref",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@absl//absl/types:optional_ref",
+    ],
+)
+
+# The compile commands of the kernel's own build and the check that every
+# source of fs/fuse is analysed or listed as excluded (inputs.h).
+cc_library(
+    name = "inputs_lib",
+    srcs = ["inputs.cc"],
+    hdrs = ["inputs.h"],
+    visibility = ["//visibility:private"],
+    deps = [
+        "@absl//absl/container:btree",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+    ],
+)
+
+cc_test(
+    name = "inputs_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["inputs_test.cc"],
+    deps = [
+        ":inputs_lib",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
+# The grammar of the observed keys, from a row of the table (wire_key.h).
+cc_library(
+    name = "wire_key_lib",
+    srcs = ["wire_key.cc"],
+    hdrs = ["wire_key.h"],
+    visibility = ["//visibility:public"],
+    deps = [
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+    ],
+)
+
+cc_test(
+    name = "wire_key_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["wire_key_test.cc"],
+    deps = [
+        ":wire_key_lib",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/strings",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
+# The checked-in table's lines, their merge and the diff a test prints.
+cc_library(
+    name = "table_lib",
+    srcs = [
+        "op_compare.cc",
+        "table.cc",
+    ],
+    hdrs = [
+        "op_compare.h",
+        "table.h",
+    ],
+    visibility = ["//visibility:public"],
+    deps = [
+        "@absl//absl/container:btree",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+    ],
+)
+
+cc_test(
+    name = "op_compare_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["op_compare_test.cc"],
+    deps = [
+        ":table_lib",
+        "@absl//absl/strings",
+        "@absl//absl/strings:str_format",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "table_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["table_test.cc"],
+    deps = [
+        ":table_lib",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/strings",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
+# The analysis on fixture sources built from the kernel's own patterns, each
+# asserting the exact rows or the exact refusal.
+cc_test(
+    name = "analysis_test",
+    size = "small",
+    timeout = "moderate",
+    srcs = ["analysis_test.cc"],
+    tags = ["clang_libraries"],
+    deps = [
+        ":analysis_fixture",
+        ":analysis_lib",
+        "//third_party/clang:analysis",
+        "//third_party/clang:tooling",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
+# The analysis on objects a struct holds.
+cc_test(
+    name = "carriers_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["carriers_test.cc"],
+    tags = ["clang_libraries"],
+    deps = [
+        ":analysis_fixture",
+        "@absl//absl/strings",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
+# The analysis on what becomes of an object besides the stores to its fields.
+cc_test(
+    name = "lifetimes_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["lifetimes_test.cc"],
+    tags = ["clang_libraries"],
+    deps = [
+        ":analysis_fixture",
+        ":analysis_lib",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/strings",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
+# The analysis on objects on the heap.
+cc_test(
+    name = "heap_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["heap_test.cc"],
+    tags = ["clang_libraries"],
+    deps = [
+        ":analysis_fixture",
+        ":analysis_lib",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/strings",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
+# The analysis on objects whose pointer the kernel keeps in memory between the
+# store of a request and its send.
+cc_test(
+    name = "kept_test",
+    size = "small",
+    timeout = "short",
+    shard_count = 30,
+    srcs = ["kept_test.cc"],
+    tags = ["clang_libraries"],
+    deps = [
+        ":analysis_fixture",
+        "@absl//absl/strings",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
+# The C the fixtures of the analysis stand on, and the rows they expect.
+cc_library(
+    name = "analysis_fixture",
+    testonly = True,
+    srcs = [
+        "analysis_fixture.cc",
+        "carriers_fixture.cc",
+        "heap_fixture.cc",
+    ],
+    hdrs = [
+        "analysis_fixture.h",
+        "carriers_fixture.h",
+        "heap_fixture.h",
+    ],
+    tags = ["clang_libraries"],
+    visibility = ["//visibility:private"],
+    deps = [
+        ":analysis_lib",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+    ],
+)
+
+# The tables of the kinds of C the analysis has been written for (kinds.h):
+# each line's removal refuses, and so does what no table lists.
+cc_test(
+    name = "kinds_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["kinds_test.cc"],
+    tags = ["clang_libraries"],
+    deps = [
+        ":analysis_lib",
+        ":kinds_lib",
+        "//third_party/clang:analysis",
+        "//third_party/clang:tooling",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
+# What the requests the kernel builds by hand are on the wire (hand_built.h).
+cc_library(
+    name = "hand_built_lib",
+    srcs = ["hand_built.cc"],
+    hdrs = ["hand_built.h"],
+    tags = ["clang_libraries"],
+    visibility = ["//visibility:private"],
+    deps = [
+        ":kinds_lib",
+        "@bedrock//bedrock:status",
+        "//third_party/clang:analysis",
+        "//third_party/clang:tooling",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/base:nullability",
+        "@absl//absl/container:btree",
+        "@absl//absl/container:flat_hash_set",
+        "@absl//absl/status",
+        "@absl//absl/status:status_macros",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+    ],
+)
+
+cc_test(
+    name = "hand_built_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["hand_built_test.cc"],
+    tags = ["clang_libraries"],
+    deps = [
+        ":analysis_lib",
+        ":survey_lib",
+        "//third_party/clang:tooling",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
+# What a person read of the kernel's functions that are given user memory.
+cc_library(
+    name = "read_functions_lib",
+    srcs = ["read_functions.cc"],
+    hdrs = ["read_functions.h"],
+    tags = ["clang_libraries"],
+    visibility = ["//visibility:private"],
+    deps = [
+        ":inputs_lib",
+        "@bedrock//bedrock:status",
+        "//third_party/clang:tooling",
+        "@absl//absl/container:btree",
+        "@absl//absl/functional:function_ref",
+        "@absl//absl/status:status_macros",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+    ],
+)
+
+cc_test(
+    name = "read_functions_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["read_functions_test.cc"],
+    tags = ["clang_libraries"],
+    deps = [
+        ":read_functions_lib",
+        "@bedrock//bedrock:status",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
+# The functions of fs/fuse, whole (program.h).
+cc_library(
+    name = "program_lib",
+    srcs = ["program.cc"],
+    hdrs = ["program.h"],
+    tags = ["clang_libraries"],
+    visibility = ["//visibility:private"],
+    deps = [
+        ":kinds_lib",
+        "//third_party/clang:analysis",
+        "@absl//absl/base:nullability",
+        "@absl//absl/container:btree",
+        "@absl//absl/container:flat_hash_map",
+        "@absl//absl/container:flat_hash_set",
+        "@absl//absl/strings",
+    ],
+)
+
+cc_test(
+    name = "program_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["program_test.cc"],
+    tags = ["clang_libraries"],
+    deps = [
+        ":analysis_lib",
+        ":program_lib",
+        "//third_party/clang:analysis",
+        "//third_party/clang:tooling",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
+# For what a function of fs/fuse runs (askers.h).
+cc_library(
+    name = "askers_lib",
+    srcs = ["askers.cc"],
+    hdrs = ["askers.h"],
+    tags = ["clang_libraries"],
+    visibility = ["//visibility:private"],
+    deps = [
+        ":opcodes_lib",
+        ":program_lib",
+        ":table_lib",
+        "//third_party/clang:analysis",
+        "@absl//absl/base:nullability",
+        "@absl//absl/container:btree",
+        "@absl//absl/container:flat_hash_set",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+    ],
+)
+
+cc_test(
+    name = "askers_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["askers_test.cc"],
+    tags = ["clang_libraries"],
+    deps = [
+        ":analysis_lib",
+        ":askers_lib",
+        ":opcodes_lib",
+        ":program_lib",
+        "//fusewire:linux_uapi_fuse",
+        "//third_party/clang:analysis",
+        "//third_party/clang:tooling",
+        "@absl//absl/base:no_destructor",
+        "@absl//absl/container:btree",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
+# What the kernel holds the daemon's answers to (replies.h).
+cc_library(
+    name = "replies_lib",
+    srcs = ["replies.cc"],
+    hdrs = ["replies.h"],
+    tags = ["clang_libraries"],
+    visibility = ["//visibility:private"],
+    deps = [
+        ":askers_lib",
+        ":kinds_lib",
+        ":opcodes_lib",
+        ":program_lib",
+        ":read_functions_lib",
+        "@bedrock//bedrock:status",
+        "//third_party/clang:analysis",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/base:nullability",
+        "@absl//absl/container:btree",
+        "@absl//absl/container:flat_hash_map",
+        "@absl//absl/container:flat_hash_set",
+        "@absl//absl/status:status_macros",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+    ],
+)
+
+cc_test(
+    name = "replies_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["replies_test.cc"],
+    tags = ["clang_libraries"],
+    deps = [
+        ":analysis_lib",
+        ":opcodes_lib",
+        ":read_functions_lib",
+        ":replies_lib",
+        "//fusewire:linux_uapi_fuse",
+        "//third_party/clang:analysis",
+        "//third_party/clang:tooling",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
+# Every copy of fs/fuse's to user memory, and what it hands over (copies.h).
+cc_library(
+    name = "copies_lib",
+    srcs = ["copies.cc"],
+    hdrs = ["copies.h"],
+    tags = ["clang_libraries"],
+    visibility = ["//visibility:private"],
+    deps = [
+        ":kinds_lib",
+        ":program_lib",
+        ":read_functions_lib",
+        "@bedrock//bedrock:status",
+        "//third_party/clang:analysis",
+        "//third_party/clang:tooling",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/base:nullability",
+        "@absl//absl/container:btree",
+        "@absl//absl/container:flat_hash_map",
+        "@absl//absl/container:flat_hash_set",
+        "@absl//absl/status",
+        "@absl//absl/status:status_macros",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+    ],
+)
+
+cc_test(
+    name = "copies_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["copies_test.cc"],
+    tags = ["clang_libraries"],
+    deps = [
+        ":analysis_lib",
+        ":copies_lib",
+        ":read_functions_lib",
+        "//third_party/clang:analysis",
+        "//third_party/clang:tooling",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
+# Who reads a request's arguments and which protocol minors the compat stage
+# tests (survey.h).
+cc_library(
+    name = "survey_lib",
+    srcs = ["survey.cc"],
+    hdrs = ["survey.h"],
+    tags = ["clang_libraries"],
+    visibility = ["//visibility:private"],
+    deps = [
+        ":hand_built_lib",
+        ":kinds_lib",
+        "//third_party/clang:analysis",
+        "//third_party/clang:tooling",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/base:nullability",
+        "@absl//absl/container:btree",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+    ],
+)
+
+cc_test(
+    name = "survey_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["survey_test.cc"],
+    tags = ["clang_libraries"],
+    deps = [
+        ":analysis_lib",
+        ":survey_lib",
+        "//third_party/clang:analysis",
+        "//third_party/clang:tooling",
+        "@absl//absl/container:btree",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
+# The opcodes the kernel's protocol header declares and the row of each
+# (opcodes.h).
+cc_library(
+    name = "opcodes_lib",
+    srcs = ["opcodes.cc"],
+    hdrs = ["opcodes.h"],
+    tags = ["clang_libraries"],
+    visibility = ["//visibility:private"],
+    deps = [
+        ":table_lib",
+        "//third_party/clang:analysis",
+        "//third_party/clang:tooling",
+        "@absl//absl/container:btree",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+    ],
+)
+
+cc_test(
+    name = "opcodes_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["opcodes_test.cc"],
+    tags = ["clang_libraries"],
+    deps = [
+        ":analysis_lib",
+        ":opcodes_lib",
+        ":table_lib",
+        "//third_party/clang:analysis",
+        "//third_party/clang:tooling",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
+# The rows of one kernel, from its prepared tree (//kernel/rows). Every target here
+# that links Clang carries the tag `clang_libraries`.
+cc_binary(
+    name = "fuse_extract",
+    testonly = True,
+    srcs = ["extract_main.cc"],
+    # Run by the rows genrules (through fuse_extract_asserted), with no
+    # runfiles or shared library beside it.
+    linkstatic = True,
+    tags = ["clang_libraries"],
+    visibility = ["//visibility:private"],
+    deps = [
+        ":analysis_lib",
+        ":copies_lib",
+        ":replies_lib",
+        ":inputs_lib",
+        ":opcodes_lib",
+        ":read_functions_lib",
+        ":survey_lib",
+        ":table_lib",
+        # No library that makes system calls: a change of one would run
+        # the analysis of each kernel again (extract_main.cc, ReadFile).
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+        "//third_party/clang:analysis",
+        "//third_party/clang:tooling",
+        "@absl//absl/container:btree",
+        "@absl//absl/status",
+        "@absl//absl/status:status_macros",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@absl//absl/strings:str_format",
+    ],
+)
+
+# The tool, built for the machine that runs it and with LLVM's asserts on in
+# every compilation mode (asserting.bzl): the table is made by it.
+with_assertions(
+    name = "fuse_extract_asserted",
+    binary = ":fuse_extract",
+    tags = ["clang_libraries"],
+    testonly = True,
+    visibility = ["//kernel/rows:__pkg__"],
+)
+
+# Last: it takes the targets declared above it.
+style_findings_here()
