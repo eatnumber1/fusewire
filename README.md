@@ -30,10 +30,20 @@ The code is still in the C++ namespace `dcfs`, and `fuse_mount` still names the
 file system type `fuse.dcfs`. A comment that names a file of `docs/`, `dcfs/` or
 `test/qemu/` means dircachefs's.
 
+fusewire is being rewritten as a library of coroutines for FUSE over io_uring
+alone ([design](https://claude.ai/artifact/Jfu4Lyj9ZN5QraE7kTzL4S)), on
+[ringwork](https://github.com/eatnumber1/ringwork). The new code is in the
+namespace `fusewire`, and nothing outside can use it yet:
+
+| Target | What it is for |
+| --- | --- |
+| `ring_slot` | The memory of one request at a time, and the commands that hand it to the kernel and back |
+
 ## Using it
 
-fusewire is in no registry, so `MODULE.bazel` names a commit of it, and one of
-[bedrock](https://github.com/eatnumber1/bedrock), which it depends on:
+fusewire is in no registry, so `MODULE.bazel` names a commit of it, and of
+[bedrock](https://github.com/eatnumber1/bedrock) and ringwork, which it depends
+on:
 
 ```starlark
 bazel_dep(name = "fusewire")
@@ -44,7 +54,7 @@ git_override(
 )
 ```
 
-Copy the `git_override` of bedrock and the lines about the toolchain from the
+Copy the `git_override`s of those two and the lines about the toolchain from the
 [MODULE.bazel](MODULE.bazel) here. A label is then `@fusewire//fusewire:fuse_wire`
 and an include `"fusewire/fuse_wire.h"`.
 
