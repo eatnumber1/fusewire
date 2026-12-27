@@ -22,7 +22,8 @@ namespace fusewire {
 // AnswerInit's.
 //
 // It makes the device non-blocking, waits for it through the ring, and then
-// reads until nothing is left. Returns ENODEV or ECONNABORTED once the
+// reads until nothing is left, with a wait now and then in which the thread's
+// other coroutines run. Returns ENODEV or ECONNABORTED once the
 // connection has ended.
 co::Co<absl::Status> ServeDevice(
     const bedrock::FileDescriptor &device, size_t payload_size,

@@ -36,6 +36,9 @@ namespace {
 // chosen: what libfuse has too. The kernel wants room for the headers of a
 // write beside its data (fs/fuse/dev.c:fuse_dev_do_read, Linux v6.18).
 constexpr size_t kHeaderRoom = 4096;
+// chosen: few enough that the requests of the same thread hardly wait, and
+// enough that a wait on the ring for each lot costs little.
+constexpr int kMessagesInOneGo = 16;
 
 absl::Status SetNonBlocking(const bedrock::FileDescriptor &device) {
   ABSL_ASSIGN_OR_RETURN(int flags, bedrock::syscalls::fcntl<F_GETFL>(device));
@@ -110,12 +113,21 @@ co::Co<absl::Status> ServeDevice(
   // Not zeroed: memory comes with its use, and a forget is small.
   auto memory = std::make_unique_for_overwrite<char[]>(size);
   std::span<char> buffer = bedrock::SpanOf(memory.get(), size);
+  int taken = 0;
   while (status.ok()) {
+    if (taken == kMessagesInOneGo) {
+      // Ends at once if there are more, and lets the thread's others run.
+      status = co_await Readable(device);
+      taken = 0;
+      continue;
+    }
     absl::StatusOr<size_t> read = dcfs::ReadFuseDevice(device, buffer);
     if (read.ok()) {
       status = Take(device, buffer.first(*read), server, on_interrupt);
+      ++taken;
     } else if (bedrock::StatusToErrno(read.status()) == EAGAIN) {
       status = co_await Readable(device);
+      taken = 0;
     } else {
       status = read.status();
     }
