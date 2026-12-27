@@ -140,6 +140,7 @@ constexpr size_t kOpNameWord = 3;
 constexpr size_t kOpRowWords = kOpNameWord + 1;
 // A message's unique, which no decoder reads.
 constexpr uint64_t kUnique = 0x1122334455667788;
+constexpr size_t kFewestTaken = 5000;  // requests of the ring
 // The bytes past the sum of the struct sizes, twice over, that a message of a
 // struct-only shape grows by.
 constexpr size_t kGrowth = 16;
@@ -497,6 +498,25 @@ absl::StatusOr<DecodedRequest> Decode(uint32_t opcode, std::string_view args,
 bool Accepts(uint32_t opcode, std::string_view args) {
   std::vector<char> storage;
   return Decode(opcode, args, storage).ok();
+}
+
+// Whether the ring's decoder takes a request whose opcode header is `op`, with
+// an older request's bytes behind it.
+bool RingAccepts(uint32_t opcode, std::string_view op,
+                 std::string_view payload) {
+  fuse_in_header header = {};
+  header.len =
+      static_cast<uint32_t>(sizeof(header) + op.size() + payload.size());
+  header.opcode = opcode;
+  header.unique = kUnique;
+  std::array<char, sizeof(header)> bytes = {};
+  Store(std::span<char>(bytes), header);
+  std::array<char, sizeof(fuse_uring_req_header::op_in)> op_in = {};
+  op_in.fill('\x5a');
+  std::ranges::copy(op, op_in.begin());
+  // Of exactly its size, so that a sanitizer sees a read past it.
+  std::vector<char> data(payload.begin(), payload.end());
+  return DecodeRingRequest(bytes, op_in, data).ok();
 }
 
 // The size a request decoded from `args` gives a handler for its reply, for the
@@ -910,6 +930,37 @@ TEST(DecoderCheckTest, TheDerivedRowsOfEveryKernelAreComparable) {
         << "rewrite a request at any minor";
     EXPECT_LE(table.largest_compat.at(kernel), kFuseProtocolMinor) << kernel;
   }
+}
+
+// The ring has the struct of a request apart from what follows it. Its decoder
+// takes the messages that the device's takes, and the opcode header's length
+// must be the struct's, which only `len` says. The proofs say this of every
+// message up to a length; these are longer, and run with the sanitizers.
+TEST(DecoderCheckTest, TheRingsDecoderTakesWhatTheDevicesDoes) {
+  Table table = LoadTable();
+  size_t taken = 0;
+  for (const auto &[name, opcode] : ServedOps(table)) {
+    auto op = table.ops.find(name);
+    if (op == table.ops.end() || op->second.rows.empty() ||
+        opcode == FUSE_INIT) {
+      continue;
+    }
+    Shape shape = ShapeOf(name, op->second);
+    size_t fixed = StructBytes(shape);
+    for (const std::string &args : Messages(shape, ValuesOf(name))) {
+      if (args.size() < fixed) continue;
+      std::string_view payload = std::string_view(args).substr(fixed);
+      EXPECT_EQ(RingAccepts(opcode, args.substr(0, fixed), payload),
+                Accepts(opcode, args))
+          << name << " of " << Hex(args);
+      if (fixed > 0) {
+        EXPECT_FALSE(RingAccepts(opcode, args.substr(0, fixed - 1), payload))
+            << name << " with a struct a byte short";
+      }
+      taken += Accepts(opcode, args) ? 1 : 0;
+    }
+  }
+  EXPECT_GT(taken, kFewestTaken);
 }
 
 // A page flag of a row that has no such bytes is refused, whatever the row's

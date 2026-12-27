@@ -214,6 +214,20 @@ OPS = [
     for (opcode, name_max) in OPS
 ]
 
+# The same requests as the ring delivers them (DecodeRingRequest), in three
+# parts. INIT never comes that way: its proof is that it is refused, so there is
+# no accepted message to look for.
+[
+    proof_shape(
+        name = "ring_" + opcode.removeprefix("FUSE_").lower(),
+        source = "proof_only/harness_ring.cc",
+        defines = ["OPCODE=" + opcode],
+        name_max = name_max,
+        vacuity = opcode != "FUSE_INIT",
+    )
+    for (opcode, name_max) in OPS
+]
+
 # The refusals of the header, which are made before the opcode is looked at:
 # `len`, `total_extlen`, a request before INIT and a second INIT; for a
 # GETATTR, an INIT, and (one way: accepted means the header was right) any
@@ -746,6 +760,44 @@ canary(
     plant = {"  out.max_pages = limits.max_pages;\n": ""},
     src = "//fusewire:fuse_wire.cc",
 )
+
+# A decoder that takes a shorter opcode header than the request's, that reads
+# what an older request left behind it, that takes a `len` which leaves more
+# than `op_in` holds, or that takes an opcode header of a request without one.
+RING_PLANTS = {
+    "a_short_opcode_header": (
+        "FUSE_MKDIR",
+        "if (op_header_.size() != size) {",
+        "if (op_header_.size() > size) {",
+    ),
+    "a_header_with_stale_bytes": (
+        "FUSE_GETATTR",
+        "op_header.first(op_size)",
+        "op_header",
+    ),
+    "an_opcode_header_past_op_in": (
+        "FUSE_GETATTR",
+        "if (op_size > op_header.size()) {",
+        "if (op_size > 2 * op_header.size()) {",
+    ),
+    "an_opcode_header_nobody_reads": (
+        "FUSE_LOOKUP",
+        "if (!op_header_.empty()) {",
+        "if (op_header_.size() > 128) {",
+    ),
+}
+
+[
+    canary(
+        name = "plant_ring_" + name,
+        what = "verdict",
+        shape_source = "proof_only/harness_ring.cc",
+        defines = ["OPCODE=" + opcode],
+        plant = {right: wrong},
+        src = "//fusewire:fuse_wire.cc",
+    )
+    for name, (opcode, right, wrong) in RING_PLANTS.items()
+]
 
 # Last: it takes the targets declared above it.
 style_findings_here()
