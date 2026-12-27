@@ -383,6 +383,28 @@ TEST(FuseWireRingTest, ALenThatNoPartsHaveIsRefused) {
   }
 }
 
+TEST(FuseWireRingTest, AnExtensionIsRefused) {
+  RingRequest ring(FUSE_OPEN, Raw(fuse_open_in{}), "");
+  fuse_in_header in = {};
+  in.len = static_cast<uint32_t>(sizeof(in) + sizeof(fuse_open_in));
+  in.opcode = FUSE_OPEN;
+  ring.header = Raw(in);
+  EXPECT_THAT(ring.Decode(), IsOk());
+  in.total_extlen = 1;
+  ring.header = Raw(in);
+  ExpectRefused(ring);
+}
+
+TEST(FuseWireRingTest, AHeaderCutShortIsRefused) {
+  RingRequest ring(FUSE_OPEN, Raw(fuse_open_in{}), "");
+  std::unique_ptr<char[]> block = ExactCopy(ring.header);
+  EXPECT_EQ(StatusToErrno(
+                DecodeRingRequest(SpanOf(block.get(), ring.header.size() - 1),
+                                  ring.op_header, {})
+                    .status()),
+            EIO);
+}
+
 // NamedValidBits gives each flag of the changes its own bit of the kernel's
 // valid word, and no other: each alone, and all together.
 TEST(FuseWireDecodeTest, NamedValidBitsAreTheKernelsBitsOfTheChanges) {
