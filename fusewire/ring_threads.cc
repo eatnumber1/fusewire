@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+#include "fusewire/ring_threads.h"
+
+#include <sched.h>
+
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
+#include <limits>
+#include <span>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "absl/status/status_macros.h"
+#include "absl/status/statusor.h"
+#include "absl/strings/ascii.h"
+#include "absl/strings/match.h"
+#include "absl/strings/numbers.h"
+#include "absl/strings/str_split.h"
+#include "bedrock/proc_file.h"
+#include "bedrock/ret_check.h"
+#include "bedrock/syscalls_process.h"
+
+namespace fusewire {
+
+std::vector<RingThread> PlanRingThreads(int possible,
+                                        std::span<const int> allowed) {
+  std::vector<RingThread> threads;
+  for (int cpu : allowed) threads.push_back({.cpu = cpu, .queues = {}});
+  for (int queue = 0; queue < possible; ++queue) {
+    auto nearest = std::ranges::min_element(
+        threads, {},
+        [&](const RingThread &thread) { return std::abs(thread.cpu - queue); });
+    nearest->queues.push_back(static_cast<uint16_t>(queue));
+  }
+  return threads;
+}
+
+absl::StatusOr<std::vector<RingThread>> RingThreadsHere() {
+  ABSL_ASSIGN_OR_RETURN(
+      std::string possible,
+      bedrock::ReadProcFile("/sys/devices/system/cpu/possible"));
+  ABSL_ASSIGN_OR_RETURN(int count, CountCpus(possible));
+  ABSL_ASSIGN_OR_RETURN(cpu_set_t mask,
+                        bedrock::syscalls::sched_getaffinity(0));
+  constexpr size_t kBits = std::numeric_limits<uint64_t>::digits;
+  // What CPU_ISSET reads: -Wunsafe-buffer-usage refuses that macro.
+  auto words = std::bit_cast<std::array<uint64_t, CPU_SETSIZE / kBits>>(mask);
+  std::vector<int> allowed;
+  for (size_t cpu = 0; cpu < CPU_SETSIZE; ++cpu) {
+    if ((words.at(cpu / kBits) >> (cpu % kBits) & 1) != 0) {
+      allowed.push_back(static_cast<int>(cpu));
+    }
+  }
+  return PlanRingThreads(count, allowed);
+}
+
+absl::StatusOr<int> CountCpus(std::string_view text) {
+  int count = 0;
+  for (std::string_view range :
+       absl::StrSplit(absl::StripAsciiWhitespace(text), ',')) {
+    std::pair<std::string_view, std::string_view> ends =
+        absl::StrSplit(range, absl::MaxSplits('-', 1));
+    int first = 0;
+    RET_CHECK(absl::SimpleAtoi(ends.first, &first)) << text;
+    int last = first;
+    if (absl::StrContains(range, '-')) {
+      RET_CHECK(absl::SimpleAtoi(ends.second, &last)) << text;
+    }
+    RET_CHECK(first <= last) << text;
+    count += last - first + 1;
+  }
+  return count;
+}
+
+}  // namespace fusewire

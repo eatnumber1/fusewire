@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Which threads a server has, and which of the kernel's queues each serves.
+#ifndef FUSEWIRE_RING_THREADS_H_
+#define FUSEWIRE_RING_THREADS_H_
+
+#include <cstdint>
+#include <span>
+#include <string_view>
+#include <vector>
+
+#include "absl/status/statusor.h"
+
+namespace fusewire {
+
+// One thread, and the queues it serves.
+struct RingThread {
+  // The CPU it stays on.
+  int cpu = 0;
+  std::vector<uint16_t> queues;
+
+  friend bool operator==(const RingThread &, const RingThread &) = default;
+};
+
+// A thread for each CPU in `allowed`, which has at least one. The kernel
+// has a queue for each CPU that the machine can have, `possible` of them, and
+// serves no request until all are registered (fs/fuse/dev_uring.c:
+// is_ring_ready, Linux v6.18). So the queue of a CPU that is offline, or not
+// allowed, goes to the thread whose CPU has the nearest number, and of two such
+// to the first.
+std::vector<RingThread> PlanRingThreads(int possible,
+                                        std::span<const int> allowed);
+
+// The plan for this machine and the CPUs that this thread may use.
+absl::StatusOr<std::vector<RingThread>> RingThreadsHere();
+
+// How many CPUs the list `text` has, which is in the form of
+// /sys/devices/system/cpu/possible: "0-3,8\n".
+absl::StatusOr<int> CountCpus(std::string_view text);
+
+}  // namespace fusewire
+
+#endif  // FUSEWIRE_RING_THREADS_H_
