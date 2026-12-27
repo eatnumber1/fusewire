@@ -70,6 +70,8 @@ constexpr uint64_t kFile = 2;
 constexpr uint64_t kStuck = 3;
 constexpr std::string_view kFileName = "file";
 constexpr std::string_view kStuckName = "stuck";
+// What the names start with whose lookup waits so. There is no such file.
+constexpr std::string_view kStuckLookup = "lookup";
 
 // Answers a stat of the two files, whose names and attributes the kernel may
 // not keep.
@@ -81,6 +83,10 @@ class TwoFiles final : public RequestServer {
     if (slot.header().opcode == FUSE_LOOKUP) {
       // The name ends in a NUL.
       std::string_view name = slot.payload().data();
+      if (name.starts_with(kStuckLookup)) {
+        CountStuckLookup();
+        co_return (co_await never_.Wait());
+      }
       if (name != kFileName && name != kStuckName) {
         co_return bedrock::ErrnoToStatus(ENOENT, name);
       }
@@ -122,6 +128,13 @@ class TwoFiles final : public RequestServer {
     absl::MutexLock lock(mutex_);
     mutex_.Await(absl::Condition(&stuck_));
   }
+  void WaitUntilStuckLookups(int count) ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    absl::MutexLock lock(mutex_);
+    auto enough = [&]() ABSL_SHARED_LOCKS_REQUIRED(mutex_) {
+      return stuck_lookups_ == count;
+    };
+    mutex_.Await(absl::Condition(&enough));
+  }
   // How many lookups the kernel has not forgotten.
   uint64_t lookups() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
     absl::MutexLock lock(mutex_);
@@ -147,11 +160,17 @@ class TwoFiles final : public RequestServer {
     ++lookups_;
   }
 
+  void CountStuckLookup() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    absl::MutexLock lock(mutex_);
+    ++stuck_lookups_;
+  }
+
   co::Event never_;
   absl::Mutex mutex_;
   std::vector<int> cpus_ ABSL_GUARDED_BY(mutex_);
   uint64_t lookups_ ABSL_GUARDED_BY(mutex_) = 0;
   bool stuck_ ABSL_GUARDED_BY(mutex_) = false;
+  int stuck_lookups_ ABSL_GUARDED_BY(mutex_) = 0;
 };
 
 // The errno of a stat of `path`, or 0.
@@ -290,6 +309,19 @@ TEST_F(RingConnectionTest, ARequestIsServedOnTheCpuOfItsProgram) {
     EXPECT_THAT(cpus, Not(IsEmpty()));
     EXPECT_THAT(cpus, Each(Eq(thread.cpu)));
   }
+}
+
+TEST_F(RingConnectionTest, LookupsInOneDirectoryRunAtTheSameTime) {
+  // On two CPUs, because each has one slot.
+  ASSERT_GT(plan_.size(), 1);
+  StatProgram first(Path(absl::StrCat(kStuckLookup, 1)));
+  ASSERT_THAT(first.Start(signal_, OnlyCpu(plan_[0].cpu)), IsOk());
+  StatProgram second(Path(absl::StrCat(kStuckLookup, 2)));
+  ASSERT_THAT(second.Start(signal_, OnlyCpu(plan_[1].cpu)), IsOk());
+  files_.WaitUntilStuckLookups(2);
+  ASSERT_THAT(Abort(), IsOk());
+  EXPECT_EQ(first.Errno(), ECONNABORTED);
+  EXPECT_EQ(second.Errno(), ECONNABORTED);
 }
 
 TEST_F(RingConnectionTest, EachLookupIsForgotten) {

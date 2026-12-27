@@ -74,6 +74,8 @@ static_assert(static_cast<uint64_t>(InitFlag::kDoReaddirplus) ==
 static_assert(static_cast<uint64_t>(InitFlag::kReaddirplusAuto) ==
               FUSE_READDIRPLUS_AUTO);
 static_assert(static_cast<uint64_t>(InitFlag::kAsyncDio) == FUSE_ASYNC_DIO);
+static_assert(static_cast<uint64_t>(InitFlag::kParallelDirops) ==
+              FUSE_PARALLEL_DIROPS);
 static_assert(static_cast<uint64_t>(InitFlag::kPosixAcl) == FUSE_POSIX_ACL);
 static_assert(static_cast<uint64_t>(InitFlag::kMaxPages) == FUSE_MAX_PAGES);
 static_assert(static_cast<uint64_t>(InitFlag::kCacheSymlinks) ==

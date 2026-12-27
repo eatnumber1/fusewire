@@ -54,6 +54,7 @@ absl::StatusOr<size_t> AnswerInit(
   RET_CHECK(init != nullptr) << "opcode " << request.header.opcode;
   ABSL_ASSIGN_OR_RETURN(dcfs::InitChoice choice, choose(init->offer));
   choice.grants.Grant(dcfs::InitFlag::kInitExt);
+  choice.grants.Grant(dcfs::InitFlag::kParallelDirops);
   if (!choice.grants.Grant(dcfs::InitFlag::kOverIoUring)) {
     return bedrock::FailedPreconditionErrorBuilder()
            << "the kernel does not offer FUSE over io_uring to this mount";

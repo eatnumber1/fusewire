@@ -38,8 +38,8 @@ using ::testing::HasSubstr;
 
 constexpr uint64_t kUnique = 2;
 constexpr uint32_t kMinor = 45;  // Linux 6.18's.
-constexpr uint64_t kOffered =
-    FUSE_INIT_EXT | FUSE_MAX_PAGES | FUSE_ASYNC_READ | FUSE_OVER_IO_URING;
+constexpr uint64_t kOffered = FUSE_INIT_EXT | FUSE_MAX_PAGES | FUSE_ASYNC_READ |
+                              FUSE_PARALLEL_DIROPS | FUSE_OVER_IO_URING;
 constexpr int kHighBits = 32;
 
 struct InitMessage {
@@ -117,9 +117,9 @@ TEST_F(AnswerInitTest, GrantsTheRingWithWhatTheFileSystemChose) {
   EXPECT_EQ(reply.header.error, 0);
   EXPECT_EQ(reply.header.len, sizeof(reply));
   EXPECT_EQ(reply.body.max_pages, kPages);
-  EXPECT_EQ(
-      reply.body.flags | uint64_t{reply.body.flags2} << kHighBits,
-      FUSE_INIT_EXT | FUSE_MAX_PAGES | FUSE_ASYNC_READ | FUSE_OVER_IO_URING);
+  EXPECT_EQ(reply.body.flags | uint64_t{reply.body.flags2} << kHighBits,
+            FUSE_INIT_EXT | FUSE_MAX_PAGES | FUSE_ASYNC_READ |
+                FUSE_PARALLEL_DIROPS | FUSE_OVER_IO_URING);
 }
 
 // The kernel refuses a slot below FUSE_MIN_READ_BUFFER, and one below the pages
