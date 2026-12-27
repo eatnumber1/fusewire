@@ -51,10 +51,10 @@
 #include "bedrock/testonly/assert_ok_and_assign.h"
 #include "bedrock/testonly/files.h"
 #include "fusewire/fuse_wire.h"
+#include "fusewire/testonly/fuse_init_offers.h"
 #include "fusewire/testonly/raw_fuse.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
-#include "kernel/facts/fuse_init_offers.h"
 #include "kernel/observed/observed.h"
 
 namespace dcfs {

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // What each tested kernel offers in FUSE_INIT: the protocol minor,
-// max_readahead and the 64-bit flags, as kernel/facts/fuse_init_offers.h
+// max_readahead and the 64-bit flags, as fusewire/testonly/fuse_init_offers.h
 // records them. A server chooses its INIT reply for these offers, so when one
 // changes the reply has to be checked again. The offer is
 // fs/fuse/inode.c:fuse_send_init's (Linux v7.3-rc7 and v6.12): a fixed set
@@ -29,9 +29,9 @@
 #include "bedrock/syscalls.h"
 #include "bedrock/testonly/assert_ok_and_assign.h"
 #include "bedrock/testonly/files.h"
+#include "fusewire/testonly/fuse_init_offers.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
-#include "kernel/facts/fuse_init_offers.h"
 #include "test/qemu/guest/guest.h"
 
 namespace dcfs {
