@@ -30,9 +30,8 @@ using ::absl_testing::IsOkAndHolds;
 
 constexpr uint32_t kConnection = 7;
 
-// ConnectionAbort::Open has no test here, as it needs root and a connection of
-// the kernel. The planned guest test on Linux 6.18 and 7.3, of a mount that a
-// signal ends, is to cover it.
+// ConnectionAbort::Open is tested in guest/ring_connection_test.cc, as it needs
+// root and a connection of the kernel.
 
 // A directory that stands for fusectl, with one connection; and for the
 // device one end of a socket pair, which polls POLLHUP once the other is

@@ -364,6 +364,7 @@ cc_library(
     name = "ring_slot",
     srcs = ["ring_slot.cc"],
     hdrs = ["ring_slot.h"],
+    visibility = ["//visibility:public"],
     deps = [
         ":fuse_wire",
         ":linux_uapi_fuse",
@@ -409,6 +410,7 @@ cc_library(
     name = "ring_threads",
     srcs = ["ring_threads.cc"],
     hdrs = ["ring_threads.h"],
+    visibility = ["//visibility:public"],
     deps = [
         "@absl//absl/status:status_macros",
         "@absl//absl/status:statusor",
@@ -440,6 +442,7 @@ cc_library(
     name = "kernel_ring",
     srcs = ["kernel_ring.cc"],
     hdrs = ["kernel_ring.h"],
+    visibility = ["//visibility:public"],
     deps = [
         "@absl//absl/status",
         "@absl//absl/status:status_macros",
@@ -472,6 +475,7 @@ cc_library(
     name = "file_system",
     srcs = ["file_system.cc"],
     hdrs = ["file_system.h"],
+    visibility = ["//visibility:public"],
     deps = [
         ":fuse_wire",
         ":linux_uapi_fuse",
@@ -563,6 +567,7 @@ cc_library(
     name = "connection_end",
     srcs = ["connection_end.cc"],
     hdrs = ["connection_end.h"],
+    visibility = ["//visibility:public"],
     deps = [
         "@absl//absl/status",
         "@absl//absl/status:status_macros",
@@ -601,6 +606,7 @@ cc_library(
     name = "init_answer",
     srcs = ["init_answer.cc"],
     hdrs = ["init_answer.h"],
+    visibility = ["//visibility:public"],
     deps = [
         ":fuse_device",
         ":fuse_wire",
@@ -642,6 +648,7 @@ cc_library(
     name = "ring_server",
     srcs = ["ring_server.cc"],
     hdrs = ["ring_server.h"],
+    visibility = ["//visibility:public"],
     deps = [
         ":device_messages",
         ":ring_slot",
