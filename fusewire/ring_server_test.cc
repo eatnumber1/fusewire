@@ -124,5 +124,16 @@ TEST_F(RingServerTest, AStartThatTheKernelRefusesFails) {
               IsOkAndHolds(EOPNOTSUPP));
 }
 
+TEST_F(RingServerTest, AThreadThatCannotStartFailsTheStart) {
+  auto on_failure = [](const absl::Status &status) {
+    ADD_FAILURE() << "Start says it: " << status;
+  };
+  RingServer threads(file_, kPayloadSize, server_, *pool_, on_failure);
+  // No machine that runs this has the last CPU that a mask can name.
+  std::vector<RingThread> plan = {{.cpu = CPU_SETSIZE - 1, .queues = {0}}};
+  EXPECT_THAT(bedrock::GetErrnoFromStatus(threads.Start(plan)),
+              IsOkAndHolds(EINVAL));
+}
+
 }  // namespace
 }  // namespace fusewire
