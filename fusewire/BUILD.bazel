@@ -260,6 +260,7 @@ cc_library(
       "@bedrock//bedrock:status",
       "@bedrock//bedrock:syscalls",
       "@bedrock//bedrock:termination_signals",
+      "@absl//absl/algorithm:container",
       "@absl//absl/cleanup",
       "@absl//absl/container:flat_hash_map",
       "@absl//absl/container:flat_hash_set",
