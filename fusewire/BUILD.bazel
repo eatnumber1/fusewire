@@ -375,6 +375,7 @@ cc_test(
         "@liburing",
         "@ringwork//ringwork:co",
         "@ringwork//ringwork:io",
+        "@ringwork//ringwork/testonly:fake_io",
     ],
 )
 

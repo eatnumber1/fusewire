@@ -26,8 +26,9 @@ namespace fusewire {
 //   }
 //
 // The kernel writes to it while one of the three coroutines waits, and
-// io_uring cannot cancel them: they end with a request, or with ENOTCONN once
-// the connection has ended.
+// io_uring cannot cancel them: they end with a request, or with ENOTCONN or
+// ECONNABORTED once the connection has ended. One that starts in a scope that
+// is cancelled already gives ECANCELED, and the kernel sees no command.
 class RingSlot {
  public:
   // For the kernel's queue `queue`, which is that of the CPU of this number.

@@ -33,6 +33,7 @@
 #include "gtest/gtest.h"
 #include "ringwork/co.h"
 #include "ringwork/io.h"
+#include "ringwork/testonly/fake_io.h"
 
 namespace fusewire {
 namespace {
@@ -196,6 +197,14 @@ TEST_F(RingSlotTest, AnErrnoGoesOutNegativeAndWithoutAPayload) {
   EXPECT_THAT(queue_.reply(), SizeIs(0));
   queue_.Fail(ENOTCONN);
   EXPECT_THAT(second.result(), EndedWith(ENOTCONN));
+}
+
+TEST_F(RingSlotTest, WithoutARingThereIsNoCommand) {
+  co::FakeIo calls;
+  calls.FinishAtOnce();
+  co::Request<absl::Status> request(calls, slot_.Register());
+  request.Start();
+  EXPECT_THAT(request.result(), EndedWith(EOPNOTSUPP));
 }
 
 }  // namespace
