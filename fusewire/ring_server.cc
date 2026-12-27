@@ -62,12 +62,13 @@ struct Reader {
   co::Request<absl::Status> request;
 };
 
-// Whether `ended`, a slot's or the reader's, is something else than the
-// connection's end.
-bool IsFailure(const absl::Status &ended) {
+// Whether `ended`, a slot's or the reader's, is the connection's end, and not
+// something else that went wrong.
+bool IsEnd(const absl::Status &ended) {
   int error = bedrock::StatusToErrno(ended);
-  return error != ENOTCONN && error != ECONNABORTED && error != ENODEV;
+  return error == ENOTCONN || error == ECONNABORTED || error == ENODEV;
 }
+bool IsFailure(const absl::Status &ended) { return !IsEnd(ended); }
 
 }  // namespace
 
@@ -116,14 +117,27 @@ class RingServer::Lane {
     }
     Wake();
   }
-  // Does what the calls of Interrupt asked for. After RunOnce and not within
-  // it: the kernel lets a request be interrupted a moment before this thread
-  // has its completion, and RunOnce returns with none left.
+  // Has the thread cancel each request that it serves, and each that it still
+  // gets, for the connection has ended. From any thread.
+  void CancelAll() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    {
+      absl::MutexLock lock(mutex_);
+      cancel_all_ = true;
+    }
+    Wake();
+  }
+  // Does what those two asked for. After RunOnce and not within it: the kernel
+  // lets a request be interrupted a moment before this thread has its
+  // completion, and RunOnce returns with none left.
   void HandleInterrupts() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
     for (uint64_t unique : TakeInterrupts()) {
       for (const std::unique_ptr<Served> &slot : slots_) {
         slot->slot.Interrupt(unique);
       }
+    }
+    if (!CancelsAll()) return;
+    for (const std::unique_ptr<Served> &slot : slots_) {
+      slot->slot.Interrupt(slot->slot.header().unique);
     }
   }
 
@@ -155,6 +169,10 @@ class RingServer::Lane {
     absl::MutexLock lock(mutex_);
     return std::exchange(interrupts_, {});
   }
+  bool CancelsAll() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    absl::MutexLock lock(mutex_);
+    return cancel_all_;
+  }
 
   bedrock::FileDescriptor wake_;
   // What other threads answered.
@@ -166,6 +184,10 @@ class RingServer::Lane {
   std::optional<Reader> reader_;
   absl::Mutex mutex_;
   std::vector<uint64_t> interrupts_ ABSL_GUARDED_BY(mutex_);
+  // Stays set: a slot may still get a request after this. The kernel wakes the
+  // reader of the device before it stops the ring's queues
+  // (fs/fuse/dev.c:fuse_abort_conn, Linux v6.18).
+  bool cancel_all_ ABSL_GUARDED_BY(mutex_) = false;
 };
 
 absl::Status RingServer::Start(std::span<const RingThread> plan) {
@@ -201,6 +223,11 @@ void RingServer::Started(const absl::Status &status) {
 void RingServer::Interrupt(uint64_t unique) {
   absl::MutexLock lock(mutex_);
   for (Lane *lane : lanes_) lane->Interrupt(unique);
+}
+
+void RingServer::CancelAll() {
+  absl::MutexLock lock(mutex_);
+  for (Lane *lane : lanes_) lane->CancelAll();
 }
 
 void RingServer::Run(const RingThread &thread, bool reads_device) {
@@ -244,10 +271,12 @@ void RingServer::Run(const RingThread &thread, bool reads_device) {
 }
 
 absl::Status RingServer::RunToEnd(Lane &lane, bool reported) {
+  bool ended = false;
   while (true) {
     lane.HandleInterrupts();
     absl::Status failure = lane.Ended(&IsFailure);
     if (!failure.ok() && !std::exchange(reported, true)) on_failure_(failure);
+    if (!lane.Ended(&IsEnd).ok() && !std::exchange(ended, true)) CancelAll();
     if (lane.AllEnded()) return absl::OkStatus();
     if (absl::Status ran = lane.RunOnce(); !ran.ok()) {
       if (!reported) on_failure_(ran);
