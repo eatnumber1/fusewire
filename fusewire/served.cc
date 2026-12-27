@@ -46,6 +46,7 @@ bool IsInitFlag(InitFlag flag) {
     case InitFlag::kDoReaddirplus:
     case InitFlag::kReaddirplusAuto:
     case InitFlag::kAsyncDio:
+    case InitFlag::kParallelDirops:
     case InitFlag::kPosixAcl:
     case InitFlag::kMaxPages:
     case InitFlag::kCacheSymlinks:

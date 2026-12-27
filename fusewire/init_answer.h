@@ -16,7 +16,8 @@ namespace fusewire {
 // Reads the FUSE_INIT that waits in `device` once the mount is made
 // (fs/fuse/inode.c:fuse_send_init, Linux v6.18), and answers it with what
 // `choose` returns and FUSE over io_uring. After this the kernel holds requests
-// back until every queue has a RingSlot.
+// back until every queue has a RingSlot. It also lets lookups and reads of one
+// directory run at the same time, as the threads of a RingServer do.
 //
 // Returns the `payload_size` that a RingSlot of the connection needs. When the
 // kernel does not offer the ring, or `choose` fails, nothing is answered, and
