@@ -54,6 +54,22 @@ and an include `"fusewire/fuse_wire.h"`.
 of `fuse_request` and `session_loop` need both. They are in dircachefs, which has
 the harness that boots a kernel for them, and so are the proofs of the decoder.
 
+## BuildBuddy
+
+`--config=remote` builds and tests on [BuildBuddy](https://app.buildbuddy.io).
+Its key stays out of this repository: put these lines in your `~/.bazelrc`, the
+last one to make it the default.
+
+```
+common:remote --remote_header=x-buildbuddy-api-key=KEY
+common:remote --bes_header=x-buildbuddy-api-key=KEY
+common --config=remote
+```
+
+Without them everything is built on your machine. `--config=local` does that for
+one command where the default is remote. CI builds on BuildBuddy when the
+repository has the secret `BUILDBUDDY_API_KEY`, and on its runner when not.
+
 ## Licence
 
 [PolyForm Noncommercial 1.0.0](LICENSE). A commercial use needs a licence of its
