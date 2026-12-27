@@ -38,7 +38,8 @@ class RingServer {
   // `on_failure` gets what stopped a queue, after a good Start, while the
   // connection had not ended: programs would wait for that queue for ever. So
   // it ends the connection. It is called on any of the threads, perhaps on
-  // several at once.
+  // several at once, and perhaps while the connection is already ending: the
+  // kernel may then answer a reply with ENOENT.
   RingServer(const bedrock::FileDescriptor &device, size_t payload_size,
              RequestServer &server, co::ThreadPool &pool,
              absl::FunctionRef<void(const absl::Status &)> on_failure
