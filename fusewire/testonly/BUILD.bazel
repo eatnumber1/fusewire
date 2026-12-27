@@ -25,11 +25,11 @@ cc_library(
     ],
 )
 
-cc_test(
-    name = "fuse_read_buffer_test",
-    size = "small",
-    timeout = "short",
+cc_library(
+    name = "fuse_read_buffer_test_lib",
+    testonly = True,
     srcs = ["fuse_read_buffer_test.cc"],
+    visibility = ["//visibility:public"],
     deps = [
         ":fuse_read_buffer",
         "@bedrock//bedrock:backing_syscalls",
@@ -38,6 +38,17 @@ cc_test(
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:process",
         "@absl//absl/status:status_matchers",
+        "@googletest//:gtest",
+    ],
+    alwayslink = True,
+)
+
+cc_test(
+    name = "fuse_read_buffer_test",
+    size = "small",
+    timeout = "short",
+    deps = [
+        ":fuse_read_buffer_test_lib",
         "@googletest//:gtest_main",
     ],
 )
@@ -62,11 +73,11 @@ cc_library(
     ],
 )
 
-cc_test(
-    name = "observed_test",
-    size = "small",
-    timeout = "short",
+cc_library(
+    name = "observed_test_lib",
+    testonly = True,
     srcs = ["observed_test.cc"],
+    visibility = ["//visibility:public"],
     deps = [
         ":observed",
         "@bedrock//bedrock:span_of",
@@ -76,6 +87,17 @@ cc_test(
         "@absl//absl/status:status_matchers",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
+        "@googletest//:gtest",
+    ],
+    alwayslink = True,
+)
+
+cc_test(
+    name = "observed_test",
+    size = "small",
+    timeout = "short",
+    deps = [
+        ":observed_test_lib",
         "@googletest//:gtest_main",
     ],
 )

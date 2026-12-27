@@ -72,11 +72,11 @@ cc_library(
     ],
 )
 
-cc_test(
-    name = "fuse_wire_test",
-    size = "small",
-    timeout = "short",
+cc_library(
+    name = "fuse_wire_test_lib",
+    testonly = True,
     srcs = ["fuse_wire_test.cc"],
+    visibility = ["//visibility:public"],
     deps = [
       ":fuse_wire",
       "@bedrock//bedrock:span_of",
@@ -87,7 +87,18 @@ cc_test(
       "@absl//absl/status:status_matchers",
       "@absl//absl/status:statusor",
       "@absl//absl/time",
-      "@googletest//:gtest_main",
+      "@googletest//:gtest",
+    ],
+    alwayslink = True,
+)
+
+cc_test(
+    name = "fuse_wire_test",
+    size = "small",
+    timeout = "short",
+    deps = [
+        ":fuse_wire_test_lib",
+        "@googletest//:gtest_main",
     ],
 )
 
@@ -140,11 +151,11 @@ cc_library(
     ],
 )
 
-cc_test(
-    name = "fuse_layout_test",
-    size = "small",
-    timeout = "short",
+cc_library(
+    name = "fuse_layout_test_lib",
+    testonly = True,
     srcs = ["fuse_layout_test.cc"],
+    visibility = ["//visibility:public"],
     deps = [
         ":fuse_layout_facts",
         ":fuse_layout_facts_6_12",
@@ -153,6 +164,17 @@ cc_test(
         ":fuse_layout_facts_vendored",
         "@absl//absl/container:btree",
         "@absl//absl/strings",
+        "@googletest//:gtest",
+    ],
+    alwayslink = True,
+)
+
+cc_test(
+    name = "fuse_layout_test",
+    size = "small",
+    timeout = "short",
+    deps = [
+        ":fuse_layout_test_lib",
         "@googletest//:gtest_main",
     ],
 )
@@ -177,16 +199,27 @@ cc_library(
     ],
 )
 
+cc_library(
+    name = "fuse_mount_test_lib",
+    testonly = True,
+    srcs = ["fuse_mount_test.cc"],
+    visibility = ["//visibility:public"],
+    deps = [
+      ":fuse_mount",
+      "@googletest//:gtest",
+    ],
+    alwayslink = True,
+)
+
 # The mount's data. The mount itself is every guest test's that mounts
 # dcfs; //test/qemu:mount_flags_mirror_test pins its call and its failures.
 cc_test(
     name = "fuse_mount_test",
     size = "small",
     timeout = "short",
-    srcs = ["fuse_mount_test.cc"],
     deps = [
-      ":fuse_mount",
-      "@googletest//:gtest_main",
+        ":fuse_mount_test_lib",
+        "@googletest//:gtest_main",
     ],
 )
 
@@ -255,17 +288,28 @@ cc_library(
     ],
 )
 
-cc_test(
-    name = "fuse_device_test",
-    size = "small",
-    timeout = "short",
+cc_library(
+    name = "fuse_device_test_lib",
+    testonly = True,
     srcs = ["fuse_device_test.cc"],
+    visibility = ["//visibility:public"],
     deps = [
         ":fuse_device",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@absl//absl/status:status_matchers",
+        "@googletest//:gtest",
+    ],
+    alwayslink = True,
+)
+
+cc_test(
+    name = "fuse_device_test",
+    size = "small",
+    timeout = "short",
+    deps = [
+        ":fuse_device_test_lib",
         "@googletest//:gtest_main",
     ],
 )
