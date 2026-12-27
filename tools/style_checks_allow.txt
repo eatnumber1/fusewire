@@ -6,7 +6,6 @@ fusewire/decoder_check_test.cc|ItemOf|pointer_without_nullability|1
 fusewire/decoder_check_test.cc|ShapeRow|failure_dropped|2
 fusewire/decoder_reference.cc|ParseItems|status_without_builder|3
 fusewire/fuse_request.cc|FuseRequest::~FuseRequest|misc-include-cleaner|1
-fusewire/ring_slot.cc|PrepareCommand|raw_fd_access|1
 fusewire/session_loop.cc|SessionLoop::Drain|google-runtime-int|1
 fusewire/session_loop.h|<file scope>|pointer_without_nullability|3
 kernel/extract/analysis.cc|<file scope>|cppcoreguidelines-use-enum-class|2

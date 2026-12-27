@@ -140,8 +140,6 @@ class ReadlinkServer final : public RequestServer {
  public:
   static constexpr std::string_view kTarget = "target";
 
-  // RingSlot::Serve awaits it where it calls it.
-  // NOLINTNEXTLINE(cppcoreguidelines-avoid-reference-coroutine-parameters)
   co::Co<absl::StatusOr<size_t>> Serve(RingSlot &slot) override {
     if (slot.header().opcode != FUSE_READLINK) {
       co_return bedrock::ErrnoToStatus(ENOENT, "served");

@@ -32,6 +32,7 @@
 #include "fusewire/ring_slot.h"
 #include "fusewire/ring_threads.h"
 #include "ringwork/co.h"
+#include "ringwork/inbox.h"
 #include "ringwork/io.h"
 #include "ringwork/pool.h"
 #include "ringwork/ring.h"
@@ -60,10 +61,10 @@ class Lane {
   // Makes the ring.
   absl::Status Open(co::ThreadPool &pool) {
     ABSL_ASSIGN_OR_RETURN(wake_, bedrock::syscalls::eventfd(0));
-    blocking_.emplace(pool, [this] { Wake(); });
+    blocking_.emplace(pool, inbox_);
     ABSL_ASSIGN_OR_RETURN(
         ring_, co::Ring::Create(kRingEntries, *blocking_, wake_,
-                                [this] { blocking_->FinishAnswered(); }));
+                                [this] { inbox_.FinishAnswered(); }));
     return absl::OkStatus();
   }
 
@@ -98,6 +99,8 @@ class Lane {
 
  private:
   bedrock::FileDescriptor wake_;
+  // What other threads answered.
+  co::Inbox inbox_{[this] { Wake(); }};
   // Set by Open.
   std::optional<co::PoolIo> blocking_;
   absl_nullable std::unique_ptr<co::Ring> ring_;

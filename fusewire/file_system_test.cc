@@ -77,8 +77,6 @@ struct statvfs Stats() {
 }
 
 // Writes down what is asked of it, and answers with the values above.
-// FileSystemServer awaits each coroutine where it calls it.
-// NOLINTBEGIN(cppcoreguidelines-avoid-reference-coroutine-parameters)
 class FakeFileSystem final : public FileSystem {
  public:
   // The methods called, each with the node of the header.
@@ -292,8 +290,6 @@ class FakeFileSystem final : public FileSystem {
     return status;
   }
 };
-// NOLINTEND(cppcoreguidelines-avoid-reference-coroutine-parameters)
-
 template <typename T>
 std::string Raw(const T &value) {
   auto bytes = std::bit_cast<std::array<char, sizeof(T)>>(value);

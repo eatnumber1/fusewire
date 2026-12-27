@@ -48,8 +48,6 @@ constexpr size_t kPayloadSize = 8192;
 // Records the CPU of each request, and replies with nothing.
 class CpuRecorder final : public RequestServer {
  public:
-  // RingSlot::Serve awaits it where it calls it.
-  // NOLINTNEXTLINE(cppcoreguidelines-avoid-reference-coroutine-parameters)
   co::Co<absl::StatusOr<size_t>> Serve(RingSlot &) override
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
     Record();

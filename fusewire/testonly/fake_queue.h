@@ -16,6 +16,7 @@
 
 #include "absl/base/nullability.h"
 #include "bedrock/span_of.h"
+#include "ringwork/inbox.h"
 #include "ringwork/io.h"
 
 namespace fusewire {
@@ -44,6 +45,7 @@ class FakeQueue final : public co::Io {
     return std::nullopt;
   }
   void Cancel(co::Operation &operation) override;
+  co::Inbox &inbox() override { return inbox_; }
 
   // Hands the slot a request.
   void Send(uint32_t opcode, uint64_t unique, std::string_view op_header,
@@ -77,6 +79,8 @@ class FakeQueue final : public co::Io {
   static constexpr uint64_t kCommitId = 43;
 
  private:
+  // Nothing answers here.
+  co::Inbox inbox_{[] {}};
   co::Operation *absl_nullable operation_ = nullptr;
   co::RingEntry entry_ = {};
   fuse_uring_cmd_req command_ = {};

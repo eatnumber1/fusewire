@@ -24,9 +24,6 @@
 #include "fusewire/ring_slot.h"
 #include "ringwork/co.h"
 
-// Each coroutine here is awaited where it is called,
-// by a caller that has what the references name.
-// NOLINTBEGIN(cppcoreguidelines-avoid-reference-coroutine-parameters)
 namespace fusewire {
 namespace {
 
@@ -397,5 +394,3 @@ co::Co<absl::StatusOr<size_t>> FileSystemServer::Serve(RingSlot &slot) {
 }
 
 }  // namespace fusewire
-
-// NOLINTEND(cppcoreguidelines-avoid-reference-coroutine-parameters)
