@@ -41,8 +41,11 @@ namespace {
 
 using ::absl_testing::IsOk;
 using ::absl_testing::IsOkAndHolds;
+using ::testing::AllOf;
 using ::testing::ElementsAre;
 using ::testing::Eq;
+using ::testing::Gt;
+using ::testing::Lt;
 using ::testing::Optional;
 using ::testing::Pair;
 using ::testing::ResultOf;
@@ -138,6 +141,27 @@ TEST_F(DeviceMessagesTest, ReadsAllThatIsThereAndThenWaits) {
   io_.Finish(0);
   EXPECT_THAT(request.result(),
               Optional(ResultOf(&bedrock::StatusToErrno, Eq(EIO))));
+}
+
+TEST_F(DeviceMessagesTest, ManyMessagesLetOthersRunBetweenThem) {
+  // chosen: several times what it reads in one go.
+  constexpr size_t kMany = 100;
+  for (size_t i = 0; i < kMany; ++i) {
+    Send(FUSE_FORGET, Raw(fuse_forget_in{.nlookup = kLookups}));
+  }
+  co::Request<absl::Status> request(
+      io_, ServeDevice(device_, kPayloadSize, server_, Record()));
+  request.Start();
+  // It waits, though the device has more.
+  EXPECT_THAT(server_.forgets.size(), AllOf(Gt(0), Lt(kMany)));
+  for (size_t before = 0; server_.forgets.size() < kMany;) {
+    ASSERT_THAT(server_.forgets.size(), Gt(before));
+    before = server_.forgets.size();
+    ASSERT_THAT(io_.in_flight(), Eq(1));
+    io_.Finish(0);
+  }
+  kernel_ = bedrock::FileDescriptor();
+  io_.Finish(0);
 }
 
 TEST_F(DeviceMessagesTest, ARequestThatBelongsOnARingIsAnsweredEio) {
