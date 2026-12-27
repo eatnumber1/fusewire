@@ -190,7 +190,13 @@ int take(struct fuse_req *req) {
         "  void **p = &req->ring_entry;\n}",
         "struct fuse_req *other(void);\n"
         "struct shadow *by_a_cast(void) {\n"
-        "  return (struct shadow *)other()->ring_entry;\n}"}) {
+        "  return (struct shadow *)other()->ring_entry;\n}",
+        // Taken out as what it is not.
+        "void another_in(struct fuse_req *req, struct shadow *s) {\n"
+        "  req->ring_entry = s;\n}",
+        "void untyped_in(struct fuse_req *req, void *p) {\n"
+        "  req->ring_entry = p;\n}",
+        "void moved(struct fuse_req *req) { req->ring_entry += 8; }"}) {
     EXPECT_THAT(RequestRows(absl::StrCat(kKeeps, other)),
                 UnorderedElementsAre(row))
         << other;

@@ -7129,9 +7129,27 @@ bool Engine::IsWhereError(const Expr *absl_nonnull e,
              });
 }
 
+// Whether `store`, null for none, is `=` of NULL or of a value of the pointer
+// type `kept`, by its canonical name.
+bool PutsIn(const clang::BinaryOperator *absl_nullable store,
+            std::string_view kept, ASTContext &context) {
+  if (store == nullptr || store->getOpcode() != clang::BO_Assign) {
+    return false;
+  }
+  const Expr *value = store->getRHS();
+  return value->isNullPointerConstant(context,
+                                      Expr::NPC_ValueDependentIsNotNull) !=
+             Expr::NPCK_NotNull ||
+         value->IgnoreParenImpCasts()
+                 ->getType()
+                 .getCanonicalType()
+                 .getUnqualifiedType()
+                 .getAsString() == kept;
+}
+
 // Whether `store` puts a pointer of type `type` in a field of a request that is
-// a void *, as fuse_uring_add_to_pq (dev_uring.c) does, and nobody takes
-// another type of pointer out of it, or its address.
+// a void *, as fuse_uring_add_to_pq (dev_uring.c) does, and nobody puts another
+// type of pointer in it but NULL, or takes one out of it, or its address.
 bool Engine::IsStoredAsTaken(const clang::BinaryOperator *absl_nonnull store,
                              clang::QualType type) {
   const auto *member =
@@ -7159,7 +7177,7 @@ bool Engine::IsStoredAsTaken(const clang::BinaryOperator *absl_nonnull store,
     }
     const Stmt *parent = ParentStmt(used, context);
     if (!IsLoad(parent)) {
-      return Assignment(parent) != nullptr;
+      return PutsIn(Assignment(parent), kept, context);
     }
     const auto *value = llvm::cast<Expr>(parent);
     const Stmt *user = ParentStmt(value, context);

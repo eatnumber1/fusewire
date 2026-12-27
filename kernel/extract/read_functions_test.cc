@@ -101,6 +101,33 @@ TEST(ReadFunctionsTest, AMacroIsItsLines) {
   EXPECT_THAT(DefinitionsOf(macros, "ONE"), IsEmpty());
 }
 
+TEST(ReadFunctionsTest, ATableIsItsLines) {
+  constexpr std::string_view kTables = R"(
+extern const struct ops table;
+static const struct ops table  = {
+	.copy = copy,
+};
+static struct ops table_of[] = {
+	{ .copy = copy },
+};
+static struct ops *user = &table;
+)";
+  EXPECT_EQ(DefinitionsOf(kTables, "table"),
+            "static const struct ops table = { .copy = copy, };");
+  EXPECT_EQ(DefinitionsOf(kTables, "table_of"),
+            "static struct ops table_of[] = { { .copy = copy }, };");
+  EXPECT_THAT(DefinitionsOf(kTables, "user"), IsEmpty());
+  EXPECT_THAT(DefinitionsOf("struct ops table = {\n", "table"), IsEmpty());
+}
+
+TEST(ReadFunctionsTest, ASettledSourceIsReadAsAnyOther) {
+  constexpr std::string_view kPlain =
+      "read copy | counted | a.c:copy a.c:none? | w\n";
+  constexpr std::string_view kSettled =
+      "read copy | counted | a.c:copy= a.c:none?= | w\n";
+  EXPECT_EQ(Asked(kPlain), Asked(kSettled));
+}
+
 TEST(ReadFunctionsTest, ARuleHasItsWords) {
   constexpr std::string_view kRule =
       "read no-copy | rule | a.c:copy | it is not copied\n";
@@ -108,6 +135,16 @@ TEST(ReadFunctionsTest, ARuleHasItsWords) {
   ASSERT_THAT(read, absl_testing::IsOk());
   EXPECT_EQ(read->at("no-copy").does, ReadFunction::Does::kRule);
   EXPECT_EQ(read->at("no-copy").words, "it is not copied");
+}
+
+TEST(ReadFunctionsTest, ACountedObjectHasItsWords) {
+  constexpr std::string_view kCounted =
+      "read copy | counted | a.c:copy a.c:my_copy | each has its own\n";
+  absl::StatusOr<ReadFunctions> read =
+      Read(absl::StrCat(kCounted, Asked(kCounted)));
+  ASSERT_THAT(read, absl_testing::IsOk());
+  EXPECT_EQ(read->at("copy").does, ReadFunction::Does::kCounted);
+  EXPECT_EQ(read->at("copy").words, "each has its own");
 }
 
 TEST(ReadFunctionsTest, AFunctionIsReadAsItIs) {

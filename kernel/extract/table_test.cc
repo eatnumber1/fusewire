@@ -80,7 +80,8 @@ TEST(TableTest, AFileIsTheHeaderOfTheOldOneAndTheSortedRowsOfItsKind) {
 // An opcode some send of which is not a derived row (a refusal naming it, a
 // hand-built request) is listed once, in numeric order; a refusal or a
 // hand-built request that names no opcode could be any, and is counted, as is a
-// row of an object that was sent before a request was made of it.
+// row of an object that was sent before a request was made of it, unless a
+// person read that it never is.
 // Derived rows, consumers and the compat row say nothing of completeness.
 TEST(TableTest, TheIncompleteOpcodesAreThoseOfEverySendNotDerived) {
   std::vector<std::string> rows = {
@@ -95,6 +96,7 @@ TEST(TableTest, TheIncompleteOpcodesAreThoseOfEverySendNotDerived) {
       absl::StrCat("7.3.9 dev.c:other not modelled: hand-built request | ",
                    "opcode not derived: `x`"),
       "7.3.9 a.c:o#1 derived | via=x | opcode=0[never stored] | in=- | out=-",
+      "7.3.9 a.c:p#1 derived | via=x | opcode=0[never stored] | unsent=p",
       "7.3.9 a.c:m consumer not modelled",
       "7.3.9 a.c:n compat not derived: minor is used"};
   EXPECT_THAT(IncompleteRow("7.3.9", rows),

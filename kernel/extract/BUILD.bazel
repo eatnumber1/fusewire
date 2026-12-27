@@ -431,6 +431,50 @@ cc_test(
     ],
 )
 
+# The objects a count sends, and what a person read of it (counts.h).
+cc_library(
+    name = "counts_lib",
+    srcs = ["counts.cc"],
+    hdrs = ["counts.h"],
+    tags = ["clang_libraries"],
+    visibility = ["//visibility:private"],
+    deps = [
+        ":program_lib",
+        ":read_functions_lib",
+        ":table_lib",
+        "//third_party/clang:analysis",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/base:nullability",
+        "@absl//absl/container:btree",
+        "@absl//absl/status",
+        "@absl//absl/status:status_macros",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:status",
+    ],
+)
+
+cc_test(
+    name = "counts_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["counts_test.cc"],
+    tags = ["clang_libraries"],
+    deps = [
+        ":analysis_lib",
+        ":counts_lib",
+        ":read_functions_lib",
+        "//third_party/clang:analysis",
+        "//third_party/clang:tooling",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
 # For what a function of fs/fuse runs (askers.h).
 cc_library(
     name = "askers_lib",
@@ -667,6 +711,7 @@ cc_binary(
     deps = [
         ":analysis_lib",
         ":copies_lib",
+        ":counts_lib",
         ":replies_lib",
         ":inputs_lib",
         ":opcodes_lib",

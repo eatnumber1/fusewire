@@ -67,7 +67,8 @@ absl::StatusOr<std::string> IncompleteRow(std::string_view kernel,
   for (std::string_view row : rows) {
     if (KindOf(row) != RowKind::kRefusal &&
         !absl::StrContains(row, kHandBuiltRow) &&
-        !absl::StrContains(row, kUnfilledRow)) {
+        (!absl::StrContains(row, kUnfilledRow) ||
+         absl::StrContains(row, kUnsent))) {
       continue;
     }
     absl::StatusOr<std::optional<OpField>> op = OpFieldOf(row);

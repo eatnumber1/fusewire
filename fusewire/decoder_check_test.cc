@@ -6,14 +6,13 @@
 // test is the check that they say what the table says, for every op the table
 // has a derived row for.
 
-// WHAT "CHECKED" MEANS. table.txt says that while some rows name no op (the
-// `rows naming no opcode: C` of its `incomplete opcodes` rows, above 0 on
-// every kernel) no op's rows may be called complete. So an op checked here
-// agrees with every DERIVED shape of it, on all three pinned kernels, not
-// with every shape the kernel can send: a shape the extractor did not derive
-// is not compared. An op is checked fully, and need not be listed, when on
-// every pinned kernel that has it in its enum the table has a derived row for
-// it and no refusal or hand-built request names it. An op checked only
+// WHAT "CHECKED" MEANS. An op checked here agrees with every DERIVED shape of
+// it, on all three pinned kernels. Those are all that the kernel can send while
+// table.txt has the op's rows complete: its `incomplete opcodes` rows list no
+// op and have `rows naming no opcode: 0`. Else a shape the extractor did not
+// derive is not compared. An op is checked fully, and need not be listed, when
+// on every pinned kernel that has it in its enum the table has a derived row
+// for it and no refusal or hand-built request names it. An op checked only
 // against some of its rows is also listed in decoder_unchecked.txt as `partly`;
 // an op with no row is only listed. The file's reasons must match the rows, or
 // the test fails.
@@ -401,9 +400,9 @@ LineKind KindOfLine(std::string_view line,
   }
   for (std::string_view known :
        {" consumer modelled: ", " consumer not modelled",
-        " not modelled: hand-built request",
-        " incomplete opcodes: ", " ops compared with ", " compat unconditional",
-        " compat not derived", " copy#", " copy: ", " reply#", " rule "}) {
+        " not modelled: hand-built request", " incomplete opcodes: ",
+        " ops compared with ", " compat unconditional", " compat not derived",
+        " copy#", " copy: ", " reply#", " rule ", " counted "}) {
     if (absl::StrContains(line, known)) {
       return LineKind::kOther;
     }

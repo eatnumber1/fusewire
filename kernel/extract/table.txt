@@ -21,17 +21,19 @@
 #   the callee's body only compares it (IS_ERR);
 #   it goes to kfree or kmem_cache_free, which nobody has it back from;
 #   memset puts zeros there, and a pointer of zeros is NULL;
-#   it is put in a void * of struct fuse_req (`ring_entry`) that every load in
-#   fs/fuse converts back to the type that was put in;
+#   it is put in a void * of struct fuse_req (`ring_entry`) that every other
+#   store in fs/fuse puts that type or NULL in, and every load converts back;
 #   a tracepoint gives it, as a number, to a BPF program, whose writes no source
 #   of the kernel says.
-# Three more things are believed, not derived. Nothing goes back to an object
-# from the address one past its end, where fuse_retrieve keeps its arrays. The
-# linker discards `.discard.addressable`, by which EXPORT_SYMBOL names a
-# function; another module that calls one of fs/fuse's exported senders has no
-# row, as any source that is not given has none. And assembly beside fs/fuse's
-# code that only puts data in sections that are not run, or is the trampoline of
-# a static call to a function that does not send, sends nothing.
+# Three more things are believed, not derived. THE EXTRACTOR CHECKS NEITHER OF
+# THE FIRST TWO, so a later kernel that breaks one goes unnoticed: read them
+# again for each. Nothing goes back to an object from the address one past its
+# end, where fuse_retrieve keeps its arrays. The linker discards
+# `.discard.addressable`, by which EXPORT_SYMBOL names a function; another
+# module that calls one of fs/fuse's exported senders has no row, as any source
+# that is not given has none. And assembly beside fs/fuse's code that only puts
+# data in sections that are not run, or is the trampoline of a static call to a
+# function that does not send, sends nothing.
 #
 # STAGE: call-site; compat rewrite not applied. A row is what the function
 # holds in its local `struct fuse_args`, or in the one that a local struct of it
@@ -159,11 +161,19 @@
 # What a consumer may conclude:
 # every derived row is a shape the kernel may send. The derived rows of an
 # opcode are the complete set of its shapes only if the opcode is not listed
-# AND C is 0, for a row that names no opcode may be a send of any. C is 4 on
-# every kernel here, and none is a refusal: they are fuse_file_put's rows with
-# `opcode=`, of RELEASE's object sent before fuse_prepare_release filled it. The
-# kernel's reference count of the open file rules that out, which no store
-# says, so the rows stay: but for them each opcode's rows are complete.
+# AND C is 0, for a row that names no opcode may be a send of any. On every
+# kernel here no opcode is listed and C is 0. So the derived rows of each opcode
+# are all of its shapes, on /dev/fuse and its io_uring queue, as far as what is
+# taken for granted holds: what this header says so of, and the `counted` rows.
+#   KERNEL counted NAME | FILE:FUNC FILE:FUNC | WORDS
+# an object that NAME sends when a count ends, and why it is always filled by
+# then, as a person read it in those functions (counts_read.txt): the file's
+# count of references rules a RELEASE out that was never filled in. No store
+# says that, and part of it is the VFS's and iomap's: this is read and not
+# derived. The rows of such an object unfilled are here still, with `opcode=`;
+# each ends in ` | unsent=NAME`, and C leaves it out. The rows fail to be made
+# when one of the functions changes, or when one more of fs/fuse leads to a
+# change of the count by calls, however many, or a table holds one that does.
 #   KERNEL op VALUE NAME | derived=D refused=R hand-built=H | STATUS
 # one row for each enumerator of `enum fuse_opcode` in that kernel's own
 # include/uapi/linux/fuse.h (read from the AST, not from dcfs's header), in
@@ -180,9 +190,15 @@
 # No status says an op's rows are complete: that also needs C above to be 0
 # (a send whose op is a parameter, a function refused whole and an object
 # not followed are rows that name no opcode), and a source of fs/fuse the
-# config does not build (excluded_*.txt) has no row. So `no row names it` does
-# not say the kernel never sends the op: SETUPMAPPING and REMOVEMAPPING are of
-# dax.c and CUSE_INIT is of cuse.c, which these configs leave out. A kernel upgrade
+# config does not build (excluded_*.txt) has no row. OUTSIDE THE TABLE are the
+# protocols of three of those, none of which goes by /dev/fuse, and none of which
+# fusewire serves: CUSE (cuse.c, by /dev/cuse, with CUSE_INIT), virtio-fs
+# (virtio_fs.c, to the host of a virtual machine) and its DAX (dax.c, with
+# SETUPMAPPING and REMOVEMAPPING, which a mount of /dev/fuse never has). The
+# fourth, 6.18.68's notify.c, has notifications that do go by /dev/fuse, and
+# nothing is lost with it: that kernel's Makefile does not name the file, and
+# dev.c has the same functions, whose rows are here. Of CUSE's and DAX's ops `no
+# row names it` says no more than that. A kernel upgrade
 # that adds an opcode to the enum adds a row here, whatever sends it. Two
 # enumerators of one value both get a row, each ending ` | same value as
 # NAME`, with the counts of the value. CUSE_INIT (4096) and the reserved
@@ -209,6 +225,7 @@
 # Regenerated from the kernels, so a new kernel or a derivation rule moves it
 # either way: it is not a list that only shrinks.
 # shrink-only: no
+6.12.122 counted fuse_file_put | fs/fuse/file.c:fuse_file_alloc fs/fuse/file.c:fuse_file_free fs/fuse/file.c:fuse_file_get fs/fuse/file.c:fuse_file_put fs/fuse/file.c:fuse_file_open fs/fuse/file.c:fuse_do_open fs/fuse/file.c:fuse_open fs/fuse/file.c:fuse_link_write_file fs/fuse/file.c:fuse_prepare_release fs/fuse/file.c:fuse_file_release fs/fuse/file.c:fuse_release_common fs/fuse/file.c:fuse_release fs/fuse/file.c:fuse_sync_release fs/fuse/file.c:fuse_io_alloc fs/fuse/file.c:fuse_io_free fs/fuse/file.c:fuse_send_readpages fs/fuse/file.c:fuse_readpages_end fs/fuse/file.c:__fuse_write_file_get fs/fuse/file.c:fuse_write_file_get fs/fuse/file.c:fuse_write_inode= fs/fuse/file.c:fuse_writepage_args_alloc fs/fuse/file.c:fuse_writepage_args_setup fs/fuse/file.c:fuse_writepage_locked? fs/fuse/file.c:fuse_writepages_fill? fs/fuse/file.c:fuse_writepage_add? fs/fuse/file.c:fuse_iomap_writeback_range? fs/fuse/file.c:fuse_iomap_writeback_submit? fs/fuse/file.c:fuse_writepages fs/fuse/file.c:fuse_launder_folio fs/fuse/file.c:fuse_writepages_send fs/fuse/file.c:fuse_flush_writepages= fs/fuse/file.c:fuse_send_writepage fs/fuse/file.c:fuse_writepage_end fs/fuse/file.c:fuse_writepage_free fs/fuse/dir.c:fuse_create_open fs/fuse/dir.c:fuse_dir_open fs/fuse/dir.c:fuse_dir_release fs/fuse/ioctl.c:fuse_priv_ioctl_prepare fs/fuse/ioctl.c:fuse_priv_ioctl_cleanup fs/fuse/ioctl.c:fuse_fileattr_get fs/fuse/ioctl.c:fuse_fileattr_set fs/fuse/file.c:fuse_readahead fs/fuse/file.c:fuse_handle_readahead? fs/fuse/file.c:fuse_iomap_read_folio_range_async? fs/fuse/file.c:fuse_file_operations fs/fuse/file.c:fuse_file_aops fs/fuse/file.c:fuse_writeback_ops? fs/fuse/file.c:fuse_iomap_read_ops? fs/fuse/dir.c:fuse_atomic_open fs/fuse/dir.c:fuse_tmpfile fs/fuse/dir.c:fuse_dir_operations fs/fuse/dir.c:fuse_dir_inode_operations fs/fuse/dir.c:fuse_common_inode_operations fs/fuse/dev.c:fuse_request_end fs/fuse/dev.c:fuse_simple_background? fs/fuse/dev.c:fuse_chan_send_bg? fs/fuse/dev.c:fuse_request_queue_background fs/fuse/dev.c:fuse_request_queue_background_uring? fs/fuse/dev.c:flush_bg_queue fs/fuse/dev.c:fuse_send_one fs/fuse/req.c:fuse_simple_background? fs/fuse/dev_uring.c:fuse_uring_queue_bq_req? fs/open.c:do_dentry_open fs/file_table.c:__fput fs/iomap/buffered-io.c:iomap_writepages fs/iomap/buffered-io.c:iomap_writeback_folio? | who opens a file has the count's first reference and drops it once, right after fuse_prepare_release filled the object: fuse_file_release for the VFS, which releases an opened file once (__fput), or for an ioctl of the kernel's own, or fuse_sync_release where the open fails. A create whose open fails is not released by the VFS as well: do_dentry_open fails after it marked the file opened only for O_DIRECT without a direct_IO, and fuse_file_aops has one. Each other drop is of a reference that fuse_file_get took, and is the only one of it: a read's or a write's is dropped with the memory that holds it, by the request's `end`, which fuse_request_end runs at most once (FR_FINISHED), or by who sent it where fuse_simple_background fails, and then the request was never queued and its `end` never runs; that of a round of write-back is dropped at its end, which fuse_writepages, or iomap_writepages once after each iomap_writeback_folio, or fuse_launder_folio comes to once. So while the first reference is held no other drop is the last
 6.12.122 fs/fuse/acl.c:__fuse_get_acl reply#1 if `(size == 0) || (size == -ENODATA) || (size == -EOPNOTSUPP && fc->no_getxattr)`, which is `(size == 0) || (size == -61) || (size == -95 && fc->no_getxattr)` | then returns 0 | else goes on | for=FUSE_GETXATTR, fuse_common_inode_operations.get_acl, fuse_common_inode_operations.get_inode_acl, fuse_dir_inode_operations.get_acl, fuse_dir_inode_operations.get_inode_acl
 6.12.122 fs/fuse/acl.c:__fuse_get_acl reply#2 if `size == -ERANGE`, which is `size == -34` | then returns -E2BIG | else goes on | for=FUSE_GETXATTR, fuse_common_inode_operations.get_acl, fuse_common_inode_operations.get_inode_acl, fuse_dir_inode_operations.get_acl, fuse_dir_inode_operations.get_inode_acl
 6.12.122 fs/fuse/control.c:fuse_conn_limit_read copy: not the daemon's memory, given to simple_read_from_buffer
@@ -330,12 +347,12 @@
 6.12.122 fs/fuse/file.c:fuse_file_poll#1 derived | via=fuse_simple_request | op=40[FUSE_POLL] | in=24[sizeof(inarg)] | out=8[sizeof(outarg)] | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | guard=opaque
 6.12.122 fs/fuse/file.c:fuse_file_put#1 derived | via=fuse_simple_request | op=18[FUSE_RELEASE] | in=24[sizeof(struct fuse_release_in)] | out=- | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | guard=opaque
 6.12.122 fs/fuse/file.c:fuse_file_put#1 derived | via=fuse_simple_request | op=29[FUSE_RELEASEDIR] | in=24[sizeof(struct fuse_release_in)] | out=- | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | guard=opaque
-6.12.122 fs/fuse/file.c:fuse_file_put#1 derived | via=fuse_simple_request | opcode=0[never stored] | in=- | out=- | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | guard=opaque
-6.12.122 fs/fuse/file.c:fuse_file_put#1 derived | via=fuse_simple_request | opcode=any[fuse_open_out.open_flags] | in=any | out=any | flags=any | compat=adjusted | guard=opaque
+6.12.122 fs/fuse/file.c:fuse_file_put#1 derived | via=fuse_simple_request | opcode=0[never stored] | in=- | out=- | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | guard=opaque | unsent=fuse_file_put
+6.12.122 fs/fuse/file.c:fuse_file_put#1 derived | via=fuse_simple_request | opcode=any[fuse_open_out.open_flags] | in=any | out=any | flags=any | compat=adjusted | guard=opaque | unsent=fuse_file_put
 6.12.122 fs/fuse/file.c:fuse_file_put#2 derived | via=fuse_simple_background | op=18[FUSE_RELEASE] | in=24[sizeof(struct fuse_release_in)] | out=- | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=none | guard=opaque
 6.12.122 fs/fuse/file.c:fuse_file_put#2 derived | via=fuse_simple_background | op=29[FUSE_RELEASEDIR] | in=24[sizeof(struct fuse_release_in)] | out=- | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=none | guard=opaque
-6.12.122 fs/fuse/file.c:fuse_file_put#2 derived | via=fuse_simple_background | opcode=0[never stored] | in=- | out=- | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=none | guard=opaque
-6.12.122 fs/fuse/file.c:fuse_file_put#2 derived | via=fuse_simple_background | opcode=any[fuse_open_out.open_flags] | in=any | out=any | flags=any | compat=none | guard=opaque
+6.12.122 fs/fuse/file.c:fuse_file_put#2 derived | via=fuse_simple_background | opcode=0[never stored] | in=- | out=- | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=none | guard=opaque | unsent=fuse_file_put
+6.12.122 fs/fuse/file.c:fuse_file_put#2 derived | via=fuse_simple_background | opcode=any[fuse_open_out.open_flags] | in=any | out=any | flags=any | compat=none | guard=opaque | unsent=fuse_file_put
 6.12.122 fs/fuse/file.c:fuse_file_read_iter copy: not the daemon's memory, given to fuse_dax_read_iter
 6.12.122 fs/fuse/file.c:fuse_file_write_iter copy: not the daemon's memory, given to fuse_dax_write_iter
 6.12.122 fs/fuse/file.c:fuse_fill_write_pages copy: not the daemon's memory, given to copy_page_from_iter_atomic, fault_in_iov_iter_readable
@@ -425,7 +442,7 @@
 6.12.122 fs/fuse/xattr.c:fuse_setxattr#1 derived | via=fuse_simple_request | op=21[FUSE_SETXATTR] | in=16[sizeof(inarg)];cstr[name];bytes[len == arg0.fuse_setxattr_in.size] | out=- | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | guard=fuse_conn.setxattr_ext && opaque
 6.12.122 fs/fuse/xattr.c:fuse_setxattr#1 derived | via=fuse_simple_request | op=21[FUSE_SETXATTR] | in=8[FUSE_COMPAT_SETXATTR_IN_SIZE];cstr[name];bytes[len == arg0.fuse_setxattr_in.size] | out=- | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | guard=!(fuse_conn.setxattr_ext) && opaque
 6.12.122 fs/fuse/xattr.c:fuse_verify_xattr_list reply#1 if `!thislen || thislen == size || thislen > XATTR_NAME_MAX`, which is `!thislen || thislen == size || thislen > 255` | then returns -EIO | else goes on | for=FUSE_LISTXATTR
-6.12.122 incomplete opcodes: - | rows naming no opcode: 4
+6.12.122 incomplete opcodes: - | rows naming no opcode: 0
 6.12.122 op          1 FUSE_LOOKUP | derived=2 refused=0 hand-built=0 | derived, no other row names it
 6.12.122 op          2 FUSE_FORGET | derived=2 refused=0 hand-built=0 | derived, no other row names it
 6.12.122 op          3 FUSE_GETATTR | derived=1 refused=0 hand-built=0 | derived, no other row names it
@@ -510,6 +527,7 @@
 6.12.122 rule readlink-length | fs/fuse/dir.c:fuse_readlink_page? fs/fuse/dir.c:fuse_readlink_folio? | the target READLINK is answered with is shorter than the page or folio it is for; else the answer is refused, and the readlink is EIO
 6.12.122 rule write-count-of-aio | fs/fuse/file.c:fuse_aio_complete_req | a WRITE of an asynchronous direct write is answered with no more bytes than it had; else the write is EIO
 6.12.122 rule write-count-through-the-cache | fs/fuse/file.c:fuse_perform_write | a WRITE of a write through the page cache is answered with all of its bytes; else the write stops there: it is short, or EIO where nothing was written before
+6.18.68 counted fuse_file_put | fs/fuse/file.c:fuse_file_alloc fs/fuse/file.c:fuse_file_free fs/fuse/file.c:fuse_file_get fs/fuse/file.c:fuse_file_put fs/fuse/file.c:fuse_file_open fs/fuse/file.c:fuse_do_open fs/fuse/file.c:fuse_open fs/fuse/file.c:fuse_link_write_file fs/fuse/file.c:fuse_prepare_release fs/fuse/file.c:fuse_file_release fs/fuse/file.c:fuse_release_common fs/fuse/file.c:fuse_release fs/fuse/file.c:fuse_sync_release fs/fuse/file.c:fuse_io_alloc fs/fuse/file.c:fuse_io_free fs/fuse/file.c:fuse_send_readpages fs/fuse/file.c:fuse_readpages_end fs/fuse/file.c:__fuse_write_file_get fs/fuse/file.c:fuse_write_file_get fs/fuse/file.c:fuse_write_inode= fs/fuse/file.c:fuse_writepage_args_alloc fs/fuse/file.c:fuse_writepage_args_setup fs/fuse/file.c:fuse_writepage_locked? fs/fuse/file.c:fuse_writepages_fill? fs/fuse/file.c:fuse_writepage_add? fs/fuse/file.c:fuse_iomap_writeback_range? fs/fuse/file.c:fuse_iomap_writeback_submit? fs/fuse/file.c:fuse_writepages fs/fuse/file.c:fuse_launder_folio fs/fuse/file.c:fuse_writepages_send fs/fuse/file.c:fuse_flush_writepages= fs/fuse/file.c:fuse_send_writepage fs/fuse/file.c:fuse_writepage_end fs/fuse/file.c:fuse_writepage_free fs/fuse/dir.c:fuse_create_open fs/fuse/dir.c:fuse_dir_open fs/fuse/dir.c:fuse_dir_release fs/fuse/ioctl.c:fuse_priv_ioctl_prepare fs/fuse/ioctl.c:fuse_priv_ioctl_cleanup fs/fuse/ioctl.c:fuse_fileattr_get fs/fuse/ioctl.c:fuse_fileattr_set fs/fuse/file.c:fuse_readahead fs/fuse/file.c:fuse_handle_readahead? fs/fuse/file.c:fuse_iomap_read_folio_range_async? fs/fuse/file.c:fuse_file_operations fs/fuse/file.c:fuse_file_aops fs/fuse/file.c:fuse_writeback_ops? fs/fuse/file.c:fuse_iomap_read_ops? fs/fuse/dir.c:fuse_atomic_open fs/fuse/dir.c:fuse_tmpfile fs/fuse/dir.c:fuse_dir_operations fs/fuse/dir.c:fuse_dir_inode_operations fs/fuse/dir.c:fuse_common_inode_operations fs/fuse/dev.c:fuse_request_end fs/fuse/dev.c:fuse_simple_background? fs/fuse/dev.c:fuse_chan_send_bg? fs/fuse/dev.c:fuse_request_queue_background fs/fuse/dev.c:fuse_request_queue_background_uring? fs/fuse/dev.c:flush_bg_queue fs/fuse/dev.c:fuse_send_one fs/fuse/req.c:fuse_simple_background? fs/fuse/dev_uring.c:fuse_uring_queue_bq_req? fs/open.c:do_dentry_open fs/file_table.c:__fput fs/iomap/buffered-io.c:iomap_writepages fs/iomap/buffered-io.c:iomap_writeback_folio? | who opens a file has the count's first reference and drops it once, right after fuse_prepare_release filled the object: fuse_file_release for the VFS, which releases an opened file once (__fput), or for an ioctl of the kernel's own, or fuse_sync_release where the open fails. A create whose open fails is not released by the VFS as well: do_dentry_open fails after it marked the file opened only for O_DIRECT without a direct_IO, and fuse_file_aops has one. Each other drop is of a reference that fuse_file_get took, and is the only one of it: a read's or a write's is dropped with the memory that holds it, by the request's `end`, which fuse_request_end runs at most once (FR_FINISHED), or by who sent it where fuse_simple_background fails, and then the request was never queued and its `end` never runs; that of a round of write-back is dropped at its end, which fuse_writepages, or iomap_writepages once after each iomap_writeback_folio, or fuse_launder_folio comes to once. So while the first reference is held no other drop is the last
 6.18.68 fs/fuse/acl.c:__fuse_get_acl reply#1 if `(size == 0) || (size == -ENODATA) || (size == -EOPNOTSUPP && fc->no_getxattr)`, which is `(size == 0) || (size == -61) || (size == -95 && fc->no_getxattr)` | then returns 0 | else goes on | for=FUSE_GETXATTR, fuse_common_inode_operations.get_acl, fuse_common_inode_operations.get_inode_acl, fuse_dir_inode_operations.get_acl, fuse_dir_inode_operations.get_inode_acl
 6.18.68 fs/fuse/acl.c:__fuse_get_acl reply#2 if `size == -ERANGE`, which is `size == -34` | then returns -E2BIG | else goes on | for=FUSE_GETXATTR, fuse_common_inode_operations.get_acl, fuse_common_inode_operations.get_inode_acl, fuse_dir_inode_operations.get_acl, fuse_dir_inode_operations.get_inode_acl
 6.18.68 fs/fuse/backing.c:fuse_backing_open reply#1 if `map->flags || map->padding` | then returns -EINVAL | else goes on | for=fuse_dev_operations.unlocked_ioctl
@@ -651,12 +669,12 @@
 6.18.68 fs/fuse/file.c:fuse_file_poll#1 derived | via=fuse_simple_request | op=40[FUSE_POLL] | in=24[sizeof(inarg)] | out=8[sizeof(outarg)] | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | guard=opaque
 6.18.68 fs/fuse/file.c:fuse_file_put#1 derived | via=fuse_simple_request | op=18[FUSE_RELEASE] | in=24[sizeof(struct fuse_release_in)] | out=- | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | guard=opaque
 6.18.68 fs/fuse/file.c:fuse_file_put#1 derived | via=fuse_simple_request | op=29[FUSE_RELEASEDIR] | in=24[sizeof(struct fuse_release_in)] | out=- | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | guard=opaque
-6.18.68 fs/fuse/file.c:fuse_file_put#1 derived | via=fuse_simple_request | opcode=0[never stored] | in=- | out=- | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | guard=opaque
-6.18.68 fs/fuse/file.c:fuse_file_put#1 derived | via=fuse_simple_request | opcode=any[fuse_open_out.open_flags] | in=any | out=any | flags=any | compat=adjusted | guard=opaque
+6.18.68 fs/fuse/file.c:fuse_file_put#1 derived | via=fuse_simple_request | opcode=0[never stored] | in=- | out=- | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | guard=opaque | unsent=fuse_file_put
+6.18.68 fs/fuse/file.c:fuse_file_put#1 derived | via=fuse_simple_request | opcode=any[fuse_open_out.open_flags] | in=any | out=any | flags=any | compat=adjusted | guard=opaque | unsent=fuse_file_put
 6.18.68 fs/fuse/file.c:fuse_file_put#2 derived | via=fuse_simple_background | op=18[FUSE_RELEASE] | in=24[sizeof(struct fuse_release_in)] | out=- | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=none | guard=opaque
 6.18.68 fs/fuse/file.c:fuse_file_put#2 derived | via=fuse_simple_background | op=29[FUSE_RELEASEDIR] | in=24[sizeof(struct fuse_release_in)] | out=- | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=none | guard=opaque
-6.18.68 fs/fuse/file.c:fuse_file_put#2 derived | via=fuse_simple_background | opcode=0[never stored] | in=- | out=- | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=none | guard=opaque
-6.18.68 fs/fuse/file.c:fuse_file_put#2 derived | via=fuse_simple_background | opcode=any[fuse_open_out.open_flags] | in=any | out=any | flags=any | compat=none | guard=opaque
+6.18.68 fs/fuse/file.c:fuse_file_put#2 derived | via=fuse_simple_background | opcode=0[never stored] | in=- | out=- | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=none | guard=opaque | unsent=fuse_file_put
+6.18.68 fs/fuse/file.c:fuse_file_put#2 derived | via=fuse_simple_background | opcode=any[fuse_open_out.open_flags] | in=any | out=any | flags=any | compat=none | guard=opaque | unsent=fuse_file_put
 6.18.68 fs/fuse/file.c:fuse_file_read_iter copy: not the daemon's memory, given to fuse_dax_read_iter
 6.18.68 fs/fuse/file.c:fuse_file_write_iter copy: not the daemon's memory, given to fuse_dax_write_iter
 6.18.68 fs/fuse/file.c:fuse_fill_write_pages copy: not the daemon's memory, given to copy_folio_from_iter_atomic, fault_in_iov_iter_readable
@@ -748,7 +766,7 @@
 6.18.68 fs/fuse/xattr.c:fuse_setxattr#1 derived | via=fuse_simple_request | op=21[FUSE_SETXATTR] | in=16[sizeof(inarg)];cstr[name];bytes[len == arg0.fuse_setxattr_in.size] | out=- | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | guard=fuse_conn.setxattr_ext && opaque
 6.18.68 fs/fuse/xattr.c:fuse_setxattr#1 derived | via=fuse_simple_request | op=21[FUSE_SETXATTR] | in=8[FUSE_COMPAT_SETXATTR_IN_SIZE];cstr[name];bytes[len == arg0.fuse_setxattr_in.size] | out=- | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | guard=!(fuse_conn.setxattr_ext) && opaque
 6.18.68 fs/fuse/xattr.c:fuse_verify_xattr_list reply#1 if `!thislen || thislen == size || thislen > XATTR_NAME_MAX`, which is `!thislen || thislen == size || thislen > 255` | then returns -EIO | else goes on | for=FUSE_LISTXATTR
-6.18.68 incomplete opcodes: - | rows naming no opcode: 4
+6.18.68 incomplete opcodes: - | rows naming no opcode: 0
 6.18.68 op          1 FUSE_LOOKUP | derived=2 refused=0 hand-built=0 | derived, no other row names it
 6.18.68 op          2 FUSE_FORGET | derived=2 refused=0 hand-built=0 | derived, no other row names it
 6.18.68 op          3 FUSE_GETATTR | derived=1 refused=0 hand-built=0 | derived, no other row names it
@@ -834,6 +852,7 @@
 6.18.68 rule readlink-length | fs/fuse/dir.c:fuse_readlink_page? fs/fuse/dir.c:fuse_readlink_folio? | the target READLINK is answered with is shorter than the page or folio it is for; else the answer is refused, and the readlink is EIO
 6.18.68 rule write-count-of-aio | fs/fuse/file.c:fuse_aio_complete_req | a WRITE of an asynchronous direct write is answered with no more bytes than it had; else the write is EIO
 6.18.68 rule write-count-through-the-cache | fs/fuse/file.c:fuse_perform_write | a WRITE of a write through the page cache is answered with all of its bytes; else the write stops there: it is short, or EIO where nothing was written before
+7.3.9 counted fuse_file_put | fs/fuse/file.c:fuse_file_alloc fs/fuse/file.c:fuse_file_free fs/fuse/file.c:fuse_file_get fs/fuse/file.c:fuse_file_put fs/fuse/file.c:fuse_file_open fs/fuse/file.c:fuse_do_open fs/fuse/file.c:fuse_open fs/fuse/file.c:fuse_link_write_file fs/fuse/file.c:fuse_prepare_release fs/fuse/file.c:fuse_file_release fs/fuse/file.c:fuse_release_common fs/fuse/file.c:fuse_release fs/fuse/file.c:fuse_sync_release fs/fuse/file.c:fuse_io_alloc fs/fuse/file.c:fuse_io_free fs/fuse/file.c:fuse_send_readpages fs/fuse/file.c:fuse_readpages_end fs/fuse/file.c:__fuse_write_file_get fs/fuse/file.c:fuse_write_file_get fs/fuse/file.c:fuse_write_inode= fs/fuse/file.c:fuse_writepage_args_alloc fs/fuse/file.c:fuse_writepage_args_setup fs/fuse/file.c:fuse_writepage_locked? fs/fuse/file.c:fuse_writepages_fill? fs/fuse/file.c:fuse_writepage_add? fs/fuse/file.c:fuse_iomap_writeback_range? fs/fuse/file.c:fuse_iomap_writeback_submit? fs/fuse/file.c:fuse_writepages fs/fuse/file.c:fuse_launder_folio fs/fuse/file.c:fuse_writepages_send fs/fuse/file.c:fuse_flush_writepages= fs/fuse/file.c:fuse_send_writepage fs/fuse/file.c:fuse_writepage_end fs/fuse/file.c:fuse_writepage_free fs/fuse/dir.c:fuse_create_open fs/fuse/dir.c:fuse_dir_open fs/fuse/dir.c:fuse_dir_release fs/fuse/ioctl.c:fuse_priv_ioctl_prepare fs/fuse/ioctl.c:fuse_priv_ioctl_cleanup fs/fuse/ioctl.c:fuse_fileattr_get fs/fuse/ioctl.c:fuse_fileattr_set fs/fuse/file.c:fuse_readahead fs/fuse/file.c:fuse_handle_readahead? fs/fuse/file.c:fuse_iomap_read_folio_range_async? fs/fuse/file.c:fuse_file_operations fs/fuse/file.c:fuse_file_aops fs/fuse/file.c:fuse_writeback_ops? fs/fuse/file.c:fuse_iomap_read_ops? fs/fuse/dir.c:fuse_atomic_open fs/fuse/dir.c:fuse_tmpfile fs/fuse/dir.c:fuse_dir_operations fs/fuse/dir.c:fuse_dir_inode_operations fs/fuse/dir.c:fuse_common_inode_operations fs/fuse/dev.c:fuse_request_end fs/fuse/dev.c:fuse_simple_background? fs/fuse/dev.c:fuse_chan_send_bg? fs/fuse/dev.c:fuse_request_queue_background fs/fuse/dev.c:fuse_request_queue_background_uring? fs/fuse/dev.c:flush_bg_queue fs/fuse/dev.c:fuse_send_one fs/fuse/req.c:fuse_simple_background? fs/fuse/dev_uring.c:fuse_uring_queue_bq_req? fs/open.c:do_dentry_open fs/file_table.c:__fput fs/iomap/buffered-io.c:iomap_writepages fs/iomap/buffered-io.c:iomap_writeback_folio? | who opens a file has the count's first reference and drops it once, right after fuse_prepare_release filled the object: fuse_file_release for the VFS, which releases an opened file once (__fput), or for an ioctl of the kernel's own, or fuse_sync_release where the open fails. A create whose open fails is not released by the VFS as well: do_dentry_open fails after it marked the file opened only for O_DIRECT without a direct_IO, and fuse_file_aops has one. Each other drop is of a reference that fuse_file_get took, and is the only one of it: a read's or a write's is dropped with the memory that holds it, by the request's `end`, which fuse_request_end runs at most once (FR_FINISHED), or by who sent it where fuse_simple_background fails, and then the request was never queued and its `end` never runs; that of a round of write-back is dropped at its end, which fuse_writepages, or iomap_writepages once after each iomap_writeback_folio, or fuse_launder_folio comes to once. So while the first reference is held no other drop is the last
 7.3.9 fs/fuse/acl.c:__fuse_get_acl reply#1 if `(size == 0) || (size == -ENODATA) || (size == -EOPNOTSUPP && fc->no_getxattr)`, which is `(size == 0) || (size == -61) || (size == -95 && fc->no_getxattr)` | then returns 0 | else goes on | for=FUSE_GETXATTR, fuse_common_inode_operations.get_acl, fuse_common_inode_operations.get_inode_acl, fuse_dir_inode_operations.get_acl, fuse_dir_inode_operations.get_inode_acl
 7.3.9 fs/fuse/acl.c:__fuse_get_acl reply#2 if `size == -ERANGE`, which is `size == -34` | then returns -E2BIG | else goes on | for=FUSE_GETXATTR, fuse_common_inode_operations.get_acl, fuse_common_inode_operations.get_inode_acl, fuse_dir_inode_operations.get_acl, fuse_dir_inode_operations.get_inode_acl
 7.3.9 fs/fuse/backing.c:fuse_backing_open reply#1 if `map->flags || map->padding` | then returns -EINVAL | else goes on | for=fuse_dev_operations.unlocked_ioctl
@@ -968,12 +987,12 @@
 7.3.9 fs/fuse/file.c:fuse_file_fallocate#1 derived | via=fuse_simple_request | op=43[FUSE_FALLOCATE] | in=32[sizeof(inarg)] | out=- | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | guard=opaque
 7.3.9 fs/fuse/file.c:fuse_file_put#1 derived | via=fuse_simple_request | op=18[FUSE_RELEASE] | in=24[sizeof(struct fuse_release_in)] | out=- | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | guard=opaque
 7.3.9 fs/fuse/file.c:fuse_file_put#1 derived | via=fuse_simple_request | op=29[FUSE_RELEASEDIR] | in=24[sizeof(struct fuse_release_in)] | out=- | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | guard=opaque
-7.3.9 fs/fuse/file.c:fuse_file_put#1 derived | via=fuse_simple_request | opcode=0[never stored] | in=- | out=- | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | guard=opaque
-7.3.9 fs/fuse/file.c:fuse_file_put#1 derived | via=fuse_simple_request | opcode=any[fuse_open_out.open_flags] | in=any | out=any | flags=any | compat=adjusted | guard=opaque
+7.3.9 fs/fuse/file.c:fuse_file_put#1 derived | via=fuse_simple_request | opcode=0[never stored] | in=- | out=- | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | guard=opaque | unsent=fuse_file_put
+7.3.9 fs/fuse/file.c:fuse_file_put#1 derived | via=fuse_simple_request | opcode=any[fuse_open_out.open_flags] | in=any | out=any | flags=any | compat=adjusted | guard=opaque | unsent=fuse_file_put
 7.3.9 fs/fuse/file.c:fuse_file_put#2 derived | via=fuse_simple_background | op=18[FUSE_RELEASE] | in=24[sizeof(struct fuse_release_in)] | out=- | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=none | guard=opaque
 7.3.9 fs/fuse/file.c:fuse_file_put#2 derived | via=fuse_simple_background | op=29[FUSE_RELEASEDIR] | in=24[sizeof(struct fuse_release_in)] | out=- | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=none | guard=opaque
-7.3.9 fs/fuse/file.c:fuse_file_put#2 derived | via=fuse_simple_background | opcode=0[never stored] | in=- | out=- | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=none | guard=opaque
-7.3.9 fs/fuse/file.c:fuse_file_put#2 derived | via=fuse_simple_background | opcode=any[fuse_open_out.open_flags] | in=any | out=any | flags=any | compat=none | guard=opaque
+7.3.9 fs/fuse/file.c:fuse_file_put#2 derived | via=fuse_simple_background | opcode=0[never stored] | in=- | out=- | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=none | guard=opaque | unsent=fuse_file_put
+7.3.9 fs/fuse/file.c:fuse_file_put#2 derived | via=fuse_simple_background | opcode=any[fuse_open_out.open_flags] | in=any | out=any | flags=any | compat=none | guard=opaque | unsent=fuse_file_put
 7.3.9 fs/fuse/file.c:fuse_file_read_iter copy: not the daemon's memory, given to fuse_dax_read_iter
 7.3.9 fs/fuse/file.c:fuse_file_write_iter copy: not the daemon's memory, given to fuse_dax_write_iter
 7.3.9 fs/fuse/file.c:fuse_fill_write_pages copy: not the daemon's memory, given to copy_folio_from_iter_atomic, fault_in_iov_iter_readable
@@ -1084,7 +1103,7 @@
 7.3.9 fs/fuse/xattr.c:fuse_setxattr#1 derived | via=fuse_simple_request | op=21[FUSE_SETXATTR] | in=16[sizeof(inarg)];cstr[name];bytes[len == arg0.fuse_setxattr_in.size] | out=- | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | guard=fuse_conn.setxattr_ext && opaque
 7.3.9 fs/fuse/xattr.c:fuse_setxattr#1 derived | via=fuse_simple_request | op=21[FUSE_SETXATTR] | in=8[FUSE_COMPAT_SETXATTR_IN_SIZE];cstr[name];bytes[len == arg0.fuse_setxattr_in.size] | out=- | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | guard=!(fuse_conn.setxattr_ext) && opaque
 7.3.9 fs/fuse/xattr.c:fuse_verify_xattr_list reply#1 if `!thislen || thislen == size || thislen > XATTR_NAME_MAX`, which is `!thislen || thislen == size || thislen > 255` | then returns -EIO | else goes on | for=FUSE_LISTXATTR
-7.3.9 incomplete opcodes: - | rows naming no opcode: 4
+7.3.9 incomplete opcodes: - | rows naming no opcode: 0
 7.3.9 op          1 FUSE_LOOKUP | derived=2 refused=0 hand-built=0 | derived, no other row names it
 7.3.9 op          2 FUSE_FORGET | derived=2 refused=0 hand-built=0 | derived, no other row names it
 7.3.9 op          3 FUSE_GETATTR | derived=1 refused=0 hand-built=0 | derived, no other row names it
