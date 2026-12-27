@@ -97,6 +97,11 @@ class FileSystem {
   virtual co::Co<absl::Status> Rename(const Header &header,
                                       const dcfs::RenameRequest &request) = 0;
 
+  // The kernel has dropped lookups that it counted: one for each entry that a
+  // method above, Create, Tmpfile or Readdirplus gave it. As
+  // RequestServer::Forget, which says when it may come. It has no reply.
+  virtual void Forget(std::span<const dcfs::ForgetOne> forgets) = 0;
+
   // Nodes.
   virtual co::Co<absl::StatusOr<AttrReply>> Getattr(
       const Header &header, const dcfs::GetattrRequest &request) = 0;
@@ -178,6 +183,9 @@ class FileSystemServer final : public RequestServer {
   FileSystemServer &operator=(FileSystemServer &&) = delete;
 
   co::Co<absl::StatusOr<size_t>> Serve(RingSlot &slot) override;
+  void Forget(std::span<const dcfs::ForgetOne> forgets) override {
+    file_system_.Forget(forgets);
+  }
 
  private:
   FileSystem &file_system_;

@@ -341,6 +341,7 @@ cc_library(
     srcs = ["ring_slot.cc"],
     hdrs = ["ring_slot.h"],
     deps = [
+        ":fuse_wire",
         ":linux_uapi_fuse",
         "@absl//absl/status",
         "@absl//absl/status:statusor",
@@ -360,6 +361,7 @@ cc_test(
     timeout = "short",
     srcs = ["ring_slot_test.cc"],
     deps = [
+        ":fuse_wire",
         ":linux_uapi_fuse",
         ":ring_slot",
         "@absl//absl/status",
@@ -481,6 +483,53 @@ cc_test(
     ],
 )
 
+# What /dev/fuse says beside a ring.
+cc_library(
+    name = "device_messages",
+    srcs = ["device_messages.cc"],
+    hdrs = ["device_messages.h"],
+    deps = [
+        ":fuse_device",
+        ":fuse_wire",
+        ":ring_slot",
+        "@absl//absl/log",
+        "@absl//absl/status",
+        "@absl//absl/status:status_macros",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@liburing",
+        "@ringwork//ringwork:co",
+        "@ringwork//ringwork:io",
+    ],
+)
+
+cc_test(
+    name = "device_messages_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["device_messages_test.cc"],
+    deps = [
+        ":device_messages",
+        ":fuse_wire",
+        ":linux_uapi_fuse",
+        ":ring_slot",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:backing_syscalls",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+        "@ringwork//ringwork:co",
+        "@ringwork//ringwork/testonly:fake_io",
+    ],
+)
+
 # How a connection that a ring serves ends.
 cc_library(
     name = "connection_end",
@@ -566,6 +615,7 @@ cc_library(
     srcs = ["ring_server.cc"],
     hdrs = ["ring_server.h"],
     deps = [
+        ":device_messages",
         ":ring_slot",
         ":ring_threads",
         "@absl//absl/algorithm:container",
@@ -597,6 +647,7 @@ cc_test(
     # BuildBuddy's executors have no io_uring: ENOSYS.
     tags = ["no-remote-exec"],
     deps = [
+        ":fuse_wire",
         ":ring_server",
         ":ring_slot",
         ":ring_threads",

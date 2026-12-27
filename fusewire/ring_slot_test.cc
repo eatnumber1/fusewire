@@ -23,6 +23,7 @@
 #include "bedrock/fd.h"
 #include "bedrock/status.h"
 #include "bedrock/syscalls.h"
+#include "fusewire/fuse_wire.h"
 #include "fusewire/testonly/fake_queue.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
@@ -147,6 +148,7 @@ class ReadlinkServer final : public RequestServer {
     std::ranges::copy(kTarget, slot.reply_payload().begin());
     co_return kTarget.size();
   }
+  void Forget(std::span<const dcfs::ForgetOne>) override {}
 };
 
 TEST_F(RingSlotTest, ServeRepliesToEachRequestUntilTheConnectionEnds) {
