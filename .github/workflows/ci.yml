@@ -72,18 +72,19 @@ jobs:
       # The floor is fusewire/coverage_baseline.txt, and no change may lower it. A
       # file that no test links has no lines in the report, so the totals do not
       # show it: fusewire/coverage_unmeasured.txt has those, and only they may be
-      # without. dircachefs's tests are what runs them.
+      # without. dircachefs's tests are what runs them. No change may add one.
       - name: Measure the coverage of fusewire/ and hold it to its floor
         if: ${{ !cancelled() }}
         run: |
           bazel coverage --noshow_progress //fusewire/...
           report="$(bazel info output_path)/_coverage/_coverage_report.dat"
           floor=fusewire/coverage_baseline.txt
+          unmeasured=fusewire/coverage_unmeasured.txt
           bazel run --noshow_progress @dircachefs//tools:coverage_gate_tool -- \
             "$report" "$PWD/$floor" "$GITHUB_STEP_SUMMARY"
           awk -F: '$1 == "SF" { file = $2 }
             $1 == "LF" && $2 == 0 && file ~ /^fusewire\/[^\/]*\.cc$/ { print file }' \
-            "$report" | sort | diff fusewire/coverage_unmeasured.txt -
+            "$report" | sort | diff "$unmeasured" -
           if git show "origin/main:$floor" >"$RUNNER_TEMP/floor" 2>/dev/null; then
             awk 'NR == FNR { was[$1] = $2; next }
               { now[$1] = $2 }
@@ -91,6 +92,12 @@ jobs:
                 print "the floor of " name " went from " was[name] " to " now[name]
                 bad = 1
               } exit bad }' "$RUNNER_TEMP/floor" "$floor"
+          fi
+          if git show "origin/main:$unmeasured" >"$RUNNER_TEMP/unmeasured" 2>/dev/null; then
+            if grep -vxFf "$RUNNER_TEMP/unmeasured" "$unmeasured"; then
+              echo "The files above are new in $unmeasured: test them instead."
+              exit 1
+            fi
           fi
       # Only main writes it: what a pull request built is not for others to use.
       - name: Save Bazel's disk cache
