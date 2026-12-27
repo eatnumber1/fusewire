@@ -13,6 +13,7 @@ style_checks_test(
         "//kernel/extract:style_findings",
         "//kernel/observed:style_findings",
         "//kernel/rows:style_findings",
+        "//proofs:style_findings",
     ],
     thin_syscall_twin_sites = "thin_syscall_twin_sites.txt",
     unordered_walk_sites = "unordered_walk_sites.txt",
