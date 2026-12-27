@@ -180,6 +180,11 @@ class ArgReader {
  public:
   ArgReader(uint32_t opcode, std::span<const char> args)
       : opcode_(opcode), rest_(args) {}
+  // The same with the opcode header apart, as the ring has it: it is all of
+  // `op_header`, and `args` is what follows it.
+  ArgReader(uint32_t opcode, std::span<const char> op_header,
+            std::span<const char> args)
+      : opcode_(opcode), op_header_(op_header), rest_(args) {}
 
   // The opcode header `T`, whole.
   template <typename T>
@@ -196,6 +201,10 @@ class ArgReader {
   // Read, not pinned: what a later kernel may add is in none we can run.
   template <typename T>
   absl::StatusOr<T> LastStruct() {
+    // What is past `T` in a header of its own is ignored too.
+    if (op_header_.has_value() && op_header_->size() > sizeof(T)) {
+      op_header_ = op_header_->first(sizeof(T));
+    }
     ASSIGN_OR_RETURN(T value, Struct<T>());
     rest_ = {};
     return value;
@@ -206,6 +215,18 @@ class ArgReader {
   template <typename T>
   absl::StatusOr<T> Prefix(size_t size) {
     static_assert(std::is_trivially_copyable_v<T>);
+    // Apart, it has to be of exactly `size` bytes.
+    if (op_header_.has_value()) {
+      if (op_header_->size() != size) {
+        return Malformed(opcode_,
+                         absl::StrCat("opcode header of ", op_header_->size(),
+                                      " bytes, not ", size));
+      }
+      std::array<char, sizeof(T)> apart = {};
+      absl::c_copy(*op_header_, apart.begin());
+      op_header_.emplace();
+      return std::bit_cast<T>(apart);
+    }
     if (rest_.size() < size) {
       return Malformed(opcode_, absl::StrCat("opcode header of ", rest_.size(),
                                              " bytes, not ", size));
@@ -240,6 +261,9 @@ class ArgReader {
 
   // Nothing is left.
   absl::Status End() const {
+    if (op_header_.has_value() && !op_header_->empty()) {
+      return Malformed(opcode_, "an opcode header that it does not have");
+    }
     if (!rest_.empty()) {
       return Malformed(opcode_,
                        absl::StrCat(rest_.size(), " bytes past the end"));
@@ -251,6 +275,8 @@ class ArgReader {
 
  private:
   uint32_t opcode_;
+  // Empty once it is read. No value for a message of the device.
+  std::optional<std::span<const char>> op_header_;
   std::span<const char> rest_;
 };
 
@@ -863,6 +889,28 @@ absl::StatusOr<DecodedRequest> DecodeDeviceMessage(
     return Malformed(in.opcode, "a second INIT");
   }
   ArgReader reader(in.opcode, message.subspan(sizeof(in)));
+  ASSIGN_OR_RETURN(RequestBody body, DecodeBody(reader, in.opcode));
+  return DecodedRequest{.header = ToRequestHeader(in), .body = std::move(body)};
+}
+
+absl::StatusOr<DecodedRequest> DecodeRingRequest(
+    std::span<const char> header, std::span<const char> op_header,
+    std::span<const char> payload) {
+  if (header.size() < sizeof(fuse_in_header)) {
+    return ProducedErrnoToStatus(EIO, "a FUSE request with no whole header");
+  }
+  auto in = Load<fuse_in_header>(header);
+  if (in.total_extlen != 0) {
+    return Malformed(in.opcode, "an extension, which dcfs never grants");
+  }
+  if (in.opcode == FUSE_INIT) return Malformed(in.opcode, "a second INIT");
+  size_t rest = sizeof(in) + payload.size();
+  if (in.len < rest || in.len - rest > op_header.size()) {
+    return Malformed(in.opcode,
+                     absl::StrCat("len ", in.len, " with ", payload.size(),
+                                  " bytes of payload"));
+  }
+  ArgReader reader(in.opcode, op_header.first(in.len - rest), payload);
   ASSIGN_OR_RETURN(RequestBody body, DecodeBody(reader, in.opcode));
   return DecodedRequest{.header = ToRequestHeader(in), .body = std::move(body)};
 }
