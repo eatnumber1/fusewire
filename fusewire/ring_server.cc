@@ -1,14 +1,9 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #include "fusewire/ring_server.h"
 
-#include <sched.h>
-
-#include <array>
-#include <bit>
 #include <cerrno>
 #include <cstddef>
 #include <cstdint>
-#include <limits>
 #include <memory>
 #include <optional>
 #include <span>
@@ -72,15 +67,6 @@ struct Reader {
 bool IsFailure(const absl::Status &ended) {
   int error = bedrock::StatusToErrno(ended);
   return error != ENOTCONN && error != ECONNABORTED && error != ENODEV;
-}
-
-cpu_set_t Only(int cpu) {
-  constexpr size_t kBits = std::numeric_limits<uint64_t>::digits;
-  // What CPU_SET writes: -Wunsafe-buffer-usage refuses that macro.
-  std::array<uint64_t, CPU_SETSIZE / kBits> words = {};
-  auto bit = static_cast<size_t>(cpu);
-  words.at(bit / kBits) = uint64_t{1} << (bit % kBits);
-  return std::bit_cast<cpu_set_t>(words);
 }
 
 }  // namespace
@@ -191,7 +177,7 @@ absl::Status RingServer::Start(std::span<const RingThread> plan) {
     }
     absl::StatusOr<bedrock::Thread> started = bedrock::Thread::Start(
         {.name = absl::StrCat("fuse-", thread.cpu),
-         .affinity = Only(thread.cpu)},
+         .affinity = OnlyCpu(thread.cpu)},
         [this, thread, reads_device] { Run(thread, reads_device); });
     if (!started.ok()) {
       Started(started.status());
