@@ -28,30 +28,11 @@ static_assert(!kRow.empty() || kOpcode == FUSE_DESTROY ||
                   kOpcode == FUSE_READLINK || kOpcode == FUSE_STATFS,
               "an opcode with no row");
 
-constexpr size_t kTail = 8;  // bytes a struct row may be followed by
-
-// The most a part of a row takes: a struct as it is, a name of NAME_MAX_LEN
-// bytes and its NUL, or a payload of that many items (bytes, or
-// BATCH_FORGET's 16-byte forgets).
-constexpr size_t Room(const RowItem &item) {
-  switch (item.kind) {
-    case RowItemKind::kStruct:
-      return item.size;
-    case RowItemKind::kString:
-      return NAME_MAX_LEN + 1;
-    case RowItemKind::kPayload:
-    case RowItemKind::kExtension:
-    case RowItemKind::kUnsaid:
-      return NAME_MAX_LEN * item.size;
-  }
-  return 0;
-}
-
 // The longest message of the run: the header, the row's parts, and a tail that
 // may be ignored.
 constexpr size_t Capacity() {
   size_t total = kHeader + kTail;
-  for (const RowItem &item : kRow) total += Room(item);
+  for (const RowItem &item : kRow) total += Room(item, NAME_MAX_LEN);
   return total;
 }
 constexpr size_t kMax = Capacity();
