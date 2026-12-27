@@ -10,6 +10,7 @@
 #include <cstring>
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -44,8 +45,9 @@ std::vector<std::string_view> Split(std::string_view in) {
 
 // Where each field a row counts a payload by lies in its struct: 32 bits of the
 // UAPI's, by the names a row has.
-constexpr std::array<std::pair<std::string_view, size_t>, 7> kCounts = {
+constexpr std::array<std::pair<std::string_view, size_t>, 8> kCounts = {
     {{"fuse_batch_forget_in.count", offsetof(fuse_batch_forget_in, count)},
+     {"fuse_notify_retrieve_in.size", offsetof(fuse_notify_retrieve_in, size)},
      {"fuse_setxattr_in.size", offsetof(fuse_setxattr_in, size)},
      {"fuse_getxattr_in.size", offsetof(fuse_getxattr_in, size)},
      {"fuse_read_in.size", offsetof(fuse_read_in, size)},
@@ -53,13 +55,15 @@ constexpr std::array<std::pair<std::string_view, size_t>, 7> kCounts = {
      {"fuse_ioctl_in.in_size", offsetof(fuse_ioctl_in, in_size)},
      {"fuse_ioctl_in.out_size", offsetof(fuse_ioctl_in, out_size)}}};
 
-// The payload `item` is, when it is one a field of `first` counts.
-std::optional<RowItem> PayloadOf(std::string_view item, const RowItem &first) {
-  constexpr std::string_view kHead = "bytes[len == arg0.";
-  if (!item.starts_with(kHead) || !item.ends_with(']')) {
+// The payload `item` is, when it is one a field of `first`, the argument after
+// `empty` ones of no size, counts.
+std::optional<RowItem> PayloadOf(std::string_view item, const RowItem &first,
+                                 size_t empty) {
+  std::string head = absl::StrCat("bytes[len == arg", empty, ".");
+  if (!item.starts_with(head) || !item.ends_with(']')) {
     return std::nullopt;
   }
-  item.remove_prefix(kHead.size());
+  item.remove_prefix(head.size());
   item.remove_suffix(1);
   size_t each = 1;
   size_t times = item.find('*');
@@ -76,9 +80,10 @@ std::optional<RowItem> PayloadOf(std::string_view item, const RowItem &first) {
 }
 
 // The item of `text`, which starts with `head`, in a message whose first item
-// is `first`; nothing for one this reading does not know.
+// is `first`, after `empty` arguments of no size; nothing for one this reading
+// does not know.
 std::optional<RowItem> ReadItem(std::string_view text, std::string_view head,
-                                const RowItem &first) {
+                                const RowItem &first, size_t empty) {
   size_t size = 0;
   if (absl::SimpleAtoi(head, &size)) {
     return RowItem{.kind = RowItemKind::kStruct, .size = size};
@@ -92,7 +97,7 @@ std::optional<RowItem> ReadItem(std::string_view text, std::string_view head,
   if (head == "any") {
     return RowItem{.kind = RowItemKind::kUnsaid};
   }
-  return PayloadOf(text, first);
+  return PayloadOf(text, first, empty);
 }
 
 // The items of `text`, a payload's counted by `first`, the first item of the
@@ -104,6 +109,7 @@ absl::StatusOr<RowShape> ParseItems(std::string_view text,
     return shape;
   }
   bool open = false;  // after a string's bytes, before its NUL
+  size_t empty = 0;   // the arguments of no size before `first`
   for (std::string_view item : Split(text)) {
     std::string_view head = item.substr(0, item.find('['));
     if ((head == "nul") != open) {
@@ -115,7 +121,7 @@ absl::StatusOr<RowShape> ParseItems(std::string_view text,
       continue;
     }
     std::optional<RowItem> read =
-        ReadItem(item, head, first.value_or(RowItem{}));
+        ReadItem(item, head, first.value_or(RowItem{}), empty);
     if (!read.has_value()) {
       return absl::InvalidArgumentError(
           absl::StrCat("an item this reading does not know: `", item, "`"));
@@ -124,6 +130,8 @@ absl::StatusOr<RowShape> ParseItems(std::string_view text,
     if (*read != RowItem{}) {
       shape.items.push_back(*read);
       first = first.value_or(*read);
+    } else if (!first.has_value()) {
+      ++empty;
     }
   }
   if (open) {

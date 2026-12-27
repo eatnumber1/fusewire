@@ -92,7 +92,9 @@ struct Layout {
       return true;
     }
     std::string_view count = item;
-    if (absl::ConsumePrefix(&count, "bytes[len == arg0.") &&
+    // The second argument counts it when the first is empty.
+    if ((absl::ConsumePrefix(&count, "bytes[len == arg0.") ||
+         absl::ConsumePrefix(&count, "bytes[len == arg1.")) &&
         absl::ConsumeSuffix(&count, "]")) {
       rest = count;
     } else if (absl::StartsWith(item, "eq[")) {

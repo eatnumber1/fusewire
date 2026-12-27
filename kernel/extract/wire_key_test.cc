@@ -122,6 +122,7 @@ TEST(WireKeyTest, APayloadAFieldCountsNamesTheField) {
       Explains(key, "SETXATTR fixed=8 cstr=1 rest == fuse_setxattr_in.size"));
   EXPECT_FALSE(
       Explains(key, "SETXATTR fixed=8 cstr=1 rest == fuse_setxattr_in.flags"));
+  EXPECT_EQ(KeyOf("X", "0;8;bytes[len == arg1.s.n]"), "X fixed=8 rest == s.n");
   EXPECT_EQ(KeyOf("X", "8;bytes[len == arg0.s.n];4"), "");
   EXPECT_EQ(KeyOf("X", "8;bytes[len == other]"), "");
   EXPECT_EQ(KeyOf("X", "8;bytes[len == arg0.s.n"), "");

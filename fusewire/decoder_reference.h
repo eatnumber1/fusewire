@@ -49,7 +49,8 @@ struct RowShape {
 
 // The shape of `in` (`-`, or items `A;B` of `N[text]`, `cstr[text]`, a string
 // in two items, `chars[text];nul[text]`, `bytes[len == arg0.STRUCT.FIELD]`, of
-// structs `bytes[len == arg0.STRUCT.FIELD*N]`, and `ext[text]`). An error names
+// structs `bytes[len == arg0.STRUCT.FIELD*N]`, `arg1` where the first argument
+// is empty, and `ext[text]`). An error names
 // an item it does not know, such as `eq[text]`, a payload whose field it does
 // not know, or one the first struct is too short to hold: a row whose shape
 // this reading cannot give is never skipped.

@@ -34,6 +34,7 @@
 #include "absl/strings/numbers.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_join.h"
+#include "absl/strings/str_replace.h"
 #include "absl/strings/str_split.h"
 #include "absl/strings/strip.h"
 #include "absl/types/optional_ref.h"
@@ -51,6 +52,7 @@
 #include "clang/Basic/Builtins.h"
 #include "clang/Basic/SourceLocation.h"
 #include "clang/Basic/SourceManager.h"
+#include "clang/Basic/Specifiers.h"
 #include "clang/Frontend/ASTUnit.h"
 #include "clang/Tooling/Tooling.h"
 #include "kernel/extract/kinds.h"
@@ -95,7 +97,8 @@ enum Slot : int {
   kInValue3,
   kEnd,  // the completion, `end` (O23)
   // The integer field beside the object, in the struct that holds it, that was
-  // last given an unchanged variable, and that variable (O18).
+  // last given a variable, and that variable, which has not changed since
+  // (O18).
   kHeld,
   // Whether a post-funnel stage ran (O8): 1 until the request is sent, 2 after.
   kStage,
@@ -562,7 +565,7 @@ std::optional<Name> NameOfPointer(const Expr *absl_nonnull e,
   return it == names.end() ? std::nullopt : std::optional<Name>(it->second);
 }
 
-// `text` with one space for each run of white space, for a row.
+// `text` with one space for each run of white space.
 std::string OneLine(std::string_view text) {
   return absl::StrJoin(
       absl::StrSplit(text, absl::ByAnyChar(" \t\n"), absl::SkipEmpty()), " ");
@@ -1143,11 +1146,21 @@ struct LocalUse {
   FieldStore store = {};
 };
 
+// What the reference `ref` to an object does, by the statement `key`.
+struct Use {
+  const clang::DeclRefExpr *absl_nonnull ref;
+  const Stmt *absl_nonnull key;
+  Action action;
+};
+
 Action FieldUse(const clang::MemberExpr *absl_nonnull me,
                 const FunctionDecl *absl_nonnull f, const Stmt *&key);
 Action ElementUse(const clang::ArraySubscriptExpr *absl_nonnull element,
                   int slot, int group, const FunctionDecl *absl_nonnull f,
                   const Stmt *&key);
+Action ElementPointerUse(const clang::DeclRefExpr *absl_nonnull ref,
+                         const clang::MemberExpr *absl_nonnull elements,
+                         const FunctionDecl *absl_nonnull f, const Stmt *&key);
 Action SlotUse(const Expr *absl_nonnull leaf, int slot, int group,
                const clang::FieldDecl *absl_nonnull field,
                const FunctionDecl *absl_nonnull f, const Stmt *&key);
@@ -1344,6 +1357,8 @@ class Engine {
                       const FunctionDecl *absl_nonnull f);
   std::optional<int64_t> SizeGiven(const Expr *absl_nonnull e,
                                    const FunctionDecl *absl_nonnull f);
+  bool GrownFrom(const Expr *absl_nonnull e, int64_t size,
+                 const FunctionDecl *absl_nonnull f);
   const VarDecl *absl_nonnull SubjectOf(const Key &key);
   bool ReturnsMade(const Stmt *absl_nullable parent,
                    const FunctionDecl *absl_nonnull f);
@@ -1400,6 +1415,32 @@ class Engine {
                        ASTContext &context);
   const Expr *absl_nullable Unmatched(const clang::CallExpr *absl_nonnull call,
                                       const FunctionDecl *absl_nullable f);
+  std::vector<Use> UsesNaming(const VarDecl *absl_nonnull subject,
+                              const FunctionDecl *absl_nonnull f);
+  std::optional<Name> OwnerOf(const clang::MemberExpr *absl_nonnull member,
+                              const FunctionDecl *absl_nonnull f);
+  std::optional<const VarDecl *> ElementRead(
+      const clang::DeclRefExpr *absl_nonnull ref,
+      const FunctionDecl *absl_nonnull f);
+  std::string CastUse(const clang::CastExpr *absl_nonnull cast,
+                      const FunctionDecl *absl_nullable f, ASTContext &context);
+  const clang::MemberExpr *absl_nullable ElementsNamed(
+      const VarDecl *absl_nonnull var, const FunctionDecl *absl_nonnull f);
+  bool OnlyReadsElements(const VarDecl *absl_nonnull var,
+                         const FunctionDecl *absl_nonnull f);
+  bool LendsElements(const clang::MemberExpr *absl_nonnull elements,
+                     const FunctionDecl *absl_nonnull f);
+  std::optional<std::string> MayRun(std::string_view code);
+  const absl::flat_hash_set<std::string> &Senders();
+  bool IsNoRequest(const clang::CastExpr *absl_nonnull cast,
+                   const FunctionDecl *absl_nonnull f);
+  bool OnlyCompares(const FunctionDecl *absl_nonnull f, unsigned index);
+  bool IsWhereError(const Expr *absl_nonnull e,
+                    const FunctionDecl *absl_nonnull f);
+  bool IsStoredAsTaken(const clang::BinaryOperator *absl_nonnull store,
+                       clang::QualType type);
+  bool IsForBpf(const clang::CallExpr *absl_nonnull copy,
+                const FunctionDecl *absl_nonnull f);
   std::string RequestUse(const Stmt *absl_nonnull s,
                          const FunctionDecl *absl_nullable f,
                          ASTContext &context);
@@ -1710,6 +1751,8 @@ class Engine {
                       absl::btree_set<std::string> &rows);
 
   std::span<ASTContext *const> units_;
+  // What Senders gives, once it is asked.
+  std::unique_ptr<absl::flat_hash_set<std::string>> absl_nullable senders_;
   const SliceOptions &options_;
   absl::btree_map<Key, Summary> summaries_;
   // The definitions with external linkage of every unit, by symbol (O6);
@@ -2412,9 +2455,90 @@ bool Engine::AllocatesZeros(const Expr *absl_nonnull e, clang::QualType object,
       skip = int64_t{1} << bit->getInitVal().getExtValue();
     }
   }
+  int64_t size = context.getTypeSizeInChars(object).getQuantity();
   return flags && (*flags & skip) == 0 &&
-         SizeGiven(call->getArg(0), f) ==
-             context.getTypeSizeInChars(object).getQuantity();
+         (SizeGiven(call->getArg(0), f) == size ||
+          GrownFrom(call->getArg(0), size, f));
+}
+
+// The most an unsigned integer of `type` holds; UINT64_MAX for any other type,
+// which a conversion to an unsigned one may make of a negative value.
+uint64_t MostOf(clang::QualType type, const ASTContext &context) {
+  constexpr unsigned kBits = std::numeric_limits<uint64_t>::digits;
+  bool narrower = type->isUnsignedIntegerOrEnumerationType() &&
+                  context.getIntWidth(type) < kBits;
+  return narrower ? (uint64_t{1} << context.getIntWidth(type)) - 1
+                  : std::numeric_limits<uint64_t>::max();
+}
+
+// No less than the value of `e`, converted to a u64, may be: a constant's own,
+// or what each type it is converted from holds.
+uint64_t MostOfOperand(const Expr *absl_nonnull e, const ASTContext &context) {
+  std::optional<int64_t> n = Int(e, context);
+  if (n && *n >= 0) {
+    return static_cast<uint64_t>(*n);
+  }
+  uint64_t most = MostOf(e->getType(), context);
+  const auto *cast = llvm::dyn_cast<clang::CastExpr>(e->IgnoreParens());
+  while (cast != nullptr && cast->getCastKind() == clang::CK_IntegralCast &&
+         cast->getType()->isUnsignedIntegerOrEnumerationType()) {
+    const Expr *from = cast->getSubExpr()->IgnoreParens();
+    most = std::min(most, MostOf(from->getType(), context));
+    cast = llvm::dyn_cast<clang::CastExpr>(from);
+  }
+  return most;
+}
+
+// The same of `e` that may be a product, which is no more than its operands'
+// where that does not wrap.
+uint64_t MostOf(const Expr *absl_nonnull e, const ASTContext &context) {
+  const auto *product =
+      llvm::dyn_cast<clang::BinaryOperator>(e->IgnoreParens());
+  uint64_t most = MostOfOperand(e, context);
+  uint64_t both = 0;
+  if (product == nullptr || product->getOpcode() != clang::BO_Mul ||
+      !product->getType()->isUnsignedIntegerType() ||
+      __builtin_mul_overflow(MostOfOperand(product->getLHS(), context),
+                             MostOfOperand(product->getRHS(), context),
+                             &both)) {
+    return most;
+  }
+  return std::min(most, both);
+}
+
+// Whether `e` loads an unsigned variable that is at least `size` whenever it is
+// loaded, as fuse_retrieve's size of an object and the arrays after it
+// (notify.c) is: it starts as a constant that is, each other store of it is a
+// `+=`, each of those is run at most once, and all of them together do not wrap
+// it.
+bool Engine::GrownFrom(const Expr *absl_nonnull e, int64_t size,
+                       const FunctionDecl *absl_nonnull f) {
+  ASTContext &context = f->getASTContext();
+  const VarDecl *var = PlainInteger(e, f);
+  if (var == nullptr || !var->hasInit() ||
+      !var->getType()->isUnsignedIntegerType()) {
+    return false;
+  }
+  const absl::flat_hash_set<const Stmt *> &once = FactsOf(f).once;
+  std::optional<int64_t> first = Int(var->getInit(), context);
+  if (!first || *first < size) {
+    return false;
+  }
+  auto total = static_cast<uint64_t>(*first);
+  for (const clang::DeclRefExpr *use : RefsTo(var, f)) {
+    const Stmt *parent = ParentStmt(use, context);
+    if (IsLoad(parent)) {
+      continue;
+    }
+    const clang::BinaryOperator *assign = Assignment(parent);
+    if (assign == nullptr || assign->getOpcode() != clang::BO_AddAssign ||
+        !once.contains(assign) ||
+        __builtin_add_overflow(total, MostOf(assign->getRHS(), context),
+                               &total)) {
+      return false;
+    }
+  }
+  return total <= MostOf(var->getType(), context);
 }
 
 // The size `e` gives, when it is a constant, or a variable that never changes
@@ -3406,6 +3530,32 @@ void ForgetMovedIndices(const std::vector<const Stmt *> &keys, Plan &plan) {
   }
 }
 
+// What each reference in `f` to `subject`, by whatever name, or to a local
+// pointer into its elements does.
+std::vector<Use> Engine::UsesNaming(const VarDecl *absl_nonnull subject,
+                                    const FunctionDecl *absl_nonnull f) {
+  std::vector<Use> uses;
+  for (const clang::DeclRefExpr *ref : RefsNaming(subject, f)) {
+    const Stmt *key = ref;
+    Action action = UseOf(ref, f, key);
+    uses.push_back({.ref = ref, .key = key, .action = std::move(action)});
+  }
+  for (const VarDecl *var : FactsOf(f).nodes.vars) {
+    const clang::MemberExpr *elements = ElementsNamed(var, f);
+    std::optional<Name> owner =
+        elements == nullptr ? std::nullopt : OwnerOf(elements, f);
+    if (!owner || owner->subject != subject) {
+      continue;
+    }
+    for (const clang::DeclRefExpr *ref : RefsTo(var, f)) {
+      const Stmt *key = ref;
+      Action action = ElementPointerUse(ref, elements, f, key);
+      uses.push_back({.ref = ref, .key = key, .action = std::move(action)});
+    }
+  }
+  return uses;
+}
+
 // The plan of `subject` (a root, or a parameter that points to a carrier) in
 // `f`: every reference to it, by each of its names, is classified, and one the
 // analysis does not recognise is an escape (O1, O2). A refused function's
@@ -3426,18 +3576,16 @@ Plan Engine::BuildPlan(const FunctionDecl *absl_nonnull f,
         init, Checked(Making(init, subject, f), init, init, facts, plan,
                       f->getASTContext()));
   }
-  for (const clang::DeclRefExpr *ref : RefsNaming(subject, f)) {
-    const Stmt *key = ref;
-    Action action = UseOf(ref, f, key);
-    if (action.kind == Action::Kind::kRead) {
-      plan.values.Add({.loads = action.group == kInValues,
-                       .holds_beside = action.group == kHoldsBeside});
+  for (const Use &use : UsesNaming(subject, f)) {
+    if (use.action.kind == Action::Kind::kRead) {
+      plan.values.Add({.loads = use.action.group == kInValues,
+                       .holds_beside = use.action.group == kHoldsBeside});
       continue;
     }
-    action =
-        Checked(std::move(action), ref, key, facts, plan, f->getASTContext());
-    plan.actions.emplace_back(key, std::move(action));
-    keys.push_back(key);
+    plan.actions.emplace_back(
+        use.key,
+        Checked(use.action, use.ref, use.key, facts, plan, f->getASTContext()));
+    keys.push_back(use.key);
   }
   AddClears(subject, f, plan, keys);
   if (auto it = mixed_.find(f);
@@ -3546,6 +3694,150 @@ Action Engine::PointerStore(const clang::DeclRefExpr *absl_nonnull ref,
                              "` is changed or its address taken"));
 }
 
+// The records an object is made of.
+bool IsObjectRecord(clang::QualType type) {
+  return IsRecord(type, "fuse_args") || IsRecord(type, "fuse_in_arg") ||
+         IsRecord(type, "fuse_arg");
+}
+
+bool IsPointerToObject(clang::QualType type) {
+  return type->isPointerType() && IsObjectRecord(type->getPointeeType());
+}
+
+// The array of elements that the array expression `e`, `X->in_args` or
+// `X->out_args`, is; null for any other expression.
+const clang::MemberExpr *absl_nullable ElementsAt(const Expr *absl_nonnull e) {
+  const auto *decay =
+      llvm::dyn_cast<clang::ImplicitCastExpr>(e->IgnoreParens());
+  const auto *array =
+      decay == nullptr || decay->getCastKind() != clang::CK_ArrayToPointerDecay
+          ? nullptr
+          : llvm::dyn_cast<clang::MemberExpr>(
+                decay->getSubExpr()->IgnoreParens());
+  const auto *field =
+      array == nullptr
+          ? nullptr
+          : llvm::dyn_cast<clang::FieldDecl>(array->getMemberDecl());
+  return field != nullptr && OuterRecord(field) == "fuse_args" ? array
+                                                               : nullptr;
+}
+
+// The elements that `var`, a local pointer, is initialised to point into, as
+// `&X->out_args[i]`, and that alone; null when it is any other variable.
+const clang::MemberExpr *absl_nullable Engine::ElementsNamed(
+    const VarDecl *absl_nonnull var, const FunctionDecl *absl_nonnull f) {
+  if (!var->hasLocalStorage() || !var->hasInit() ||
+      llvm::isa<clang::ParmVarDecl>(var) ||
+      !IsPointerToObject(var->getType())) {
+    return nullptr;
+  }
+  const auto *address =
+      llvm::dyn_cast<clang::UnaryOperator>(var->getInit()->IgnoreParens());
+  const auto *element =
+      address == nullptr || address->getOpcode() != clang::UO_AddrOf
+          ? nullptr
+          : llvm::dyn_cast<clang::ArraySubscriptExpr>(
+                address->getSubExpr()->IgnoreParens());
+  return element != nullptr && OnlyLoaded(var, f)
+             ? ElementsAt(element->getBase())
+             : nullptr;
+}
+
+// What `ref`, to a pointer to an element or to the first of several, does when
+// that only loads: null, or the local pointer that it gives the address of an
+// element, whose uses are looked at in turn. Nothing for any other use.
+std::optional<const VarDecl *> Engine::ElementRead(
+    const clang::DeclRefExpr *absl_nonnull ref,
+    const FunctionDecl *absl_nonnull f) {
+  ASTContext &context = f->getASTContext();
+  const Stmt *load = ParentStmt(ref, context);
+  const Stmt *at = ParentStmt(load, context);
+  const auto *element = llvm::dyn_cast_or_null<clang::ArraySubscriptExpr>(at);
+  if (!IsLoad(load) ||
+      (element == nullptr && !llvm::isa_and_nonnull<clang::MemberExpr>(at))) {
+    return std::nullopt;
+  }
+  const Stmt *user = ParentStmt(at, context);
+  if (element != nullptr && llvm::isa_and_nonnull<clang::MemberExpr>(user)) {
+    user = ParentStmt(user, context);
+  }
+  if (IsLoad(user)) {
+    return nullptr;
+  }
+  const auto *address = llvm::dyn_cast_or_null<clang::UnaryOperator>(user);
+  const auto *named =
+      address == nullptr ? nullptr : Parent(address, context).get<VarDecl>();
+  if (named == nullptr || address->getOpcode() != clang::UO_AddrOf ||
+      !IsPointerToObject(named->getType()) || !named->hasLocalStorage() ||
+      !OnlyLoaded(named, f)) {
+    return std::nullopt;
+  }
+  return named;
+}
+
+// Whether every use of `var`, a pointer to an element or to the first of
+// several, loads one, by itself or by a pointer to it that is a local's: no
+// element is stored in by it, and no address of one is left.
+bool Engine::OnlyReadsElements(const VarDecl *absl_nonnull var,
+                               const FunctionDecl *absl_nonnull f) {
+  std::vector<const VarDecl *> work = {var};
+  while (!work.empty()) {
+    const VarDecl *pointer = work.back();
+    work.pop_back();
+    for (const clang::DeclRefExpr *ref : RefsTo(pointer, f)) {
+      std::optional<const VarDecl *> named = ElementRead(ref, f);
+      if (!named) {
+        return false;
+      }
+      if (*named != nullptr) {
+        work.push_back(*named);
+      }
+    }
+  }
+  return true;
+}
+
+// The place of the argument `e` of `call` among its arguments.
+unsigned ArgumentIndex(const clang::CallExpr *absl_nonnull call,
+                       const Expr *absl_nonnull e) {
+  return static_cast<unsigned>(std::distance(
+      call->arg_begin(), std::find_if(call->arg_begin(), call->arg_end(),
+                                      [&](const Expr *absl_nonnull arg) {
+                                        return arg->IgnoreParens() == e;
+                                      })));
+}
+
+// Whether the elements `elements` of the object are given to a function that
+// only reads them (fuse_len_args, fuse_copy_args of dev.c), or to a local
+// pointer into them, whose own uses BuildPlan looks at.
+bool Engine::LendsElements(const clang::MemberExpr *absl_nonnull elements,
+                           const FunctionDecl *absl_nonnull f) {
+  ASTContext &context = f->getASTContext();
+  const auto *decay =
+      llvm::dyn_cast_or_null<Expr>(ParentStmt(elements, context));
+  if (decay == nullptr || ElementsAt(decay) != elements) {
+    return false;
+  }
+  const Stmt *user = ParentStmt(decay, context);
+  if (const auto *call = llvm::dyn_cast_or_null<clang::CallExpr>(user)) {
+    const FunctionDecl *callee = call->getDirectCallee() == nullptr
+                                     ? nullptr
+                                     : Definition(call->getDirectCallee());
+    unsigned index = ArgumentIndex(call, decay);
+    return callee != nullptr && callee->doesThisDeclarationHaveABody() &&
+           index < callee->getNumParams() && FactsOf(callee).refused.empty() &&
+           IsPointerToObject(callee->getParamDecl(index)->getType()) &&
+           OnlyReadsElements(callee->getParamDecl(index), callee);
+  }
+  const auto *address = llvm::dyn_cast_or_null<clang::UnaryOperator>(
+      llvm::isa_and_nonnull<clang::ArraySubscriptExpr>(user)
+          ? ParentStmt(user, context)
+          : nullptr);
+  const auto *var =
+      address == nullptr ? nullptr : Parent(address, context).get<VarDecl>();
+  return var != nullptr && ElementsNamed(var, f) == elements;
+}
+
 // What the reference `ref`, by one of the names of `f`, does, and in `key` the
 // statement that does it: the fields named from it are followed for as long as
 // they lead to the object, and then to what is beside it (O16).
@@ -3570,7 +3862,7 @@ Action Engine::UseOf(const clang::DeclRefExpr *absl_nonnull ref,
   }
   while (const auto *me = llvm::dyn_cast_or_null<clang::MemberExpr>(parent)) {
     if (name.IsObject()) {
-      return FieldUse(me, f, key);
+      return LendsElements(me, f) ? Read(kInValues) : FieldUse(me, f, key);
     }
     name = FieldOf(std::move(name),
                    llvm::cast<clang::FieldDecl>(me->getMemberDecl()));
@@ -3638,16 +3930,6 @@ Action Engine::NeighbourUse(const Expr *absl_nonnull at, const Name &name,
     return NeighbourAddress(unary, name, f, key);
   }
   return NeighbourEscape(Shown(parent, at), context);
-}
-
-// The place of the argument `e` of `call` among its arguments.
-unsigned ArgumentIndex(const clang::CallExpr *absl_nonnull call,
-                       const Expr *absl_nonnull e) {
-  return static_cast<unsigned>(std::distance(
-      call->arg_begin(), std::find_if(call->arg_begin(), call->arg_end(),
-                                      [&](const Expr *absl_nonnull arg) {
-                                        return arg->IgnoreParens() == e;
-                                      })));
 }
 
 // Whether `parent`, the parent of the pointer value `at`, makes an lvalue of
@@ -3761,6 +4043,14 @@ Action Engine::NeighbourAddress(const Expr *absl_nonnull e, const Name &name,
   return NeighbourEscape(Shown(parent, e), context);
 }
 
+// What `member` is a field of, by the names of `f`.
+std::optional<Name> Engine::OwnerOf(
+    const clang::MemberExpr *absl_nonnull member,
+    const FunctionDecl *absl_nonnull f) {
+  return member->isArrow() ? NameOfPointer(member->getBase(), NamesOf(f))
+                           : NameOfLvalue(member->getBase(), NamesOf(f));
+}
+
 // Whether `lhs` is the value of an element of the object of `subject`.
 bool Engine::IsElementValue(const Expr *absl_nonnull lhs,
                             const VarDecl *absl_nonnull subject,
@@ -3777,9 +4067,7 @@ bool Engine::IsElementValue(const Expr *absl_nonnull lhs,
   if (array == nullptr) {
     return false;
   }
-  std::optional<Name> owner = array->isArrow()
-                                  ? NameOfPointer(array->getBase(), NamesOf(f))
-                                  : NameOfLvalue(array->getBase(), NamesOf(f));
+  std::optional<Name> owner = OwnerOf(array, f);
   return owner && owner->subject == subject && owner->IsObject();
 }
 
@@ -3874,6 +4162,35 @@ const clang::CallExpr *absl_nullable Frees(const Stmt *absl_nullable converted,
              : nullptr;
 }
 
+// Whether `parent`, the parent of the pointer `e`, is `e + 1`, the end of the
+// new object `subject` points to, stored somewhere or given to a variable as a
+// void *: what is there is not the object, but memory of the same allocation,
+// as fuse_retrieve's arrays (notify.c) are. That nothing goes back from it to
+// the object is not checked: no type says that there is one before it.
+bool IsPastObject(const Stmt *absl_nullable parent, const Expr *absl_nonnull e,
+                  const VarDecl *absl_nonnull subject, ASTContext &context) {
+  const auto *sum = llvm::dyn_cast_or_null<clang::BinaryOperator>(parent);
+  if (sum == nullptr || sum->getOpcode() != clang::BO_Add ||
+      Int(sum->getRHS(), context) != 1 ||
+      !ASTContext::hasSameUnqualifiedType(
+          e->getType()->getPointeeType(),
+          subject->getType()->getPointeeType())) {
+    return false;
+  }
+  const auto *bytes =
+      llvm::dyn_cast_or_null<clang::CStyleCastExpr>(ParentStmt(sum, context));
+  if (bytes == nullptr || !bytes->getType()->isVoidPointerType()) {
+    return false;
+  }
+  clang::DynTypedNode user = Parent(bytes, context);
+  while (user.get<clang::ImplicitCastExpr>() != nullptr) {
+    user = Parent(user.get<clang::ImplicitCastExpr>(), context);
+  }
+  const auto *assign = user.get<clang::BinaryOperator>();
+  return user.get<VarDecl>() != nullptr ||
+         (assign != nullptr && assign->getOpcode() == clang::BO_Assign);
+}
+
 // `e` is the object's address, or that of what holds it: another name's
 // initialiser (O17), a call's argument, the store into a request (the send),
 // what kfree takes, or anything else (an escape).
@@ -3889,6 +4206,9 @@ Action Engine::AddressUse(const Expr *absl_nonnull e,
   if (SubjectGiven(ParentButNull(e, context), f) == subject ||
       downcasts_.contains(e) || OnlyTested(parent, e) ||
       ReturnsMade(parent, f)) {
+    return Read();
+  }
+  if (OnHeap(subject) && IsPastObject(parent, e, subject, context)) {
     return Read();
   }
   if (const auto *call = llvm::dyn_cast_or_null<clang::CallExpr>(parent)) {
@@ -4057,6 +4377,29 @@ Action ElementUse(const clang::ArraySubscriptExpr *absl_nonnull element,
                                 Text(assign, context), "`")};
   }
   return Escape(absl::StrCat("`", Text(Shown(parent, element), context),
+                             "` takes the address of an element"));
+}
+
+// What `ref`, to a local pointer into the elements `elements`, does to them: a
+// load, a store in one that is not said which, or an escape.
+Action ElementPointerUse(const clang::DeclRefExpr *absl_nonnull ref,
+                         const clang::MemberExpr *absl_nonnull elements,
+                         const FunctionDecl *absl_nonnull f, const Stmt *&key) {
+  ASTContext &context = f->getASTContext();
+  int group = elements->getMemberDecl()->getName() == "in_args" ? 0 : 1;
+  const Stmt *load = ParentStmt(ref, context);
+  const Stmt *at = ParentStmt(load, context);
+  const auto *part = llvm::dyn_cast_or_null<clang::MemberExpr>(at);
+  std::string_view name =
+      part == nullptr ? "" : std::string_view(part->getMemberDecl()->getName());
+  if (name == "size") {
+    return SlotUse(part, -1, group,
+                   llvm::cast<clang::FieldDecl>(part->getMemberDecl()), f, key);
+  }
+  if (name == "value") {
+    return ValueUse(part, -1, group, f, key);
+  }
+  return Escape(absl::StrCat("`", Text(Shown(at, ref), context),
                              "` takes the address of an element"));
 }
 
@@ -4392,6 +4735,31 @@ const std::vector<std::pair<Value, Guards>> &Engine::ValuesOf(
   return *it->second;
 }
 
+// Whether the size `v` holds the variable that the field beside the object,
+// `held`, does, as that field converts it.
+bool HoldsSame(const Value &v, const Value &held) {
+  return held.kind == Value::Kind::kEq && v.var == held.var &&
+         v.bits == held.bits && v.is_signed == held.is_signed;
+}
+
+// The size that the field beside the object, `held`, counts.
+Value CountedByHeld(const Value &held) {
+  return {.kind = Value::Kind::kCounted,
+          .number = held.number,
+          .text = held.text,
+          .place = held.place};
+}
+
+// `v`, just stored in `slot`, or, where it is a size read from a variable that
+// changes and the field beside the object holds what the variable does now,
+// that field's: what the variable holds later says nothing of either (O18).
+Value CountedNow(const Value &v, int slot, const Value &held) {
+  bool read = slot > kInSize0 && slot < kInValue0 &&
+              v.kind == Value::Kind::kTop && v.load != nullptr &&
+              v.fields.empty();
+  return read && HoldsSame(v, held) ? CountedByHeld(held) : v;
+}
+
 Shapes Engine::ApplyStore(const Action &action, const Stmt *absl_nonnull s,
                           const FunctionDecl *absl_nonnull f, const Plan &plan,
                           const Shapes &state) {
@@ -4408,8 +4776,10 @@ Shapes Engine::ApplyStore(const Action &action, const Stmt *absl_nonnull s,
     for (const auto &[value, literals] : alternatives) {
       Fields next = fields;
       for (int slot : SlotsOf(at)) {
-        next.Set(static_cast<size_t>(slot),
-                 Stored(at, fields, before ? *before : value, slot, text));
+        next.Set(
+            static_cast<size_t>(slot),
+            CountedNow(Stored(at, fields, before ? *before : value, slot, text),
+                       slot, fields[kHeld]));
       }
       outcomes.emplace_back(next, literals);
     }
@@ -4424,8 +4794,8 @@ std::string_view CountingField(std::string_view text) {
 }
 
 // A store beside the object: a size counted by a field it may touch is the
-// field's no more, and the integer field it gives an unchanged variable is
-// the one that holds it from here (O18).
+// field's no more, and the integer field it gives a variable is the one that
+// holds it from here (O18), until the variable changes (Perform).
 Shapes Engine::ApplyNeighbour(const Action &action,
                               const FunctionDecl *absl_nonnull f,
                               const Shapes &state) {
@@ -4433,6 +4803,9 @@ Shapes Engine::ApplyNeighbour(const Action &action,
   const clang::FieldDecl *field = action.field;
   const Expr *rhs = action.rhs;  // of a store in a field
   const VarDecl *var = field == nullptr ? nullptr : UnchangedInteger(rhs, f);
+  if (field != nullptr && var == nullptr) {
+    var = PlainInteger(rhs, f);
+  }
   if (var != nullptr) {
     const ASTContext &context = f->getASTContext();
     unsigned bits = FieldBits(field, context);
@@ -4470,13 +4843,11 @@ Fields CountedBeside(Fields fields) {
   const Value &held = fields[kHeld];
   for (int slot = kInSize1; slot < kInValue0; ++slot) {
     const Value &v = fields[static_cast<size_t>(slot)];
-    // An integer variable, so `v` is its value too, a kEq or a kWraps.
-    if (held.kind == Value::Kind::kEq && v.var == held.var &&
-        v.bits == held.bits && v.is_signed == held.is_signed) {
-      fields.Set(static_cast<size_t>(slot), {.kind = Value::Kind::kCounted,
-                                             .number = held.number,
-                                             .text = held.text,
-                                             .place = held.place});
+    // Of a variable that changes, the size may be what it was (CountedNow).
+    bool unchanged =
+        v.kind == Value::Kind::kEq || v.kind == Value::Kind::kWraps;
+    if (unchanged && HoldsSame(v, held)) {
+      fields.Set(static_cast<size_t>(slot), CountedByHeld(held));
     }
   }
   return fields;
@@ -5343,6 +5714,15 @@ void Engine::Perform(const Stmt *absl_nonnull s,
   if (call != nullptr && !followed) {
     LetOthersRun(call, state, result);
   }
+  if (const VarDecl *changed = VariableStored(s)) {
+    state = EachShape(state, [&](const Fields &fields) {
+      Fields next = fields;
+      if (fields[kHeld].var == changed) {
+        next.Set(kHeld, Top(""));
+      }
+      return next;
+    });
+  }
   NoteResult(s, f, plan, state);
 }
 
@@ -5937,16 +6317,18 @@ Fields Engine::Counted(Fields fields, const Stmt *absl_nonnull site,
 }
 
 // `fields`, a shape at a send, with each size a field beside the object counts
-// refused unless that field is sent: the first argument is there, and is the
-// struct the field is one of, as far as the field (O18). Nothing loads an
-// element's value, by which the struct could be stored in, or the object would
-// have escaped (RowsOfRoot).
+// refused unless that field is sent: the first argument that is not empty is
+// there, and is the struct the field is one of, as far as the field (O18). It
+// is the second where fuse_set_zero_arg0 (args.h) made the first empty.
+// Nothing loads an element's value, by which the struct could be stored in, or
+// the object would have escaped (RowsOfRoot).
 Fields Engine::CountedAsSent(Fields fields) {
-  const Value &first = fields[kInValue0];
-  const Value &sent = fields[kInSize0];
+  bool second = IsConst(fields[kInSize0], 0);
+  const Value &first = fields[second ? kInValue1 : kInValue0];
+  const Value &sent = fields[second ? kInSize1 : kInSize0];
   bool there = first.kind == Value::Kind::kAddress &&
                sent.kind == Value::Kind::kConst &&
-               fields[kInNumargs].number != 0;
+               fields[kInNumargs].number > (second ? 1 : 0);
   for (int slot = kInSize1; slot < kInValue0; ++slot) {
     const Value &v = fields[static_cast<size_t>(slot)];
     if (v.kind != Value::Kind::kCounted || v.place.empty()) {
@@ -5958,12 +6340,16 @@ Fields Engine::CountedAsSent(Fields fields) {
     there = there && absl::c_none_of(leaked_, [&](const Place &leaked) {
               return Overlap(leaked, v.place);
             });
-    if (!there || first.place != record ||
+    if (!there || (second && slot == kInSize1) || first.place != record ||
         v.number > sent.number * std::numeric_limits<uint8_t>::digits) {
       fields.Set(static_cast<size_t>(slot),
                  Top(absl::StrCat("`", CountingField(v.text),
                                   "`, which counts it, is not in the first "
                                   "argument as it is sent")));
+    } else if (second) {
+      Value later = v;
+      later.text = absl::StrReplaceAll(v.text, {{"arg0.", "arg1."}});
+      fields.Set(static_cast<size_t>(slot), later);
     }
   }
   return fields;
@@ -6597,6 +6983,309 @@ const Expr *absl_nullable Engine::Unmatched(
   return nullptr;
 }
 
+// The last of the casts that `e` is under, `e` where it is under none: its
+// value, converted.
+const Expr *absl_nonnull Converted(const Expr *absl_nonnull e,
+                                   ASTContext &context) {
+  const Expr *at = e;
+  while (const auto *cast =
+             llvm::dyn_cast_or_null<clang::CastExpr>(ParentStmt(at, context))) {
+    at = cast;
+  }
+  return at;
+}
+
+// Whether the function `f` does no more with its parameter `index` than compare
+// it, as IS_ERR (include/linux/err.h) does: no address is left of it.
+bool Engine::OnlyCompares(const FunctionDecl *absl_nonnull f, unsigned index) {
+  if (!f->doesThisDeclarationHaveABody() || index >= f->getNumParams() ||
+      !FactsOf(f).refused.empty()) {
+    return false;
+  }
+  ASTContext &context = f->getASTContext();
+  return absl::c_all_of(RefsTo(f->getParamDecl(index), f),
+                        [&](const clang::DeclRefExpr *absl_nonnull ref) {
+                          const Stmt *load = ParentStmt(ref, context);
+                          if (!IsLoad(load)) {
+                            return false;
+                          }
+                          const Expr *value =
+                              Converted(llvm::cast<Expr>(load), context);
+                          return OnlyTested(ParentStmt(value, context), value);
+                        });
+}
+
+// `e` without what does not change whether it is 0: casts, `!!`, and what
+// likely() and unlikely() (include/linux/compiler.h) put around it.
+const Expr *absl_nonnull Truth(const Expr *absl_nonnull e) {
+  for (;;) {
+    e = e->IgnoreParenCasts();
+    const auto *call = llvm::dyn_cast<clang::CallExpr>(e);
+    const auto *negated = llvm::dyn_cast<clang::UnaryOperator>(e);
+    const auto *again =
+        negated == nullptr || negated->getOpcode() != clang::UO_LNot
+            ? nullptr
+            : llvm::dyn_cast<clang::UnaryOperator>(
+                  negated->getSubExpr()->IgnoreParenCasts());
+    if (call != nullptr &&
+        call->getBuiltinCallee() == clang::Builtin::BI__builtin_expect) {
+      e = call->getArg(0);
+    } else if (again != nullptr && again->getOpcode() == clang::UO_LNot) {
+      e = again->getSubExpr();
+    } else {
+      return e;
+    }
+  }
+}
+
+// Whether `f` is IS_ERR (include/linux/err.h): all it does is to return whether
+// its parameter is one of the last MAX_ERRNO addresses, where no object is.
+bool IsErrorTest(const FunctionDecl *absl_nonnull f) {
+  const auto *body = f->doesThisDeclarationHaveABody()
+                         ? llvm::dyn_cast<clang::CompoundStmt>(f->getBody())
+                         : nullptr;
+  const auto *back =
+      body == nullptr || body->size() != 1 || f->getNumParams() != 1
+          ? nullptr
+          : llvm::dyn_cast<clang::ReturnStmt>(body->body_back());
+  const auto *compared =
+      back == nullptr || back->getRetValue() == nullptr
+          ? nullptr
+          : llvm::dyn_cast<clang::BinaryOperator>(Truth(back->getRetValue()));
+  if (compared == nullptr || compared->getOpcode() != clang::BO_GE ||
+      !compared->getLHS()->getType()->isSpecificBuiltinType(
+          clang::BuiltinType::ULong)) {
+    return false;
+  }
+  constexpr uint64_t kMaxErrno = 4095;
+  const auto *ref = llvm::dyn_cast<clang::DeclRefExpr>(
+      compared->getLHS()->IgnoreParenCasts());
+  Expr::EvalResult first;
+  return ref != nullptr && ref->getDecl() == f->getParamDecl(0) &&
+         compared->getRHS()->EvaluateAsInt(first, f->getASTContext()) &&
+         first.Val.getInt().getZExtValue() == -kMaxErrno;
+}
+
+// Whether `branch` is `if (IS_ERR(VAR))`, of `var`.
+bool TestsForError(const clang::IfStmt *absl_nonnull branch,
+                   const VarDecl *absl_nonnull var) {
+  const auto *call = llvm::dyn_cast<clang::CallExpr>(Truth(branch->getCond()));
+  const FunctionDecl *test =
+      call == nullptr || call->getDirectCallee() == nullptr
+          ? nullptr
+          : call->getDirectCallee()->getDefinition();
+  if (test == nullptr || !IsErrorTest(test)) {
+    return false;
+  }
+  const auto *tested =
+      llvm::dyn_cast<clang::DeclRefExpr>(call->getArg(0)->IgnoreParenCasts());
+  return tested != nullptr && tested->getDecl() == var;
+}
+
+// The statement around `at` that is run where `var` is an error; null when
+// there is none.
+const Stmt *absl_nullable WhereError(const Stmt *absl_nonnull at,
+                                     const VarDecl *absl_nonnull var,
+                                     ASTContext &context) {
+  const Stmt *in = at;
+  while (const Stmt *around = ParentStmt(in, context)) {
+    const auto *branch = llvm::dyn_cast<clang::IfStmt>(around);
+    if (branch != nullptr && branch->getThen() == in &&
+        TestsForError(branch, var)) {
+      return in;
+    }
+    in = around;
+  }
+  return nullptr;
+}
+
+// Whether the pointer `e` is the value of a local that is an error there, and
+// so no object's address: in the statement that `if (IS_ERR(VAR))` runs, which
+// is entered in no other way and does not change the variable.
+bool Engine::IsWhereError(const Expr *absl_nonnull e,
+                          const FunctionDecl *absl_nonnull f) {
+  ASTContext &context = f->getASTContext();
+  const auto *ref = llvm::dyn_cast<clang::DeclRefExpr>(e->IgnoreParenCasts());
+  const auto *var =
+      ref == nullptr ? nullptr : llvm::dyn_cast<VarDecl>(ref->getDecl());
+  if (var == nullptr || !var->hasLocalStorage()) {
+    return false;
+  }
+  const Stmt *in = WhereError(ref, var, context);
+  if (in == nullptr) {
+    return false;
+  }
+  absl::flat_hash_set<const Stmt *> inside;
+  Below(inside).TraverseStmt(in);
+  bool entered = absl::c_any_of(inside, [](const Stmt *absl_nonnull s) {
+    return llvm::isa<clang::LabelStmt, clang::SwitchCase>(s);
+  });
+  return !entered &&
+         absl::c_all_of(
+             RefsTo(var, f), [&](const clang::DeclRefExpr *absl_nonnull use) {
+               const Stmt *user = ParentStmt(use, context);
+               return IsLoad(user) ||
+                      (Assignment(user) != nullptr && !inside.contains(use));
+             });
+}
+
+// Whether `store` puts a pointer of type `type` in a field of a request that is
+// a void *, as fuse_uring_add_to_pq (dev_uring.c) does, and nobody takes
+// another type of pointer out of it, or its address.
+bool Engine::IsStoredAsTaken(const clang::BinaryOperator *absl_nonnull store,
+                             clang::QualType type) {
+  const auto *member =
+      llvm::dyn_cast<clang::MemberExpr>(store->getLHS()->IgnoreParens());
+  const auto *field =
+      member == nullptr
+          ? nullptr
+          : llvm::dyn_cast<clang::FieldDecl>(member->getMemberDecl());
+  if (field == nullptr || store->getOpcode() != clang::BO_Assign ||
+      field->getParent()->getName() != "fuse_req") {
+    return false;
+  }
+  std::string name = field->getName().str();
+  std::string kept = type.getCanonicalType().getAsString();
+  // A use of the field in another unit is of that unit's declaration of it.
+  auto keeps = [&](const Stmt *absl_nonnull s, ASTContext &context) {
+    const auto *used = llvm::dyn_cast<clang::MemberExpr>(s);
+    const auto *of =
+        used == nullptr
+            ? nullptr
+            : llvm::dyn_cast<clang::FieldDecl>(used->getMemberDecl());
+    if (of == nullptr || of->getName() != name ||
+        of->getParent()->getName() != "fuse_req") {
+      return true;
+    }
+    const Stmt *parent = ParentStmt(used, context);
+    if (!IsLoad(parent)) {
+      return Assignment(parent) != nullptr;
+    }
+    const auto *value = llvm::cast<Expr>(parent);
+    const Stmt *user = ParentStmt(value, context);
+    const auto *cast = llvm::dyn_cast_or_null<clang::CastExpr>(user);
+    return OnlyTested(user, value) ||
+           (cast != nullptr &&
+            cast->getType().getCanonicalType().getAsString() == kept);
+  };
+  return absl::c_all_of(
+      Bodies(), [&, &engine = *this](const FunctionDecl *absl_nonnull f) {
+        return absl::c_all_of(engine.FactsOf(f).nodes.stmts,
+                              [&](const Stmt *absl_nonnull s) {
+                                return keeps(s, f->getASTContext());
+                              });
+      });
+}
+
+// The local whose address `e` is; null when it is any other value.
+const VarDecl *absl_nullable LocalAt(const Expr *absl_nonnull e) {
+  const auto *address =
+      llvm::dyn_cast<clang::UnaryOperator>(e->IgnoreParenCasts());
+  const auto *ref =
+      address == nullptr || address->getOpcode() != clang::UO_AddrOf
+          ? nullptr
+          : llvm::dyn_cast<clang::DeclRefExpr>(
+                address->getSubExpr()->IgnoreParens());
+  const auto *var =
+      ref == nullptr ? nullptr : llvm::dyn_cast<VarDecl>(ref->getDecl());
+  return var != nullptr && var->hasLocalStorage() ? var : nullptr;
+}
+
+// Whether `copy`, a memcpy from a local pointer, is that of __CAST_TO_U64
+// (include/trace/bpf_probe.h): it makes a number of the pointer that goes to a
+// BPF program and nowhere else. What such a program writes, no source of the
+// kernel says (the inherent list, 3).
+bool Engine::IsForBpf(const clang::CallExpr *absl_nonnull copy,
+                      const FunctionDecl *absl_nonnull f) {
+  ASTContext &context = f->getASTContext();
+  const VarDecl *number = LocalAt(copy->getArg(0));
+  const VarDecl *pointer = LocalAt(copy->getArg(1));
+  if (number == nullptr || pointer == nullptr ||
+      !number->getType()->isIntegerType() ||
+      Int(copy->getArg(2), context) !=
+          context.getTypeSizeInChars(number->getType()).getQuantity() ||
+      !ValueUnused(copy, context)) {
+    return false;
+  }
+  return absl::c_all_of(
+      RefsTo(number, f), [&](const clang::DeclRefExpr *absl_nonnull ref) {
+        const Stmt *load = ParentStmt(ref, context);
+        if (!IsLoad(load)) {
+          const auto *address = llvm::dyn_cast_or_null<Expr>(load);
+          return address != nullptr &&
+                 ParentStmt(Converted(address, context), context) == copy;
+        }
+        const Expr *value = Converted(llvm::cast<Expr>(load), context);
+        const auto *block = llvm::dyn_cast_or_null<clang::CompoundStmt>(
+            ParentStmt(value, context));
+        const auto *whole =
+            llvm::dyn_cast_or_null<clang::StmtExpr>(ParentStmt(block, context));
+        const auto *call =
+            whole == nullptr
+                ? nullptr
+                : llvm::dyn_cast_or_null<clang::CallExpr>(
+                      ParentStmt(Converted(whole, context), context));
+        return call != nullptr && call->getDirectCallee() != nullptr &&
+               absl::StartsWith(Symbol(call->getDirectCallee()),
+                                "bpf_trace_run");
+      });
+}
+
+// Whether nothing can set a request's args by what `cast`, a conversion of the
+// address of a request or of what points to one, gives: it is an error and no
+// address; or it goes to a function that gives the memory back, clears the
+// pointers there (memset), or only compares it; to a field whose every load
+// converts it back; or, copied, to a BPF program.
+bool Engine::IsNoRequest(const clang::CastExpr *absl_nonnull cast,
+                         const FunctionDecl *absl_nonnull f) {
+  ASTContext &context = f->getASTContext();
+  if (IsWhereError(cast, f)) {
+    return true;
+  }
+  const Expr *value = Converted(cast, context);
+  clang::QualType from = cast->getSubExpr()->getType();
+  const Stmt *user = ParentStmt(value, context);
+  if (const clang::BinaryOperator *store = Assignment(user)) {
+    return ValueUnused(store, context) && IsStoredAsTaken(store, from);
+  }
+  const auto *call = llvm::dyn_cast_or_null<clang::CallExpr>(user);
+  const FunctionDecl *callee =
+      call == nullptr ? nullptr : call->getDirectCallee();
+  if (callee == nullptr) {
+    return false;
+  }
+  unsigned index = ArgumentIndex(call, value);
+  std::string symbol = Symbol(callee);
+  if ((symbol == "kfree" && index == 0) ||
+      (symbol == "kmem_cache_free" && index == 1)) {
+    return true;
+  }
+  if (callee->getBuiltinID() == clang::Builtin::BImemset) {
+    std::optional<int64_t> size = Int(call->getArg(2), context);
+    return index == 0 && Int(call->getArg(1), context) == 0 && size &&
+           *size <= context.getTypeSizeInChars(from->getPointeeType())
+                        .getQuantity() &&
+           ValueUnused(call, context);
+  }
+  if (callee->getBuiltinID() == clang::Builtin::BImemcpy) {
+    return index == 1 && IsForBpf(call, f);
+  }
+  return OnlyCompares(Definition(callee), index);
+}
+
+// Why the cast `cast` may set a request's args unseen, where it is; empty when
+// it does not.
+std::string Engine::CastUse(const clang::CastExpr *absl_nonnull cast,
+                            const FunctionDecl *absl_nullable f,
+                            ASTContext &context) {
+  std::string why = RequestCast(cast, context);
+  if (why.empty() || f == nullptr) {
+    return why;
+  }
+  const FunctionDecl *in = f;
+  return IsNoRequest(cast, in) ? "" : why;
+}
+
 // Why `s` may set a request's args other than by a send the analysis
 // follows; empty when it does not.
 std::string Engine::RequestUse(const Stmt *absl_nonnull s,
@@ -6635,7 +7324,7 @@ std::string Engine::RequestUse(const Stmt *absl_nonnull s,
                         "` sets a request's args in an initialiser");
   }
   const auto *cast = llvm::dyn_cast<clang::CastExpr>(s);
-  return cast == nullptr ? "" : RequestCast(cast, context);
+  return cast == nullptr ? "" : CastUse(cast, f, context);
 }
 
 // The funnel closure at its choke point, the field fuse_req::args (O3,
@@ -6738,17 +7427,34 @@ bool IsCallee(const clang::DeclRefExpr *absl_nonnull ref, ASTContext &context) {
   return call != nullptr && call->getCallee()->IgnoreParenImpCasts() == ref;
 }
 
+// Whether `decl` is the variable ___ADDRESSABLE writes
+// (include/linux/compiler.h at v7.3, for EXPORT_SYMBOL and module_init): in a
+// section that the linker discards (DISCARDS,
+// include/asm-generic/vmlinux.lds.h; scripts/module.lds.S), and which no code
+// names. What it points to is called by none.
+bool IsDiscarded(const clang::Decl *absl_nonnull decl) {
+  const auto *var = llvm::dyn_cast<VarDecl>(decl);
+  const auto *section =
+      var == nullptr ? nullptr : var->getAttr<clang::SectionAttr>();
+  return section != nullptr && section->getName() == ".discard.addressable" &&
+         var->getStorageClass() == clang::SC_Static && !var->isReferenced();
+}
+
 // The functions `decl` calls other than by a call expression: those whose
 // address it takes, and its variables' cleanup functions.
 std::vector<const FunctionDecl *> CalledIndirectly(
     const clang::Decl *absl_nonnull decl, ASTContext &context) {
+  if (IsDiscarded(decl)) {
+    return {};
+  }
   Nodes nodes = NodesOf(decl);
   std::vector<const FunctionDecl *> taken = nodes.cleanups;
   for (const Stmt *s : nodes.stmts) {
     const auto *ref = llvm::dyn_cast<clang::DeclRefExpr>(s);
     const auto *fn =
         ref == nullptr ? nullptr : llvm::dyn_cast<FunctionDecl>(ref->getDecl());
-    if (fn != nullptr && !IsCallee(ref, context)) {
+    if (fn != nullptr && !nodes.inert.contains(ref) &&
+        !IsCallee(ref, context)) {
       taken.push_back(fn);
     }
   }
@@ -6800,16 +7506,6 @@ const Uses &Engine::UsesOf(const FunctionDecl *absl_nonnull f) {
 bool Calls(const FunctionDecl *absl_nonnull declared,
            const FunctionDecl *absl_nonnull f) {
   return declared->getDefinition() == nullptr || declared->getDefinition() == f;
-}
-
-// The records an object is made of.
-bool IsObjectRecord(clang::QualType type) {
-  return IsRecord(type, "fuse_args") || IsRecord(type, "fuse_in_arg") ||
-         IsRecord(type, "fuse_arg");
-}
-
-bool IsPointerToObject(clang::QualType type) {
-  return type->isPointerType() && IsObjectRecord(type->getPointeeType());
 }
 
 // What the lvalue `at` is a part of, or the pointer it is reached by: the base
@@ -8965,10 +9661,191 @@ bool ExportsASymbol(std::string_view code) {
                        });
 }
 
+// Whether the operands `named` of a .section or .pushsection are of a section
+// that holds no code: its flags are there and do not say that it is run, or it
+// is one that the linker discards.
+bool IsDataSection(std::string_view named) {
+  std::vector<std::string_view> operands = absl::StrSplit(named, ',');
+  std::string_view section = absl::StripAsciiWhitespace(operands[0]);
+  absl::ConsumePrefix(&section, "\"");
+  if (operands.size() == 1) {
+    return absl::StartsWith(section, ".discard.");
+  }
+  std::string_view flags = absl::StripAsciiWhitespace(operands[1]);
+  return absl::ConsumePrefix(&flags, "\"") &&
+         absl::ConsumeSuffix(&flags, "\"") &&
+         flags.find_first_not_of("aMSw") == std::string_view::npos;
+}
+
+// Whether `statement` of assembly, in a section that holds no code, puts data
+// there or says what a symbol of it is.
+bool IsData(std::string_view statement) {
+  constexpr auto kDirectives = std::to_array<std::string_view>(
+      {".align", ".ascii", ".asciz", ".balign", ".byte", ".globl", ".local",
+       ".long", ".quad", ".size", ".type", ".zero"});
+  return absl::c_linear_search(kDirectives,
+                               statement.substr(0, statement.find(' ')));
+}
+
+// The trampoline of a static call, by its statements
+// (arch/x86/include/asm/static_call.h, ARCH_DEFINE_STATIC_CALL_TRAMP at v6.12,
+// v6.18 and v7.3): `$` is its symbol and `*` the function it jumps to.
+constexpr auto kTrampoline = std::to_array<std::string_view>(
+    {".align 4", ".globl $", "$:", ".byte 0xe9", ".long * - (. + 4)",
+     ".byte 0x0f, 0xb9, 0xcc", ".type $, @function", ".size $, . - $"});
+constexpr std::string_view kTrampolineSymbol = "__SCT__";
+
+// A section that assembly is in.
+struct Section {
+  enum class Kind : int { kUnknown, kData, kTrampoline };
+  Kind kind = Kind::kUnknown;  // the one the compiler was in
+  // Of a trampoline: how many of its statements were there, and its symbol.
+  size_t statements = 0;
+  std::string_view symbol = {};
+
+  bool IsWhole() const {
+    return kind != Kind::kTrampoline || statements == kTrampoline.size();
+  }
+
+  // Whether `statement` is the next of the trampoline.
+  bool Follows(std::string_view statement) {
+    if (statements == kTrampoline.size()) {
+      return false;
+    }
+    std::string_view next = kTrampoline[statements++];
+    if (next == ".globl $") {
+      symbol = statement;
+      absl::ConsumePrefix(&symbol, ".globl ");
+      return absl::StartsWith(symbol, kTrampolineSymbol);
+    }
+    size_t target = next.find('*');
+    if (target != std::string_view::npos) {
+      return absl::ConsumePrefix(&statement, next.substr(0, target)) &&
+             absl::EndsWith(statement, next.substr(target + 1));
+    }
+    return statement == absl::StrReplaceAll(next, {{"$", symbol}});
+  }
+};
+
+// Where the statements of assembly outside every function put what they write.
+class Sections {
+ public:
+  // Whether `statement` only changes the section, to one of data, to a
+  // trampoline's, or back; nothing when it does not change it.
+  std::optional<bool> Change(std::string_view statement) {
+    if (statement == ".popsection") {
+      bool whole = at_.IsWhole() && !left_.empty();
+      if (whole) {
+        std::tie(at_, before_) = left_.back();
+        left_.pop_back();
+      }
+      return whole;
+    }
+    if (statement == ".previous") {
+      std::swap(at_, before_);
+      return before_.IsWhole();
+    }
+    bool push = absl::ConsumePrefix(&statement, ".pushsection ");
+    if (!push && !absl::ConsumePrefix(&statement, ".section ")) {
+      return std::nullopt;
+    }
+    if (push) {
+      left_.emplace_back(at_, before_);
+    }
+    bool left = push || at_.IsWhole();
+    before_ = at_;
+    bool trampoline = statement == R"(.static_call.text, "ax")";
+    at_ = {.kind =
+               trampoline ? Section::Kind::kTrampoline : Section::Kind::kData};
+    return left && (trampoline || IsDataSection(statement));
+  }
+
+  // Whether `statement`, which does not change the section, writes no code but
+  // a trampoline's.
+  bool Holds(std::string_view statement) {
+    bool label = absl::EndsWith(statement, ":");
+    switch (at_.kind) {
+      case Section::Kind::kUnknown:
+        return false;
+      case Section::Kind::kData:
+        return label || IsData(statement);
+      case Section::Kind::kTrampoline:
+        // A label that is a number is for objtool's notes, in another section.
+        return (label && absl::ascii_isdigit(
+                             static_cast<unsigned char>(statement[0]))) ||
+               at_.Follows(statement);
+    }
+  }
+
+ private:
+  Section at_;
+  Section before_;
+  std::vector<std::pair<Section, Section>> left_;
+};
+
+// The statements of the assembly `code`, each label one, with one space
+// wherever they have any.
+std::vector<std::string> StatementsOf(std::string_view code) {
+  std::vector<std::string> statements;
+  for (std::string_view part : absl::StrSplit(code, absl::ByAnyChar(";\n"))) {
+    std::string line = OneLine(part);
+    std::string_view rest = line;
+    size_t label = rest.find_first_of(" \":");
+    if (label != std::string_view::npos && rest[label] == ':') {
+      statements.emplace_back(rest.substr(0, label + 1));
+      rest = absl::StripAsciiWhitespace(rest.substr(label + 1));
+    }
+    if (!rest.empty()) {
+      statements.emplace_back(rest);
+    }
+  }
+  return statements;
+}
+
+// The symbols of the functions that may send (MaySend).
+const absl::flat_hash_set<std::string> &Engine::Senders() {
+  if (senders_ == nullptr) {
+    senders_ = std::make_unique<absl::flat_hash_set<std::string>>();
+    for (ASTContext *context : units_) {
+      for (const clang::Decl *decl :
+           context->getTranslationUnitDecl()->decls()) {
+        const auto *f = llvm::dyn_cast<FunctionDecl>(decl);
+        if (f != nullptr && MaySend(f)) {
+          senders_->insert(Symbol(f));
+        }
+      }
+    }
+  }
+  return *senders_;
+}
+
+// The first statement of `code`, assembly outside every function, that may be
+// run or by which a function that sends may be called; nothing when all it does
+// is to put data in sections of their own, or a static call's trampoline to a
+// function that does not send. Data that names a function gives its address to
+// who reads it.
+std::optional<std::string> Engine::MayRun(std::string_view code) {
+  if (ExportsASymbol(code)) {
+    return std::nullopt;
+  }
+  Sections sections;
+  std::vector<std::string> statements = StatementsOf(code);  // `sections` names
+  for (const std::string &statement : statements) {
+    std::optional<bool> changed = sections.Change(statement);
+    bool names_sender = absl::c_any_of(
+        absl::StrSplit(statement, absl::ByAnyChar(" ,()+-*/\"")),
+        [&](std::string_view word) { return Senders().contains(word); });
+    if (names_sender || !(changed ? *changed : sections.Holds(statement))) {
+      return statement;
+    }
+  }
+  return std::nullopt;
+}
+
 // The rows of `decl`, a declaration at file scope that runs no code. Assembly
 // may define a function that sends, or give one of C's another symbol, so in
-// fs/fuse's own files it is a row; that of the kernel's other headers is
-// assumed to know nothing of fs/fuse.
+// fs/fuse's own files it is a row unless it is data (MayRun); that of the
+// kernel's other headers is assumed to know nothing of fs/fuse.
 void Engine::RowsOfDeclaration(const std::string &where,
                                const clang::Decl *absl_nonnull decl,
                                ASTContext &context,
@@ -8982,18 +9859,14 @@ void Engine::RowsOfDeclaration(const std::string &where,
     RequestRows(where, nullptr, NodesOf(var), {}, context, rows);
   }
   const auto *assembly = llvm::dyn_cast<clang::FileScopeAsmDecl>(decl);
-  if (assembly != nullptr && absl::StrContains(where, " fs/fuse/") &&
-      !ExportsASymbol(assembly->getAsmString())) {
-    // By its first statement, a section's name in the kernel's macros: what
-    // follows has the source's line and a counter in it.
-    std::string code = assembly->getAsmString();
-    std::vector<std::string_view> statements =
-        absl::StrSplit(code, absl::ByAnyChar(";\n"));
-    rows.insert(
-        absl::StrCat(where,
-                     " not derived: assembly outside every function, which may "
-                     "send, starts `",
-                     OneLine(statements[0]), "`"));
+  if (assembly == nullptr || !absl::StrContains(where, " fs/fuse/")) {
+    return;
+  }
+  if (std::optional<std::string> run = MayRun(assembly->getAsmString())) {
+    rows.insert(absl::StrCat(where,
+                             " not derived: assembly outside every function, "
+                             "which may send: `",
+                             *run, "`"));
   }
 }
 

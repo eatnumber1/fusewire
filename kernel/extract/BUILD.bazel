@@ -183,6 +183,7 @@ cc_test(
         ":analysis_lib",
         "//third_party/clang:analysis",
         "//third_party/clang:tooling",
+        "@absl//absl/algorithm:container",
         "@absl//absl/status",
         "@absl//absl/status:status_matchers",
         "@absl//absl/status:statusor",
@@ -249,6 +250,21 @@ cc_test(
     timeout = "short",
     shard_count = 30,
     srcs = ["kept_test.cc"],
+    tags = ["clang_libraries"],
+    deps = [
+        ":analysis_fixture",
+        "@absl//absl/strings",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
+# The analysis on conversions of a request's address to another type.
+cc_test(
+    name = "requests_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["requests_test.cc"],
     tags = ["clang_libraries"],
     deps = [
         ":analysis_fixture",
