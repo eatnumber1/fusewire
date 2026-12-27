@@ -22,9 +22,26 @@ details.
 | `proc_dir` | What `/proc` says of the thread that sent a request |
 | `linux_uapi_fuse` | The pinned `<linux/fuse.h>` ([linux_uapi](third_party/linux_uapi/README.md)) |
 
-`//fusewire/testonly` has helpers for tests: `raw_fuse`, a FUSE server of a small
-tree that keeps every message it reads, and `observed`, the shapes of the
-requests that kernels send.
+`//fusewire/testonly` has helpers for tests, such as `raw_fuse`, a FUSE server of
+a small tree that keeps every message it reads.
+
+## What the kernel does
+
+`//kernel` has what the kernel's own FUSE client sends and accepts, read from its
+source, for Linux 6.12.122, 6.18.68 and 7.3.9.
+
+| Package | What it has |
+| --- | --- |
+| `//kernel/extract` | The static analysis of `fs/fuse`, on Clang, and what it finds: [table.txt](kernel/extract/table.txt) has each request's shape and each rule of an answer, [refusals.txt](kernel/extract/refusals.txt) each send that the analysis could not follow |
+| `//kernel/rows` | The analysis run on each kernel. `table_check_test` fails when the table is not what they give, byte for byte |
+| `//kernel/observed` | The requests that the running kernels were seen to send, and a test that the table explains each |
+
+`//fusewire:decoder_check_test` sets the decoder and the encoders against the
+table. After a change of the analysis, `bazel run //kernel/rows:table_regen`
+writes the table again.
+
+The kernels and Clang's libraries come from dircachefs, which only fusewire's own
+build depends on. A project that uses fusewire gets neither.
 
 The code is still in the C++ namespace `dcfs`, and `fuse_mount` still names the
 file system type `fuse.dcfs`. A comment that names a file of `docs/`, `dcfs/` or
@@ -66,7 +83,12 @@ and an include `"fusewire/fuse_wire.h"`.
 `bazel test //...` runs the tests that need neither root nor a kernel. The tests
 of `fuse_request` and `session_loop` need both. They are in dircachefs, which has
 the harness that boots a kernel for them, and so are the proofs of the decoder.
-`--config=sanitize` adds the address and undefined-behaviour sanitizers.
+`--config=sanitize` adds the address and undefined-behaviour sanitizers. They
+leave out what needs Clang.
+
+Without BuildBuddy the first run compiles Clang, which takes long. To leave out
+what needs it, add `--build_tag_filters=-clang_libraries
+--test_tag_filters=-clang_libraries`.
 
 ## BuildBuddy
 

@@ -57,9 +57,9 @@
 #include "bedrock/testonly/files.h"
 #include "fusewire/fuse_wire.h"
 #include "fusewire/testonly/fuse_read_buffer.h"
-#include "fusewire/testonly/observed.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
+#include "kernel/observed/observed.h"
 
 namespace dcfs {
 

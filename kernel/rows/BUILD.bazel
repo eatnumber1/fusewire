@@ -1,0 +1,120 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# The analysis of //kernel/extract run over each pinned kernel, and the check
+# that its table is what they give. dircachefs has the kernels and the rule that
+# prepares their source; only fusewire's own build has dircachefs (MODULE.bazel),
+# so no other package loads from it.
+load("@bedrock//tools:style_checks.bzl", "style_findings_here")
+load("@dircachefs//third_party/linux:linux.bzl", "linux_prepared_tree_run")
+load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_test")
+
+# The rows of each pinned kernel (6.12.122, 6.18.68, 7.3.9: the kernels
+# of dircachefs's guests), from the tree configured with the guest's own
+# .config. The action fails if `make olddefconfig` changes that .config, so the
+# tree is the one the guest kernel is built from. `make fs/fuse/` builds what
+# the config builds into the kernel and logs each compile command. The last
+# item is the kernel's funnel member that waits for the reply before it
+# returns (analysis.h, SliceOptions::synchronous; read from dev.c, where it
+# calls __fuse_request_send, which sleeps in request_wait_answer until the
+# request is finished): a name, so the tool fails if the kernel lacks it.
+KERNELS = [
+    ("6_12", "6.12.122", "linux_6_12_tarball", "qemu_6_12_config", "__fuse_simple_request"),
+    ("6_18", "6.18.68", "linux_6_18_tarball", "qemu_6_18_config", "__fuse_simple_request"),
+    ("7_3", "7.3.9", "linux_latest_tarball", "qemu_latest_config", "fuse_chan_send"),
+]
+
+[
+    linux_prepared_tree_run(
+        name = "rows_" + short,
+        cmd = (
+            '"$$exec_root/$(location //kernel/extract:fuse_extract_asserted)" ' +
+            "--kernel=%s " % label +
+            "--synchronous=%s " % synchronous +
+            '--root="$$src" ' +
+            '--excluded="$$exec_root/$(location //kernel/extract:excluded_%s.txt)" ' % short +
+            '--read="$$exec_root/$(location //kernel/extract:user_memory_read.txt)" ' +
+            '--rules="$$exec_root/$(location //kernel/extract:reply_rules_read.txt)" ' +
+            '--compile-log="$$work/compile.log" ' +
+            '>"$$exec_root/$(location rows_%s.txt)" ' % short +
+            '2>"$$exec_root/$(location rows_%s.stats)" || {\n' % short +
+            '  cat "$$exec_root/$(location rows_%s.stats)" >&2; exit 1; }' % short
+        ),
+        compile_files = ["fs/fuse/"],
+        config = "@dircachefs//third_party/linux:" + config,
+        outs = [
+            "rows_%s.txt" % short,
+            "rows_%s.stats" % short,
+        ],
+        srcs = [
+            "//kernel/extract:excluded_%s.txt" % short,
+            "//kernel/extract:reply_rules_read.txt",
+            "//kernel/extract:user_memory_read.txt",
+        ],
+        tags = ["clang_libraries"],
+        tarball = "@dircachefs//third_party/linux:" + tarball,
+        testonly = True,
+        # A tool of the exec configuration, so that it runs on the executor
+        # whatever the target; with the asserts of LLVM on in every build mode.
+        tools = ["//kernel/extract:fuse_extract_asserted"],
+    )
+    for short, label, tarball, config, synchronous in KERNELS
+]
+
+ROWS = [":rows_%s.txt" % short for short, _, _, _, _ in KERNELS]
+
+STATS = [":rows_%s.stats" % short for short, _, _, _, _ in KERNELS]
+
+# Rewrites table.txt and refusals.txt from the kernels' rows.
+cc_binary(
+    name = "table_regen",
+    testonly = True,
+    srcs = ["table_regen.cc"],
+    args = ["$(rootpaths %s)" % r for r in ROWS],
+    data = ROWS,
+    tags = ["clang_libraries"],
+    deps = [
+        "//kernel/extract:table_lib",
+        "@bedrock//bedrock/testonly:files",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:environment",
+        "@absl//absl/status",
+        "@absl//absl/status:status_macros",
+        "@absl//absl/strings",
+        "@absl//absl/strings:str_format",
+    ],
+)
+
+# The checked-in table and refusals are what the kernels give. To change them,
+# regenerate (the test says how).
+cc_test(
+    name = "table_check_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["table_check_test.cc"],
+    data = [
+        "//kernel/extract:refusals.txt",
+        "//kernel/extract:reply_conditions.txt",
+        "//kernel/extract:table.txt",
+    ] + ROWS + STATS,
+    env = {
+        "CONDITIONS": "$(rootpath //kernel/extract:reply_conditions.txt)",
+        "REFUSALS": "$(rootpath //kernel/extract:refusals.txt)",
+        "ROWS": " ".join(["$(rootpath %s)" % r for r in ROWS]),
+        "STATS": " ".join(["$(rootpath %s)" % s for s in STATS]),
+        "TABLE": "$(rootpath //kernel/extract:table.txt)",
+    },
+    tags = ["clang_libraries"],
+    deps = [
+        "//kernel/extract:table_lib",
+        "@bedrock//bedrock/testonly:files",
+        "//fusewire/testonly:test_environment",
+        "@absl//absl/container:btree",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
+# Last: it takes the targets declared above it.
+style_findings_here()
