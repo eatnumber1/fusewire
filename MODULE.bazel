@@ -4,14 +4,24 @@ module(name = "fusewire", version = "0.1.0")
 bazel_dep(name = "abseil-cpp", version = "20260817.0", repo_name = "absl")
 bazel_dep(name = "bedrock")
 bazel_dep(name = "googletest", version = "1.18.0.bcr.1")
+bazel_dep(name = "liburing", version = "2.15")
+bazel_dep(name = "ringwork")
 bazel_dep(name = "rules_cc", version = "0.2.25")
 
 # https://github.com/eatnumber1/bedrock. A project that depends on this one has
 # to write this override too: Bazel reads only the root module's.
 git_override(
     module_name = "bedrock",
-    commit = "d92fdffeffd6706e0e9b7185cf27b884c2c8b825",
+    commit = "a7651833e4d781e8a6fea33f5c3dc3fbf3ba60ec",
     remote = "https://github.com/eatnumber1/bedrock.git",
+)
+
+# https://github.com/eatnumber1/ringwork, the coroutines and their ring. The
+# same goes for it.
+git_override(
+    module_name = "ringwork",
+    commit = "9512ded5581cb57ec34e41de02d353e0d42bae1c",
+    remote = "https://github.com/eatnumber1/ringwork.git",
 )
 
 # The compiler. Without these lines Bazel takes the machine's, without a word.
