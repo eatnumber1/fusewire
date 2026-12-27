@@ -55,7 +55,8 @@ class RingServer {
   RingServer &operator=(RingServer &&) = delete;
   // Waits for the threads, which end with the connection and not before: only
   // the kernel can end the command of a slot. So the connection has ended, or
-  // is about to, also after a Start that failed.
+  // is about to, also after a Start that failed. The coroutines that still
+  // answer requests are then cancelled.
   ~RingServer() = default;
 
   // Starts the threads of `plan`, once, and returns when the kernel has a slot
@@ -79,10 +80,13 @@ class RingServer {
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_);
   void Started(const absl::Status &status)
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_);
+  // Cancels every request that is served, on all the threads.
+  void CancelAll() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_);
   // Runs `lane` until its coroutines have ended, or until its ring fails, which
   // it returns. Calls on_failure_ with the first failure unless one was
   // `reported`.
-  absl::Status RunToEnd(Lane &lane, bool reported);
+  absl::Status RunToEnd(Lane &lane, bool reported)
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_);
 
   const bedrock::FileDescriptor &device_;
   const size_t payload_size_;

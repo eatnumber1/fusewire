@@ -78,4 +78,13 @@ absl::StatusOr<int> CountCpus(std::string_view text) {
   return count;
 }
 
+cpu_set_t OnlyCpu(int cpu) {
+  constexpr size_t kBits = std::numeric_limits<uint64_t>::digits;
+  // What CPU_SET writes: -Wunsafe-buffer-usage refuses that macro.
+  std::array<uint64_t, CPU_SETSIZE / kBits> words = {};
+  auto bit = static_cast<size_t>(cpu);
+  words.at(bit / kBits) = uint64_t{1} << (bit % kBits);
+  return std::bit_cast<cpu_set_t>(words);
+}
+
 }  // namespace fusewire

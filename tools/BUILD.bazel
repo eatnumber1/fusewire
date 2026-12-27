@@ -9,6 +9,7 @@ style_checks_test(
     approved_macros = "approved_macros.txt",
     findings = [
         "//fusewire:style_findings",
+        "//fusewire/guest:style_findings",
         "//fusewire/testonly:style_findings",
         "//kernel/extract:style_findings",
         "//kernel/facts:style_findings",

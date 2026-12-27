@@ -1,0 +1,49 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+load("@bedrock//tools:style_checks.bzl", "style_findings_here")
+load(":guests.bzl", "ring_guest_test")
+
+package(default_testonly = 1)
+
+# A mount that the ring's threads serve, from its INIT to its end.
+ring_guest_test(
+    name = "ring_connection_test",
+    size = "small",
+    srcs = ["ring_connection_test.cc"],
+    # More than one ring thread.
+    cpus = 4,
+    deps = [
+        "//fusewire:connection_end",
+        "//fusewire:fuse_wire",
+        "//fusewire:init_answer",
+        "//fusewire:init_choice",
+        "//fusewire:kernel_ring",
+        "//fusewire:linux_uapi_fuse",
+        "//fusewire:ring_server",
+        "//fusewire:ring_slot",
+        "//fusewire:ring_threads",
+        "@absl//absl/base:core_headers",
+        "@absl//absl/base:nullability",
+        "@absl//absl/status",
+        "@absl//absl/status:status_macros",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@absl//absl/synchronization",
+        "@bedrock//bedrock:backing_syscalls",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock:syscalls_process",
+        "@bedrock//bedrock:thread",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@bedrock//bedrock/testonly:files",
+        "@fsgauntlet//test/qemu:guest",
+        "@googletest//:gtest_main",
+        "@ringwork//ringwork:co",
+        "@ringwork//ringwork:event",
+        "@ringwork//ringwork:pool",
+    ],
+)
+
+# Last: it takes the targets declared above it.
+style_findings_here()
