@@ -65,18 +65,24 @@ absl::Status CreateFile(const std::string &path) {
       .status();
 }
 
+// Whether `request` is a Request (LookupRequest, say) of the name `name`.
+template <typename Request>
+bool IsOf(const DecodedRequest &request, std::string_view name) {
+  const auto *body = std::get_if<Request>(&request.body);
+  return body != nullptr && body->name == name;
+}
+
 // The requests since `from` that look for the name `name` or make it. A make
 // is a MKNOD, but for nfsd's NFSv4 a CREATE from Linux 7.0 on
 // (64a989dbd144, fs/namei.c:dentry_create).
 std::string AskedOf(const RawFuse &fuse, size_t from, std::string_view name) {
   std::vector<std::string> asked;
   for (const DecodedRequest &request : fuse.Decoded(from)) {
-    if (const auto *lookup = std::get_if<LookupRequest>(&request.body)) {
-      if (lookup->name == name) asked.emplace_back("look");
-    } else if (const auto *mknod = std::get_if<MknodRequest>(&request.body)) {
-      if (mknod->name == name) asked.emplace_back("make");
-    } else if (const auto *create = std::get_if<CreateRequest>(&request.body)) {
-      if (create->name == name) asked.emplace_back("make");
+    if (IsOf<LookupRequest>(request, name)) {
+      asked.emplace_back("look");
+    } else if (IsOf<MknodRequest>(request, name) ||
+               IsOf<CreateRequest>(request, name)) {
+      asked.emplace_back("make");
     }
   }
   return absl::StrJoin(asked, " ");
