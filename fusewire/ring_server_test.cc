@@ -1,0 +1,128 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// The threads, with real rings and no FUSE: /dev/null completes every command
+// at once with 0 (drivers/char/mem.c:uring_cmd_null, Linux v6.18), which a slot
+// takes for a request of zeros. A regular file refuses every command.
+#include "fusewire/ring_server.h"
+
+#include <fcntl.h>
+#include <sched.h>
+
+#include <cerrno>
+#include <cstddef>
+#include <memory>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "absl/base/nullability.h"
+#include "absl/base/thread_annotations.h"
+#include "absl/container/btree_set.h"
+#include "absl/status/status.h"
+#include "absl/status/status_matchers.h"
+#include "absl/status/statusor.h"
+#include "absl/synchronization/mutex.h"
+#include "bedrock/fd.h"
+#include "bedrock/status.h"
+#include "bedrock/syscalls.h"
+#include "bedrock/syscalls_process.h"
+#include "bedrock/testonly/assert_ok_and_assign.h"
+#include "fusewire/ring_slot.h"
+#include "fusewire/ring_threads.h"
+#include "gmock/gmock.h"
+#include "gtest/gtest.h"
+#include "ringwork/co.h"
+#include "ringwork/pool.h"
+
+namespace fusewire {
+namespace {
+
+using ::absl_testing::IsOk;
+using ::absl_testing::IsOkAndHolds;
+using ::testing::AllOf;
+using ::testing::Each;
+using ::testing::SizeIs;
+
+constexpr size_t kPayloadSize = 8192;
+
+// Records the CPU of each request, and replies with nothing.
+class CpuRecorder final : public RequestServer {
+ public:
+  // RingSlot::Serve awaits it where it calls it.
+  // NOLINTNEXTLINE(cppcoreguidelines-avoid-reference-coroutine-parameters)
+  co::Co<absl::StatusOr<size_t>> Serve(RingSlot &) override
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    Record();
+    co_return size_t{0};
+  }
+
+  // Waits until requests were served on `count` CPUs.
+  absl::btree_set<int> WaitFor(size_t count)
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    absl::MutexLock lock(mutex_);
+    auto enough = [&]() ABSL_SHARED_LOCKS_REQUIRED(mutex_) {
+      return cpus_.size() >= count;
+    };
+    mutex_.Await(absl::Condition(&enough));
+    return cpus_;
+  }
+
+ private:
+  void Record() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    absl::MutexLock lock(mutex_);
+    cpus_.insert(sched_getcpu());
+  }
+
+  absl::Mutex mutex_;
+  absl::btree_set<int> cpus_ ABSL_GUARDED_BY(mutex_);
+};
+
+class RingServerTest : public ::testing::Test {
+ protected:
+  void SetUp() override {
+    ASSERT_OK_AND_ASSIGN(
+        pool_, co::ThreadPool::Create({.name = "blocking", .threads = 1}));
+    ASSERT_OK_AND_ASSIGN(plan_, RingThreadsHere());
+    std::string path = ::testing::TempDir() + "/file.XXXXXX";
+    ASSERT_OK_AND_ASSIGN(file_, bedrock::syscalls::mkstemp(path));
+  }
+
+  absl_nullable std::unique_ptr<co::ThreadPool> pool_;
+  std::vector<RingThread> plan_;
+  bedrock::FileDescriptor file_;
+  CpuRecorder server_;
+};
+
+TEST_F(RingServerTest, EachThreadServesOnItsCpuAndReportsItsFailure) {
+  ASSERT_OK_AND_ASSIGN(bedrock::FileDescriptor device,
+                       bedrock::syscalls::open("/dev/null", O_RDWR));
+  absl::btree_set<int> cpus;
+  for (const RingThread &thread : plan_) cpus.insert(thread.cpu);
+  absl::Mutex mutex;
+  std::vector<int> failures;
+  auto on_failure = [&](const absl::Status &status) {
+    absl::MutexLock lock(mutex);
+    failures.push_back(bedrock::StatusToErrno(status));
+  };
+  std::optional<RingServer> threads(std::in_place, device, kPayloadSize,
+                                    server_, *pool_, on_failure);
+  // A slot never waits here, so a thread may serve before it says it started.
+  ASSERT_THAT(threads->Start(plan_), IsOk());
+  EXPECT_EQ(server_.WaitFor(cpus.size()), cpus);
+  // From here on every command fails, and not as when a connection ends.
+  ASSERT_THAT(bedrock::syscalls::dup2(file_, device), IsOk());
+  threads.reset();
+  EXPECT_THAT(failures, AllOf(SizeIs(plan_.size()), Each(EOPNOTSUPP)));
+}
+
+TEST_F(RingServerTest, AStartThatTheKernelRefusesFails) {
+  auto on_failure = [](const absl::Status &status) {
+    ADD_FAILURE() << "Start says it: " << status;
+  };
+  RingServer threads(file_, kPayloadSize, server_, *pool_, on_failure);
+  EXPECT_THAT(bedrock::GetErrnoFromStatus(threads.Start(plan_)),
+              IsOkAndHolds(EOPNOTSUPP));
+}
+
+}  // namespace
+}  // namespace fusewire
