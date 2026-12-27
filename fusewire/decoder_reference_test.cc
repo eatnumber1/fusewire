@@ -89,6 +89,24 @@ TEST(DecoderReferenceTest, APayloadIsCountedByAFieldOfTheFirstStruct) {
   }
 }
 
+// From v6.18 on, fuse_retrieve's first argument is an empty one.
+TEST(DecoderReferenceTest, APayloadIsCountedPastAnEmptyArgument) {
+  EXPECT_EQ(ShapeOf("0[sizeof(z)];40[sizeof(a)];"
+                    "bytes[len == arg1.fuse_notify_retrieve_in.size]"),
+            ShapeOf("40[sizeof(a)];"
+                    "bytes[len == arg0.fuse_notify_retrieve_in.size]"));
+  // The argument it names is not the first struct on the wire.
+  for (std::string_view in :
+       {"0[sizeof(z)];40[sizeof(a)];"
+        "bytes[len == arg0.fuse_notify_retrieve_in.size]",
+        "40[sizeof(a)];bytes[len == arg1.fuse_notify_retrieve_in.size]",
+        "40[sizeof(a)];0[sizeof(z)];"
+        "bytes[len == arg1.fuse_notify_retrieve_in.size]"}) {
+    EXPECT_THAT(ParseRowShape(in), StatusIs(absl::StatusCode::kInvalidArgument))
+        << in;
+  }
+}
+
 TEST(DecoderReferenceTest, APayloadIsExactlyAsLongAsItsCount) {
   RowShape shape = ShapeOf(kSetxattr);
   // A count of 3, the flags, and the name `n`.

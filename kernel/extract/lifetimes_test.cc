@@ -456,14 +456,7 @@ TEST(CarriersTest, AfterASendThatWaitedTheObjectIsAsItWas) {
                   "out_args[0].size: a request had the object, and others may "
                   "store in it, in fs/fuse/fixture.c:fuse_copy_out_args: "
                   "`lastarg->size -= nbytes`",
-                  narrow),
-          Refused("fuse_dev_do_write",
-                  "`fuse_copy_out_args(req->args, nbytes)` sends `req->args`, "
-                  "which is not a local struct fuse_args or a parameter, to "
-                  "fuse_copy_out_args, whose effect is not derived: "
-                  "`&args->out_args[args->out_numargs - 1]` takes the address "
-                  "of an element; `args->out_args` is used other than by an "
-                  "index")));
+                  narrow)));
 }
 
 // Each way other code may store in an object a request holds makes the slot it

@@ -87,14 +87,12 @@ TEST(FuseTableTest, NoSiteIsInBothFiles) {
       derived.insert(std::move(site));
     }
   }
-  int refused = 0;
+  EXPECT_FALSE(derived.empty()) << "a check that saw no derived site";
   for (std::string_view line : absl::StrSplit(*refusals, '\n')) {
     std::string site = SiteOf(line);
-    refused += site.empty() ? 0 : 1;
     EXPECT_FALSE(derived.contains(site))
         << site << " has rows in both table.txt and refusals.txt";
   }
-  EXPECT_GT(refused, 0) << "a check that saw no refused site";
 }
 
 // A copy to user memory in no class may hand over any request, so that every

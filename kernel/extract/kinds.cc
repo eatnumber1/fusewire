@@ -154,6 +154,13 @@ constexpr auto kStatements = std::to_array<Line>({
      "Checked"},
     {Stmt::ConstantExprClass, "a constant: Int"},
     {Stmt::StmtExprClass, "ValueUnused, Carried; the CFG's order"},
+    {Stmt::ExprWithCleanupsClass,
+     "around a statement with a struct that is a value: the CFG holds what is "
+     "in it (CFG.cpp, VisitExprWithCleanups); to a rule that looks for the "
+     "user of a value it is none it knows"},
+    {Stmt::MaterializeTemporaryExprClass,
+     "a struct that is a value, kept so that a field of it can be named: a "
+     "copy, which no other name has; RequestCast judges the copying"},
 });
 
 constexpr auto kCasts = std::to_array<Line>({
@@ -253,6 +260,9 @@ constexpr auto kTypes = std::to_array<Line>({
     {Type::Auto, "sugar of the type deduced"},
     {Type::PredefinedSugar, "sugar of size_t and the like"},
     {Type::BTFTagAttributed, "sugar: a tag for debug information"},
+    {Type::CountAttributed,
+     "sugar of the array or the pointer: the field that counts it is only "
+     "named, for checks of its bounds"},
 });
 
 constexpr auto kBuiltinTypes = std::to_array<Line>({
@@ -346,6 +356,13 @@ constexpr auto kBuiltinFunctions = std::to_array<Line>({
     {ID::BI__builtin_return_address,
      "its argument is a constant (SemaChecking.cpp), which has no side "
      "effect to lose"},
+    {ID::BI__builtin_frame_address,
+     "its argument is a constant (SemaChecking.cpp), which has no side "
+     "effect to lose"},
+    {ID::BI__builtin_counted_by_ref,
+     "the address of the field that counts its argument, an array that is not "
+     "loaded: an escape of an object it is beside; no side effect to lose "
+     "(SemaChecking.cpp, BuiltinCountedByRef)"},
     {ID::BI__builtin_va_start,
      "CallUse: the va_list is an argument, evaluated once; "
      "FirstUnevaluated: the second is not (EmitVAStartEnd)"},

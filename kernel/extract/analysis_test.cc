@@ -14,11 +14,13 @@
 #include <utility>
 #include <vector>
 
+#include "absl/algorithm/container.h"
 #include "absl/status/status.h"
 #include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
+#include "absl/strings/str_replace.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/Analysis/CFG.h"
 #include "clang/Basic/AttrKinds.h"
@@ -33,6 +35,7 @@ namespace {
 using ::absl_testing::IsOkAndHolds;
 using ::absl_testing::StatusIs;
 using ::testing::HasSubstr;
+using ::testing::IsEmpty;
 using ::testing::UnorderedElementsAre;
 using ::testing::UnorderedElementsAreArray;
 
@@ -547,27 +550,128 @@ long unknown(struct fuse_mount *fm) {
                           "unknown_fill has no body in the units given")));
 }
 
-// dev.c's fuse_copy_out_args: `lastarg->size -= diffsize` through a pointer
-// to an element. The element's address is an escape of the object (O1).
-TEST(AnalysisTest, AStoreThroughAPointerToAnElementIsAnEscape) {
-  EXPECT_THAT(RowsOf(R"(
-static void copy_out(struct fuse_args *args, unsigned diffsize) {
-  struct fuse_arg *lastarg = &args->out_args[args->out_numargs - 1];
-  lastarg->size -= diffsize;
+// dev.c's fuse_copy_out_args (v7.3): it reads the reply's elements by functions
+// that are given all of them, and stores in one, `lastarg->size -= diffsize`,
+// through a pointer to it, after which no reply's size is known.
+constexpr std::string_view kCopyOut = R"(
+unsigned fuse_len_args(unsigned numargs, struct fuse_arg *args) {
+  unsigned nbytes = 0;
+  unsigned i;
+  for (i = 0; i < numargs; i++)
+    nbytes += args[i].size;
+  return nbytes;
 }
-long reply(struct fuse_mount *fm) {
+void fuse_copy_one(void *val, unsigned size);
+static int fuse_copy_args(unsigned numargs, struct fuse_arg *args) {
+  for (unsigned i = 0; i < numargs; i++) {
+    struct fuse_arg *arg = &args[i];
+    fuse_copy_one(arg->value, arg->size);
+  }
+  return 0;
+}
+int fuse_copy_out_args(struct fuse_args *args, unsigned nbytes) {
+  unsigned reqsize = fuse_len_args(args->out_numargs, args->out_args);
+  if (reqsize > nbytes) {
+    struct fuse_arg *lastarg = &args->out_args[args->out_numargs - 1];
+    unsigned diffsize = reqsize - nbytes;
+    if (diffsize > lastarg->size)
+      return -22;
+    lastarg->size -= diffsize;
+  }
+  return fuse_copy_args(args->out_numargs, args->out_args);
+}
+)";
+
+// A function that sends a FUSE_GETATTR after `between`.
+std::string Replied(std::string_view function, std::string_view between) {
+  return absl::StrCat("long ", function, R"((struct fuse_mount *fm) {
   struct fuse_args args = {};
   args.opcode = FUSE_GETATTR;
+  args.in_numargs = 1;
+  args.in_args[0].size = 16;
   args.out_numargs = 1;
   args.out_args[0].size = 104;
-  copy_out(&args, 8);
+  )",
+                      between, R"(
   return fuse_simple_request(fm, &args);
-})"),
-              UnorderedElementsAreArray(
-                  Escaped("reply",
-                          "`copy_out(&args, 8)` passes it to copy_out: "
-                          "`&args->out_args[args->out_numargs - 1]` takes the "
-                          "address of an element")));
+}
+)");
+}
+
+TEST(AnalysisTest, ElementsGivenAwayToBeReadOrByAPointerAreFollowed) {
+  std::string getattr = "3[FUSE_GETATTR]";
+  std::string sent = "fuse_simple_request";
+  EXPECT_THAT(
+      RowsOf(absl::StrCat(
+          kCopyOut,
+          "int answer(struct fuse_req *req, unsigned n) {\n"
+          "  return fuse_copy_out_args(req->args, n);\n}\n",
+          Replied("read", "fuse_len_args(1, args.out_args);"),
+          Replied("read_all", "fuse_copy_args(1, args.out_args);"),
+          Replied("by_a_pointer",
+                  "struct fuse_in_arg *in = &args.in_args[0];\n"
+                  "  fuse_copy_one((void *)in->value, in->size);"),
+          Replied("stored", "fuse_copy_out_args(&args, 8);"),
+          Replied("stored_in",
+                  "struct fuse_in_arg *in = &args.in_args[0]; in->size++;"))),
+      UnorderedElementsAre(
+          Derived("read#1", sent, getattr, "16", "104"),
+          Derived("read_all#1", sent, getattr, "16", "104"),
+          Derived("by_a_pointer#1", sent, getattr, "16", "104"),
+          // The path that does not store is told too.
+          WhollyRefused("stored#1", sent, getattr, "16", "104", "opaque"),
+          Refused("stored#1",
+                  "out_args[0].size: `lastarg->size -= diffsize` stores at an "
+                  "index the analysis cannot evaluate",
+                  getattr),
+          Refused("stored_in#1",
+                  "in_args[0].size: `in->size++` stores at an index the "
+                  "analysis cannot evaluate",
+                  getattr)));
+}
+
+TEST(AnalysisTest, ElementsGivenAwayToBeKeptAreAnEscape) {
+  std::string code = R"(
+struct fuse_arg *kept;
+void keeps(struct fuse_arg *args) { kept = args; }
+void stores(struct fuse_arg *args) { args[0].size = 1; }
+void stores_by_a_pointer(struct fuse_arg *args) {
+  struct fuse_arg *arg = &args[1];
+  arg->size = 1;
+}
+void takes_a_field(struct fuse_arg *args) { unsigned *size = &args->size; }
+void changes(struct fuse_arg *args) { args++; }
+void declared(struct fuse_arg *args);
+void untyped(void *args) {}
+)";
+  std::vector<std::string> rows;
+  auto add = [&](std::string_view function, std::string_view between,
+                 std::string_view why) {
+    absl::StrAppend(&code, Replied(function, between));
+    absl::c_move(Escaped(function, why), std::back_inserter(rows));
+  };
+  for (std::string_view callee :
+       {"keeps", "stores", "stores_by_a_pointer", "takes_a_field", "changes",
+        "declared", "untyped"}) {
+    add(absl::StrCat("to_", callee), absl::StrCat(callee, "(args.out_args);"),
+        "`args.out_args` is used other than by an index");
+  }
+  std::string_view element =
+      "`&args.out_args[0]` takes the address of an element";
+  add("changed", "struct fuse_arg *arg = &args.out_args[0]; arg++;", element);
+  add("given_later", "struct fuse_arg *arg; arg = &args.out_args[0];", element);
+  add("lasting", "static struct fuse_arg *arg; arg = &args.out_args[0];",
+      element);
+  add("given_away", "keeps(&args.out_args[0]);", element);
+  add("pointer_kept", "struct fuse_arg *arg = &args.out_args[0]; kept = arg;",
+      "`kept = arg` takes the address of an element");
+  add("pointer_given", "struct fuse_arg *arg = &args.out_args[0]; keeps(arg);",
+      "`keeps(arg)` takes the address of an element");
+  add("pointer_indexed",
+      "struct fuse_arg *arg = &args.out_args[0]; "
+      "arg[1].size = 1;",
+      "`arg[1]` takes the address of an element");
+  EXPECT_THAT(RowsOf(code), UnorderedElementsAreArray(rows));
 }
 
 // The flags of a row whose element `index` is an extension.
@@ -1011,9 +1115,9 @@ long (*const sender)(struct fuse_mount *, struct fuse_args *) =
 }
 
 // include/linux/bitops.h's __check_bitop_pr: a function named in a typeof,
-// whose parent is a type, not a statement. It is not a call, so it stays
-// counted as taken (a row for a sender, none for the others).
-TEST(AnalysisTest, AFunctionNamedInATypeofIsNotACall) {
+// whose parent is a type, not a statement. Nothing evaluates it, so it is
+// neither a call nor an address taken (O12).
+TEST(AnalysisTest, AFunctionNamedInATypeofIsNotUsed) {
   EXPECT_THAT(RowsOf(R"(
 void other(int);
 _Static_assert(__builtin_types_compatible_p(typeof(other), void(int)), "");
@@ -1021,11 +1125,7 @@ _Static_assert(__builtin_types_compatible_p(
     typeof(__fuse_simple_request),
     long(struct fuse_mount *, struct fuse_args *)), "");
 )"),
-              UnorderedElementsAre(Refused(
-                  "__fuse_simple_request",
-                  "its address is taken, and it sends the object or its "
-                  "effect is not derived: a send through the pointer is not "
-                  "derived")));
+              IsEmpty());
 }
 
 // A request's `args` set from an object that is not a parameter or a local
@@ -1471,9 +1571,9 @@ static void fill(struct fuse_args *args) {
 )";
 
 // An alias taken before a helper stores the fields outlives the point where
-// it was taken: a store through it after the helper is not seen, so an
-// escape anywhere in the function refuses every send of the object (S1).
-TEST(AnalysisTest, AnAliasTakenBeforeAHelperStoresIsAnEscape) {
+// it was taken: a store through it after the helper is seen as one in an
+// element that is not said which (S1).
+TEST(AnalysisTest, AStoreByAnAliasTakenBeforeAHelperStoresIsSeen) {
   EXPECT_THAT(
       RowsOf(absl::StrCat(kFill, R"(
 long alias_elem(struct fuse_mount *fm) {
@@ -1483,8 +1583,10 @@ long alias_elem(struct fuse_mount *fm) {
   a->size = 8;
   return fuse_simple_request(fm, &args);
 })")),
-      UnorderedElementsAreArray(Escaped(
-          "alias_elem", "`&args.in_args[0]` takes the address of an element")));
+      UnorderedElementsAre(Refused("alias_elem#1",
+                                   "in_args[0].size: `a->size = 8` stores at "
+                                   "an index the analysis cannot evaluate",
+                                   "1[FUSE_LOOKUP]")));
 }
 
 // The value of the store into a request is the object's address: a send
@@ -3268,8 +3370,10 @@ TEST(AnalysisTest, AStringUsedOtherwiseIsNotARead) {
             Refused("cast_array#1", name, op)},
            NotListedRows("extension", "__extension__ (name + 0)",
                          "unary operator __extension__"),
-           NotListedRows("member_of_value", "(void)((0, o->in).n == 0)",
-                         "statement ExprWithCleanups")})));
+           {Refused("member_of_value#1",
+                    "in_args[1].size: `strlen(o->in.s) + 1`: the string "
+                    "`o->in.s` is not a variable the function never changes",
+                    op)}})));
 }
 
 // A guard negated by `!` is the negation of the field's literal (D9).
@@ -3990,17 +4094,19 @@ long prefetched(struct fuse_mount *fm) {
 
 // A local whose initialiser Clang's CFG does not hold is not known to be set
 // once: CFGBuilder::VisitDeclSubExpr steps over an ExprWithCleanups, which
-// plain C gives an initialiser that calls __builtin_os_log_format
-// (SemaChecking.cpp). Neither is listed.
-TEST(AnalysisTest, AnInitialiserTheCfgDoesNotHoldRefusesTheFunction) {
+// plain C gives an initialiser that names a field of a struct that is a value
+// (SemaExprMember.cpp).
+TEST(AnalysisTest, AnInitialiserTheCfgDoesNotHoldGivesNoValue) {
   EXPECT_THAT(
       RowsOf(R"(
-long cleaned(struct fuse_mount *fm, const unsigned *sizes, char *buf) {
+struct value { unsigned n; };
+struct value value_of(int i);
+long cleaned(struct fuse_mount *fm, const unsigned *sizes) {
   struct fuse_args args = {};
   args.opcode = FUSE_LOOKUP;
   args.in_numargs = 2;
   for (int i = 0; i < 2; i++) {
-    unsigned s = sizes[i] + (__builtin_os_log_format(buf, "x") == 0);
+    unsigned s = sizes[i] + value_of(i).n;
     if (i)
       args.in_args[1].size = s;
     else
@@ -4008,9 +4114,17 @@ long cleaned(struct fuse_mount *fm, const unsigned *sizes, char *buf) {
   }
   return fuse_simple_request(fm, &args);
 })"),
-      UnorderedElementsAreArray(NotListedRows(
-          "cleaned", "sizes[i] + (__builtin_os_log_format(buf, \"x\") == 0)",
-          "statement ExprWithCleanups")));
+      UnorderedElementsAre(
+          Refused("cleaned#1",
+                  "in_args[0].size: `s` is not a constant, strlen+1 or a "
+                  "variable the function never changes",
+                  "1[FUSE_LOOKUP]"),
+          Refused("cleaned#1",
+                  "in_args[1].size: `s` is not a constant, strlen+1 or a "
+                  "variable the function never changes",
+                  "1[FUSE_LOOKUP]"),
+          WhollyRefused("cleaned#1", "fuse_simple_request", "1[FUSE_LOOKUP]",
+                        "0[{}];0[{}]", "-", "opaque")));
 }
 
 // A parameter named in a body need not be the function's: one of a
@@ -4824,6 +4938,114 @@ TEST(AnalysisTest, APostFunnelStageNoUnitDefinesFails) {
 // Assembly outside every function may define one that sends: in a file of
 // fs/fuse it is a row, but for the data EXPORT_SYMBOL writes (export.h's
 // ___EXPORT_SYMBOL, v6.12's and v7.3's), and that with a statement more is one.
+// EXPORT_SYMBOL's reference to the function (include/linux/compiler.h,
+// ___ADDRESSABLE at v7.3) keeps it in the object file, and the linker discards
+// it: nobody can call by it. Nor by the type of the function, which the macro
+// declares it again by.
+TEST(AnalysisTest, AnAddressTheLinkerDiscardsIsNotTaken) {
+  auto addressable = [](std::string_view name, std::string_view section,
+                        std::string_view linkage = "static ") {
+    return absl::StrCat(
+        "extern __typeof__(__fuse_simple_request) "
+        "__fuse_simple_request;\n",
+        linkage,
+        "void *__attribute__((__used__)) "
+        "__attribute__((__section__(\"",
+        section, "\"))) ", name,
+        " = (void *)(unsigned long)&__fuse_simple_request;\n");
+  };
+  constexpr std::string_view kDiscarded = ".discard.addressable";
+  EXPECT_THAT(RowsOf(addressable("unique_1", kDiscarded)), IsEmpty());
+  for (const std::string &code :
+       {addressable("kept", ".data"), addressable("seen", kDiscarded, ""),
+        absl::StrCat(addressable("used", kDiscarded),
+                     "void *get(void) { return used; }\n")}) {
+    EXPECT_THAT(RowsOf(code),
+                UnorderedElementsAre(Refused(
+                    "__fuse_simple_request",
+                    "its address is taken, and it sends the object or its "
+                    "effect is not derived: a send through the pointer is not "
+                    "derived")))
+        << code;
+  }
+}
+
+// What the kernel's macros put in sections of their own beside fs/fuse's code
+// (v7.3): module_init's entry (include/linux/init.h), a tracepoint's
+// (tracepoint-defs.h), an id of BTF (btf_ids.h), and the trampoline and the key
+// of a static call (arch/x86/include/asm/static_call.h). Data that names no
+// function which sends calls none.
+constexpr std::string_view kData = R"(
+void traced(void *data, int n);
+static int init(void) { return 0; }
+asm(".section\t\".initcall6.init\", \"a\"\t\t\n__initcall__fixture_1_6:\t\n"
+    ".long\tinit - .\t\n.previous\t\n");
+asm(".section \"__tracepoints_ptrs\", \"a\"\n.balign 4\n"
+    ".long __tracepoint_fixture - .\n.previous\n");
+asm(".pushsection .BTF_ids,\"a\"; .local id_1; .type id_1, STT_OBJECT; "
+    ".size id_1, 4; id_1:; .zero 4; .popsection;");
+asm(".pushsection .static_call.text, \"ax\"\n.align 4\n"
+    ".globl __SCT__fixture\n__SCT__fixture:\n"
+    "911:\n.pushsection .discard.annotate_insn, \"M\", @progbits, 8\n"
+    ".long 911b - .\n.long 1\n.popsection\n"
+    ".byte 0xe9; .long traced - (. + 4)\n.byte 0x0f, 0xb9, 0xcc\n"
+    ".type __SCT__fixture, @function\n"
+    ".size __SCT__fixture, . - __SCT__fixture\n.popsection\n");
+)";
+TEST(AnalysisTest, AssemblyThatIsDataIsNoRow) {
+  EXPECT_THAT(RowsOf(kData), IsEmpty());
+}
+
+TEST(AnalysisTest, AssemblyThatMayRunOrNamesASenderIsARow) {
+  auto row = [](std::string_view statement) {
+    return Refused("-", absl::StrCat("assembly outside every function, which "
+                                     "may send: `",
+                                     statement, "`"));
+  };
+  for (const auto &[code, statement] :
+       std::vector<std::pair<std::string_view, std::string_view>>{
+           {".long 4", ".long 4"},
+           {".section \"a\", \"ax\"\n.long 4", R"(.section "a", "ax")"},
+           {".section .text.a\n.long 4", ".section .text.a"},
+           {".section \"a\", \"a\"\nret", "ret"},
+           {".section \"a\", \"a\"\nx: ret", "ret"},
+           {".section \"a\", \"a\"\n.set f, g", ".set f, g"},
+           {".section \"a\", \"a\"\n.long 4\n.previous\n.long 4", ".long 4"},
+           {".popsection\n.long 4", ".popsection"},
+           {".section \"a\", \"a\"\n.long __fuse_simple_request - .",
+            ".long __fuse_simple_request - ."},
+           {".section \"a\", \"a\"\n.quad __fuse_simple_request+4",
+            ".quad __fuse_simple_request+4"},
+           {".pushsection .static_call.text, \"ax\"\n.align 4\n"
+            ".globl __SCT__x\n__SCT__x:\n"
+            ".byte 0xe9; .long __fuse_simple_request - (. + 4)\n"
+            ".byte 0x0f, 0xb9, 0xcc\n.type __SCT__x, @function\n"
+            ".size __SCT__x, . - __SCT__x\n.popsection",
+            ".long __fuse_simple_request - (. + 4)"},
+           {".pushsection .static_call.text, \"ax\"\n.align 4\n"
+            ".globl other\nother:\n"
+            ".byte 0xe9; .long f - (. + 4)\n"
+            ".byte 0x0f, 0xb9, 0xcc\n.type other, @function\n"
+            ".size other, . - other\n.popsection",
+            ".globl other"},
+           {".pushsection .static_call.text, \"ax\"\n.align 4\n"
+            ".globl __SCT__x\n__SCT__x:\n.byte 0xe8; .long f - (. + 4)\n"
+            ".popsection",
+            ".byte 0xe8"},
+           {".pushsection .static_call.text, \"ax\"\n.align 4\n"
+            ".globl __SCT__x\n__SCT__x:\n.globl y\n.popsection",
+            ".globl y"},
+           {".pushsection .static_call.text, \"ax\"\n.align 4\n"
+            ".globl __SCT__x\n__SCT__x:\n.popsection",
+            ".popsection"}}) {
+    std::string escaped =
+        absl::StrReplaceAll(code, {{"\"", "\\\""}, {"\n", "\\n"}});
+    EXPECT_THAT(RowsOf(absl::StrCat("asm(\"", escaped, "\");")),
+                UnorderedElementsAre(row(statement)))
+        << code;
+  }
+}
+
 TEST(AnalysisTest, AssemblyAtFileScopeIsARow) {
   std::string code = R"(
 asm("sends: jmp fuse_simple_request");
@@ -4838,17 +5060,16 @@ asm(".section \".export_symbol\",\"a\" ; __export_symbol_h: ; .asciz \"GPL\" "
 asm(".section \".export_symbol\",\"a\" ; __export_symbol_i: ; .asciz \"GPL\" "
     "; .asciz \"\" ; .balign 8 ; ret ; .previous");
 )";
-  std::string why = "assembly outside every function, which may send, starts `";
+  std::string why = "assembly outside every function, which may send: `";
   EXPECT_THAT(
       RowsOfUnits({{.name = "fs/fuse/fixture.c", .code = code},
                    {.name = "fs/fuse/changed.c", .code = changed},
                    {.name = "kernel/other.c", .code = code}},
                   {"-std=gnu11"}, "", {}),
       IsOkAndHolds(UnorderedElementsAre(
-          Refused("-", absl::StrCat(why, "sends: jmp fuse_simple_request`")),
-          Refused("-", absl::StrCat(why, ".section \".export_symbol\",\"a\"`")),
-          absl::StrCat("k fs/fuse/changed.c:- not derived: ", why,
-                       ".section \".export_symbol\",\"a\"`"))));
+          Refused("-", absl::StrCat(why, "sends:`")),
+          Refused("-", absl::StrCat(why, "h:`")),
+          absl::StrCat("k fs/fuse/changed.c:- not derived: ", why, "ret`"))));
 }
 
 // A string's size kept in an `unsigned` and stored in a wider size has lost

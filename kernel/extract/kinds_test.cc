@@ -251,6 +251,9 @@ struct packed { char c; int n; } __attribute__((packed));
 struct anonymous { union { int a; char b; }; };
 union transparent { int *p; char *q; } __attribute__((transparent_union));
 extern char flexible[];
+struct counted { int count; int items[] __attribute__((counted_by(count))); };
+struct vector { int len; int *base; };
+struct vector vector_of(int n);
 void take(union transparent u);
 void *allocate(size_t n)
     __attribute__((malloc, alloc_size(1), assume_aligned(8), nothrow));
@@ -293,6 +296,7 @@ void builtins(char *s, const char *t, unsigned n, ...) {
   n += __builtin_clzll(n) + __builtin_ctzl(n) + __builtin_strlen(s);
   n += __builtin_memcmp(s, t, 1);
   __builtin_prefetch(__builtin_return_address(0));
+  __builtin_prefetch(__builtin_frame_address(0));
   if (__builtin_add_overflow(n, 1, &n) || __builtin_sub_overflow(n, 1, &n) ||
       __builtin_mul_overflow(n, 1, &n))
     __builtin_unreachable();
@@ -311,6 +315,10 @@ void operators(int n, int *p, const int *c) {
   _Bool b = p; b = n; (void)(char *)p; "s"[0]; __func__;
   n ? n : 1; n ?: 1; 'c';
   take(p); flexible[0];
+}
+int full_expression(int n, struct counted *c) {
+  *__builtin_counted_by_ref(c->items) = n;
+  return vector_of(n).len;
 }
 int unevaluated(struct anonymous *a, tagged_pointer t, int (decayed)[3],
                 int (*function)(void)) {

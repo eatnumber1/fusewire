@@ -9,6 +9,7 @@
 
 #include "absl/status/status_matchers.h"
 #include "absl/strings/str_cat.h"
+#include "absl/strings/str_replace.h"
 #include "absl/strings/substitute.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
@@ -872,6 +873,227 @@ void caller(struct fuse_mount *fm) {
 )",
                                         Zeroed())),
               UnorderedElementsAreArray(rows));
+}
+
+// What fuse_retrieve of notify.c needs: the reply's struct, the object that
+// holds it, and the completion that frees both. $0 is container_of.
+constexpr char kRetrieve[] = R"(
+enum { FUSE_NOTIFY_REPLY = 41 };
+struct fuse_notify_retrieve_in {
+  u64 dummy1; u64 offset; u32 size; u32 dummy2; u64 dummy3; u64 dummy4;
+};
+struct fuse_retrieve_args {
+  struct fuse_args_pages ap;
+  struct fuse_notify_retrieve_in inarg;
+};
+struct folio *find_folio(u64 index);
+void release_pages(struct folio **folios, unsigned n);
+static void fuse_retrieve_end(struct fuse_args *args, int error) {
+  struct fuse_retrieve_args *ra = $0;
+  release_pages(ra->ap.folios, ra->ap.num_folios);
+  kfree(ra);
+}
+)";
+
+// A function that sends as fuse_retrieve does: `sized` is what it does to
+// `args_size`, which starts as `first`, before it allocates; `after` how it
+// gets the memory after the object; `counted` how the payload's size is stored.
+struct Retrieve {
+  std::string_view first = "sizeof(*ra)";
+  std::string_view sized = "args_size += num_pages * (8 + sizeof(*ap->descs));";
+  std::string_view after = "ap->folios = (void *)(ra + 1);";
+  std::string_view zero = {};
+  std::string_view counted =
+      "ra->inarg.size = total_len;\n"
+      "  args->in_args[0].size = sizeof(ra->inarg);\n"
+      "  args->in_args[0].value = &ra->inarg;\n"
+      "  args->in_args[1].size = total_len;\n";
+  std::string_view numargs = "2";
+};
+std::string RetrieveFunction(std::string_view name, const Retrieve &how) {
+  return absl::StrCat(
+      "int ", name,
+      "(struct fuse_mount *fm, unsigned num, unsigned num_pages, u64 wide, "
+      "int sign) {\n"
+      "  struct fuse_retrieve_args *ra;\n"
+      "  size_t args_size = ",
+      how.first,
+      ";\n"
+      "  struct fuse_args_pages *ap;\n"
+      "  struct fuse_args *args;\n"
+      "  size_t total_len = 0;\n"
+      "  int err;\n  ",
+      how.sized, "\n  ra = ", Kzalloc("args_size", "0xcc0"),
+      ";\n"
+      "  if (!ra)\n    return -12;\n"
+      "  ap = &ra->ap;\n  ",
+      how.after,
+      "\n"
+      "  ap->descs = (void *)(ap->folios + num_pages);\n"
+      "  args = &ap->args;\n"
+      "  args->opcode = FUSE_NOTIFY_REPLY;\n"
+      "  args->in_numargs = ",
+      how.numargs,
+      ";\n"
+      "  args->in_pages = 1;\n"
+      "  args->end = fuse_retrieve_end;\n"
+      "  while (num && ap->num_folios < num_pages) {\n"
+      "    struct folio *folio = find_folio(num);\n"
+      "    if (!folio)\n      break;\n"
+      "    ap->folios[ap->num_folios] = folio;\n"
+      "    ap->descs[ap->num_folios].length = num;\n"
+      "    ap->num_folios++;\n"
+      "    num -= 1;\n"
+      "    total_len += 1;\n"
+      "  }\n  ",
+      how.zero, how.counted,
+      "  err = fuse_simple_background(fm, args, 0xcc0);\n"
+      "  if (err)\n    fuse_retrieve_end(args, err);\n"
+      "  return err;\n}\n");
+}
+std::string RetrieveSource() {
+  return absl::Substitute(kRetrieve,
+                          ContainerOf("args", "typeof(*ra)", "ap.args"));
+}
+std::string RetrieveRow(std::string_view function, std::string_view in) {
+  return Derived(absl::StrCat(function, "#1"), "fuse_simple_background",
+                 "41[FUSE_NOTIFY_REPLY]", in, "-", "opaque",
+                 PagedFlags(true, false, false, false), "none");
+}
+
+// notify.c's fuse_retrieve, of v6.12 and of v6.18: the memory is as large as
+// the object and what comes after it, which the object points to, and the
+// payload's size is a count the function adds up, stored beside the object and
+// then in the element. From v6.18 on the counted struct is not the first
+// argument, but the first with a byte.
+TEST(HeapTest, AnObjectWithMemoryAfterItIsFollowed) {
+  constexpr std::string_view kLater =
+      "ra->inarg.size = total_len;\n"
+      "  args->in_args[1].size = sizeof(ra->inarg);\n"
+      "  args->in_args[1].value = &ra->inarg;\n"
+      "  args->in_args[2].size = total_len;\n";
+  EXPECT_THAT(
+      HeapRows(absl::StrCat(
+          RetrieveSource(), RetrieveFunction("retrieve_6_12", {}),
+          RetrieveFunction("retrieve_6_18",
+                           {.zero = "fuse_set_zero_arg0(args);\n  ",
+                            .counted = kLater,
+                            .numargs = "3"}))),
+      UnorderedElementsAre(
+          RetrieveRow("retrieve_6_12",
+                      "40[sizeof(ra->inarg)];"
+                      "bytes[len == arg0.fuse_notify_retrieve_in.size]"),
+          RetrieveRow("retrieve_6_18",
+                      "0[sizeof(struct fuse_zero_header)];"
+                      "40[sizeof(ra->inarg)];"
+                      "bytes[len == arg1.fuse_notify_retrieve_in.size]")));
+}
+
+// The size is a sum that starts as the object's and only grows: not one that
+// may wrap, that starts smaller, or that is given or loses anything (O22).
+TEST(HeapTest, ASizeThatMayBeLessThanTheObjectsIsNoObject) {
+  std::string code = RetrieveSource();
+  std::vector<std::string> rows;
+  auto add = [&](std::string_view function, const Retrieve &how) {
+    absl::StrAppend(&code, RetrieveFunction(function, how));
+    rows.push_back(Refused(
+        absl::StrCat(function, "#1"),
+        "`fuse_simple_background(fm, args, 0xcc0)` sends `args`, which is not "
+        "a local struct fuse_args or a parameter"));
+  };
+  add("smaller", {.first = "sizeof(*ra) - 1"});
+  add("of_no_constant", {.first = "num_pages"});
+  add("may_wrap", {.sized = "args_size += wide;"});
+  add("may_wrap_in_a_product", {.sized = "args_size += num_pages * wide;"});
+  add("may_wrap_by_a_factor",
+      {.sized = "args_size += (size_t)num_pages * 0x100000001;"});
+  add("may_be_negative", {.sized = "args_size += sign;"});
+  add("may_be_negative_in_a_product", {.sized = "args_size += sign * 8ul;"});
+  add("subtracted", {.sized = "args_size -= num_pages;"});
+  add("given", {.sized = "args_size = num_pages;"});
+  add("stepped", {.sized = "args_size++;"});
+  add("in_a_loop", {.sized = "while (num--) args_size += num_pages;"});
+  add("by_its_address", {.sized = "find_folio((u64)&args_size);"});
+  add("too_narrow",
+      {.sized = "unsigned small = sizeof(*ra); small += num_pages;\n"
+                "  args_size = small;"});
+  EXPECT_THAT(HeapRows(code), UnorderedElementsAreArray(rows));
+}
+
+// What is after the object is not the object only as an address of memory of
+// another type, one past it, that is stored or is a variable's.
+TEST(HeapTest, OtherSumsWithTheObjectsAddressAreEscapes) {
+  std::string code = RetrieveSource();
+  std::vector<std::string> rows;
+  auto add = [&](std::string_view function, std::string_view after,
+                 std::string_view escapes) {
+    absl::StrAppend(&code, RetrieveFunction(function, {.after = after}));
+    rows.push_back(
+        Refused(function, absl::StrCat("the object `ra` escapes: `", escapes,
+                                       "` takes its address")));
+    rows.push_back(Refused(absl::StrCat(function, "#1"),
+                           absl::StrCat("opcode: the object escapes: `",
+                                        escapes, "` takes its address")));
+  };
+  add("two_past", "ap->folios = (void *)(ra + 2);", "ra + 2");
+  add("not_past", "ap->folios = (void *)(ra + 0);", "ra + 0");
+  add("before", "ap->folios = (void *)(ra - 1);", "ra - 1");
+  add("past_a_part", "ap->folios = (void *)(ap + 1);", "ap + 1");
+  add("back_again", "ap->folios = (void *)&(ra + 1)[-1];", "ra + 1");
+  add("as_bytes", "ap->folios = (void *)((char *)(ra + 1) - 8);", "ra + 1");
+  add("of_its_own_type",
+      "struct fuse_retrieve_args *next = ra + 1; (void)next;", "ra + 1");
+  add("given_away", "release_pages((void *)(ra + 1), 0);", "ra + 1");
+  EXPECT_THAT(HeapRows(code), UnorderedElementsAreArray(rows));
+}
+
+// The size is the field's only while the variable each was given is not stored
+// in between, nor the field, and the struct is sent as far as the field.
+TEST(HeapTest, ACountThatChangesIsTheFieldsOnlyWhileBothHoldIt) {
+  constexpr std::string_view kSent =
+      "  args->in_args[0].size = sizeof(ra->inarg);\n"
+      "  args->in_args[0].value = &ra->inarg;\n";
+  std::string code = RetrieveSource();
+  std::vector<std::string> rows;
+  std::string not_derived =
+      "in_args[1].size: `total_len` is not a constant, strlen+1 or a variable "
+      "the function never changes";
+  auto add = [&](std::string_view function, std::string_view counted,
+                 std::string_view why) {
+    absl::StrAppend(
+        &code, RetrieveFunction(
+                   function, {.counted = absl::StrCat(counted, "\n", kSent)}));
+    rows.push_back(
+        Refused(absl::StrCat(function, "#1"), why, "41[FUSE_NOTIFY_REPLY]"));
+  };
+  add("changed_between",
+      "ra->inarg.size = total_len; total_len += 1;\n"
+      "  args->in_args[1].size = total_len;",
+      not_derived);
+  add("changed_before_the_field",
+      "args->in_args[1].size = total_len; total_len += 1;\n"
+      "  ra->inarg.size = total_len;",
+      not_derived);
+  add("on_one_path",
+      "if (num) ra->inarg.size = total_len;\n"
+      "  args->in_args[1].size = total_len;",
+      not_derived);
+  add("in_a_wider_field",
+      "ra->inarg.offset = total_len;\n"
+      "  args->in_args[1].size = total_len;",
+      not_derived);
+  add("field_changed_later",
+      "ra->inarg.size = total_len;\n"
+      "  args->in_args[1].size = total_len; ra->inarg.size = 0;",
+      "in_args[1].size: a store may have changed "
+      "`arg0.fuse_notify_retrieve_in.size`, which counts it");
+  // The path that stores in the field is told with why its site is refused.
+  rows.push_back(absl::StrReplaceAll(
+      RetrieveRow("on_one_path",
+                  "40[sizeof(ra->inarg)];"
+                  "bytes[len == arg0.fuse_notify_retrieve_in.size]"),
+      {{"derived", "not derived: site not wholly derived"}}));
+  EXPECT_THAT(HeapRows(code), UnorderedElementsAreArray(rows));
 }
 
 }  // namespace

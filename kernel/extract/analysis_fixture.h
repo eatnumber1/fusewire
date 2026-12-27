@@ -41,7 +41,7 @@ struct fuse_conn {
   unsigned minor; unsigned setxattr_ext:1; int max_stack_depth;
 };
 struct fuse_mount { struct fuse_conn *fc; };
-struct fuse_req { struct fuse_args *args; };
+struct fuse_req { struct fuse_args *args; void *ring_entry; };
 struct qstr {
   union { struct { u32 hash; u32 len; }; u64 hash_len; };
   const unsigned char *name;

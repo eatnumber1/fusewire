@@ -13,19 +13,25 @@
 # `bazel run //kernel/rows:table_regen`; table_check_test fails when a
 # file is not what the kernels give, byte for byte.
 #
-# THE FUNNEL'S OWN REFUSALS: refusals.txt has a row "`req` converts a struct
-# fuse_req's address to `const void *`" for each funnel function
-# (__fuse_simple_request, fuse_simple_background, fuse_simple_notify_reply on
-# 6.12 and 6.18; fuse_chan_send, fuse_chan_send_bg, fuse_chan_send_notify_reply
-# on 7.3), and every derived row passes through one of them. The row does not
-# refuse a send: it says the engine does not follow a request's address once
-# converted, as memcpy and the like could write its args through it (O3). In
-# each of those functions the conversions are IS_ERR(req) and PTR_ERR(req)
-# after fuse_get_req (include/linux/err.h: both take `const void *` and only
-# compute from the pointer's value, dereferencing nothing), read in dev.c at
-# v6.12, v6.18 and v7.3 by a person. The table's soundness there rests on that
-# reading, not on the engine. fuse_request_free's `void *` (kmem_cache_free)
-# frees a request after its end.
+# WHAT IS TAKEN FOR GRANTED OF AN ADDRESS THE ENGINE NO LONGER FOLLOWS: a
+# request's address, or that of what points to one, converted to another type is
+# a refusal, as memcpy and the like could write its args through it (O3), but
+# where the conversion is one of these (analysis.cc, IsNoRequest):
+#   the pointer is an error there, inside `if (IS_ERR(X))`, and no address;
+#   the callee's body only compares it (IS_ERR);
+#   it goes to kfree or kmem_cache_free, which nobody has it back from;
+#   memset puts zeros there, and a pointer of zeros is NULL;
+#   it is put in a void * of struct fuse_req (`ring_entry`) that every load in
+#   fs/fuse converts back to the type that was put in;
+#   a tracepoint gives it, as a number, to a BPF program, whose writes no source
+#   of the kernel says.
+# Three more things are believed, not derived. Nothing goes back to an object
+# from the address one past its end, where fuse_retrieve keeps its arrays. The
+# linker discards `.discard.addressable`, by which EXPORT_SYMBOL names a
+# function; another module that calls one of fs/fuse's exported senders has no
+# row, as any source that is not given has none. And assembly beside fs/fuse's
+# code that only puts data in sections that are not run, or is the trampoline of
+# a static call to a function that does not send, sends nothing.
 #
 # STAGE: call-site; compat rewrite not applied. A row is what the function
 # holds in its local `struct fuse_args`, or in the one that a local struct of it
@@ -56,7 +62,8 @@
 # (the length of the string the argument's value points to, plus its NUL),
 # `bytes[len == arg0.STRUCT.FIELD]` (as many bytes as that field of the first
 # argument's struct says, in the same request; of a reply, the most it may
-# hold; `FIELD*N` is that many structs of N bytes), `chars[text]` (the length of the string, without its NUL) and
+# hold; `FIELD*N` is that many structs of N bytes; `arg1`, the second's, where
+# the first argument is empty), `chars[text]` (the length of the string, without its NUL) and
 # `nul[text]` (one byte, a NUL: a literal that starts with one), which together
 # are a `cstr`, `ext[text]` (an extension, `is_ext:1`, of a size the kernel
 # computes: a consumer must refuse the row or show that it is not sent),
@@ -152,9 +159,11 @@
 # What a consumer may conclude:
 # every derived row is a shape the kernel may send. The derived rows of an
 # opcode are the complete set of its shapes only if the opcode is not listed
-# AND C is 0, for a row that names no opcode may be a send of any. While C is
-# above 0, as it is on every kernel here, no opcode's rows may be called
-# complete; a later slice removes the rows that name no opcode.
+# AND C is 0, for a row that names no opcode may be a send of any. C is 4 on
+# every kernel here, and none is a refusal: they are fuse_file_put's rows with
+# `opcode=`, of RELEASE's object sent before fuse_prepare_release filled it. The
+# kernel's reference count of the open file rules that out, which no store
+# says, so the rows stay: but for them each opcode's rows are complete.
 #   KERNEL op VALUE NAME | derived=D refused=R hand-built=H | STATUS
 # one row for each enumerator of `enum fuse_opcode` in that kernel's own
 # include/uapi/linux/fuse.h (read from the AST, not from dcfs's header), in
@@ -171,11 +180,9 @@
 # No status says an op's rows are complete: that also needs C above to be 0
 # (a send whose op is a parameter, a function refused whole and an object
 # not followed are rows that name no opcode), and a source of fs/fuse the
-# config does not build (excluded_*.txt) has no row. `no row names it` does
-# not say the kernel never sends the op: on these kernels RELEASE and
-# RELEASEDIR are such ops, and the kernel sends them both. Nor does `no other
-# row names it` say every send of the op is a derived row: read-ahead's READ
-# and write-back's WRITE are refusals that name no op. A kernel upgrade
+# config does not build (excluded_*.txt) has no row. So `no row names it` does
+# not say the kernel never sends the op: SETUPMAPPING and REMOVEMAPPING are of
+# dax.c and CUSE_INIT is of cuse.c, which these configs leave out. A kernel upgrade
 # that adds an opcode to the enum adds a row here, whatever sends it. Two
 # enumerators of one value both get a row, each ending ` | same value as
 # NAME`, with the counts of the value. CUSE_INIT (4096) and the reserved
@@ -231,7 +238,7 @@
 6.12.122 fs/fuse/dev.c:fuse_notify_inval_entry reply#3 if `size != sizeof(outarg) + outarg.namelen + 1` | then returns -EINVAL | else goes on | for=FUSE_NOTIFY_INVAL_ENTRY
 6.12.122 fs/fuse/dev.c:fuse_notify_inval_inode reply#1 if `size != sizeof(outarg)` | then returns -EINVAL | else goes on | for=FUSE_NOTIFY_INVAL_INODE
 6.12.122 fs/fuse/dev.c:fuse_notify_poll reply#1 if `size != sizeof(outarg)` | then returns -EINVAL | else goes on | for=FUSE_NOTIFY_POLL
-6.12.122 fs/fuse/dev.c:fuse_notify_retrieve reply#1 if `size != sizeof(outarg)` | then returns -EINVAL | else goes on | for=?, FUSE_NOTIFY_RETRIEVE
+6.12.122 fs/fuse/dev.c:fuse_notify_retrieve reply#1 if `size != sizeof(outarg)` | then returns -EINVAL | else goes on | for=FUSE_NOTIFY_REPLY, FUSE_NOTIFY_RETRIEVE
 6.12.122 fs/fuse/dev.c:fuse_notify_store reply#1 if `size < sizeof(outarg)` | then returns -EINVAL | else goes on | for=FUSE_NOTIFY_STORE
 6.12.122 fs/fuse/dev.c:fuse_notify_store reply#2 if `size - sizeof(outarg) != outarg.size` | then returns -EINVAL | else goes on | for=FUSE_NOTIFY_STORE
 6.12.122 fs/fuse/dev.c:fuse_read_batch_forget copy#1 out: a request built by hand
@@ -247,6 +254,7 @@
 6.12.122 fs/fuse/dev.c:fuse_read_single_forget copy#2 out: a request built by hand
 6.12.122 fs/fuse/dev.c:fuse_read_single_forget reply#1 if `nbytes < ih.len` | then returns -EINVAL | else goes on | for=fuse_dev_operations.read_iter, fuse_dev_operations.splice_read
 6.12.122 fs/fuse/dev.c:fuse_read_single_forget#1 derived | via=fuse_copy_one | op=2[FUSE_FORGET] | in=8[sizeof(arg)] | out=- | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:1,page_zeroing:0,page_replace:0 | compat=none | guard=- | header=len,nodeid,opcode,unique
+6.12.122 fs/fuse/dev.c:fuse_retrieve#1 derived | via=fuse_simple_notify_reply | op=41[FUSE_NOTIFY_REPLY] | in=40[sizeof(ra->inarg)];bytes[len == arg0.fuse_notify_retrieve_in.size] | out=- | flags=in_pages:1,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=none | guard=opaque
 6.12.122 fs/fuse/dev.c:fuse_send_one consumer not modelled
 6.12.122 fs/fuse/dir.c:create_new_entry reply#1 if `invalid_nodeid(outarg.nodeid) || fuse_invalid_attr(&outarg.attr)` | then returns -EIO | else goes on | for=FUSE_LINK, FUSE_MKDIR, FUSE_MKNOD, FUSE_SYMLINK
 6.12.122 fs/fuse/dir.c:create_new_entry reply#2 if `(outarg.attr.mode ^ mode) & S_IFMT`, which is `(outarg.attr.mode ^ mode) & 61440` | then returns -EIO | else goes on | for=FUSE_LINK, FUSE_MKDIR, FUSE_MKNOD, FUSE_SYMLINK
@@ -417,7 +425,7 @@
 6.12.122 fs/fuse/xattr.c:fuse_setxattr#1 derived | via=fuse_simple_request | op=21[FUSE_SETXATTR] | in=16[sizeof(inarg)];cstr[name];bytes[len == arg0.fuse_setxattr_in.size] | out=- | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | guard=fuse_conn.setxattr_ext && opaque
 6.12.122 fs/fuse/xattr.c:fuse_setxattr#1 derived | via=fuse_simple_request | op=21[FUSE_SETXATTR] | in=8[FUSE_COMPAT_SETXATTR_IN_SIZE];cstr[name];bytes[len == arg0.fuse_setxattr_in.size] | out=- | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | guard=!(fuse_conn.setxattr_ext) && opaque
 6.12.122 fs/fuse/xattr.c:fuse_verify_xattr_list reply#1 if `!thislen || thislen == size || thislen > XATTR_NAME_MAX`, which is `!thislen || thislen == size || thislen > 255` | then returns -EIO | else goes on | for=FUSE_LISTXATTR
-6.12.122 incomplete opcodes: - | rows naming no opcode: 19
+6.12.122 incomplete opcodes: - | rows naming no opcode: 4
 6.12.122 op          1 FUSE_LOOKUP | derived=2 refused=0 hand-built=0 | derived, no other row names it
 6.12.122 op          2 FUSE_FORGET | derived=2 refused=0 hand-built=0 | derived, no other row names it
 6.12.122 op          3 FUSE_GETATTR | derived=1 refused=0 hand-built=0 | derived, no other row names it
@@ -456,7 +464,7 @@
 6.12.122 op         38 FUSE_DESTROY | derived=1 refused=0 hand-built=0 | derived, no other row names it
 6.12.122 op         39 FUSE_IOCTL | derived=4 refused=0 hand-built=0 | derived, no other row names it
 6.12.122 op         40 FUSE_POLL | derived=1 refused=0 hand-built=0 | derived, no other row names it
-6.12.122 op         41 FUSE_NOTIFY_REPLY | derived=0 refused=0 hand-built=0 | no row names it
+6.12.122 op         41 FUSE_NOTIFY_REPLY | derived=1 refused=0 hand-built=0 | derived, no other row names it
 6.12.122 op         42 FUSE_BATCH_FORGET | derived=1 refused=0 hand-built=0 | derived, no other row names it
 6.12.122 op         43 FUSE_FALLOCATE | derived=1 refused=0 hand-built=0 | derived, no other row names it
 6.12.122 op         44 FUSE_READDIRPLUS | derived=1 refused=0 hand-built=0 | derived, no other row names it
@@ -533,7 +541,7 @@
 6.18.68 fs/fuse/dev.c:fuse_notify_poll reply#1 if `size != sizeof(outarg)` | then returns -EINVAL | else goes on | for=FUSE_NOTIFY_POLL
 6.18.68 fs/fuse/dev.c:fuse_notify_prune reply#1 if `size < sizeof(outarg)` | then returns -EINVAL | else goes on | for=FUSE_NOTIFY_PRUNE
 6.18.68 fs/fuse/dev.c:fuse_notify_prune reply#2 if `size - sizeof(outarg) != array_size(outarg.count, sizeof(u64))`, which is `size - sizeof (outarg) != size_mul(outarg.count, sizeof(u64))` | then returns -EINVAL | else goes on | for=FUSE_NOTIFY_PRUNE
-6.18.68 fs/fuse/dev.c:fuse_notify_retrieve reply#1 if `size != sizeof(outarg)` | then returns -EINVAL | else goes on | for=?, FUSE_NOTIFY_RETRIEVE
+6.18.68 fs/fuse/dev.c:fuse_notify_retrieve reply#1 if `size != sizeof(outarg)` | then returns -EINVAL | else goes on | for=FUSE_NOTIFY_REPLY, FUSE_NOTIFY_RETRIEVE
 6.18.68 fs/fuse/dev.c:fuse_notify_store reply#1 if `size < sizeof(outarg)` | then returns -EINVAL | else goes on | for=FUSE_NOTIFY_STORE
 6.18.68 fs/fuse/dev.c:fuse_notify_store reply#2 if `size - sizeof(outarg) != outarg.size` | then returns -EINVAL | else goes on | for=FUSE_NOTIFY_STORE
 6.18.68 fs/fuse/dev.c:fuse_read_batch_forget copy#1 out: a request built by hand
@@ -550,6 +558,7 @@
 6.18.68 fs/fuse/dev.c:fuse_read_single_forget reply#1 if `nbytes < ih.len` | then returns -EINVAL | else goes on | for=fuse_dev_operations.read_iter, fuse_dev_operations.splice_read
 6.18.68 fs/fuse/dev.c:fuse_read_single_forget#1 derived | via=fuse_copy_one | op=2[FUSE_FORGET] | in=8[sizeof(arg)] | out=- | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:1,page_zeroing:0,page_replace:0 | compat=none | guard=- | header=len,nodeid,opcode,unique
 6.18.68 fs/fuse/dev.c:fuse_request_queue_background_uring consumer not modelled
+6.18.68 fs/fuse/dev.c:fuse_retrieve#1 derived | via=fuse_simple_notify_reply | op=41[FUSE_NOTIFY_REPLY] | in=0[sizeof(struct fuse_zero_header)];40[sizeof(ra->inarg)];bytes[len == arg1.fuse_notify_retrieve_in.size] | out=- | flags=in_pages:1,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=none | guard=opaque
 6.18.68 fs/fuse/dev.c:fuse_send_one consumer not modelled
 6.18.68 fs/fuse/dev_uring.c:copy_header_from_ring reply#1 if `copy_from_user(header, ring, header_size)` | then returns -EFAULT | else returns 0 | for=fuse_dev_operations.uring_cmd
 6.18.68 fs/fuse/dev_uring.c:copy_header_to_ring reply#1 if `copy_to_user(ring, header, header_size)` | then returns -EFAULT | else returns 0 | for=?, FUSE_INIT, FUSE_READ, FUSE_RELEASE, FUSE_RELEASEDIR, FUSE_WRITE, fuse_dev_operations.uring_cmd, fuse_io_uring_ops.send_req
@@ -739,7 +748,7 @@
 6.18.68 fs/fuse/xattr.c:fuse_setxattr#1 derived | via=fuse_simple_request | op=21[FUSE_SETXATTR] | in=16[sizeof(inarg)];cstr[name];bytes[len == arg0.fuse_setxattr_in.size] | out=- | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | guard=fuse_conn.setxattr_ext && opaque
 6.18.68 fs/fuse/xattr.c:fuse_setxattr#1 derived | via=fuse_simple_request | op=21[FUSE_SETXATTR] | in=8[FUSE_COMPAT_SETXATTR_IN_SIZE];cstr[name];bytes[len == arg0.fuse_setxattr_in.size] | out=- | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | guard=!(fuse_conn.setxattr_ext) && opaque
 6.18.68 fs/fuse/xattr.c:fuse_verify_xattr_list reply#1 if `!thislen || thislen == size || thislen > XATTR_NAME_MAX`, which is `!thislen || thislen == size || thislen > 255` | then returns -EIO | else goes on | for=FUSE_LISTXATTR
-6.18.68 incomplete opcodes: - | rows naming no opcode: 26
+6.18.68 incomplete opcodes: - | rows naming no opcode: 4
 6.18.68 op          1 FUSE_LOOKUP | derived=2 refused=0 hand-built=0 | derived, no other row names it
 6.18.68 op          2 FUSE_FORGET | derived=2 refused=0 hand-built=0 | derived, no other row names it
 6.18.68 op          3 FUSE_GETATTR | derived=1 refused=0 hand-built=0 | derived, no other row names it
@@ -778,7 +787,7 @@
 6.18.68 op         38 FUSE_DESTROY | derived=1 refused=0 hand-built=0 | derived, no other row names it
 6.18.68 op         39 FUSE_IOCTL | derived=4 refused=0 hand-built=0 | derived, no other row names it
 6.18.68 op         40 FUSE_POLL | derived=1 refused=0 hand-built=0 | derived, no other row names it
-6.18.68 op         41 FUSE_NOTIFY_REPLY | derived=0 refused=0 hand-built=0 | no row names it
+6.18.68 op         41 FUSE_NOTIFY_REPLY | derived=1 refused=0 hand-built=0 | derived, no other row names it
 6.18.68 op         42 FUSE_BATCH_FORGET | derived=1 refused=0 hand-built=0 | derived, no other row names it
 6.18.68 op         43 FUSE_FALLOCATE | derived=1 refused=0 hand-built=0 | derived, no other row names it
 6.18.68 op         44 FUSE_READDIRPLUS | derived=2 refused=0 hand-built=0 | derived, no other row names it
@@ -1029,11 +1038,12 @@
 7.3.9 fs/fuse/notify.c:fuse_notify_poll reply#1 if `size != sizeof(outarg)` | then returns -EINVAL | else goes on | for=FUSE_NOTIFY_POLL
 7.3.9 fs/fuse/notify.c:fuse_notify_prune reply#1 if `size < sizeof(outarg)` | then returns -EINVAL | else goes on | for=FUSE_NOTIFY_PRUNE
 7.3.9 fs/fuse/notify.c:fuse_notify_prune reply#2 if `size - sizeof(outarg) != array_size(outarg.count, sizeof(u64))`, which is `size - sizeof (outarg) != size_mul(outarg.count, sizeof(u64))` | then returns -EINVAL | else goes on | for=FUSE_NOTIFY_PRUNE
-7.3.9 fs/fuse/notify.c:fuse_notify_retrieve reply#1 if `size != sizeof(outarg)` | then returns -EINVAL | else goes on | for=?, FUSE_NOTIFY_RETRIEVE
-7.3.9 fs/fuse/notify.c:fuse_notify_retrieve reply#2 if `outarg.offset >= MAX_LFS_FILESIZE`, which is `outarg.offset >= ((loff_t)((long long)(~0ULL >> 1)))` | then returns -EINVAL | else goes on | for=?, FUSE_NOTIFY_RETRIEVE
+7.3.9 fs/fuse/notify.c:fuse_notify_retrieve reply#1 if `size != sizeof(outarg)` | then returns -EINVAL | else goes on | for=FUSE_NOTIFY_REPLY, FUSE_NOTIFY_RETRIEVE
+7.3.9 fs/fuse/notify.c:fuse_notify_retrieve reply#2 if `outarg.offset >= MAX_LFS_FILESIZE`, which is `outarg.offset >= ((loff_t)((long long)(~0ULL >> 1)))` | then returns -EINVAL | else goes on | for=FUSE_NOTIFY_REPLY, FUSE_NOTIFY_RETRIEVE
 7.3.9 fs/fuse/notify.c:fuse_notify_store reply#1 if `size < sizeof(outarg)` | then returns -EINVAL | else goes on | for=FUSE_NOTIFY_STORE
 7.3.9 fs/fuse/notify.c:fuse_notify_store reply#2 if `size - sizeof(outarg) != outarg.size` | then returns -EINVAL | else goes on | for=FUSE_NOTIFY_STORE
 7.3.9 fs/fuse/notify.c:fuse_notify_store reply#3 if `outarg.offset >= MAX_LFS_FILESIZE`, which is `outarg.offset >= ((loff_t)((long long)(~0ULL >> 1)))` | then returns -EINVAL | else goes on | for=FUSE_NOTIFY_STORE
+7.3.9 fs/fuse/notify.c:fuse_retrieve#1 derived | via=fuse_simple_notify_reply | op=41[FUSE_NOTIFY_REPLY] | in=0[sizeof(struct fuse_zero_header)];40[sizeof(ra->inarg)];bytes[len == arg1.fuse_notify_retrieve_in.size] | out=- | flags=in_pages:1,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=none | guard=opaque
 7.3.9 fs/fuse/passthrough.c:fuse_passthrough_open reply#1 if `backing_id <= 0` | then returns -EINVAL | else goes on | for=FUSE_CREATE, FUSE_TMPFILE, fuse_file_operations.open
 7.3.9 fs/fuse/passthrough.c:fuse_passthrough_read_iter copy: not the daemon's memory, given to backing_file_read_iter
 7.3.9 fs/fuse/passthrough.c:fuse_passthrough_splice_read copy: not the daemon's memory, given to backing_file_splice_read
@@ -1074,7 +1084,7 @@
 7.3.9 fs/fuse/xattr.c:fuse_setxattr#1 derived | via=fuse_simple_request | op=21[FUSE_SETXATTR] | in=16[sizeof(inarg)];cstr[name];bytes[len == arg0.fuse_setxattr_in.size] | out=- | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | guard=fuse_conn.setxattr_ext && opaque
 7.3.9 fs/fuse/xattr.c:fuse_setxattr#1 derived | via=fuse_simple_request | op=21[FUSE_SETXATTR] | in=8[FUSE_COMPAT_SETXATTR_IN_SIZE];cstr[name];bytes[len == arg0.fuse_setxattr_in.size] | out=- | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | guard=!(fuse_conn.setxattr_ext) && opaque
 7.3.9 fs/fuse/xattr.c:fuse_verify_xattr_list reply#1 if `!thislen || thislen == size || thislen > XATTR_NAME_MAX`, which is `!thislen || thislen == size || thislen > 255` | then returns -EIO | else goes on | for=FUSE_LISTXATTR
-7.3.9 incomplete opcodes: - | rows naming no opcode: 33
+7.3.9 incomplete opcodes: - | rows naming no opcode: 4
 7.3.9 op          1 FUSE_LOOKUP | derived=2 refused=0 hand-built=0 | derived, no other row names it
 7.3.9 op          2 FUSE_FORGET | derived=2 refused=0 hand-built=0 | derived, no other row names it
 7.3.9 op          3 FUSE_GETATTR | derived=1 refused=0 hand-built=0 | derived, no other row names it
@@ -1113,7 +1123,7 @@
 7.3.9 op         38 FUSE_DESTROY | derived=1 refused=0 hand-built=0 | derived, no other row names it
 7.3.9 op         39 FUSE_IOCTL | derived=4 refused=0 hand-built=0 | derived, no other row names it
 7.3.9 op         40 FUSE_POLL | derived=1 refused=0 hand-built=0 | derived, no other row names it
-7.3.9 op         41 FUSE_NOTIFY_REPLY | derived=0 refused=0 hand-built=0 | no row names it
+7.3.9 op         41 FUSE_NOTIFY_REPLY | derived=1 refused=0 hand-built=0 | derived, no other row names it
 7.3.9 op         42 FUSE_BATCH_FORGET | derived=1 refused=0 hand-built=0 | derived, no other row names it
 7.3.9 op         43 FUSE_FALLOCATE | derived=1 refused=0 hand-built=0 | derived, no other row names it
 7.3.9 op         44 FUSE_READDIRPLUS | derived=2 refused=0 hand-built=0 | derived, no other row names it
