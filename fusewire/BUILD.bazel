@@ -367,6 +367,7 @@ cc_library(
     hdrs = ["ring_slot.h"],
     visibility = ["//visibility:public"],
     deps = [
+        ":fuse_device",
         ":fuse_wire",
         ":linux_uapi_fuse",
         "@absl//absl/status",

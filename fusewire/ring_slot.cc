@@ -22,6 +22,7 @@
 #include "bedrock/msan.h"
 #include "bedrock/span_of.h"
 #include "bedrock/status.h"
+#include "fusewire/fuse_device.h"
 #include "ringwork/co.h"
 #include "ringwork/io.h"
 
@@ -87,6 +88,10 @@ co::Co<absl::Status> RingSlot::ReplyErrno(int error) {
 co::Co<absl::Status> RingSlot::Serve(RequestServer &server) {
   absl::Status next = co_await Register();
   while (next.ok()) {
+    if (header_.opcode == FUSE_NOTIFY_REPLY) {
+      next = co_await Reply(0);
+      continue;
+    }
     serving_.emplace();
     interrupted_ = false;
     absl::StatusOr<size_t> size =
@@ -132,6 +137,27 @@ co::Co<absl::Status> RingSlot::Commit(int error, size_t size) {
 void RingSlot::TakeRequest() {
   header_ = bedrock::Load<fuse_in_header>(buffers_->in_out);
   bedrock::KernelWrote(payload_.get(), buffers_->ring_ent_in_out.payload_sz);
+}
+
+absl::Status TakeWaitingRequest(const bedrock::FileDescriptor &device,
+                                uint64_t node, uint64_t count) {
+  // The kernel finds the reply's request by this number. Its own are even and
+  // count up from 0 (fs/fuse/dev.c:fuse_get_unique_locked), and it takes an odd
+  // one for an interrupt's.
+  constexpr uint64_t kFirst = uint64_t{1} << 63;
+  // Of no bytes, so there is no data to send.
+  fuse_notify_retrieve_out retrieve = {.notify_unique = kFirst + (2 * count),
+                                       .nodeid = node,
+                                       .offset = 0,
+                                       .size = 0,
+                                       .padding = 0};
+  fuse_out_header header = {.len = sizeof(header) + sizeof(retrieve),
+                            .error = FUSE_NOTIFY_RETRIEVE,
+                            .unique = 0};
+  std::array<iovec, 2> parts = {
+      iovec{.iov_base = &header, .iov_len = sizeof(header)},
+      iovec{.iov_base = &retrieve, .iov_len = sizeof(retrieve)}};
+  return dcfs::WriteFuseDevice(device, parts);
 }
 
 }  // namespace fusewire
