@@ -38,10 +38,10 @@ inline constexpr std::string_view kBlockEnd = "OBSERVED-SHAPES-END";
 // their logs.
 inline constexpr std::string_view kRegenerateCommand =
     "bazel test --config=remote --cache_test_results=no "
-    "//test/qemu:kernel_facts_fuse_requests_test "
-    "//test/qemu:kernel_facts_fuse_requests_test_6_12 "
-    "//test/qemu:kernel_facts_fuse_requests_test_latest ; "
-    "bazel run --config=remote //test/qemu:observed_shapes_regen";
+    "//kernel/facts:kernel_facts_fuse_requests_test "
+    "//kernel/facts:kernel_facts_fuse_requests_test_6_12 "
+    "//kernel/facts:kernel_facts_fuse_requests_test_latest ; "
+    "bazel run --config=remote //kernel/facts:observed_shapes_regen";
 
 // The shape key of one message read from /dev/fuse (header and body); the
 // grammar is in the header of observed_shapes.txt. What fits no
