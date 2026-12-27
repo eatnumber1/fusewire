@@ -249,6 +249,8 @@ enum class InitFlag : uint64_t {
   kHandleKillprivV2 = uint64_t{1} << 28,
   kInitExt = uint64_t{1} << 30,
   kPassthrough = uint64_t{1} << 37,
+  // Granted by AnswerInit alone (init_answer.h).
+  kOverIoUring = uint64_t{1} << 41,
 };
 
 // What the kernel's INIT offers, decoded once.
