@@ -182,6 +182,130 @@ kernel_facts_test(
     ],
 )
 
+# The generation in a FUSE handle, the errors LOOKUP "." can cause, and the
+# requests of a handle whose inode the kernel forgot.
+kernel_facts_test(
+    name = "kernel_facts_fuse_handles_test",
+    size = "small",
+    expected_skips_by_kernel = {
+        "6_12": {
+            "ExpiringFuseHandlesTest.AFilesHandleListsItsDirectory":
+                "no AT_HANDLE_CONNECTABLE before 6.13; nfsd makes such " +
+                "handles in names_below_nfs_test_6_12",
+        },
+    },
+    srcs = [
+        "kernel_facts_fuse_handles_test.cc",
+    ],
+    deps = [
+        "//fusewire/testonly:raw_fuse",
+        "@fsgauntlet//test/qemu:exported_handle",
+        "@fsgauntlet//test/qemu:guest",
+        "@fsgauntlet//test/qemu:posix_acl",
+        "@bedrock//bedrock:backing_syscalls",
+        "//fusewire:fuse_wire",
+        "//fusewire:linux_uapi_fuse",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock:syscalls_process",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@bedrock//bedrock/testonly:files",
+        ":fuse_init_offers",
+        "@bedrock//bedrock/testonly:process",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/cleanup",
+        "@absl//absl/status",
+        "@absl//absl/status:status_macros",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@googletest//:gtest_main",
+    ],
+)
+
+# What a make of a name that fails looks like through nfsd and overlayfs on a
+# FUSE file system (kernel_facts_fuse_stacked_test.cc).
+kernel_facts_test(
+    name = "kernel_facts_fuse_stacked_test",
+    size = "small",
+    srcs = ["kernel_facts_fuse_stacked_test.cc"],
+    disks = [("sda", "ext4", "16M")],
+    mem = 320,
+    modules = [
+        "nfsd",
+        "nfsv3",
+        "lockd",
+        "nfsv4",
+        "overlay",
+    ],
+    rootfs = "@fsgauntlet//third_party/debian:rootfs_cthon04",
+    deps = [
+        "//fusewire:fuse_wire",
+        "//fusewire/testonly:raw_fuse",
+        "@absl//absl/functional:function_ref",
+        "@absl//absl/status",
+        "@absl//absl/status:status_macros",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:backing_syscalls",
+        "@bedrock//bedrock:proc_status",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@bedrock//bedrock/testonly:files",
+        "@fsgauntlet//test/qemu:cthon04_fixture",
+        "@fsgauntlet//test/qemu:guest",
+        "@fsgauntlet//test/qemu:kernel_facts_nfs_stack",
+        "@fsgauntlet//test/qemu:kernel_release",
+        "@fsgauntlet//test/qemu:nfs_server",
+        "@googletest//:gtest_main",
+    ],
+)
+
+# What a detached fusectl mount shows of a dead passthrough mount's FUSE
+# connection (kernel_facts_fusectl_test.cc): the same connections as /sys/fs/fuse/connections; a
+# connection's directory lives while the dead mount is attached, a file on it
+# is open or a mapping of one is mapped, and goes with the last of them; its
+# going is an IN_DELETE from Linux 6.17 on and no event on 6.12; a passthrough
+# read through a dead mount moves the backing atime. The guest's sampler never
+# mounts fusectl here (no_sampler_fusectl): a second holder of the superblock
+# would make ARemountedFusectlRenumbersALiveConnection depend on timing.
+kernel_facts_test(
+    name = "kernel_facts_fusectl_test",
+    size = "small",
+    srcs = [
+        "kernel_facts_fusectl_test.cc",
+    ],
+    no_sampler_fusectl = True,
+    disks = [("vdb", "ext4", "64M")],
+    deps = [
+        "//fusewire/testonly:raw_fuse",
+        "@fsgauntlet//test/qemu:guest",
+        "@fsgauntlet//test/qemu:mem_sampler_lib",
+        "@bedrock//bedrock:backing_syscalls",
+        "@bedrock//bedrock:dirents",
+        "//fusewire:fuse_wire",
+        "@bedrock//bedrock:fusectl",
+        "//fusewire:linux_uapi_fuse",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock:syscalls_process",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@bedrock//bedrock/testonly:files",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/base:nullability",
+        "@absl//absl/log",
+        "@absl//absl/status",
+        "@absl//absl/status:status_macros",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@absl//absl/synchronization",
+        "@googletest//:gtest_main",
+    ],
+)
+
 # Regenerates //kernel/observed:observed_shapes.txt from the logs of
 # kernel_facts_fuse_requests_test on the three kernels.
 cc_binary(
