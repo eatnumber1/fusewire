@@ -6,6 +6,21 @@ load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
 
 package(default_testonly = 1)
 
+# The kernel's side of a slot of a ring.
+cc_library(
+    name = "fake_queue",
+    srcs = ["fake_queue.cc"],
+    hdrs = ["fake_queue.h"],
+    visibility = ["//fusewire:__pkg__"],
+    deps = [
+        "//fusewire:linux_uapi_fuse",
+        "@absl//absl/base:nullability",
+        "@bedrock//bedrock:span_of",
+        "@liburing",
+        "@ringwork//ringwork:io",
+    ],
+)
+
 # The buffer a FUSE server of a test's own reads /dev/fuse into, which a fork in
 # another thread does not copy (fuse_read_buffer.h).
 cc_library(
