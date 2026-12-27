@@ -593,6 +593,10 @@ static void send_in_task(struct fuse_ring_ent *ent) {
   copy_header(ent, &ent->req->in.h);
 }
 struct fuse_ring_ent *ent_of(int n);
+void import(unsigned long base);
+static void import_payload(struct fuse_ring_ent *ent) {
+  import((unsigned long)ent->headers);
+}
 static void cancel(struct io_uring_cmd *cmd) {
   struct fuse_ring_ent *ent = ent_of(cmd->n);
   if (ent) copy_to_user(ent->headers, "", 1);
@@ -616,8 +620,15 @@ long fuse_do_ioctl(void *folio, struct iov_iter *ii) {
       "given to copy_folio_to_iter");
   expected.push_back(
       Row("fuse_read_interrupt", "1 out: a request built by hand"));
-  expected.push_back(Row("cancel", "1 out: to the ring, not modelled"));
-  expected.push_back(Row("send_in_task", "1 out: to the ring, not modelled"));
+  expected.push_back(
+      Row("cancel",
+          "1 out: to the ring, as `copy_to_user(ent->headers, \"\", 1)`"));
+  expected.push_back(
+      Row("send_in_task",
+          "1 out: to the ring, as `copy_header(ent, &ent->req->in.h)`"));
+  expected.push_back(Row("import_payload",
+                         "1 out: to the ring, not modelled: a user pointer is "
+                         "made something else"));
   EXPECT_THAT(rows, IsOkAndHolds(UnorderedElementsAreArray(expected)));
   // The same copy where /dev/fuse's operations reach it, by a pointer too.
   for (std::string_view reach :

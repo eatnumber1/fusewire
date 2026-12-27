@@ -107,7 +107,9 @@
 #       request=RECORD.FIELD | put there by=FILE:FUNC, FILE:FUNC
 #   KERNEL FILE:FUNC copy#N out: a queued request's arguments | ...
 #   KERNEL FILE:FUNC copy#N out: a request built by hand | out: what was copied
-#       before, by its pages | out: to the ring, not modelled
+#       before, by its pages
+#   KERNEL FILE:FUNC copy#N out: to the ring, as `CALL` | out: to the ring, not
+#       modelled: WHY
 #   KERNEL FILE:FUNC copy: not the daemon's memory, given to NAME, NAME
 # every place where fs/fuse copies bytes to user memory, the Nth such of the
 # function, and what they are: the other end of the rows above, whose requests
@@ -115,6 +117,11 @@
 # function takes the request from, and `put there by` who may put one there;
 # there is a pair for each such list, where it has more than one. A copy
 # in no such class is a refusal, as it may hand over any request.
+# `to the ring` is in a function that has an entry of the io_uring queue: the
+# call is as it is written, so that a kernel that puts something in another part
+# of the ring, or in another order, changes the row. A person read them:
+# `fuse_uring_args_to_ring` puts the first argument in `op_in` and the others in
+# the payload, which fusewire's decoder relies on (fusewire/ring_split_test.cc).
 #   KERNEL FILE:FUNC reply#N if `COND` | then END | else END | for=NAME, NAME
 #   KERNEL FILE:FUNC reply#N holds if `COND` | for=NAME, NAME
 #   KERNEL rule NAME | FILE:FUNC FILE:FUNC | WORDS
@@ -544,20 +551,20 @@
 6.18.68 fs/fuse/dev_uring.c:copy_header_from_ring reply#1 if `copy_from_user(header, ring, header_size)` | then returns -EFAULT | else returns 0 | for=fuse_dev_operations.uring_cmd
 6.18.68 fs/fuse/dev_uring.c:copy_header_to_ring reply#1 if `copy_to_user(ring, header, header_size)` | then returns -EFAULT | else returns 0 | for=?, FUSE_INIT, FUSE_READ, FUSE_RELEASE, FUSE_RELEASEDIR, FUSE_WRITE, fuse_dev_operations.uring_cmd, fuse_io_uring_ops.send_req
 6.18.68 fs/fuse/dev_uring.c:fuse_uring_args_to_ring consumer not modelled
-6.18.68 fs/fuse/dev_uring.c:fuse_uring_args_to_ring copy#1 out: to the ring, not modelled
-6.18.68 fs/fuse/dev_uring.c:fuse_uring_args_to_ring copy#2 out: to the ring, not modelled
-6.18.68 fs/fuse/dev_uring.c:fuse_uring_args_to_ring copy#3 out: to the ring, not modelled
-6.18.68 fs/fuse/dev_uring.c:fuse_uring_cancel copy#1 out: to the ring, not modelled
+6.18.68 fs/fuse/dev_uring.c:fuse_uring_args_to_ring copy#1 out: to the ring, as `copy_header_to_ring(ent, FUSE_URING_HEADER_OP, in_args->value, in_args->size)`
+6.18.68 fs/fuse/dev_uring.c:fuse_uring_args_to_ring copy#2 out: to the ring, as `fuse_copy_args(&cs, num_args, args->in_pages, (struct fuse_arg *)in_args, 0)`
+6.18.68 fs/fuse/dev_uring.c:fuse_uring_args_to_ring copy#3 out: to the ring, as `copy_header_to_ring(ent, FUSE_URING_HEADER_RING_ENT, &ent_in_out, sizeof(ent_in_out))`
+6.18.68 fs/fuse/dev_uring.c:fuse_uring_cancel copy#1 out: to the ring, as `io_uring_cmd_done(cmd, -ENOTCONN, issue_flags)`
 6.18.68 fs/fuse/dev_uring.c:fuse_uring_commit_fetch reply#1 if `qid >= ring->nr_queues` | then returns -EINVAL | else goes on | for=fuse_dev_operations.uring_cmd
-6.18.68 fs/fuse/dev_uring.c:fuse_uring_copy_to_ring copy#1 out: to the ring, not modelled
-6.18.68 fs/fuse/dev_uring.c:fuse_uring_entry_teardown copy#1 out: to the ring, not modelled
+6.18.68 fs/fuse/dev_uring.c:fuse_uring_copy_to_ring copy#1 out: to the ring, as `copy_header_to_ring(ent, FUSE_URING_HEADER_IN_OUT, &in_header, sizeof(in_header))`
+6.18.68 fs/fuse/dev_uring.c:fuse_uring_entry_teardown copy#1 out: to the ring, as `io_uring_cmd_done(cmd, -ENOTCONN, IO_URING_F_UNLOCKED)`
 6.18.68 fs/fuse/dev_uring.c:fuse_uring_out_header_has_err reply#1 if `oh->unique == 0` | then returns -EINVAL | else goes on | for=fuse_dev_operations.uring_cmd
 6.18.68 fs/fuse/dev_uring.c:fuse_uring_out_header_has_err reply#2 if `oh->error <= -ERESTARTSYS || oh->error > 0`, which is `oh->error <= -512 || oh->error > 0` | then returns -EINVAL | else goes on | for=fuse_dev_operations.uring_cmd
 6.18.68 fs/fuse/dev_uring.c:fuse_uring_out_header_has_err reply#3 if `(oh->unique & ~FUSE_INT_REQ_BIT) != req->in.h.unique`, which is `(oh->unique & ~(1ULL << 0)) != req->in.h.unique` | then returns -ENOENT | else returns 0 | for=fuse_dev_operations.uring_cmd
 6.18.68 fs/fuse/dev_uring.c:fuse_uring_register reply#1 if `qid >= ring->nr_queues` | then returns -EINVAL | else goes on | for=fuse_dev_operations.uring_cmd
-6.18.68 fs/fuse/dev_uring.c:fuse_uring_send_in_task copy#1 out: to the ring, not modelled
-6.18.68 fs/fuse/dev_uring.c:fuse_uring_send_in_task copy#2 out: to the ring, not modelled
-6.18.68 fs/fuse/dev_uring.c:fuse_uring_send_next_to_ring copy#1 out: to the ring, not modelled
+6.18.68 fs/fuse/dev_uring.c:fuse_uring_send_in_task copy#1 out: to the ring, as `fuse_uring_send(ent, cmd, err, issue_flags)`
+6.18.68 fs/fuse/dev_uring.c:fuse_uring_send_in_task copy#2 out: to the ring, as `io_uring_cmd_done(cmd, err, issue_flags)`
+6.18.68 fs/fuse/dev_uring.c:fuse_uring_send_next_to_ring copy#1 out: to the ring, as `io_uring_cmd_done(cmd, 0, issue_flags)`
 6.18.68 fs/fuse/dir.c:create_new_entry reply#1 if `invalid_nodeid(outarg.nodeid) || fuse_invalid_attr(&outarg.attr)` | then returns -EIO | else goes on | for=FUSE_LINK, FUSE_MKDIR, FUSE_MKNOD, FUSE_SYMLINK
 6.18.68 fs/fuse/dir.c:create_new_entry reply#2 if `(outarg.attr.mode ^ mode) & S_IFMT`, which is `(outarg.attr.mode ^ mode) & 61440` | then returns -EIO | else goes on | for=FUSE_LINK, FUSE_MKDIR, FUSE_MKNOD, FUSE_SYMLINK
 6.18.68 fs/fuse/dir.c:free_ext_value consumer not modelled
@@ -857,25 +864,25 @@
 7.3.9 fs/fuse/dev_uring.c:fuse_uring_add_queue reply#2 if `flags & ~FUSE_URING_ADD_QUEUE_FLAGS`, which is `flags & ~((1 << 0))` | then returns -EINVAL | else goes on | for=fuse_dev_operations.uring_cmd
 7.3.9 fs/fuse/dev_uring.c:fuse_uring_add_queue reply#3 if `zero_copy && !capable(CAP_SYS_ADMIN)`, which is `zero_copy && !capable(21)` | then returns -1 | else goes on | for=fuse_dev_operations.uring_cmd
 7.3.9 fs/fuse/dev_uring.c:fuse_uring_args_to_ring consumer not modelled
-7.3.9 fs/fuse/dev_uring.c:fuse_uring_args_to_ring copy#1 out: to the ring, not modelled
-7.3.9 fs/fuse/dev_uring.c:fuse_uring_args_to_ring copy#2 out: to the ring, not modelled
-7.3.9 fs/fuse/dev_uring.c:fuse_uring_args_to_ring copy#3 out: to the ring, not modelled
-7.3.9 fs/fuse/dev_uring.c:fuse_uring_args_to_ring copy#4 out: to the ring, not modelled
-7.3.9 fs/fuse/dev_uring.c:fuse_uring_cancel copy#1 out: to the ring, not modelled
-7.3.9 fs/fuse/dev_uring.c:fuse_uring_commit_fetch copy#1 out: to the ring, not modelled
+7.3.9 fs/fuse/dev_uring.c:fuse_uring_args_to_ring copy#1 out: to the ring, as `copy_header_to_ring(ent, FUSE_URING_HEADER_OP, in_args->value, in_args->size)`
+7.3.9 fs/fuse/dev_uring.c:fuse_uring_args_to_ring copy#2 out: to the ring, as `fuse_copy_args(&cs, num_args, args->in_pages, (struct fuse_arg *)in_args, 0)`
+7.3.9 fs/fuse/dev_uring.c:fuse_uring_args_to_ring copy#3 out: to the ring, as `copy_header_to_ring(ent, FUSE_URING_HEADER_RING_ENT, &ent_in_out, sizeof(ent_in_out))`
+7.3.9 fs/fuse/dev_uring.c:fuse_uring_args_to_ring copy#4 out: to the ring, not modelled: a user pointer is made something else
+7.3.9 fs/fuse/dev_uring.c:fuse_uring_cancel copy#1 out: to the ring, as `io_uring_cmd_done(cmd, -ENOTCONN, issue_flags)`
+7.3.9 fs/fuse/dev_uring.c:fuse_uring_commit_fetch copy#1 out: to the ring, as `fuse_uring_send(ent, cmd, 0, issue_flags)`
 7.3.9 fs/fuse/dev_uring.c:fuse_uring_commit_fetch reply#1 if `qid >= ring->nr_queues` | then returns -EINVAL | else goes on | for=fuse_dev_operations.uring_cmd
-7.3.9 fs/fuse/dev_uring.c:fuse_uring_copy_to_ring copy#1 out: to the ring, not modelled
+7.3.9 fs/fuse/dev_uring.c:fuse_uring_copy_to_ring copy#1 out: to the ring, as `copy_header_to_ring(ent, FUSE_URING_HEADER_IN_OUT, &in_header, sizeof(in_header))`
 7.3.9 fs/fuse/dev_uring.c:fuse_uring_create_ring_ent reply#1 if `zero_copy_index && !queue->zero_copy` | then returns -EINVAL | else goes on | for=fuse_dev_operations.uring_cmd
-7.3.9 fs/fuse/dev_uring.c:fuse_uring_entry_teardown copy#1 out: to the ring, not modelled
-7.3.9 fs/fuse/dev_uring.c:fuse_uring_import_payload copy#1 out: to the ring, not modelled
+7.3.9 fs/fuse/dev_uring.c:fuse_uring_entry_teardown copy#1 out: to the ring, as `io_uring_cmd_done(cmd, -ENOTCONN, IO_URING_F_UNLOCKED)`
+7.3.9 fs/fuse/dev_uring.c:fuse_uring_import_payload copy#1 out: to the ring, not modelled: a user pointer is made something else
 7.3.9 fs/fuse/dev_uring.c:fuse_uring_out_header_has_err reply#1 if `oh->unique == 0` | then returns -EINVAL | else goes on | for=fuse_dev_operations.uring_cmd
 7.3.9 fs/fuse/dev_uring.c:fuse_uring_out_header_has_err reply#2 if `oh->error <= -ERESTARTSYS || oh->error > 0`, which is `oh->error <= -512 || oh->error > 0` | then returns -EINVAL | else goes on | for=fuse_dev_operations.uring_cmd
 7.3.9 fs/fuse/dev_uring.c:fuse_uring_out_header_has_err reply#3 if `(oh->unique & ~FUSE_INT_REQ_BIT) != req->in.h.unique`, which is `(oh->unique & ~(1ULL << 0)) != req->in.h.unique` | then returns -ENOENT | else returns 0 | for=fuse_dev_operations.uring_cmd
 7.3.9 fs/fuse/dev_uring.c:fuse_uring_register reply#1 if `qid >= ring->nr_queues` | then returns -EINVAL | else goes on | for=fuse_dev_operations.uring_cmd
 7.3.9 fs/fuse/dev_uring.c:fuse_uring_req_has_copyable_payload consumer not modelled
-7.3.9 fs/fuse/dev_uring.c:fuse_uring_send_in_task copy#1 out: to the ring, not modelled
-7.3.9 fs/fuse/dev_uring.c:fuse_uring_send_in_task copy#2 out: to the ring, not modelled
-7.3.9 fs/fuse/dev_uring.c:fuse_uring_set_up_zero_copy copy#1 out: to the ring, not modelled
+7.3.9 fs/fuse/dev_uring.c:fuse_uring_send_in_task copy#1 out: to the ring, as `fuse_uring_send(ent, cmd, err, issue_flags)`
+7.3.9 fs/fuse/dev_uring.c:fuse_uring_send_in_task copy#2 out: to the ring, as `io_uring_cmd_done(cmd, err, issue_flags)`
+7.3.9 fs/fuse/dev_uring.c:fuse_uring_set_up_zero_copy copy#1 out: to the ring, as `io_buffer_register_bvec(ent->cmd, bvs, ap->num_folios, fuse_zero_copy_release, zc_bvs, ddir, ent->zero_copy_index, issue_flags)`
 7.3.9 fs/fuse/dir.c:create_new_entry reply#1 if `invalid_nodeid(outarg.nodeid) || fuse_invalid_attr(&outarg.attr)` | then returns -EIO | else goes on | for=FUSE_LINK, FUSE_MKDIR, FUSE_MKNOD, FUSE_SYMLINK
 7.3.9 fs/fuse/dir.c:create_new_entry reply#2 if `(outarg.attr.mode ^ mode) & S_IFMT`, which is `(outarg.attr.mode ^ mode) & 61440` | then returns -EIO | else goes on | for=FUSE_LINK, FUSE_MKDIR, FUSE_MKNOD, FUSE_SYMLINK
 7.3.9 fs/fuse/dir.c:free_ext_value consumer not modelled

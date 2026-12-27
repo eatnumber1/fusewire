@@ -112,6 +112,7 @@ struct Site {
   std::vector<Origin> origins = {};
   bool by_state = false;  // to the pages of a copy state
   std::string why = {};   // why it is refused, whatever the bytes are
+  const clang::CallExpr *absl_nullable call = nullptr;  // of `given`
 };
 
 // A call and the calls that lead to it, for the values of its parameters.
@@ -959,7 +960,8 @@ bool Copies::AddSite(const Function &f, const clang::CallExpr &call,
                      unsigned index, bool by_state) {
   auto arguments = call.arguments();
   Site site = {.given = {arguments.begin(), arguments.end()},
-               .by_state = by_state};
+               .by_state = by_state,
+               .call = &call};
   if (index >= call.getNumArgs()) {
     site.why = "user_memory_read.txt names an argument it does not have";
     sites_[&f].push_back(std::move(site));
@@ -1267,7 +1269,13 @@ std::string Copies::QueuedClass(const Function &f, const Site &site) const {
 // with why.
 std::string Copies::ClassOf(const Function &f, const Site &site) const {
   if (IsRing(f)) {
-    return " out: to the ring, not modelled";
+    // As it is written: which part of the ring each thing goes to is for a
+    // person to read, and a kernel that moves one changes the row.
+    return site.call == nullptr
+               ? absl::StrCat(" out: to the ring, not modelled: ", site.why)
+               : absl::StrCat(" out: to the ring, as `",
+                              SourceText(*site.call, f.decl->getASTContext()),
+                              "`");
   }
   if (!site.why.empty()) {
     return absl::StrCat(" not derived: ", site.why);
