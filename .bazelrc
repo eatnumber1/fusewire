@@ -76,6 +76,11 @@ build --per_file_copt=.*,-external/.*,-\\x40.*@-Wno-switch-default
 #   absl::StatusCode carries a reserved enumerator Abseil says to cover with
 #   default
 build --per_file_copt=.*,-external/.*,-\\x40.*@-Wno-switch-enum
+# -Wlifetime-safety: new in clang 23 and still wrong about a parameter that is a
+#   reference to a container: it calls the reference dangling once the container
+#   grows
+build --per_file_copt=.*,-external/.*,-\\x40.*@-Wno-lifetime-safety
+build --per_file_copt=.*,-external/.*,-\\x40.*@-Wno-lifetime-safety-suggestions
 # -Wcovered-switch-default: the exhaustive-switches rule asks for a default on
 #   a switch over an enum that is not ours (Linux, libc)
 build --per_file_copt=.*,-external/.*,-\\x40.*@-Wno-covered-switch-default
