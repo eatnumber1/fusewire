@@ -771,7 +771,7 @@ RING_PLANTS = {
         "if (op_header_.size() > size) {",
     ),
     "a_header_with_stale_bytes": (
-        "FUSE_MKDIR",
+        "FUSE_GETATTR",
         "op_header.first(op_size)",
         "op_header",
     ),
