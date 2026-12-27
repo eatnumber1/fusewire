@@ -243,6 +243,8 @@ enum class InitFlag : uint64_t {
   kDoReaddirplus = uint64_t{1} << 13,
   kReaddirplusAuto = uint64_t{1} << 14,
   kAsyncDio = uint64_t{1} << 15,
+  // Granted by AnswerInit alone, as kOverIoUring is.
+  kParallelDirops = uint64_t{1} << 18,
   kPosixAcl = uint64_t{1} << 20,
   kMaxPages = uint64_t{1} << 22,
   kCacheSymlinks = uint64_t{1} << 23,
