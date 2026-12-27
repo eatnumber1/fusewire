@@ -18,7 +18,6 @@
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "bedrock/fd.h"
-#include "bedrock/fd_raw.h"
 #include "bedrock/msan.h"
 #include "bedrock/span_of.h"
 #include "bedrock/status.h"
@@ -33,10 +32,8 @@ namespace {
 void PrepareCommand(co::RingEntry &entry, const bedrock::FileDescriptor &device,
                     fuse_uring_cmd operation, uint16_t queue,
                     uint64_t commit_id) {
-  // An entry names a descriptor by its number, which it uses only while the
-  // coroutine that has `device` waits.
-  int fd = bedrock::FdAccess::Get(device);
-  io_uring_prep_rw(IORING_OP_URING_CMD, &entry.sqe, fd, nullptr, 0, 0);
+  io_uring_prep_rw(IORING_OP_URING_CMD, &entry.sqe, -1, nullptr, 0, 0);
+  entry.SetFd(device);
   entry.sqe.cmd_op = operation;
   fuse_uring_cmd_req request = {};
   request.commit_id = commit_id;
@@ -86,8 +83,6 @@ co::Co<absl::Status> RingSlot::ReplyErrno(int error) {
   co_return co_await Commit(-error, 0);
 }
 
-// The header says who outlives it.
-// NOLINTNEXTLINE(cppcoreguidelines-avoid-reference-coroutine-parameters)
 co::Co<absl::Status> RingSlot::Serve(RequestServer &server) {
   absl::Status next = co_await Register();
   while (next.ok()) {

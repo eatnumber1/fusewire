@@ -29,9 +29,11 @@
 #include "bedrock/status.h"
 #include "bedrock/syscalls.h"
 #include "bedrock/thread.h"
+#include "fusewire/device_messages.h"
 #include "fusewire/ring_slot.h"
 #include "fusewire/ring_threads.h"
 #include "ringwork/co.h"
+#include "ringwork/inbox.h"
 #include "ringwork/io.h"
 #include "ringwork/pool.h"
 #include "ringwork/ring.h"
@@ -54,16 +56,25 @@ struct Served {
   co::Request<absl::Status> request;
 };
 
+// The coroutine that reads the device.
+struct Reader {
+  Reader(co::Io &io, const bedrock::FileDescriptor &device, size_t payload_size,
+         RequestServer &server)
+      : request(io, ServeDevice(device, payload_size, server)) {}
+
+  co::Request<absl::Status> request;
+};
+
 // What one thread serves with.
 class Lane {
  public:
   // Makes the ring.
   absl::Status Open(co::ThreadPool &pool) {
     ABSL_ASSIGN_OR_RETURN(wake_, bedrock::syscalls::eventfd(0));
-    blocking_.emplace(pool, [this] { Wake(); });
+    blocking_.emplace(pool, inbox_);
     ABSL_ASSIGN_OR_RETURN(
         ring_, co::Ring::Create(kRingEntries, *blocking_, wake_,
-                                [this] { blocking_->FinishAnswered(); }));
+                                [this] { inbox_.FinishAnswered(); }));
     return absl::OkStatus();
   }
 
@@ -75,6 +86,13 @@ class Lane {
     slots_.back()->request.Start();
   }
 
+  // Starts to read what the device says beside the ring.
+  void ReadDevice(const bedrock::FileDescriptor &device, size_t payload_size,
+                  RequestServer &server) {
+    reader_.emplace(*ring_, device, payload_size, server);
+    reader_->request.Start();
+  }
+
   // Has the next RunOnce return, whatever else happens.
   void Wake() {
     bedrock::LogIfFailed(bedrock::syscalls::eventfd_write(wake_, 1),
@@ -82,15 +100,23 @@ class Lane {
   }
   absl::Status RunOnce() { return ring_->RunOnce(); }
 
-  // How the slots ended that have: the first one's status that `counts`.
+  // How those ended that have, of the slots and the reader of the device: the
+  // first one's status that `counts`.
   absl::Status Ended(absl::FunctionRef<bool(const absl::Status &)> counts) {
     for (const std::unique_ptr<Served> &slot : slots_) {
       std::optional<absl::Status> &ended = slot->request.result();
       if (ended.has_value() && counts(*ended)) return *ended;
     }
+    if (reader_.has_value()) {
+      std::optional<absl::Status> &ended = reader_->request.result();
+      if (ended.has_value() && counts(*ended)) return *ended;
+    }
     return absl::OkStatus();
   }
   bool AllEnded() {
+    if (reader_.has_value() && !reader_->request.result().has_value()) {
+      return false;
+    }
     return absl::c_all_of(slots_, [](const std::unique_ptr<Served> &slot) {
       return slot->request.result().has_value();
     });
@@ -98,16 +124,20 @@ class Lane {
 
  private:
   bedrock::FileDescriptor wake_;
+  // What other threads answered.
+  co::Inbox inbox_{[this] { Wake(); }};
   // Set by Open.
   std::optional<co::PoolIo> blocking_;
   absl_nullable std::unique_ptr<co::Ring> ring_;
   std::vector<std::unique_ptr<Served>> slots_;
+  std::optional<Reader> reader_;
 };
 
-// Whether `ended`, a slot's, is something else than the connection's end.
+// Whether `ended`, a slot's or the reader's, is something else than the
+// connection's end.
 bool IsFailure(const absl::Status &ended) {
   int error = bedrock::StatusToErrno(ended);
-  return error != ENOTCONN && error != ECONNABORTED;
+  return error != ENOTCONN && error != ECONNABORTED && error != ENODEV;
 }
 
 cpu_set_t Only(int cpu) {
@@ -123,14 +153,15 @@ cpu_set_t Only(int cpu) {
 
 absl::Status RingServer::Start(std::span<const RingThread> plan) {
   for (const RingThread &thread : plan) {
+    bool reads_device = &thread == &plan.front();
     {
       absl::MutexLock lock(mutex_);
       ++starting_;
     }
-    absl::StatusOr<bedrock::Thread> started =
-        bedrock::Thread::Start({.name = absl::StrCat("fuse-", thread.cpu),
-                                .affinity = Only(thread.cpu)},
-                               [this, thread] { Run(thread); });
+    absl::StatusOr<bedrock::Thread> started = bedrock::Thread::Start(
+        {.name = absl::StrCat("fuse-", thread.cpu),
+         .affinity = Only(thread.cpu)},
+        [this, thread, reads_device] { Run(thread, reads_device); });
     if (!started.ok()) {
       Started(started.status());
       break;
@@ -150,7 +181,7 @@ void RingServer::Started(const absl::Status &status) {
   --starting_;
 }
 
-void RingServer::Run(const RingThread &thread) {
+void RingServer::Run(const RingThread &thread, bool reads_device) {
   auto lane = std::make_unique<Lane>();
   if (absl::Status opened = lane->Open(pool_); !opened.ok()) {
     Started(opened);
@@ -168,11 +199,16 @@ void RingServer::Run(const RingThread &thread) {
       ran.ok() ? lane->Ended([](const absl::Status &) { return true; }) : ran;
   Started(started);
 
+  // Its end is no failure of the start, which is about the queues.
+  if (started.ok() && reads_device) {
+    lane->ReadDevice(device_, payload_size_, server_);
+  }
   bool reported = !started.ok();
-  while (ran.ok() && !lane->AllEnded()) {
-    ran = lane->RunOnce();
+  while (true) {
     absl::Status failure = ran.ok() ? lane->Ended(&IsFailure) : ran;
     if (!failure.ok() && !std::exchange(reported, true)) on_failure_(failure);
+    if (!ran.ok() || lane->AllEnded()) break;
+    ran = lane->RunOnce();
   }
   // Without its ring the kernel may still write to the slots, so they stay.
   if (!ran.ok()) {

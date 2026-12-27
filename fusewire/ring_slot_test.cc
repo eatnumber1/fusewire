@@ -23,6 +23,7 @@
 #include "bedrock/fd.h"
 #include "bedrock/status.h"
 #include "bedrock/syscalls.h"
+#include "fusewire/fuse_wire.h"
 #include "fusewire/testonly/fake_queue.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
@@ -140,8 +141,6 @@ class ReadlinkServer final : public RequestServer {
  public:
   static constexpr std::string_view kTarget = "target";
 
-  // RingSlot::Serve awaits it where it calls it.
-  // NOLINTNEXTLINE(cppcoreguidelines-avoid-reference-coroutine-parameters)
   co::Co<absl::StatusOr<size_t>> Serve(RingSlot &slot) override {
     if (slot.header().opcode != FUSE_READLINK) {
       co_return bedrock::ErrnoToStatus(ENOENT, "served");
@@ -149,6 +148,7 @@ class ReadlinkServer final : public RequestServer {
     std::ranges::copy(kTarget, slot.reply_payload().begin());
     co_return kTarget.size();
   }
+  void Forget(std::span<const dcfs::ForgetOne>) override {}
 };
 
 TEST_F(RingSlotTest, ServeRepliesToEachRequestUntilTheConnectionEnds) {

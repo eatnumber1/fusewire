@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -27,6 +28,7 @@
 #include "bedrock/syscalls.h"
 #include "bedrock/syscalls_process.h"
 #include "bedrock/testonly/assert_ok_and_assign.h"
+#include "fusewire/fuse_wire.h"
 #include "fusewire/ring_slot.h"
 #include "fusewire/ring_threads.h"
 #include "gmock/gmock.h"
@@ -39,22 +41,19 @@ namespace {
 
 using ::absl_testing::IsOk;
 using ::absl_testing::IsOkAndHolds;
-using ::testing::AllOf;
-using ::testing::Each;
-using ::testing::SizeIs;
+using ::testing::UnorderedElementsAreArray;
 
 constexpr size_t kPayloadSize = 8192;
 
 // Records the CPU of each request, and replies with nothing.
 class CpuRecorder final : public RequestServer {
  public:
-  // RingSlot::Serve awaits it where it calls it.
-  // NOLINTNEXTLINE(cppcoreguidelines-avoid-reference-coroutine-parameters)
   co::Co<absl::StatusOr<size_t>> Serve(RingSlot &) override
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
     Record();
     co_return size_t{0};
   }
+  void Forget(std::span<const dcfs::ForgetOne>) override {}
 
   // Waits until requests were served on `count` CPUs.
   absl::btree_set<int> WaitFor(size_t count)
@@ -112,7 +111,11 @@ TEST_F(RingServerTest, EachThreadServesOnItsCpuAndReportsItsFailure) {
   // From here on every command fails, and not as when a connection ends.
   ASSERT_THAT(bedrock::syscalls::dup2(file_, device), IsOk());
   threads.reset();
-  EXPECT_THAT(failures, AllOf(SizeIs(plan_.size()), Each(EOPNOTSUPP)));
+  // One of the threads also reads the messages, of which /dev/null has none,
+  // and so has failed before.
+  std::vector<int> expected(plan_.size() - 1, EOPNOTSUPP);
+  expected.push_back(EIO);
+  EXPECT_THAT(failures, UnorderedElementsAreArray(expected));
 }
 
 TEST_F(RingServerTest, AStartThatTheKernelRefusesFails) {

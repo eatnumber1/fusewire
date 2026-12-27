@@ -1,0 +1,164 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// The messages of /dev/fuse, from a socket that keeps them apart as it does.
+#include "fusewire/device_messages.h"
+
+#include <fcntl.h>
+#include <linux/fuse.h>
+#include <sys/socket.h>
+
+#include <array>
+#include <bit>
+#include <cerrno>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <tuple>
+#include <utility>
+#include <vector>
+
+#include "absl/status/status.h"
+#include "absl/status/status_matchers.h"
+#include "absl/status/statusor.h"
+#include "bedrock/backing_syscalls.h"
+#include "bedrock/fd.h"
+#include "bedrock/span_of.h"
+#include "bedrock/status.h"
+#include "bedrock/syscalls.h"
+#include "bedrock/testonly/assert_ok_and_assign.h"
+#include "fusewire/fuse_wire.h"
+#include "fusewire/ring_slot.h"
+#include "gmock/gmock.h"
+#include "gtest/gtest.h"
+#include "ringwork/co.h"
+#include "ringwork/testonly/fake_io.h"
+
+namespace fusewire {
+namespace {
+
+using ::absl_testing::IsOk;
+using ::absl_testing::IsOkAndHolds;
+using ::testing::ElementsAre;
+using ::testing::Eq;
+using ::testing::Optional;
+using ::testing::Pair;
+using ::testing::ResultOf;
+
+// chosen: distinct values, so that one in the wrong place shows.
+constexpr size_t kPayloadSize = 8192;
+constexpr uint64_t kNode = 5;
+constexpr uint64_t kLookups = 6;
+constexpr uint64_t kUnique = 42;
+
+// Writes down the forgets.
+class ForgetRecorder final : public RequestServer {
+ public:
+  // Each node with its number of lookups.
+  std::vector<std::pair<uint64_t, uint64_t>> forgets;
+
+  co::Co<absl::StatusOr<size_t>> Serve(RingSlot &) override {
+    co_return bedrock::ErrnoToStatus(ENOSYS, "there is no ring here");
+  }
+  void Forget(std::span<const dcfs::ForgetOne> forgotten) override {
+    for (const dcfs::ForgetOne &each : forgotten) {
+      forgets.emplace_back(each.nodeid, each.nlookup);
+    }
+  }
+};
+
+template <typename T>
+std::string Raw(const T &value) {
+  auto bytes = std::bit_cast<std::array<char, sizeof(T)>>(value);
+  return {bytes.begin(), bytes.end()};
+}
+
+class DeviceMessagesTest : public ::testing::Test {
+ protected:
+  void SetUp() override {
+    ASSERT_OK_AND_ASSIGN(
+        std::tie(kernel_, device_),
+        bedrock::syscalls::socketpair(AF_UNIX, SOCK_SEQPACKET, 0));
+    // A reply that is missing fails a test, and does not hang it.
+    ASSERT_THAT(bedrock::syscalls::fcntl<F_SETFL>(kernel_, O_NONBLOCK), IsOk());
+  }
+
+  // Has the kernel's side send a message.
+  void Send(uint32_t opcode, std::string_view body) {
+    fuse_in_header header = {};
+    header.len = static_cast<uint32_t>(sizeof(header) + body.size());
+    header.opcode = opcode;
+    header.unique = kUnique;
+    header.nodeid = kNode;
+    std::string message = Raw(header) + std::string(body);
+    ASSERT_THAT(bedrock::BackingWrite(kernel_, message.data(), message.size()),
+                IsOkAndHolds(message.size()));
+  }
+
+  bedrock::FileDescriptor kernel_;
+  bedrock::FileDescriptor device_;
+  ForgetRecorder server_;
+  co::FakeIo io_;
+};
+
+TEST_F(DeviceMessagesTest, ReadsAllThatIsThereAndThenWaits) {
+  fuse_forget_in one = {.nlookup = kLookups};
+  Send(FUSE_FORGET, Raw(one));
+  fuse_batch_forget_in two = {.count = 2, .dummy = 0};
+  Send(FUSE_BATCH_FORGET,
+       Raw(two) + Raw(fuse_forget_one{.nodeid = kNode + 1, .nlookup = 1}) +
+           Raw(fuse_forget_one{.nodeid = kNode + 2, .nlookup = 2}));
+  co::Request<absl::Status> request(
+      io_, ServeDevice(device_, kPayloadSize, server_));
+  request.Start();
+  EXPECT_THAT(server_.forgets,
+              ElementsAre(Pair(kNode, kLookups), Pair(kNode + 1, 1),
+                          Pair(kNode + 2, 2)));
+  ASSERT_THAT(io_.in_flight(), Eq(1));
+
+  // An interrupt leaves it waiting, like a forget.
+  Send(FUSE_INTERRUPT, Raw(fuse_interrupt_in{.unique = kUnique}));
+  io_.Finish(0);
+  ASSERT_THAT(io_.in_flight(), Eq(1));
+  Send(FUSE_FORGET, Raw(one));
+  io_.Finish(0);
+  EXPECT_THAT(server_.forgets.size(), Eq(4));
+  EXPECT_THAT(request.result(), Eq(std::nullopt));
+
+  kernel_ = bedrock::FileDescriptor();
+  io_.Finish(0);
+  EXPECT_THAT(request.result(),
+              Optional(ResultOf(&bedrock::StatusToErrno, Eq(EIO))));
+}
+
+TEST_F(DeviceMessagesTest, ARequestThatBelongsOnARingIsAnsweredEio) {
+  Send(FUSE_GETATTR, Raw(fuse_getattr_in{}));
+  // One that the decoder refuses, too.
+  Send(FUSE_OPEN, "");
+  co::Request<absl::Status> request(
+      io_, ServeDevice(device_, kPayloadSize, server_));
+  request.Start();
+  for (int i = 0; i < 2; ++i) {
+    std::array<char, sizeof(fuse_out_header)> reply = {};
+    ASSERT_THAT(bedrock::BackingRead(kernel_, reply.data(), reply.size()),
+                IsOkAndHolds(reply.size()));
+    EXPECT_THAT(bedrock::Load<fuse_out_header>(reply).unique, Eq(kUnique));
+    EXPECT_THAT(bedrock::Load<fuse_out_header>(reply).error, Eq(-EIO));
+  }
+  EXPECT_THAT(request.result(), Eq(std::nullopt));
+  kernel_ = bedrock::FileDescriptor();
+  io_.Finish(0);
+}
+
+TEST_F(DeviceMessagesTest, AWaitThatFailsEndsIt) {
+  co::Request<absl::Status> request(
+      io_, ServeDevice(device_, kPayloadSize, server_));
+  request.Start();
+  io_.FinishWith(0, -ENOMEM);
+  EXPECT_THAT(request.result(),
+              Optional(ResultOf(&bedrock::StatusToErrno, Eq(ENOMEM))));
+}
+
+}  // namespace
+}  // namespace fusewire
