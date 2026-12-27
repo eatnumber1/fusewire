@@ -10,10 +10,12 @@
 #include <array>
 #include <cerrno>
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <span>
 #include <variant>
 
+#include "absl/functional/any_invocable.h"
 #include "absl/log/log.h"
 #include "absl/status/status.h"
 #include "absl/status/status_macros.h"
@@ -72,7 +74,8 @@ void Refuse(const bedrock::FileDescriptor &device,
 }
 
 absl::Status Take(const bedrock::FileDescriptor &device,
-                  std::span<const char> message, RequestServer &server) {
+                  std::span<const char> message, RequestServer &server,
+                  absl::AnyInvocable<void(uint64_t)> &on_interrupt) {
   ABSL_ASSIGN_OR_RETURN(dcfs::RequestHeader header,
                         dcfs::DecodeRequestHeader(message));
   absl::StatusOr<dcfs::DecodedRequest> decoded =
@@ -87,18 +90,21 @@ absl::Status Take(const bedrock::FileDescriptor &device,
   } else if (const auto *batch =
                  std::get_if<dcfs::BatchForgetRequest>(&decoded->body)) {
     server.Forget(batch->forgets);
-  } else if (!std::holds_alternative<dcfs::InterruptRequest>(decoded->body)) {
+  } else if (const auto *interrupt =
+                 std::get_if<dcfs::InterruptRequest>(&decoded->body)) {
+    on_interrupt(interrupt->target);
+  } else {
     Refuse(device, header,
            bedrock::ErrnoToStatus(EIO, "the request belongs on a ring"));
   }
-  // An interrupt is only a wish, which nothing here grants yet.
   return absl::OkStatus();
 }
 
 }  // namespace
 
-co::Co<absl::Status> ServeDevice(const bedrock::FileDescriptor &device,
-                                 size_t payload_size, RequestServer &server) {
+co::Co<absl::Status> ServeDevice(
+    const bedrock::FileDescriptor &device, size_t payload_size,
+    RequestServer &server, absl::AnyInvocable<void(uint64_t)> on_interrupt) {
   absl::Status status = SetNonBlocking(device);
   size_t size = payload_size + kHeaderRoom;
   // Not zeroed: memory comes with its use, and a forget is small.
@@ -107,7 +113,7 @@ co::Co<absl::Status> ServeDevice(const bedrock::FileDescriptor &device,
   while (status.ok()) {
     absl::StatusOr<size_t> read = dcfs::ReadFuseDevice(device, buffer);
     if (read.ok()) {
-      status = Take(device, buffer.first(*read), server);
+      status = Take(device, buffer.first(*read), server, on_interrupt);
     } else if (bedrock::StatusToErrno(read.status()) == EAGAIN) {
       status = co_await Readable(device);
     } else {

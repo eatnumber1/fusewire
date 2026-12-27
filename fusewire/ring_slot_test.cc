@@ -28,6 +28,8 @@
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "ringwork/co.h"
+#include "ringwork/event.h"
+#include "ringwork/inbox.h"
 #include "ringwork/testonly/fake_io.h"
 
 namespace fusewire {
@@ -170,6 +172,47 @@ TEST_F(RingSlotTest, ServeRepliesToEachRequestUntilTheConnectionEnds) {
 
   queue_.Fail(ENOTCONN);
   EXPECT_THAT(serving.result(), EndedWith(ENOTCONN));
+}
+
+// Waits for an event before each reply.
+class WaitingServer final : public RequestServer {
+ public:
+  co::Co<absl::StatusOr<size_t>> Serve(RingSlot &) override {
+    absl::Status waited = co_await go_on_.Wait();
+    if (!waited.ok()) co_return waited;
+    co_return size_t{0};
+  }
+  void Forget(std::span<const dcfs::ForgetOne>) override {}
+
+  void GoOn() { go_on_.Set(); }
+
+ private:
+  co::Event go_on_;
+};
+
+TEST_F(RingSlotTest, AnInterruptEndsItsRequestAloneWithEintr) {
+  WaitingServer server;
+  co::Request<absl::Status> serving(queue_, slot_.Serve(server));
+  serving.Start();
+  queue_.Send(FUSE_LOOKUP, kUnique, "", "name");
+  slot_.Interrupt(kUnique + 1);
+  queue_.inbox().FinishAnswered();
+  EXPECT_THAT(queue_.entry().cmd_op, Eq(FUSE_IO_URING_CMD_REGISTER));
+
+  slot_.Interrupt(kUnique);
+  queue_.inbox().FinishAnswered();
+  EXPECT_THAT(queue_.entry().cmd_op, Eq(FUSE_IO_URING_CMD_COMMIT_AND_FETCH));
+  EXPECT_THAT(queue_.reply_header().unique, Eq(kUnique));
+  EXPECT_THAT(queue_.reply_header().error, Eq(-EINTR));
+
+  // It comes too late, and the next request is not cancelled.
+  slot_.Interrupt(kUnique);
+  queue_.Send(FUSE_LOOKUP, kUnique + 1, "", "name");
+  server.GoOn();
+  queue_.inbox().FinishAnswered();
+  EXPECT_THAT(queue_.reply_header().unique, Eq(kUnique + 1));
+  EXPECT_THAT(queue_.reply_header().error, Eq(0));
+  queue_.Fail(ENOTCONN);
 }
 
 TEST_F(RingSlotTest, WithoutARingThereIsNoCommand) {

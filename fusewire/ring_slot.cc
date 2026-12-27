@@ -13,6 +13,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 
 #include "absl/status/status.h"
@@ -86,14 +87,27 @@ co::Co<absl::Status> RingSlot::ReplyErrno(int error) {
 co::Co<absl::Status> RingSlot::Serve(RequestServer &server) {
   absl::Status next = co_await Register();
   while (next.ok()) {
-    absl::StatusOr<size_t> size = co_await server.Serve(*this);
+    serving_.emplace();
+    interrupted_ = false;
+    absl::StatusOr<size_t> size =
+        co_await co::Cancellable(*serving_, server.Serve(*this));
+    serving_.reset();
     if (size.ok()) {
       next = co_await Reply(*size);
     } else {
-      next = co_await ReplyErrno(bedrock::StatusToErrno(size.status()));
+      int error = bedrock::StatusToErrno(size.status());
+      // What a system call that a signal ends early answers (signal(7)).
+      if (interrupted_ && error == ECANCELED) error = EINTR;
+      next = co_await ReplyErrno(error);
     }
   }
   co_return next;
+}
+
+void RingSlot::Interrupt(uint64_t unique) {
+  if (!serving_.has_value() || header_.unique != unique) return;
+  interrupted_ = true;
+  serving_->Cancel();
 }
 
 co::Co<absl::Status> RingSlot::Commit(int error, size_t size) {
