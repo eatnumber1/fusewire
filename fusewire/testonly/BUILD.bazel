@@ -17,6 +17,7 @@ cc_library(
         "@absl//absl/base:nullability",
         "@bedrock//bedrock:span_of",
         "@liburing",
+        "@ringwork//ringwork:inbox",
         "@ringwork//ringwork:io",
     ],
 )
