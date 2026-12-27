@@ -35,7 +35,7 @@ ring_guest_test(
         "@bedrock//bedrock:thread",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:files",
-        "@fsgauntlet//test/qemu:guest",
+        "@bedrock//test/qemu:guest",
         "@googletest//:gtest_main",
         "@ringwork//ringwork:co",
         "@ringwork//ringwork:event",

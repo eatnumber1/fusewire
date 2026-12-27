@@ -11,7 +11,7 @@ kernel_facts_test(
     size = "small",
     srcs = ["kernel_facts_fuse_init_test.cc"],
     deps = [
-        "@fsgauntlet//test/qemu:guest",
+        "@bedrock//test/qemu:guest",
         "@bedrock//bedrock:backing_syscalls",
         "@bedrock//bedrock:span_of",
         "@bedrock//bedrock:syscalls",
@@ -38,7 +38,7 @@ kernel_facts_test(
     srcs = ["kernel_facts_fuse_checks_test.cc"],
     deps = [
         "//fusewire/testonly:fuse_read_buffer",
-        "@fsgauntlet//test/qemu:guest",
+        "@bedrock//test/qemu:guest",
         "@bedrock//bedrock:backing_syscalls",
         "//fusewire:linux_uapi_fuse",
         "@bedrock//bedrock:span_of",
@@ -78,7 +78,7 @@ kernel_facts_test(
     deps = [
         "//kernel/observed",
         "//fusewire/testonly:raw_fuse",
-        "@fsgauntlet//test/qemu:guest",
+        "@bedrock//test/qemu:guest",
         "@bedrock//bedrock:backing_syscalls",
         "@bedrock//bedrock:dirents",
         "//fusewire:fuse_wire",
@@ -115,7 +115,7 @@ kernel_facts_test(
     ],
     deps = [
         "//fusewire/testonly:raw_fuse",
-        "@fsgauntlet//test/qemu:guest",
+        "@bedrock//test/qemu:guest",
         "@bedrock//bedrock:backing_syscalls",
         "//fusewire:fuse_wire",
         "//fusewire:linux_uapi_fuse",
@@ -153,7 +153,7 @@ kernel_facts_test(
     modules = ["overlay"],
     deps = [
         "//fusewire/testonly:raw_fuse",
-        "@fsgauntlet//test/qemu:guest",
+        "@bedrock//test/qemu:guest",
         "@bedrock//bedrock:backing_syscalls",
         "//fusewire:fuse_wire",
         "//fusewire:linux_uapi_fuse",
@@ -193,8 +193,8 @@ kernel_facts_test(
     deps = [
         "//fusewire/testonly:raw_fuse",
         "@fsgauntlet//test/qemu:exported_handle",
-        "@fsgauntlet//test/qemu:guest",
-        "@fsgauntlet//test/qemu:posix_acl",
+        "@bedrock//test/qemu:guest",
+        "@bedrock//test/qemu:posix_acl",
         "@bedrock//bedrock:backing_syscalls",
         "//fusewire:fuse_wire",
         "//fusewire:linux_uapi_fuse",
@@ -247,9 +247,9 @@ kernel_facts_test(
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:files",
         "@fsgauntlet//test/qemu:cthon04_fixture",
-        "@fsgauntlet//test/qemu:guest",
+        "@bedrock//test/qemu:guest",
         "@fsgauntlet//test/qemu:kernel_facts_nfs_stack",
-        "@fsgauntlet//test/qemu:kernel_release",
+        "@bedrock//test/qemu:kernel_release",
         "@fsgauntlet//test/qemu:nfs_server",
         "@googletest//:gtest_main",
     ],
@@ -273,8 +273,8 @@ kernel_facts_test(
     disks = [("vdb", "ext4", "64M")],
     deps = [
         "//fusewire/testonly:raw_fuse",
-        "@fsgauntlet//test/qemu:guest",
-        "@fsgauntlet//test/qemu:mem_sampler_lib",
+        "@bedrock//test/qemu:guest",
+        "@bedrock//test/qemu:mem_sampler_lib",
         "@bedrock//bedrock:backing_syscalls",
         "@bedrock//bedrock:dirents",
         "//fusewire:fuse_wire",

@@ -13,7 +13,7 @@ bazel_dep(name = "rules_cc", version = "0.2.25")
 # to write this override too: Bazel reads only the root module's.
 git_override(
     module_name = "bedrock",
-    commit = "20da256d7da0a9d0dc93e0ae995a6a64cf0c2b85",
+    commit = "aeb4ac7e7a5a25cc2c998e7f506b96ecc7b6e255",
     remote = "https://github.com/eatnumber1/bedrock.git",
 )
 
@@ -40,7 +40,7 @@ git_override(
 bazel_dep(name = "fsgauntlet", dev_dependency = True)
 git_override(
     module_name = "fsgauntlet",
-    commit = "2afb1c78776b3890ce8669f033df4c6c3f1200a6",
+    commit = "75e566b55f5b07e4cdb3db9d911cb54d2863f0f2",
     remote = "https://github.com/eatnumber1/fsgauntlet.git",
 )
 
