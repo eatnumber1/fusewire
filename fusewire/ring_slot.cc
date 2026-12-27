@@ -142,9 +142,10 @@ void RingSlot::TakeRequest() {
 absl::Status TakeWaitingRequest(const bedrock::FileDescriptor &device,
                                 uint64_t node, uint64_t count) {
   // The kernel finds the reply's request by this number. Its own are even and
-  // count up from 0 (fs/fuse/dev.c:fuse_get_unique_locked), and it takes an odd
-  // one for an interrupt's.
-  constexpr uint64_t kFirst = uint64_t{1} << 63;
+  // count up from 0 (fs/fuse/dev.c:fuse_get_unique_locked). It takes an odd one
+  // for an interrupt's, and sets bit 63 in those that it sends again
+  // (FUSE_UNIQUE_RESEND).
+  constexpr uint64_t kFirst = uint64_t{1} << 62;
   // Of no bytes, so there is no data to send.
   fuse_notify_retrieve_out retrieve = {.notify_unique = kFirst + (2 * count),
                                        .nodeid = node,
