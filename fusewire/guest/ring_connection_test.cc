@@ -30,7 +30,9 @@
 #include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
+#include "absl/synchronization/blocking_counter.h"
 #include "absl/synchronization/mutex.h"
+#include "absl/synchronization/notification.h"
 #include "bedrock/backing_syscalls.h"
 #include "bedrock/fd.h"
 #include "bedrock/span_of.h"
@@ -179,10 +181,47 @@ int StatErrno(const std::string &path) {
   return found.ok() ? 0 : bedrock::StatusToErrno(found.status());
 }
 
+// Lets the programs of one CPU go on together, all of them before the ring
+// thread of that CPU, which has no real-time priority (sched(7)).
+class Gate {
+ public:
+  explicit Gate(int programs) : arriving_(programs) {}
+
+  // Waits for Open. Called by each of the programs.
+  void Wait() {
+    SetPriority(1);
+    arriving_.DecrementCount();
+    open_.WaitForNotification();
+  }
+  // Waits until all have come, and lets them go on `cpu`, which is theirs.
+  absl::Status Open(const cpu_set_t &cpu) {
+    arriving_.Wait();
+    // It keeps the CPU until it has woken all of them.
+    return bedrock::Thread::Start({.name = "gate", .affinity = cpu},
+                                  [this] {
+                                    SetPriority(2);
+                                    open_.Notify();
+                                  })
+        .status();
+  }
+
+ private:
+  static void SetPriority(int priority) {
+    bedrock::LogIfFailed(
+        bedrock::syscalls::sched_setscheduler(0, SCHED_FIFO, priority),
+        "a real-time priority");
+  }
+
+  absl::BlockingCounter arriving_;
+  absl::Notification open_;
+};
+
 // A program that calls stat once, on a thread of its own.
 class StatProgram {
  public:
-  explicit StatProgram(std::string path) : path_(std::move(path)) {}
+  // With a `gate`, which outlives this, it waits there before it calls stat.
+  explicit StatProgram(std::string path, Gate *absl_nullable gate = nullptr)
+      : path_(std::move(path)), gate_(gate) {}
 
   // Starts it, on `cpus`, with the signals `unblocked` let through.
   absl::Status Start(const sigset_t &unblocked,
@@ -203,6 +242,7 @@ class StatProgram {
 
  private:
   void Run() {
+    if (gate_ != nullptr) gate_->Wait();
     bedrock::LogIfFailed(
         bedrock::syscalls::pthread_sigmask(SIG_UNBLOCK, unblocked_),
         "the program's signal mask");
@@ -210,6 +250,7 @@ class StatProgram {
   }
 
   const std::string path_;
+  Gate *const absl_nullable gate_;
   sigset_t unblocked_ = {};
   int errno_ = -1;
   // Last: it uses the members above.
@@ -312,7 +353,6 @@ TEST_F(RingConnectionTest, ARequestIsServedOnTheCpuOfItsProgram) {
 }
 
 TEST_F(RingConnectionTest, LookupsInOneDirectoryRunAtTheSameTime) {
-  // On two CPUs, because each has one slot.
   ASSERT_GT(plan_.size(), 1);
   StatProgram first(Path(absl::StrCat(kStuckLookup, 1)));
   ASSERT_THAT(first.Start(signal_, OnlyCpu(plan_[0].cpu)), IsOk());
@@ -322,6 +362,28 @@ TEST_F(RingConnectionTest, LookupsInOneDirectoryRunAtTheSameTime) {
   ASSERT_THAT(Abort(), IsOk());
   EXPECT_EQ(first.Errno(), ECONNABORTED);
   EXPECT_EQ(second.Errno(), ECONNABORTED);
+}
+
+TEST_F(RingConnectionTest, ABurstOfRequestsThatWaitDoesNotHoldUpItsCpu) {
+  cpu_set_t cpu = OnlyCpu(plan_.front().cpu);
+  // chosen: more than a slot or two could take.
+  constexpr int kBurst = 6;
+  Gate gate(kBurst);
+  std::vector<std::unique_ptr<StatProgram>> waiting;
+  for (int i = 1; i <= kBurst; ++i) {
+    waiting.push_back(std::make_unique<StatProgram>(
+        Path(absl::StrCat(kStuckLookup, i)), &gate));
+    ASSERT_THAT(waiting.back()->Start(signal_, cpu), IsOk());
+  }
+  ASSERT_THAT(gate.Open(cpu), IsOk());
+  files_.WaitUntilStuckLookups(kBurst);
+  StatProgram program(Path(kFileName));
+  ASSERT_THAT(program.Start(signal_, cpu), IsOk());
+  EXPECT_EQ(program.Errno(), 0);
+  ASSERT_THAT(Abort(), IsOk());
+  for (const std::unique_ptr<StatProgram> &each : waiting) {
+    EXPECT_EQ(each->Errno(), ECONNABORTED);
+  }
 }
 
 TEST_F(RingConnectionTest, EachLookupIsForgotten) {

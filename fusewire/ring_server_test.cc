@@ -167,6 +167,58 @@ TEST_F(RingServerTest, AnInterruptReachesEachThread) {
   threads.reset();
 }
 
+// Has each request wait, and counts them.
+class Holder final : public RequestServer {
+ public:
+  co::Co<absl::StatusOr<size_t>> Serve(RingSlot &) override
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    Count();
+    absl::Status waited = co_await go_on_.Wait();
+    if (!waited.ok()) co_return waited;
+    co_return size_t{0};
+  }
+  void Forget(std::span<const dcfs::ForgetOne>) override {}
+
+  void WaitFor(size_t count) ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    absl::MutexLock lock(mutex_);
+    auto enough = [&]() ABSL_SHARED_LOCKS_REQUIRED(mutex_) {
+      return count_ >= count;
+    };
+    mutex_.Await(absl::Condition(&enough));
+  }
+  size_t count() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    absl::MutexLock lock(mutex_);
+    return count_;
+  }
+  void GoOn() { go_on_.Set(); }
+
+ private:
+  void Count() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    absl::MutexLock lock(mutex_);
+    ++count_;
+  }
+
+  co::Event go_on_;
+  absl::Mutex mutex_;
+  size_t count_ ABSL_GUARDED_BY(mutex_) = 0;
+};
+
+TEST_F(RingServerTest, EachQueueServesAsManyRequestsAsItHasSlots) {
+  ASSERT_OK_AND_ASSIGN(bedrock::FileDescriptor device,
+                       bedrock::syscalls::open("/dev/null", O_RDWR));
+  size_t queues = 0;
+  for (const RingThread &thread : plan_) queues += thread.queues.size();
+  Holder server;
+  std::optional<RingServer> threads(std::in_place, device, kPayloadSize, server,
+                                    *pool_, [](const absl::Status &) {});
+  ASSERT_THAT(threads->Start(plan_), IsOk());
+  server.WaitFor(queues * kSlotsOfQueue);
+  ASSERT_THAT(bedrock::syscalls::dup2(file_, device), IsOk());
+  server.GoOn();
+  threads.reset();
+  EXPECT_EQ(server.count(), queues * kSlotsOfQueue);
+}
+
 TEST_F(RingServerTest, AStartThatTheKernelRefusesFails) {
   auto on_failure = [](const absl::Status &status) {
     ADD_FAILURE() << "Start says it: " << status;
