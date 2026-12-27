@@ -56,7 +56,7 @@ cc_test(
 )
 
 # The table against what the pinned kernels were seen to send (the file that
-# dircachefs's kernel_facts_fuse_requests_test keeps).
+# //kernel/facts:kernel_facts_fuse_requests_test keeps).
 cc_test(
     name = "observed_check_test",
     size = "small",

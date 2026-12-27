@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // The shape keys of observed.h on hand-built messages, and the form of the
 // checked-in table (observed_shapes.txt). The kernels' own requests are
-// checked in dircachefs, test/qemu/guest/kernel_facts_fuse_requests_test.cc.
+// checked by //kernel/facts:kernel_facts_fuse_requests_test.
 #include "kernel/observed/observed.h"
 
 #include <linux/fuse.h>

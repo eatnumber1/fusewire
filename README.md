@@ -35,6 +35,7 @@ source, for Linux 6.12.122, 6.18.68 and 7.3.9.
 | `//kernel/extract` | The static analysis of `fs/fuse`, on Clang, and what it finds: [table.txt](kernel/extract/table.txt) has each request's shape and each rule of an answer, [refusals.txt](kernel/extract/refusals.txt) each send that the analysis could not follow |
 | `//kernel/rows` | The analysis run on each kernel. `table_check_test` fails when the table is not what they give, byte for byte |
 | `//kernel/observed` | The requests that the running kernels were seen to send, and a test that the table explains each |
+| `//kernel/facts` | Tests of what the kernels themselves do with a FUSE server, in guests with Linux 6.12, 6.18 and 7.3 ([fsgauntlet](https://github.com/eatnumber1/fsgauntlet)) |
 
 `//fusewire:decoder_check_test` sets the decoder and the encoders against the
 table. After a change of the analysis, `bazel run //kernel/rows:table_regen`
@@ -49,8 +50,9 @@ that the tool must find. `//proofs:shapes_test` fails when a request that
 fusewire decodes has neither a proof nor a reason in
 [unproved.txt](proofs/unproved.txt).
 
-The kernels and Clang's libraries come from dircachefs, which only fusewire's own
-build depends on. A project that uses fusewire gets neither.
+The analysed kernels and Clang's libraries come from dircachefs, and the guests
+from fsgauntlet. Only fusewire's own build depends on these two. A project that
+uses fusewire gets neither.
 
 The code is still in the C++ namespace `dcfs`, and `fuse_mount` still names the
 file system type `fuse.dcfs`. A comment that names a file of `docs/`, `dcfs/` or

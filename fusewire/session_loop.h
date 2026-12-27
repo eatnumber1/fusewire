@@ -27,7 +27,7 @@
 //
 // Every INTERRUPT names a request in the table: the kernel queues one only
 // for a request a daemon has read, and takes it back when the request is
-// answered (test/qemu/guest/kernel_facts_fuse_interrupt_test.cc:
+// answered (kernel/facts/kernel_facts_fuse_interrupt_test.cc:
 // TheInterruptComesAfterItsRequestIsRead, AfterTheReplyNoInterruptIsReadable),
 // and this one thread reads, serves and replies. So no INTERRUPT is ever
 // answered EAGAIN, as libfuse answered one whose target it had not begun.
