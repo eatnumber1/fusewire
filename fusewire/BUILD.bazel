@@ -363,19 +363,17 @@ cc_test(
     deps = [
         ":linux_uapi_fuse",
         ":ring_slot",
-        "@absl//absl/base:nullability",
         "@absl//absl/status",
         "@absl//absl/status:status_matchers",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
-        "@bedrock//bedrock:span_of",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
         "@googletest//:gtest",
         "@googletest//:gtest_main",
+        "//fusewire/testonly:fake_queue",
         "@liburing",
         "@ringwork//ringwork:co",
-        "@ringwork//ringwork:io",
         "@ringwork//ringwork/testonly:fake_io",
     ],
 )
@@ -439,6 +437,48 @@ cc_test(
         "@bedrock//bedrock/testonly:files",
         "@googletest//:gtest",
         "@googletest//:gtest_main",
+    ],
+)
+
+# A file system as a class of coroutines, and what has it answer requests.
+cc_library(
+    name = "file_system",
+    srcs = ["file_system.cc"],
+    hdrs = ["file_system.h"],
+    deps = [
+        ":fuse_wire",
+        ":linux_uapi_fuse",
+        ":ring_slot",
+        "@absl//absl/functional:overload",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/time",
+        "@bedrock//bedrock:status",
+        "@ringwork//ringwork:co",
+    ],
+)
+
+cc_test(
+    name = "file_system_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["file_system_test.cc"],
+    deps = [
+        ":file_system",
+        ":fuse_wire",
+        ":linux_uapi_fuse",
+        ":ring_slot",
+        "//fusewire/testonly:fake_queue",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@absl//absl/time",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+        "@ringwork//ringwork:co",
     ],
 )
 
