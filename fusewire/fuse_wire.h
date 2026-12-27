@@ -569,6 +569,16 @@ enum class SessionState { kAwaitingInit, kInitialized };
 absl::StatusOr<DecodedRequest> DecodeDeviceMessage(
     std::span<const char> message, SessionState state);
 
+// Decodes one request as FUSE over io_uring delivers it, in three parts:
+// fuse_in_header; `op_header`, the 128 bytes that start with the opcode header
+// and else hold what an older request left (fs/fuse/dev_uring.c:
+// fuse_uring_args_to_ring, Linux v6.18); and `payload`, all that follows it.
+// The result points into `payload`. Refused as DecodeDeviceMessage refuses,
+// after INIT, which never comes this way.
+absl::StatusOr<DecodedRequest> DecodeRingRequest(
+    std::span<const char> header, std::span<const char> op_header,
+    std::span<const char> payload);
+
 // The header of `message`, as DecodeDeviceMessage decodes it, for a message
 // whose body it refuses: whom the refusal answers. Refused as it refuses a
 // message shorter than its header or whose header's len is not its size.
