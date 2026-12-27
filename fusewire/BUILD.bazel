@@ -314,6 +314,28 @@ cc_test(
     ],
 )
 
+# Whether a system call, as /proc shows it, is a chown that names nobody.
+cc_library(
+    name = "chown_calls",
+    srcs = [
+        "chown_calls.cc",
+        "chown_calls_i386.cc",
+    ],
+    hdrs = ["chown_calls.h"],
+    visibility = ["//visibility:public"],
+    deps = ["@bedrock//bedrock:proc_status"],
+)
+
+cc_test(
+    name = "chown_calls_test",
+    size = "small",
+    srcs = ["chown_calls_test.cc"],
+    deps = [
+        ":chown_calls",
+        "@googletest//:gtest_main",
+    ],
+)
+
 # What /proc says of the thread that sent a request: its credentials, its
 # user namespace, its id maps and its mount table.
 cc_library(
@@ -322,7 +344,9 @@ cc_library(
     hdrs = ["proc_dir.h"],
     visibility = ["//visibility:public"],
     deps = [
+        ":chown_calls",
         "@bedrock//bedrock:backing_syscalls",
+        "@bedrock//bedrock:context_switches",
         "@bedrock//bedrock:proc_status",
         "@bedrock//bedrock:ret_check",
         "@bedrock//bedrock:status",
