@@ -35,6 +35,15 @@ git_override(
     remote = "https://github.com/eatnumber1/dircachefs.git",
 )
 
+# The guests that //kernel/facts runs its tests in. fsgauntlet's own example
+# depends on fusewire, but nothing that a guest test takes does.
+bazel_dep(name = "fsgauntlet", dev_dependency = True)
+git_override(
+    module_name = "fsgauntlet",
+    commit = "d9815e5db3c01f2d780e2c46b0b1d26f786d648b",
+    remote = "https://github.com/eatnumber1/fsgauntlet.git",
+)
+
 # The compiler. Without these lines Bazel takes the machine's, without a word.
 llvm = use_extension("@bedrock//third_party/llvm:toolchain.bzl", "toolchain")
 use_repo(llvm, "llvm_toolchain")

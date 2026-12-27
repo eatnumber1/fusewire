@@ -1,0 +1,203 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+load("@bedrock//tools:style_checks.bzl", "style_findings_here")
+load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
+load(":guests.bzl", "kernel_facts_test")
+
+package(default_testonly = 1)
+
+# What each kernel offers in FUSE_INIT.
+cc_library(
+    name = "fuse_init_offers",
+    hdrs = ["fuse_init_offers.h"],
+    deps = ["//fusewire:linux_uapi_fuse"],
+)
+
+# The kernel that runs offers what fuse_init_offers.h says.
+kernel_facts_test(
+    name = "kernel_facts_fuse_init_test",
+    size = "small",
+    srcs = ["kernel_facts_fuse_init_test.cc"],
+    deps = [
+        "@fsgauntlet//test/qemu:guest",
+        "@bedrock//bedrock:backing_syscalls",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@bedrock//bedrock/testonly:files",
+        ":fuse_init_offers",
+        "//fusewire:linux_uapi_fuse",
+        "@absl//absl/cleanup",
+        "@absl//absl/container:fixed_array",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/strings",
+        "@googletest//:gtest_main",
+    ],
+)
+
+# What the kernel checks of its own on a FUSE mount, and what it asks first
+# (kernel_facts_fuse_checks_test.cc): only a chmod sends a SETATTR with a
+# mode, a failed LOOKUP detaches what is mounted on the name, an op answered
+# ENOSYS is asked for no more, and attributes whose timeout has ended let nobody
+# through a directory. It uses none of fusewire's own protocol code.
+kernel_facts_test(
+    name = "kernel_facts_fuse_checks_test",
+    size = "small",
+    srcs = ["kernel_facts_fuse_checks_test.cc"],
+    deps = [
+        "//fusewire/testonly:fuse_read_buffer",
+        "@fsgauntlet//test/qemu:guest",
+        "@bedrock//bedrock:backing_syscalls",
+        "//fusewire:linux_uapi_fuse",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@bedrock//bedrock/testonly:files",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/base:core_headers",
+        "@absl//absl/functional:function_ref",
+        "@absl//absl/log",
+        "@absl//absl/status",
+        "@absl//absl/status:status_macros",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@absl//absl/synchronization",
+        "@googletest//:gtest_main",
+    ],
+)
+
+# The requests the kernel sends over /dev/fuse, as bytes decoded by
+# //fusewire:fuse_wire, and its rules for FUSE_INTERRUPT
+# (kernel_facts_fuse_requests_test.cc and
+# kernel_facts_fuse_interrupt_test.cc, with the server of
+# fusewire/testonly/raw_fuse.h).
+kernel_facts_test(
+    name = "kernel_facts_fuse_requests_test",
+    size = "small",
+    srcs = [
+        "kernel_facts_fuse_interrupt_test.cc",
+        "kernel_facts_fuse_requests_test.cc",
+    ],
+    # The table the shapes the kernel sent are compared with, which is
+    # regenerated, never edited (kRegenerateCommand of kernel/observed/observed.h).
+    data = ["//kernel/observed:observed_shapes.txt"],
+    deps = [
+        "//kernel/observed",
+        "//fusewire/testonly:raw_fuse",
+        "@fsgauntlet//test/qemu:guest",
+        "@bedrock//bedrock:backing_syscalls",
+        "@bedrock//bedrock:dirents",
+        "//fusewire:fuse_wire",
+        "//fusewire:linux_uapi_fuse",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock:syscalls_process",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@bedrock//bedrock/testonly:files",
+        ":fuse_init_offers",
+        "@bedrock//bedrock/testonly:process",
+        "@absl//absl/cleanup",
+        "@absl//absl/container:btree",
+        "@absl//absl/status",
+        "@absl//absl/status:status_macros",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@absl//absl/strings:str_format",
+        "@googletest//:gtest_main",
+    ],
+)
+
+# What the kernel keeps of a FUSE server's replies and what makes it drop it,
+# and the directory's lock while a change of its names is unanswered
+# (kernel_facts_fuse_cache_test.cc, with the server of
+# fusewire/testonly/raw_fuse.h).
+kernel_facts_test(
+    name = "kernel_facts_fuse_cache_test",
+    size = "small",
+    srcs = [
+        "kernel_facts_fuse_cache_test.cc",
+    ],
+    deps = [
+        "//fusewire/testonly:raw_fuse",
+        "@fsgauntlet//test/qemu:guest",
+        "@bedrock//bedrock:backing_syscalls",
+        "//fusewire:fuse_wire",
+        "//fusewire:linux_uapi_fuse",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock:syscalls_process",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@bedrock//bedrock/testonly:files",
+        "@bedrock//bedrock/testonly:syscalls_extra",
+        "@absl//absl/base:nullability",
+        "@absl//absl/cleanup",
+        "@absl//absl/container:btree",
+        "@absl//absl/functional:any_invocable",
+        "@absl//absl/functional:function_ref",
+        "@absl//absl/status",
+        "@absl//absl/status:status_macros",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@absl//absl/time",
+        "@googletest//:gtest_main",
+    ],
+)
+
+# What the FUSE device takes as a reply and as a read's buffer, an ioctl's
+# result, and a read-only remount of a FUSE mount
+# (kernel_facts_fuse_replies_test.cc, with the server of
+# fusewire/testonly/raw_fuse.h).
+kernel_facts_test(
+    name = "kernel_facts_fuse_replies_test",
+    size = "small",
+    srcs = [
+        "kernel_facts_fuse_replies_test.cc",
+    ],
+    modules = ["overlay"],
+    deps = [
+        "//fusewire/testonly:raw_fuse",
+        "@fsgauntlet//test/qemu:guest",
+        "@bedrock//bedrock:backing_syscalls",
+        "//fusewire:fuse_wire",
+        "//fusewire:linux_uapi_fuse",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock:syscalls_process",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@bedrock//bedrock/testonly:files",
+        "@bedrock//bedrock/testonly:syscalls_extra",
+        "@absl//absl/base:nullability",
+        "@absl//absl/cleanup",
+        "@absl//absl/functional:function_ref",
+        "@absl//absl/status",
+        "@absl//absl/status:status_macros",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@googletest//:gtest_main",
+    ],
+)
+
+# Regenerates //kernel/observed:observed_shapes.txt from the logs of
+# kernel_facts_fuse_requests_test on the three kernels.
+cc_binary(
+    name = "observed_shapes_regen",
+    srcs = ["observed_shapes_regen.cc"],
+    deps = [
+        "//kernel/observed",
+        "@absl//absl/status",
+        "@absl//absl/status:status_macros",
+        "@absl//absl/strings",
+        "@absl//absl/strings:str_format",
+        "@bedrock//bedrock:environment",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock/testonly:files",
+    ],
+)
+
+# Last: it takes the targets declared above it.
+style_findings_here()
