@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 """ring_guest_test: a test of a real connection, in a guest with each kernel."""
 
+load("@bedrock//test/qemu:guest_tables.bzl", "guest_tables")
 load("@fsgauntlet//test/qemu:guest_filesystem.bzl", "guest_filesystem")
 load("@fsgauntlet//test/qemu:qemu_cc_test.bzl", "qemu_cc_test")
 
-# The kernels that have FUSE over io_uring: the name of each in fsgauntlet
+# The kernels that have FUSE over io_uring: the name of each in bedrock
 # (//test/env:kernel_NAME), and what the name of a test on it ends in.
 _KERNELS = {
     "6_18": "",
@@ -22,11 +23,11 @@ _LIMITS = {
 _NO_DAEMON = guest_filesystem(
     name = "none",
     daemons = {"plain": "//fusewire/guest:no_daemon"},
-    limits = {
+    tables = guest_tables(limits = {
         "//fusewire/guest:" + name + suffix: limit
         for name, limit in _LIMITS.items()
         for suffix in _KERNELS.values()
-    },
+    }),
 )
 
 def ring_guest_test(name, **kwargs):
@@ -40,7 +41,7 @@ def ring_guest_test(name, **kwargs):
         qemu_cc_test(
             name = name + suffix,
             fs = _NO_DAEMON,
-            kernel = "@fsgauntlet//test/env:kernel_" + kernel,
+            kernel = "@bedrock//test/env:kernel_" + kernel,
             kernel_series = "a ring guest test declares its kernels itself",
             **kwargs
         )
