@@ -441,6 +441,47 @@ cc_test(
     ],
 )
 
+# The answer to the kernel's FUSE_INIT.
+cc_library(
+    name = "init_answer",
+    srcs = ["init_answer.cc"],
+    hdrs = ["init_answer.h"],
+    deps = [
+        ":fuse_device",
+        ":fuse_wire",
+        ":init_choice",
+        "@absl//absl/functional:function_ref",
+        "@absl//absl/status",
+        "@absl//absl/status:status_macros",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:ret_check",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+    ],
+)
+
+cc_test(
+    name = "init_answer_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["init_answer_test.cc"],
+    deps = [
+        ":fuse_device",
+        ":fuse_wire",
+        ":init_answer",
+        ":init_choice",
+        ":linux_uapi_fuse",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
 # Every C++ source of this package, for the checks of dircachefs that read them.
 filegroup(
     name = "all_cxx_sources",

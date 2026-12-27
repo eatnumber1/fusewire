@@ -83,6 +83,8 @@ static_assert(static_cast<uint64_t>(InitFlag::kHandleKillprivV2) ==
 static_assert(static_cast<uint64_t>(InitFlag::kInitExt) == FUSE_INIT_EXT);
 static_assert(static_cast<uint64_t>(InitFlag::kPassthrough) ==
               FUSE_PASSTHROUGH);
+static_assert(static_cast<uint64_t>(InitFlag::kOverIoUring) ==
+              FUSE_OVER_IO_URING);
 
 // fuse_init_in's flags2 and fuse_init_out's are the upper half of the
 // 64-bit flags (FUSE_INIT_EXT's comment in the header).
