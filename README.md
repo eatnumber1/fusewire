@@ -107,6 +107,10 @@ Without BuildBuddy the first run compiles Clang, which takes long. To leave out
 what needs it, add `--build_tag_filters=-clang_libraries
 --test_tag_filters=-clang_libraries`.
 
+`bazel coverage //fusewire/...` measures what the tests and the guests run of
+`fusewire/`. CI fails if it falls below `fusewire/coverage_baseline.txt`, or if a
+change lowers that floor.
+
 ## BuildBuddy
 
 `--config=remote` builds and tests on [BuildBuddy](https://app.buildbuddy.io).
