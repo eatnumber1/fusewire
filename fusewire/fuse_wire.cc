@@ -184,7 +184,7 @@ class ArgReader {
   // `op_header`, and `args` is what follows it.
   ArgReader(uint32_t opcode, std::span<const char> op_header,
             std::span<const char> args)
-      : opcode_(opcode), op_header_(op_header), rest_(args) {}
+      : opcode_(opcode), apart_(true), op_header_(op_header), rest_(args) {}
 
   // The opcode header `T`, whole.
   template <typename T>
@@ -202,8 +202,8 @@ class ArgReader {
   template <typename T>
   absl::StatusOr<T> LastStruct() {
     // What is past `T` in a header of its own is ignored too.
-    if (op_header_.has_value() && op_header_->size() > sizeof(T)) {
-      op_header_ = op_header_->first(sizeof(T));
+    if (apart_ && op_header_.size() > sizeof(T)) {
+      op_header_ = op_header_.first(sizeof(T));
     }
     ASSIGN_OR_RETURN(T value, Struct<T>());
     rest_ = {};
@@ -216,15 +216,15 @@ class ArgReader {
   absl::StatusOr<T> Prefix(size_t size) {
     static_assert(std::is_trivially_copyable_v<T>);
     // Apart, it has to be of exactly `size` bytes.
-    if (op_header_.has_value()) {
-      if (op_header_->size() != size) {
+    if (apart_) {
+      if (op_header_.size() != size) {
         return Malformed(opcode_,
-                         absl::StrCat("opcode header of ", op_header_->size(),
+                         absl::StrCat("opcode header of ", op_header_.size(),
                                       " bytes, not ", size));
       }
       std::array<char, sizeof(T)> apart = {};
-      absl::c_copy(*op_header_, apart.begin());
-      op_header_.emplace();
+      absl::c_copy(op_header_, apart.begin());
+      op_header_ = {};
       return std::bit_cast<T>(apart);
     }
     if (rest_.size() < size) {
@@ -261,7 +261,7 @@ class ArgReader {
 
   // Nothing is left.
   absl::Status End() const {
-    if (op_header_.has_value() && !op_header_->empty()) {
+    if (!op_header_.empty()) {
       return Malformed(opcode_, "an opcode header that it does not have");
     }
     if (!rest_.empty()) {
@@ -275,8 +275,11 @@ class ArgReader {
 
  private:
   uint32_t opcode_;
-  // Empty once it is read. No value for a message of the device.
-  std::optional<std::span<const char>> op_header_;
+  // Whether the opcode header came apart from `rest_`, as from the ring. Not an
+  // optional: the compiler may load the size of one that has no value, which
+  // the proofs (//proofs) refuse as a read of memory that nothing wrote.
+  bool apart_ = false;
+  std::span<const char> op_header_;  // what is unread of one that came apart
   std::span<const char> rest_;
 };
 
