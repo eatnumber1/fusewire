@@ -618,3 +618,29 @@ needs. Step 4 was then done first.
 5. Rename what is left of `dcfs` to `fusewire`, in one change.
 6. Lift what stops refold: a mount type of its own, a server without root, and
    the open flags.
+
+### Speed
+
+fusewire is to be the fastest FUSE library there is.
+[`//bench:loopback_bench`](/bench/loopback_bench.cc) shows how far it is, on the
+example's mount beside one by libfuse. This order was agreed on 2026-12-28 too,
+and goes on beside the one above:
+
+1. Let the table of `KernelHolds` grow without stopping the threads for long.
+2. Make creates and 4 KiB reads at least as fast as libfuse's.
+3. **Zero copy.** From Linux 7.3 on (protocol 7.46) the kernel can put the pages
+   of a READ or WRITE into the ring as a registered buffer, and the server then
+   reads or writes the backing file with them. No byte is copied for the server,
+   which never sees one. The kernel wants `CAP_SYS_ADMIN` for the queue
+   (`FUSE_URING_ZERO_COPY`), a pool of buffers that the slots of the queue share
+   (`FUSE_HAS_IO_URING_BUFPOOL`), and `FOPEN_IO_URING_ZERO_COPY` in the reply to
+   the open. A file system that looks at the bytes does not set it, and gets the
+   copy as now (`fs/fuse/dev_uring.c`, Linux v7.3).
+4. **Passthrough.** From Linux 6.9 on a file can be opened so that the kernel
+   itself reads and writes the backing file, and the server gets no READ or
+   WRITE for it. That is faster still, but the server cannot even see that
+   they happen. It takes `CAP_SYS_ADMIN` too, and a file system that is not
+   itself stacked too deep (`fs/fuse/backing.c`, Linux v7.3).
+
+The example gets each of the two when it is there, and the benchmark measures it
+with and without.
