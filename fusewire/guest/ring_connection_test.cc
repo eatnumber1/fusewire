@@ -146,7 +146,7 @@ class TestFiles final : public RequestServer {
     for (const dcfs::ForgetOne &each : forgets) lookups_ -= each.nlookup;
   }
 
-  bool ForgetsFirst() const override { return true; }
+  bool ForgetsFirst(const RingSlot &) const override { return true; }
 
   // Waits until a lookup blocks its thread.
   void WaitUntilBlocked() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {

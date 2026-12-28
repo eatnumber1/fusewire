@@ -296,7 +296,7 @@ DeviceMessages::Read(Thread &thread) {
 // No coroutine, so that a request costs no other than the server's.
 [[clang::coro_wrapper]] co::Co<absl::StatusOr<size_t>> AfterForgets::Serve(
     RingSlot &slot) {
-  if (server_.ForgetsFirst()) return ServeAfter(slot);
+  if (server_.ForgetsFirst(slot)) return ServeAfter(slot);
   return server_.Serve(slot);
 }
 

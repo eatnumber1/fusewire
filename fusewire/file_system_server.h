@@ -72,9 +72,10 @@ class FileSystemServer final : public RequestServer {
   void Forget(std::span<const dcfs::ForgetOne> forgets) override {
     holds_.Forget(forgets);
   }
-  bool ForgetsFirst() const override {
+  bool ForgetsFirst(const RingSlot &slot) const override {
     if constexpr (HasForgetsFirst<F>) {
-      return file_system_.ForgetsFirst();
+      return file_system_.ForgetsFirst(
+          dcfs::DecodeRingHeader(HeaderBytes(slot)));
     } else {
       return false;
     }
@@ -82,6 +83,10 @@ class FileSystemServer final : public RequestServer {
 
  private:
   using Holds = KernelHolds<Node, OpenFile>;
+  static auto HeaderBytes(const RingSlot &slot) {
+    return std::bit_cast<std::array<char, sizeof(fuse_in_header)>>(
+        slot.header());
+  }
   // The size of a reply.
   using Size = absl::StatusOr<size_t>;
 
@@ -903,8 +908,7 @@ auto FileSystemServer<F>::RouteFrom(const Header &header,
 template <FileSystem F>
 auto FileSystemServer<F>::Serve(RingSlot &slot) -> co::Co<Size> {
   absl::StatusOr<dcfs::DecodedRequest> decoded = dcfs::DecodeRingRequest(
-      std::bit_cast<std::array<char, sizeof(fuse_in_header)>>(slot.header()),
-      slot.op_header(), slot.payload());
+      HeaderBytes(slot), slot.op_header(), slot.payload());
   if (!decoded.ok()) co_return decoded.status();
   co_return co_await RouteFrom<0>(decoded->header, decoded->body,
                                   slot.reply_payload());
