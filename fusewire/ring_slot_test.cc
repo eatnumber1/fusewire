@@ -6,6 +6,7 @@
 #include <linux/fuse.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/types.h>
 
 #include <algorithm>
 #include <array>
@@ -13,6 +14,7 @@
 #include <cerrno>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <span>
 #include <string>
@@ -23,11 +25,13 @@
 #include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
+#include "bedrock/backing_syscalls.h"
 #include "bedrock/fd.h"
 #include "bedrock/status.h"
 #include "bedrock/syscalls.h"
+#include "bedrock/syscalls_process.h"
 #include "bedrock/testonly/assert_ok_and_assign.h"
-#include "fusewire/fuse_device.h"
+#include "bedrock/testonly/process.h"
 #include "fusewire/fuse_wire.h"
 #include "fusewire/testonly/fake_queue.h"
 #include "gmock/gmock.h"
@@ -96,6 +100,41 @@ TEST_F(RingSlotTest, RegisterGivesTheKernelItsBuffers) {
   EXPECT_THAT(request.result(), Eq(std::nullopt));
   queue_.Fail(EAGAIN);
   EXPECT_THAT(request.result(), EndedWith(EAGAIN));
+}
+
+// The kernel copies a request to a page that it has not pinned, and a fork in
+// that moment would have this process go on with another (bedrock/
+// unforked_memory.h). What a child does not have, a fork did not touch. No
+// proof tried: what a fork leaves out is the kernel's, whose code none here
+// reads.
+TEST_F(RingSlotTest, AChildDoesNotHaveThePayload) {
+  co::Request<absl::Status> request(queue_, slot_.Register());
+  request.Start();
+  // The kernel only reads the address.
+  void *payload = const_cast<char *>(queue_.payload_buffer().data());
+  // Not fork(2), after which a sanitizer may start a thread in the child, and
+  // that map memory in the hole.
+  ASSERT_OK_AND_ASSIGN(pid_t child, bedrock::syscalls::clone3({}));
+  if (child == 0) {
+    unsigned char resident = 0;
+    absl::Status mapped = bedrock::syscalls::mincore(payload, 1, &resident);
+    bedrock::syscalls::_exit(bedrock::StatusToErrno(mapped) == ENOMEM ? 0 : 1);
+  }
+  int ended = -1;
+  ASSERT_THAT(bedrock::syscalls::waitpid(child, &ended, 0),
+              IsOkAndHolds(child));
+  EXPECT_EQ(ended, 0) << bedrock::DescribeWaitStatus(ended);
+  queue_.Fail(ENOTCONN);
+}
+
+// No proof tried: Register is a coroutine over ringwork and liburing, and the
+// proofs have no stand-ins for those. That OfSize gives the errno is proved
+// (bedrock/syscalls_proof/unforked_memory_proof_test.cc).
+TEST_F(RingSlotTest, WithoutMemoryForThePayloadThereIsNoCommand) {
+  RingSlot slot(device_, kQueue, std::numeric_limits<size_t>::max() / 2);
+  co::Request<absl::Status> request(queue_, slot.Register());
+  request.Start();
+  EXPECT_THAT(request.result(), EndedWith(ENOMEM));
 }
 
 TEST_F(RingSlotTest, ARequestIsReadAndItsReplySent) {
@@ -233,7 +272,7 @@ TEST_F(RingSlotTest, ANumberOfOursIsNoneOfTheKernels) {
     fuse_notify_retrieve_out retrieve;
   };
   std::array<char, sizeof(Sent)> buffer = {};
-  ASSERT_THAT(dcfs::ReadFuseDevice(kernel, buffer),
+  ASSERT_THAT(bedrock::BackingRead(kernel, buffer.data(), buffer.size()),
               IsOkAndHolds(buffer.size()));
   Sent sent = std::bit_cast<Sent>(buffer);
   EXPECT_THAT(sent.header.error, Eq(FUSE_NOTIFY_RETRIEVE));

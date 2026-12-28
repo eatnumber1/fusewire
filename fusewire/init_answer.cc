@@ -9,9 +9,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <span>
 #include <variant>
-#include <vector>
 
 #include "absl/functional/function_ref.h"
 #include "absl/status/status_macros.h"
@@ -20,6 +18,7 @@
 #include "bedrock/ret_check.h"
 #include "bedrock/status.h"
 #include "bedrock/syscalls.h"
+#include "bedrock/unforked_memory.h"
 #include "fusewire/fuse_device.h"
 #include "fusewire/fuse_wire.h"
 #include "fusewire/init_choice.h"
@@ -44,11 +43,12 @@ absl::StatusOr<size_t> AnswerInit(
     const bedrock::FileDescriptor &device,
     absl::FunctionRef<absl::StatusOr<dcfs::InitChoice>(const dcfs::InitOffer &)>
         choose) {
-  std::vector<char> message(FUSE_MIN_READ_BUFFER);
+  ASSIGN_OR_RETURN(bedrock::UnforkedMemory message,
+                   bedrock::UnforkedMemory::OfSize(FUSE_MIN_READ_BUFFER));
   ASSIGN_OR_RETURN(size_t size, dcfs::ReadFuseDevice(device, message));
   ASSIGN_OR_RETURN(
       dcfs::DecodedRequest request,
-      dcfs::DecodeDeviceMessage(std::span(message).first(size),
+      dcfs::DecodeDeviceMessage(message.bytes().first(size),
                                 dcfs::SessionState::kAwaitingInit));
   const auto *init = std::get_if<dcfs::InitRequest>(&request.body);
   RET_CHECK(init != nullptr) << "opcode " << request.header.opcode;

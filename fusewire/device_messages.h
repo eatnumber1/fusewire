@@ -6,7 +6,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <memory>
 #include <span>
 
 #include "absl/base/thread_annotations.h"
@@ -15,6 +14,7 @@
 #include "absl/status/statusor.h"
 #include "absl/synchronization/mutex.h"
 #include "bedrock/fd.h"
+#include "bedrock/unforked_memory.h"
 #include "fusewire/fuse_wire.h"
 #include "fusewire/ring_slot.h"
 #include "ringwork/co.h"
@@ -41,8 +41,9 @@ class DeviceMessages {
   DeviceMessages &operator=(DeviceMessages &&) = delete;
   ~DeviceMessages() = default;
 
-  // Makes the device non-blocking, before anything else here.
-  absl::Status Open();
+  // Makes the device non-blocking and the memory for its messages, before
+  // anything else here.
+  absl::Status Open() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_);
 
   // Serves the messages for as long as the connection lasts. One coroutine does
   // this for a connection. It waits for the device through the ring, and then
@@ -68,8 +69,8 @@ class DeviceMessages {
   // Held from the read of a message until it is served, so that who finds the
   // device empty knows that all before are served.
   absl::Mutex mutex_;
-  // Not zeroed: memory comes with its use, and a forget is small.
-  const std::unique_ptr<char[]> memory_ ABSL_GUARDED_BY(mutex_);
+  // None before Open.
+  bedrock::UnforkedMemory memory_ ABSL_GUARDED_BY(mutex_);
   absl::AnyInvocable<void(uint64_t)> on_interrupt_ ABSL_GUARDED_BY(mutex_);
 };
 

@@ -11,6 +11,7 @@
 #include "absl/status/statusor.h"
 #include "bedrock/backing_syscalls.h"
 #include "bedrock/fd.h"
+#include "bedrock/unforked_memory.h"
 
 namespace dcfs {
 
@@ -21,8 +22,9 @@ absl::Status WriteFuseDevice(const FileDescriptor &device,
 }
 
 absl::StatusOr<size_t> ReadFuseDevice(const FileDescriptor &device,
-                                      std::span<char> buffer) {
-  return BackingRead(device, buffer.data(), buffer.size());
+                                      UnforkedMemory &buffer) {
+  std::span<char> bytes = buffer.bytes();
+  return BackingRead(device, bytes.data(), bytes.size());
 }
 
 }  // namespace dcfs

@@ -13,7 +13,7 @@
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "bedrock/fd.h"
-#include "bedrock/span_of.h"
+#include "bedrock/unforked_memory.h"
 #include "fusewire/fuse_wire.h"
 #include "ringwork/co.h"
 
@@ -86,7 +86,8 @@ class RingSlot {
   ~RingSlot() = default;
 
   // Gives this to the kernel, once, and waits for the first request. EAGAIN
-  // before the reply to FUSE_INIT has granted FUSE_OVER_IO_URING.
+  // before the reply to FUSE_INIT has granted FUSE_OVER_IO_URING, and ENOMEM
+  // when there was no memory for the payload.
   co::Co<absl::Status> Register();
 
   // Replies with the first `size` bytes of `reply_payload()`, and waits for the
@@ -111,6 +112,8 @@ class RingSlot {
   // Whether Serve waits for the server's coroutine. On the thread of Serve.
   bool serving() const { return serving_.has_value(); }
 
+  // This and what follows only once Register has given a request.
+  //
   // The request, until its reply. The parts that /dev/fuse gives as one message
   // are apart here.
   const fuse_in_header &header() const { return header_; }
@@ -119,14 +122,11 @@ class RingSlot {
   std::span<const char> op_header() const { return buffers_->op_in; }
   // All that follows it: names, or the data of a write.
   std::span<const char> payload() const {
-    return bedrock::SpanOf(payload_.get(),
-                           buffers_->ring_ent_in_out.payload_sz);
+    return payload_->bytes().first(buffers_->ring_ent_in_out.payload_sz);
   }
 
   // Where to write the reply. It is the memory of `payload()`.
-  std::span<char> reply_payload() {
-    return bedrock::SpanOf(payload_.get(), payload_size_);
-  }
+  std::span<char> reply_payload() { return payload_->bytes(); }
 
  private:
   // Sends the reply, whose header has `error`, 0 or a negative errno.
@@ -136,10 +136,12 @@ class RingSlot {
 
   const bedrock::FileDescriptor &device_;
   const uint16_t queue_;
-  const size_t payload_size_;
+  // The kernel copies these through the page tables, so a fork takes nothing
+  // from them (fs/fuse/dev_uring.c:copy_header_to_ring, Linux v6.18 and v7.3).
   const std::unique_ptr<fuse_uring_req_header> buffers_;
-  // Not zeroed: the size is of address space, and memory comes with its use.
-  const std::unique_ptr<char[]> payload_;
+  // Its size is of address space, and memory comes with its use. Register
+  // returns the failure to make it.
+  absl::StatusOr<bedrock::UnforkedMemory> payload_;
   fuse_in_header header_ = {};
   // Of the request that Serve has the server answer. Empty between requests.
   std::optional<co::CancelSource> serving_;

@@ -173,6 +173,14 @@ the request. Each slot has one coroutine, which hands the slot to the kernel,
 serves what comes, and replies. The reply and the wait for the next request are
 one command.
 
+The kernel writes a request into the slot's payload, or a message of `/dev/fuse`
+into its buffer, without pinning the page. A `fork` of any thread at that moment
+makes the page copy-on-write, and a write of this process beside the request
+would then leave it with a copy that the request is not in. So both are
+bedrock's `UnforkedMemory`, which a fork leaves out. In ordinary memory a stress
+run on Linux 6.18.44 spoiled 12 of 47,039 requests of the ring and 66 of 43,654
+of `/dev/fuse`, and with it none.
+
 Each queue starts with 32 slots (`kSlotsOfQueue`). A slot is busy until its
 request is answered, also while the coroutine waits. With a fixed number of
 slots a queue could stop for ever. Suppose that 32 requests each wait for a
@@ -479,14 +487,6 @@ the differences that the code shows:
 
 - **`Killed`.** The removed loop could say whether a signal ends the
   program. The ring server only cancels.
-- **Forks.** A `fork` while another thread is inside a read of `/dev/fuse` can
-  lose the request, because the kernel does not pin the page against the copy
-  (dircachefs's row F3117, seen in 7 of 100 runs of a test's own server on
-  Linux 7.3.9). `DeviceMessages` reads into ordinary private memory, and so do
-  the slots. A process that forks and serves needs those buffers in a shared
-  mapping, or left out of the fork. That the slots are affected in the same way
-  is likely, since the kernel copies to them with the same functions, but it was
-  not tested.
 - **Notices beyond `DropAttributes`.** Those that take locks need a queue, and a
   thread that serves no request to send them. This is to be built when a file
   system needs one.
@@ -533,9 +533,8 @@ with whoever derives them.
 russ agreed to this order on 2026-12-28. It puts first what the first user
 needs. Step 4 was then done first.
 
-1. Give the ring server a model, close the fork hazard, and let a request about
-   a directory be served however many wait. These are easier while nothing
-   depends on the ring server.
+1. Give the ring server a model, and let a request about a directory be served
+   however many wait. These are easier while nothing depends on the ring server.
 2. Done on 2026-12-28: move fsgauntlet's example into this repository, written
    anew for the ring. It is a small file system with real test suites, so it
    shows what is missing before dircachefs meets it. It also gives the ring
