@@ -29,6 +29,7 @@
 #include "absl/synchronization/mutex.h"
 #include "absl/time/time.h"
 #include "bedrock/backing_syscalls.h"
+#include "bedrock/blocking_pool.h"
 #include "bedrock/fd.h"
 #include "bedrock/status.h"
 #include "bedrock/syscalls.h"
@@ -44,7 +45,6 @@
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "ringwork/co.h"
-#include "ringwork/pool.h"
 #include "test/qemu/guest/exported_handle.h"
 
 namespace fusewire {
@@ -390,8 +390,7 @@ class HeldNodesTest : public ::testing::Test {
     ASSERT_THAT(bedrock::WriteStringToFile(kKernelRingSwitch, "1"), IsOk());
     ASSERT_THAT(RequireKernelRing(), IsOk());
     ASSERT_OK_AND_ASSIGN(mountpoint_, Mount(device_));
-    ASSERT_OK_AND_ASSIGN(
-        pool_, co::ThreadPool::Create({.name = "blocking", .threads = 1}));
+    ASSERT_OK_AND_ASSIGN(pool_, bedrock::BlockingPool::Create("blocking"));
     ASSERT_OK_AND_ASSIGN(stop_, bedrock::syscalls::eventfd(0));
     ASSERT_OK_AND_ASSIGN(
         connection_,
@@ -422,7 +421,7 @@ class HeldNodesTest : public ::testing::Test {
   bedrock::FileDescriptor stop_;
   OneDirectory files_;
   FileSystemServer server_{files_, std::make_shared<RootNode>()};
-  absl_nullable std::unique_ptr<co::ThreadPool> pool_;
+  absl_nullable std::unique_ptr<bedrock::BlockingPool> pool_;
   absl_nullable std::unique_ptr<Connection> connection_;
 };
 

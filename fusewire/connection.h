@@ -14,13 +14,13 @@
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/synchronization/mutex.h"
+#include "bedrock/blocking_pool.h"
 #include "bedrock/fd.h"
 #include "fusewire/connection_end.h"
 #include "fusewire/fuse_wire.h"
 #include "fusewire/init_choice.h"
 #include "fusewire/ring_server.h"
 #include "fusewire/ring_slot.h"
-#include "ringwork/pool.h"
 
 namespace fusewire {
 
@@ -51,7 +51,7 @@ class Connection {
       absl::FunctionRef<
           absl::StatusOr<dcfs::InitChoice>(const dcfs::InitOffer &)>
           choose,
-      RequestServer &server, co::ThreadPool &pool);
+      RequestServer &server, bedrock::BlockingPool &pool);
   Connection(const Connection &) = delete;
   Connection &operator=(const Connection &) = delete;
   Connection(Connection &&) = delete;

@@ -12,12 +12,12 @@
 #include "absl/functional/function_ref.h"
 #include "absl/status/status.h"
 #include "absl/synchronization/mutex.h"
+#include "bedrock/blocking_pool.h"
 #include "bedrock/fd.h"
 #include "bedrock/thread.h"
 #include "fusewire/device_messages.h"
 #include "fusewire/ring_slot.h"
 #include "fusewire/ring_threads.h"
-#include "ringwork/pool.h"
 
 namespace fusewire {
 
@@ -58,7 +58,7 @@ class RingServer {
   // threads, perhaps on several at once, and perhaps while the connection is
   // already ending: the kernel may then answer a reply with ENOENT.
   RingServer(const bedrock::FileDescriptor &device, size_t payload_size,
-             RequestServer &server, co::ThreadPool &pool,
+             RequestServer &server, bedrock::BlockingPool &pool,
              absl::FunctionRef<void(const absl::Status &)> on_failure
              [[clang::lifetimebound]])
       : device_(device),
@@ -112,7 +112,7 @@ class RingServer {
   // One of the threads reads them, and any that has to serve them first.
   DeviceMessages messages_;
   AfterForgets in_order_;
-  co::ThreadPool &pool_;
+  bedrock::BlockingPool &pool_;
   const absl::FunctionRef<void(const absl::Status &)> on_failure_;
   absl::Mutex mutex_;
   // How many threads have not called Started.
