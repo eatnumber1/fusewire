@@ -340,7 +340,6 @@ cc_library(
     deps = [
         ":chown_calls",
         ":deadly_signal",
-        "@absl//absl/base:nullability",
         "@absl//absl/status:status_macros",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
@@ -490,6 +489,14 @@ cc_test(
     ],
 )
 
+# How the server and the file system hold a node.
+cc_library(
+    name = "node_ref",
+    hdrs = ["node_ref.h"],
+    visibility = ["//visibility:public"],
+    deps = ["@absl//absl/base:nullability"],
+)
+
 # The nodes and open files that the kernel holds, each kept until it lets go.
 cc_library(
     name = "kernel_holds",
@@ -498,6 +505,7 @@ cc_library(
     deps = [
         ":fuse_wire",
         ":linux_uapi_fuse",
+        ":node_ref",
         "@absl//absl/base:nullability",
         "@absl//absl/container:flat_hash_map",
         "@absl//absl/synchronization",
@@ -514,7 +522,7 @@ cc_test(
         ":fuse_wire",
         ":kernel_holds",
         ":linux_uapi_fuse",
-        "@absl//absl/base:nullability",
+        ":node_ref",
         "@absl//absl/container:flat_hash_set",
         "@googletest//:gtest",
         "@googletest//:gtest_main",
@@ -528,6 +536,7 @@ cc_library(
     visibility = ["//visibility:public"],
     deps = [
         ":fuse_wire",
+        ":node_ref",
         "@absl//absl/base:nullability",
         "@absl//absl/status",
         "@absl//absl/status:statusor",
@@ -562,6 +571,7 @@ cc_library(
         ":fuse_wire",
         ":kernel_holds",
         ":linux_uapi_fuse",
+        ":node_ref",
         ":replies",
         ":ring_slot",
         "@absl//absl/base:nullability",
@@ -583,6 +593,7 @@ cc_test(
         ":file_system_server",
         ":fuse_wire",
         ":linux_uapi_fuse",
+        ":node_ref",
         ":replies",
         ":ring_slot",
         "//fusewire/testonly:fake_queue",

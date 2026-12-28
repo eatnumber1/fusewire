@@ -38,6 +38,7 @@
 #include "bedrock/testonly/assert_ok_and_assign.h"
 #include "fusewire/file_system_server.h"
 #include "fusewire/fuse_wire.h"
+#include "fusewire/node_ref.h"
 #include "fusewire/replies.h"
 #include "fusewire/ring_slot.h"
 #include "fusewire/testonly/fake_queue.h"
@@ -385,7 +386,7 @@ class FakeFileSystem final {
   FakeEntry Give(mode_t type) {
     FakeEntry entry = EntryOf(gives, gives_type == 0 ? type : gives_type);
     if (gives_null) return entry;
-    entry.node = std::make_shared<FakeNode>(gives);
+    entry.node = MakeNode<FakeNode>(gives);
     nodes.push_back(entry.node);
     return entry;
   }
@@ -572,8 +573,8 @@ class FileSystemTest : public ::testing::Test {
   bedrock::FileDescriptor device_;
   FakeQueue queue_;
   FakeFileSystem files_;
-  FileSystemServer<FakeFileSystem> server_{
-      files_, std::make_shared<FakeNode>(FUSE_ROOT_ID)};
+  FakeNode root_{FUSE_ROOT_ID};
+  FileSystemServer<FakeFileSystem> server_{files_, root_};
   RingSlot slot_{device_, 0, kPayloadSize};
   co::Request<absl::Status> serving_{queue_, slot_.Serve(server_)};
   // The open files that a test starts with, as the server numbers them.
@@ -1278,7 +1279,7 @@ struct LeastFiles {
   static co::Co<absl::StatusOr<FakeEntry>> Lookup(const Header &, FakeNode &,
                                                   const dcfs::LookupRequest &) {
     FakeEntry entry = EntryOf(kNode, S_IFREG);
-    entry.node = std::make_shared<FakeNode>(kNode);
+    entry.node = MakeNode<FakeNode>(kNode);
     co_return entry;
   }
   static co::Co<absl::StatusOr<AttrReply>> Getattr(
@@ -1379,7 +1380,8 @@ class Served {
   bedrock::FileDescriptor device_;
   FakeQueue queue_;
   F files_;
-  FileSystemServer<F> server_{files_, std::make_shared<FakeNode>(FUSE_ROOT_ID)};
+  FakeNode root_{FUSE_ROOT_ID};
+  FileSystemServer<F> server_{files_, root_};
   RingSlot slot_{device_, 0, kPayloadSize};
   co::Request<absl::Status> serving_{queue_, slot_.Serve(server_)};
 };

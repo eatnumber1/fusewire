@@ -1,23 +1,8 @@
 # What the checks of the shared rules let pass (README.md, "The rules"):
 # PATH | REASON | CHECK | COUNT
 # shrink-only: bar-count
-examples/hello/hello.cc | written before the check came | shared_ownership_without_reason | 2
-examples/hello/hello.h | written before the check came | shared_ownership_without_reason | 3
-examples/loopback/loopback.cc | written before the check came | shared_ownership_without_reason | 2
-examples/loopback/source_nodes.cc | written before the check came | shared_ownership_without_reason | 7
-examples/loopback/source_nodes.h | written before the check came | shared_ownership_without_reason | 5
 fusewire/connection.h | written before the check came | long_comment_blocks | 1
-fusewire/device_messages.cc | written before the check came | shared_ownership_without_reason | 8
-fusewire/device_messages.h | written before the check came | shared_ownership_without_reason | 1
-fusewire/file_system.h | written before the check came | shared_ownership_without_reason | 1
-fusewire/file_system_server.h | written before the check came | shared_ownership_without_reason | 5
-fusewire/file_system_test.cc | written before the check came | shared_ownership_without_reason | 4
-fusewire/guest/held_nodes_test.cc | written before the check came | shared_ownership_without_reason | 2
 fusewire/guest/ring_mount.h | written before the check came | no_test_only_comments | 1
-fusewire/kernel_holds.h | written before the check came | shared_ownership_without_reason | 7
-fusewire/kernel_holds_test.cc | written before the check came | shared_ownership_without_reason | 11
-fusewire/proc_dir.cc | written before the check came | shared_ownership_without_reason | 3
-fusewire/proc_dir.h | written before the check came | shared_ownership_without_reason | 2
 fusewire/ring_server.h | written before the check came | long_comment_blocks | 1
 fusewire/ring_slot.h | written before the check came | long_comment_blocks | 2
 fusewire/served.h | written before the check came | no_test_only_comments | 1
@@ -30,4 +15,3 @@ kernel/extract/wire_key.h | written before the check came | no_test_only_comment
 kernel/facts/kernel_facts_fusectl_test.cc | dircachefs pins these cases by name | variant_tests | 10
 kernel/observed/BUILD.bazel | wrapped before the check came | long_lines | 1
 proofs/BUILD.bazel | wrapped before the check came | long_lines | 2
-proofs/file_system_proof_test.cc | written before the check came | shared_ownership_without_reason | 1

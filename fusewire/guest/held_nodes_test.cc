@@ -40,6 +40,7 @@
 #include "fusewire/guest/ring_mount.h"
 #include "fusewire/init_choice.h"
 #include "fusewire/kernel_ring.h"
+#include "fusewire/node_ref.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "ringwork/co.h"
@@ -217,7 +218,7 @@ class OneDirectory final {
   absl::StatusOr<CountedEntry> FindId(uint64_t id)
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
     return CountedEntry{.id = id,
-                        .node = std::make_shared<CountedNode>(id, nodes),
+                        .node = MakeNode<CountedNode>(id, nodes),
                         .generation = 0,
                         .attr = Attributes(id),
                         .entry_timeout = {},
@@ -318,8 +319,8 @@ class HeldNodesTest : public ::testing::Test {
   bedrock::FileDescriptor stop_;
   OneDirectory files_;
   Count roots_;
-  FileSystemServer<OneDirectory> server_{
-      files_, std::make_shared<CountedNode>(FUSE_ROOT_ID, roots_)};
+  CountedNode root_{FUSE_ROOT_ID, roots_};
+  FileSystemServer<OneDirectory> server_{files_, root_};
   absl_nullable std::unique_ptr<bedrock::BlockingPool> pool_;
   absl_nullable std::unique_ptr<Connection> connection_;
 };

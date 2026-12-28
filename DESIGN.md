@@ -279,9 +279,12 @@ one that finds none blocks its thread in the kernel (`fuse_dev_do_read`, Linux
 ### Who owns what
 
 The kernel names nodes and open files by number and holds references to them.
-`KernelHolds` is the server's side of those references. It keeps a `shared_ptr`
-to each `Node` with the count of its lookups, and a `unique_ptr` to each
-`OpenFile`. Three rules follow from what the kernel does:
+`KernelHolds` is the server's side of those references. It keeps a `NodeRef` of
+each `Node` with the count of its lookups, and a `unique_ptr` to each
+`OpenFile`. A `NodeRef` is shared, for the reason in `fusewire/node_ref.h`: a
+lookup may give a node while another thread handles the last forget of it. A
+node that is always there, such as the root, belongs to the file system, which
+the server only borrows it from. Three rules follow from what the kernel does:
 
 - **Recorded before the reply.** The kernel may forget a node on another thread
   before the coroutine that replied goes on. So a lookup is counted, and an open

@@ -116,8 +116,8 @@ co::Co<absl::StatusOr<Entry>> Hello::Lookup(
     co_return bedrock::ErrnoToStatus(ENOENT, request.name);
   }
   co_return Entry{.id = kGreetingId,
-                  .node = greeting_,
-                  .attr = greeting_->attr,
+                  .node = fusewire::Borrowed(greeting_),
+                  .attr = greeting_.attr,
                   .entry_timeout = kKept,
                   .attr_timeout = kKept};
 }
@@ -137,7 +137,9 @@ The kernel remembers the answer for as long as the timeouts say, and does not
 ask again until then. Here that is an hour. If your files can change without the
 kernel's knowledge, use a short time or `absl::ZeroDuration()`.
 
-fusewire keeps the node alive until the kernel has forgotten it, and hands the
+`Borrowed` says that `Hello` itself keeps the node, because the file is always
+there. For a file that comes and goes, make the node with `fusewire::MakeNode`:
+it then stays until the kernel has forgotten it. Either way, fusewire hands the
 same object back with each request about that file. So `Getattr` only has to
 look inside:
 
@@ -343,6 +345,7 @@ cc_binary(
         "@fusewire//fusewire:init_choice",
         "@fusewire//fusewire:kernel_ring",
         "@fusewire//fusewire:linux_uapi_fuse",
+        "@fusewire//fusewire:node_ref",
         "@fusewire//fusewire:ring_slot",
         "@ringwork//ringwork:co",
     ],

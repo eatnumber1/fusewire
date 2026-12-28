@@ -9,14 +9,12 @@
 #include <cerrno>
 #include <cstddef>
 #include <cstdint>
-#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
-#include "absl/base/nullability.h"
 #include "absl/status/status_macros.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/escaping.h"
@@ -59,10 +57,10 @@ absl::StatusOr<std::string> ReadFileBeneath(const FileDescriptor &dir,
 
 }  // namespace
 
-ProcDir::ProcDir() : fd_(std::make_shared<const FileDescriptor>()) {}
+ProcDir::ProcDir() = default;
 
-ProcDir::ProcDir(absl_nonnull std::shared_ptr<const FileDescriptor> fd,
-                 dev_t user_namespace_dev, ino_t user_namespace_ino)
+ProcDir::ProcDir(FileDescriptor fd, dev_t user_namespace_dev,
+                 ino_t user_namespace_ino)
     : fd_(std::move(fd)),
       user_namespace_dev_(user_namespace_dev),
       user_namespace_ino_(user_namespace_ino) {}
@@ -123,12 +121,11 @@ absl::StatusOr<ProcDir> ProcDir::Open() {
            << " alone: the /proc mounted is not this pid namespace's, and "
               "would name other processes by the pids of dcfs's callers";
   }
-  return ProcDir(std::make_shared<const FileDescriptor>(std::move(fd)),
-                 mine->st_dev, mine->st_ino);
+  return ProcDir(std::move(fd), mine->st_dev, mine->st_ino);
 }
 
 absl::StatusOr<std::string> ProcDir::ReadFile(std::string_view name) const {
-  return ReadFileBeneath(*fd_, name);
+  return ReadFileBeneath(fd_, name);
 }
 
 absl::StatusOr<std::string> ProcDir::ReadMyMountinfo() const {
@@ -173,7 +170,7 @@ absl::StatusOr<bool> ProcDir::IsInAChownOfNobodyNew(pid_t tid) const {
 
 absl::StatusOr<bool> ProcDir::SharesMyUserNamespace(pid_t tid) const {
   ASSIGN_OR_RETURN(struct stat theirs,
-                   BackingFstatat(*fd_, TaskEntry(tid, "ns/user")));
+                   BackingFstatat(fd_, TaskEntry(tid, "ns/user")));
   return theirs.st_dev == user_namespace_dev_ &&
          theirs.st_ino == user_namespace_ino_;
 }

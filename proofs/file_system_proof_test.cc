@@ -4,7 +4,6 @@
 #include <array>
 #include <cerrno>
 #include <cstddef>
-#include <memory>
 #include <optional>
 
 #include "absl/base/nullability.h"
@@ -58,8 +57,8 @@ PROVED_TEST(FileSystemProof, WithoutPollTheAnswerIsThatNobodyServesIt) {
   NoIo io;
   WithoutPoll file_system;
   // No request here is of the root.
-  std::shared_ptr<WithoutPoll::Node> no_root;
-  FileSystemServer server(file_system, no_root);
+  WithoutPoll::Node root;
+  FileSystemServer server(file_system, root);
   dcfs::PollRequest poll = {.fh = Any64("fh"),
                             .kernel_handle = Any64("kernel_handle"),
                             .events = Any32("events"),

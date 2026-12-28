@@ -216,7 +216,7 @@ co::Co<absl::StatusOr<Entry>> Loopback::KnownEntry(const SourceNode &parent,
                                                    std::string_view name) {
   absl::StatusOr<StatxReply> found = co_await Attributes(parent, name);
   if (!found.ok()) co_return found.status();
-  std::shared_ptr<SourceNode> node = nodes_.Find(IdentityOf(found->attr));
+  NodeRef node = nodes_.Find(IdentityOf(found->attr));
   if (node == nullptr) co_return Entry{};
   // The object of `found` may have been deleted since, and its inode number
   // given to the one of `node`. No other gets it from here on.
@@ -278,7 +278,7 @@ co::Co<absl::StatusOr<Entry>> Loopback::Link(const Header & /*header*/,
   if (!linked.ok()) co_return linked;
   absl::StatusOr<StatxReply> st = co_await Attributes(node, "");
   if (!st.ok()) co_return st.status();
-  std::shared_ptr<SourceNode> linked_node = nodes_.Find(node.identity());
+  NodeRef linked_node = nodes_.Find(node.identity());
   if (linked_node == nullptr) {
     co_return absl::InternalError("the kernel linked a node it does not know");
   }

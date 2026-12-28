@@ -115,7 +115,7 @@ class DeviceMessages::UnderWay {
     begun_ = true;
   }
   void End() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
-    absl_nullable std::shared_ptr<co::Event> end;
+    absl_nullable SharedEvent end;
     {
       absl::MutexLock lock(mutex_);
       begun_ = false;
@@ -124,12 +124,12 @@ class DeviceMessages::UnderWay {
     if (end != nullptr) end->Set();
   }
   // Set by the End of what is under way. Null when nothing is.
-  absl_nullable std::shared_ptr<co::Event> Current()
-      ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+  absl_nullable SharedEvent Current() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
     // Mostly so. The lock would be written by each request that asks.
     if (!begun_) return nullptr;
     absl::MutexLock lock(mutex_);
     if (!begun_) return nullptr;
+    // Shared for the reason at SharedEvent.
     if (end_ == nullptr) end_ = std::make_shared<co::Event>();
     return end_;
   }
@@ -139,7 +139,7 @@ class DeviceMessages::UnderWay {
   // Written under the lock.
   std::atomic<bool> begun_ = false;
   // Of what is under way, once somebody waits for it.
-  absl_nullable std::shared_ptr<co::Event> end_ ABSL_GUARDED_BY(mutex_);
+  absl_nullable SharedEvent end_ ABSL_GUARDED_BY(mutex_);
 };
 
 // On cache lines of its own, because its thread writes it for each message.
@@ -229,7 +229,7 @@ co::Co<absl::Status> DeviceMessages::ServeThoseThere(size_t thread) {
     absl::StatusOr<bool> there = HasMessage(device_);
     if (!there.ok()) co_return there.status();
     if (!*there) break;
-    if (std::shared_ptr<co::Event> end = own.of_request.Current()) {
+    if (SharedEvent end = own.of_request.Current()) {
       absl::Status ended = co_await end->Wait();
       if (!ended.ok()) co_return ended;
       continue;
@@ -242,21 +242,20 @@ co::Co<absl::Status> DeviceMessages::ServeThoseThere(size_t thread) {
   // Nobody reads one from before the call after this, but somebody may still
   // serve what was read before.
   size_t reader = 0;
-  while (std::shared_ptr<co::Event> end = NextUnderWay(reader)) {
+  while (SharedEvent end = NextUnderWay(reader)) {
     absl::Status ended = co_await end->Wait();
     if (!ended.ok()) co_return ended;
   }
   co_return absl::OkStatus();
 }
 
-absl_nullable std::shared_ptr<co::Event> DeviceMessages::NextUnderWay(
-    size_t &reader) const {
+absl_nullable SharedEvent DeviceMessages::NextUnderWay(size_t &reader) const {
   // Each thread has two.
   while (reader < 2 * threads_.size()) {
     Thread &thread = *threads_[reader / 2];
     UnderWay &each = reader % 2 == 0 ? thread.of_loop : thread.of_request;
     ++reader;
-    if (std::shared_ptr<co::Event> end = each.Current(); end != nullptr) {
+    if (SharedEvent end = each.Current(); end != nullptr) {
       return end;
     }
   }

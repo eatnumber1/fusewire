@@ -31,6 +31,7 @@
 #include "fusewire/file_system.h"
 #include "fusewire/fuse_wire.h"
 #include "fusewire/kernel_holds.h"
+#include "fusewire/node_ref.h"
 #include "fusewire/replies.h"
 #include "fusewire/ring_slot.h"
 #include "ringwork/co.h"
@@ -52,9 +53,9 @@ class FileSystemServer final : public RequestServer {
   using Node = F::Node;
   using OpenFile = F::OpenFile;
 
-  // `root` is the node of the mount's own directory.
-  FileSystemServer(F &file_system, absl_nonnull std::shared_ptr<Node> root)
-      : file_system_(file_system), holds_(std::move(root)) {}
+  // `root` is the node of the mount's own directory, and outlives this too.
+  FileSystemServer(F &file_system, Node &root)
+      : file_system_(file_system), holds_(root) {}
   ~FileSystemServer() override = default;
   FileSystemServer(const FileSystemServer &) = delete;
   FileSystemServer &operator=(const FileSystemServer &) = delete;
@@ -88,13 +89,13 @@ class FileSystemServer final : public RequestServer {
   // argument.
   class HeldNode {
    public:
-    explicit HeldNode(absl_nonnull std::shared_ptr<Node> node)
+    explicit HeldNode(absl_nonnull NodeRef<Node> node)
         : node_(std::move(node)) {}
     // NOLINTNEXTLINE(google-explicit-constructor): what this is for.
     operator Node &() const { return *node_; }
 
    private:
-    absl_nonnull std::shared_ptr<Node> node_;
+    absl_nonnull NodeRef<Node> node_;
   };
   using HeldFile = std::reference_wrapper<OpenFile>;
 
@@ -584,13 +585,12 @@ class FileSystemServer final : public RequestServer {
   Holds holds_;
 };
 template <FileSystem F>
-FileSystemServer(F &, absl_nonnull std::shared_ptr<typename F::Node>)
-    -> FileSystemServer<F>;
+FileSystemServer(F &, typename F::Node &) -> FileSystemServer<F>;
 
 template <FileSystem F>
 auto FileSystemServer<F>::FindNode(uint64_t id) const
     -> absl::StatusOr<HeldNode> {
-  std::shared_ptr<Node> node = holds_.FindNode(id);
+  NodeRef<Node> node = holds_.FindNode(id);
   if (node == nullptr) {
     return bedrock::ErrnoToStatus(ESTALE, "a node that the kernel let go of");
   }
@@ -751,7 +751,7 @@ bool FileSystemServer<F>::Add(const DirEntryPlus<Node> &entry,
   dcfs::EntryReply reply = Wire(entry.entry);
   if (IsLast(entry)) reply.nodeid = 0;
   if (!writer.AddPlus(entry.name, reply, entry.next_offset)) return false;
-  std::shared_ptr<Node> node = entry.entry.node;
+  NodeRef<Node> node = entry.entry.node;
   if (reply.nodeid != 0 && node != nullptr && entry.name != "." &&
       entry.name != "..") {
     holds_.AddLookup(entry.entry.id, TypeOf(entry.entry), std::move(node));

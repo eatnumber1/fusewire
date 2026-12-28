@@ -21,6 +21,7 @@ cc_binary(
         "//fusewire:fuse_wire",
         "//fusewire:init_choice",
         "//fusewire:linux_uapi_fuse",
+        "//fusewire:node_ref",
         "@absl//absl/base:nullability",
         "@absl//absl/status",
         "@absl//absl/status:status_macros",
