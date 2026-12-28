@@ -6,7 +6,10 @@
 #include <asm-generic/errno.h>
 #include <fcntl.h>
 #include <linux/fuse.h>
+#include <linux/limits.h>
+#include <sys/stat.h>
 #include <sys/statvfs.h>
+#include <sys/types.h>
 
 #include <algorithm>
 #include <array>
@@ -14,20 +17,24 @@
 #include <cerrno>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
 #include <vector>
 
+#include "absl/base/nullability.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
+#include "absl/strings/str_join.h"
 #include "absl/time/time.h"
 #include "bedrock/fd.h"
 #include "bedrock/status.h"
 #include "bedrock/syscalls.h"
 #include "bedrock/testonly/assert_ok_and_assign.h"
 #include "fusewire/fuse_wire.h"
+#include "fusewire/kernel_holds.h"
 #include "fusewire/ring_slot.h"
 #include "fusewire/testonly/fake_queue.h"
 #include "gmock/gmock.h"
@@ -40,35 +47,55 @@ namespace {
 using ::testing::ElementsAre;
 using ::testing::Eq;
 using ::testing::IsEmpty;
+using ::testing::SizeIs;
 
 // chosen: distinct values, so that one in the wrong place shows.
 constexpr uint64_t kNode = 5;
+constexpr uint64_t kOther = 6;
+constexpr uint64_t kGiven = 7;
 constexpr uint64_t kUnique = 42;
 constexpr uint32_t kCount = 17;
 constexpr uint32_t kRoom = 512;
 constexpr size_t kPayloadSize = 8192;
 constexpr std::string_view kText = "text";
-
 constexpr uint64_t kInode = 8;
+// The open files that a test starts with, as the server numbers them.
+constexpr uint64_t kFirstFile = 1;
+constexpr uint64_t kSecondFile = 2;
+// The four that the test of every method opens.
+constexpr uint64_t kThirdFile = 3;
+constexpr uint64_t kLastFile = 6;
 
-dcfs::EntryReply Entry() {
-  dcfs::EntryReply entry = {.nodeid = kNode + 1,
-                            .generation = kNode + 2,
-                            .entry_timeout = absl::Seconds(1),
-                            .attr_timeout = absl::Seconds(2)};
+struct FakeNode final : Node {
+  explicit FakeNode(uint64_t number) : id(number) {}
+  const uint64_t id;
+};
+struct FakeFile final : OpenFile {
+  explicit FakeFile(int number) : id(number) {}
+  const int id;
+};
+
+// An entry whose node is null.
+Entry EntryOf(uint64_t id, mode_t type) {
+  Entry entry = {.id = id,
+                 .generation = kNode + 2,
+                 .entry_timeout = absl::Seconds(1),
+                 .attr_timeout = absl::Seconds(2)};
   entry.attr.st_ino = kInode;
-  entry.attr.st_mode = S_IFREG;
+  entry.attr.st_mode = type;
   return entry;
+}
+dcfs::EntryReply Wire(const Entry &entry) {
+  return {.nodeid = entry.id,
+          .generation = entry.generation,
+          .attr = entry.attr,
+          .entry_timeout = entry.entry_timeout,
+          .attr_timeout = entry.attr_timeout};
 }
 AttrReply Attr() {
   AttrReply reply = {.timeout = absl::Seconds(kCount)};
   reply.attr.st_ino = kInode + 1;
   return reply;
-}
-dcfs::OpenReply Opened() {
-  dcfs::OpenReply open;
-  open.fh = kNode + 2;
-  return open;
 }
 struct statvfs Stats() {
   struct statvfs stats = {};
@@ -79,7 +106,7 @@ struct statvfs Stats() {
 // Writes down what is asked of it, and answers with the values above.
 class FakeFileSystem final : public FileSystem {
  public:
-  // The methods called, each with the node of the header.
+  // The methods called, each with the nodes and open files that it got.
   std::vector<std::string> calls;
   // What each returns.
   absl::Status status;
@@ -90,180 +117,190 @@ class FakeFileSystem final : public FileSystem {
   std::vector<std::string> names;
   size_t taken = 0;
 
-  co::Co<absl::Status> Unlink(const Header &header,
+  co::Co<absl::Status> Unlink(const Header &, Node &node,
                               const dcfs::UnlinkRequest &) override {
-    co_return Called("Unlink", header);
+    co_return Called("Unlink", {Name(node)});
   }
-  co::Co<absl::Status> Rmdir(const Header &header,
+  co::Co<absl::Status> Rmdir(const Header &, Node &node,
                              const dcfs::RmdirRequest &) override {
-    co_return Called("Rmdir", header);
+    co_return Called("Rmdir", {Name(node)});
   }
-  co::Co<absl::Status> Rename(const Header &header,
+  co::Co<absl::Status> Rename(const Header &, Node &from, Node &to,
                               const dcfs::RenameRequest &) override {
-    co_return Called("Rename", header);
+    co_return Called("Rename", {Name(from), Name(to)});
   }
-  co::Co<absl::Status> Access(const Header &header,
+  co::Co<absl::Status> Access(const Header &, Node &node,
                               const dcfs::AccessRequest &) override {
-    co_return Called("Access", header);
+    co_return Called("Access", {Name(node)});
   }
-  co::Co<absl::Status> Setxattr(const Header &header,
+  co::Co<absl::Status> Setxattr(const Header &, Node &node,
                                 const dcfs::SetxattrRequest &) override {
-    co_return Called("Setxattr", header);
+    co_return Called("Setxattr", {Name(node)});
   }
-  co::Co<absl::Status> Removexattr(const Header &header,
+  co::Co<absl::Status> Removexattr(const Header &, Node &node,
                                    const dcfs::RemovexattrRequest &) override {
-    co_return Called("Removexattr", header);
+    co_return Called("Removexattr", {Name(node)});
   }
-  co::Co<absl::Status> Fallocate(const Header &header,
+  co::Co<absl::Status> Fallocate(const Header &, OpenFile &file,
                                  const dcfs::FallocateRequest &) override {
-    co_return Called("Fallocate", header);
+    co_return Called("Fallocate", {Name(&file)});
   }
-  co::Co<absl::Status> Fsync(const Header &header,
+  co::Co<absl::Status> Fsync(const Header &, OpenFile &file,
                              const dcfs::FsyncRequest &) override {
-    co_return Called("Fsync", header);
+    co_return Called("Fsync", {Name(&file)});
   }
-  co::Co<absl::Status> Flush(const Header &header,
+  co::Co<absl::Status> Flush(const Header &, OpenFile &file,
                              const dcfs::FlushRequest &) override {
-    co_return Called("Flush", header);
+    co_return Called("Flush", {Name(&file)});
   }
-  co::Co<absl::Status> Release(const Header &header,
+  co::Co<absl::Status> Release(const Header &,
+                               absl_nonnull std::unique_ptr<OpenFile> file,
                                const dcfs::ReleaseRequest &) override {
-    co_return Called("Release", header);
+    co_return Called("Release", {Name(file.get())});
   }
-  co::Co<absl::Status> Fsyncdir(const Header &header,
+  co::Co<absl::Status> Fsyncdir(const Header &, OpenFile &file,
                                 const dcfs::FsyncdirRequest &) override {
-    co_return Called("Fsyncdir", header);
+    co_return Called("Fsyncdir", {Name(&file)});
   }
-  co::Co<absl::Status> Releasedir(const Header &header,
+  co::Co<absl::Status> Releasedir(const Header &,
+                                  absl_nonnull std::unique_ptr<OpenFile> file,
                                   const dcfs::ReleasedirRequest &) override {
-    co_return Called("Releasedir", header);
+    co_return Called("Releasedir", {Name(file.get())});
   }
-  co::Co<absl::StatusOr<dcfs::EntryReply>> Lookup(
-      const Header &header, const dcfs::LookupRequest &) override {
-    absl::Status called = Called("Lookup", header);
+  co::Co<absl::StatusOr<Entry>> Lookup(const Header &, Node &node,
+                                       const dcfs::LookupRequest &) override {
+    absl::Status called = Called("Lookup", {Name(node)});
     if (!called.ok()) co_return called;
-    co_return Entry();
+    co_return Give(S_IFREG);
   }
-  co::Co<absl::StatusOr<dcfs::EntryReply>> Mknod(
-      const Header &header, const dcfs::MknodRequest &) override {
-    absl::Status called = Called("Mknod", header);
+  co::Co<absl::StatusOr<Entry>> LookupId(const Header &, uint64_t id) override {
+    absl::Status called = Called("LookupId", {absl::StrCat("node ", id)});
     if (!called.ok()) co_return called;
-    co_return Entry();
+    co_return Give(S_IFREG);
   }
-  co::Co<absl::StatusOr<dcfs::EntryReply>> Mkdir(
-      const Header &header, const dcfs::MkdirRequest &) override {
-    absl::Status called = Called("Mkdir", header);
+  co::Co<absl::StatusOr<Entry>> Mknod(const Header &, Node &node,
+                                      const dcfs::MknodRequest &) override {
+    absl::Status called = Called("Mknod", {Name(node)});
     if (!called.ok()) co_return called;
-    co_return Entry();
+    co_return Give(S_IFREG);
   }
-  co::Co<absl::StatusOr<dcfs::EntryReply>> Symlink(
-      const Header &header, const dcfs::SymlinkRequest &) override {
-    absl::Status called = Called("Symlink", header);
+  co::Co<absl::StatusOr<Entry>> Mkdir(const Header &, Node &node,
+                                      const dcfs::MkdirRequest &) override {
+    absl::Status called = Called("Mkdir", {Name(node)});
     if (!called.ok()) co_return called;
-    co_return Entry();
+    co_return Give(S_IFDIR);
   }
-  co::Co<absl::StatusOr<dcfs::EntryReply>> Link(
-      const Header &header, const dcfs::LinkRequest &) override {
-    absl::Status called = Called("Link", header);
+  co::Co<absl::StatusOr<Entry>> Symlink(const Header &, Node &node,
+                                        const dcfs::SymlinkRequest &) override {
+    absl::Status called = Called("Symlink", {Name(node)});
     if (!called.ok()) co_return called;
-    co_return Entry();
+    co_return Give(S_IFLNK);
+  }
+  co::Co<absl::StatusOr<Entry>> Link(const Header &, Node &node, Node &parent,
+                                     const dcfs::LinkRequest &) override {
+    absl::Status called = Called("Link", {Name(node), Name(parent)});
+    if (!called.ok()) co_return called;
+    co_return Give(S_IFREG);
   }
   co::Co<absl::StatusOr<AttrReply>> Getattr(
-      const Header &header, const dcfs::GetattrRequest &) override {
-    absl::Status called = Called("Getattr", header);
+      const Header &, Node &node, OpenFile *absl_nullable file,
+      const dcfs::GetattrRequest &) override {
+    absl::Status called = Called("Getattr", {Name(node), Name(file)});
     if (!called.ok()) co_return called;
     co_return Attr();
   }
   co::Co<absl::StatusOr<AttrReply>> Setattr(
-      const Header &header, const dcfs::SetattrRequest &) override {
-    absl::Status called = Called("Setattr", header);
+      const Header &, Node &node, OpenFile *absl_nullable file,
+      const dcfs::SetattrRequest &) override {
+    absl::Status called = Called("Setattr", {Name(node), Name(file)});
     if (!called.ok()) co_return called;
     co_return Attr();
   }
   co::Co<absl::StatusOr<std::string>> Readlink(
-      const Header &header, const dcfs::ReadlinkRequest &) override {
-    absl::Status called = Called("Readlink", header);
+      const Header &, Node &node, const dcfs::ReadlinkRequest &) override {
+    absl::Status called = Called("Readlink", {Name(node)});
     if (!called.ok()) co_return called;
     co_return std::string(kText);
   }
   co::Co<absl::StatusOr<struct statvfs>> Statfs(
-      const Header &header, const dcfs::StatfsRequest &) override {
-    absl::Status called = Called("Statfs", header);
+      const Header &, Node &node, const dcfs::StatfsRequest &) override {
+    absl::Status called = Called("Statfs", {Name(node)});
     if (!called.ok()) co_return called;
     co_return Stats();
   }
   co::Co<absl::StatusOr<std::string>> Getxattr(
-      const Header &header, const dcfs::GetxattrRequest &) override {
-    absl::Status called = Called("Getxattr", header);
+      const Header &, Node &node, const dcfs::GetxattrRequest &) override {
+    absl::Status called = Called("Getxattr", {Name(node)});
     if (!called.ok()) co_return called;
     co_return std::string(kText);
   }
   co::Co<absl::StatusOr<std::string>> Listxattr(
-      const Header &header, const dcfs::ListxattrRequest &) override {
-    absl::Status called = Called("Listxattr", header);
+      const Header &, Node &node, const dcfs::ListxattrRequest &) override {
+    absl::Status called = Called("Listxattr", {Name(node)});
     if (!called.ok()) co_return called;
     co_return std::string(kText);
   }
-  co::Co<absl::StatusOr<dcfs::OpenReply>> Open(
-      const Header &header, const dcfs::OpenRequest &) override {
-    absl::Status called = Called("Open", header);
+  co::Co<absl::StatusOr<Opened>> Open(const Header &, Node &node,
+                                      const dcfs::OpenRequest &) override {
+    absl::Status called = Called("Open", {Name(node)});
     if (!called.ok()) co_return called;
-    co_return Opened();
+    co_return GiveOpen();
   }
-  co::Co<absl::StatusOr<dcfs::OpenReply>> Opendir(
-      const Header &header, const dcfs::OpendirRequest &) override {
-    absl::Status called = Called("Opendir", header);
+  co::Co<absl::StatusOr<Opened>> Opendir(
+      const Header &, Node &node, const dcfs::OpendirRequest &) override {
+    absl::Status called = Called("Opendir", {Name(node)});
     if (!called.ok()) co_return called;
-    co_return Opened();
+    co_return GiveOpen();
   }
-  co::Co<absl::StatusOr<CreateReply>> Create(
-      const Header &header, const dcfs::CreateRequest &) override {
-    absl::Status called = Called("Create", header);
+  co::Co<absl::StatusOr<Created>> Create(const Header &, Node &node,
+                                         const dcfs::CreateRequest &) override {
+    absl::Status called = Called("Create", {Name(node)});
     if (!called.ok()) co_return called;
-    co_return CreateReply{.entry = Entry(), .open = Opened()};
+    co_return Created{.entry = Give(S_IFREG), .open = GiveOpen()};
   }
-  co::Co<absl::StatusOr<CreateReply>> Tmpfile(
-      const Header &header, const dcfs::TmpfileRequest &) override {
-    absl::Status called = Called("Tmpfile", header);
+  co::Co<absl::StatusOr<Created>> Tmpfile(
+      const Header &, Node &node, const dcfs::TmpfileRequest &) override {
+    absl::Status called = Called("Tmpfile", {Name(node)});
     if (!called.ok()) co_return called;
-    co_return CreateReply{.entry = Entry(), .open = Opened()};
+    co_return Created{.entry = Give(S_IFREG), .open = GiveOpen()};
   }
-  co::Co<absl::StatusOr<uint32_t>> Write(const Header &header,
+  co::Co<absl::StatusOr<uint32_t>> Write(const Header &, OpenFile &file,
                                          const dcfs::WriteRequest &) override {
-    absl::Status called = Called("Write", header);
+    absl::Status called = Called("Write", {Name(&file)});
     if (!called.ok()) co_return called;
     co_return uint32_t{kCount};
   }
   co::Co<absl::StatusOr<uint64_t>> CopyFileRange(
-      const Header &header, const dcfs::CopyFileRangeRequest &) override {
-    absl::Status called = Called("CopyFileRange", header);
+      const Header &, OpenFile &from, OpenFile &to,
+      const dcfs::CopyFileRangeRequest &) override {
+    absl::Status called = Called("CopyFileRange", {Name(&from), Name(&to)});
     if (!called.ok()) co_return called;
     co_return uint64_t{kCount};
   }
-  co::Co<absl::StatusOr<int64_t>> Lseek(const Header &header,
+  co::Co<absl::StatusOr<int64_t>> Lseek(const Header &, OpenFile &file,
                                         const dcfs::LseekRequest &) override {
-    absl::Status called = Called("Lseek", header);
+    absl::Status called = Called("Lseek", {Name(&file)});
     if (!called.ok()) co_return called;
     co_return int64_t{kCount};
   }
   co::Co<absl::StatusOr<IoctlReply>> Ioctl(
-      const Header &header, const dcfs::FuseIoctlRequest &) override {
-    absl::Status called = Called("Ioctl", header);
+      const Header &, OpenFile &file, const dcfs::FuseIoctlRequest &) override {
+    absl::Status called = Called("Ioctl", {Name(&file)});
     if (!called.ok()) co_return called;
     co_return IoctlReply{.result = -EAGAIN, .out = std::string(kText)};
   }
 
-  co::Co<absl::StatusOr<size_t>> Read(const Header &header,
+  co::Co<absl::StatusOr<size_t>> Read(const Header &, OpenFile &file,
                                       const dcfs::ReadRequest &,
                                       std::span<char> out) override {
-    absl::Status called = Called("Read", header);
+    absl::Status called = Called("Read", {Name(&file)});
     if (!called.ok()) co_return called;
     std::ranges::copy(data, out.begin());
     co_return read_size;
   }
-  co::Generator<DirEntry> Readdir(const Header &header,
+  co::Generator<DirEntry> Readdir(const Header &, OpenFile &file,
                                   const dcfs::ReaddirRequest &) override {
-    absl::Status called = Called("Readdir", header);
+    absl::Status called = Called("Readdir", {Name(&file)});
     for (const std::string &name : names) {
       co_yield DirEntry{.name = name,
                         .ino = kInode,
@@ -274,27 +311,53 @@ class FakeFileSystem final : public FileSystem {
     co_return called;
   }
   co::Generator<DirEntryPlus> Readdirplus(
-      const Header &header, const dcfs::ReaddirplusRequest &) override {
-    absl::Status called = Called("Readdirplus", header);
+      const Header &, OpenFile &file,
+      const dcfs::ReaddirplusRequest &) override {
+    absl::Status called = Called("Readdirplus", {Name(&file)});
     for (const std::string &name : names) {
       co_yield DirEntryPlus{
-          .name = name, .entry = Entry(), .next_offset = taken + 1};
+          .name = name, .entry = Give(S_IFREG), .next_offset = taken + 1};
       ++taken;
     }
     co_return called;
   }
 
-  void Forget(std::span<const dcfs::ForgetOne> forgets) override {
-    for (const dcfs::ForgetOne &forget : forgets) {
-      calls.push_back(absl::StrCat("Forget ", forget.nodeid));
-    }
-  }
   bool ForgetsFirst() const override { return forgets_first; }
   bool forgets_first = false;
 
+  // What the methods that give a node or an open file give: a new object each
+  // time, of this number and, if it is not 0, this type.
+  uint64_t gives = kGiven;
+  mode_t gives_type = 0;
+  // Whether they leave the object out.
+  bool gives_null = false;
+  // Those that they gave.
+  std::vector<std::weak_ptr<Node>> nodes;
+  int files = 0;
+
  private:
-  absl::Status Called(std::string_view method, const Header &header) {
-    calls.push_back(absl::StrCat(method, " ", header.nodeid));
+  Entry Give(mode_t type) {
+    Entry entry = EntryOf(gives, gives_type == 0 ? type : gives_type);
+    if (gives_null) return entry;
+    entry.node = std::make_shared<FakeNode>(gives);
+    nodes.push_back(entry.node);
+    return entry;
+  }
+  Opened GiveOpen() {
+    Opened open = {.backing_id = kCount, .no_flush = true};
+    if (!gives_null) open.file = std::make_unique<FakeFile>(++files);
+    return open;
+  }
+  static std::string Name(const Node &node) {
+    return absl::StrCat("node ", dynamic_cast<const FakeNode &>(node).id);
+  }
+  static std::string Name(const OpenFile *absl_nullable file) {
+    if (file == nullptr) return "no file";
+    return absl::StrCat("file ", dynamic_cast<const FakeFile *>(file)->id);
+  }
+  absl::Status Called(std::string_view method,
+                      const std::vector<std::string> &about) {
+    calls.push_back(absl::StrCat(method, " ", absl::StrJoin(about, " ")));
     return status;
   }
 };
@@ -309,13 +372,63 @@ std::string Text(std::span<const char> bytes) {
 // A name in a request, which ends with a NUL.
 std::string Name(std::string_view name) { return std::string(name) + '\0'; }
 
-std::string EntryBytes() { return Text(dcfs::EncodeEntry(Entry())); }
+std::string EntryBytes(mode_t type) {
+  return Text(dcfs::EncodeEntry(Wire(EntryOf(kGiven, type))));
+}
 std::string AttrBytes() {
   return Text(dcfs::EncodeAttr(Attr().attr, Attr().timeout));
 }
-std::string OpenBytes() { return Text(dcfs::EncodeOpen(Opened())); }
-std::string CreateBytes() {
-  return Text(dcfs::EncodeCreate(Entry(), Opened()));
+dcfs::OpenReply OpenOf(uint64_t handle) {
+  return {.fh = handle, .backing_id = kCount, .no_flush = true};
+}
+std::string OpenBytes(uint64_t handle) {
+  return Text(dcfs::EncodeOpen(OpenOf(handle)));
+}
+std::string CreateBytes(uint64_t handle) {
+  return Text(
+      dcfs::EncodeCreate(Wire(EntryOf(kGiven, S_IFREG)), OpenOf(handle)));
+}
+// The header of a request about the open file `handle`.
+template <typename T>
+std::string AboutFile(uint64_t handle, T in = {}) {
+  in.fh = handle;
+  return Raw(in);
+}
+std::string MknodHeader() {
+  fuse_mknod_in in = {};
+  in.mode = S_IFREG;
+  return Raw(in);
+}
+std::string GetattrHeader(uint64_t handle) {
+  fuse_getattr_in in = {};
+  in.getattr_flags = FUSE_GETATTR_FH;
+  return AboutFile(handle, in);
+}
+std::string SetattrHeader(uint64_t handle) {
+  fuse_setattr_in in = {};
+  in.valid = FATTR_FH;
+  return AboutFile(handle, in);
+}
+std::string LinkHeader(uint64_t node) {
+  fuse_link_in in = {};
+  in.oldnodeid = node;
+  return Raw(in);
+}
+std::string RenameHeader(uint64_t directory) {
+  fuse_rename2_in in = {};
+  in.newdir = directory;
+  return Raw(in);
+}
+std::string CopyHeader(uint64_t from, uint64_t to) {
+  fuse_copy_file_range_in in = {};
+  in.fh_in = from;
+  in.fh_out = to;
+  return Raw(in);
+}
+std::string ForgetHeader(uint64_t lookups) {
+  fuse_forget_in in = {};
+  in.nlookup = lookups;
+  return Raw(in);
 }
 // Only the first 8 bytes of the struct come (FUSE_COMPAT_SETXATTR_IN_SIZE).
 std::string SetxattrHeader() {
@@ -330,16 +443,19 @@ std::string GetxattrHeader(size_t size) {
 }
 std::string ReadHeader(size_t size) {
   fuse_read_in in = {};
+  in.fh = kFirstFile;
   in.size = static_cast<uint32_t>(size);
   return Raw(in);
 }
 std::string WriteHeader(size_t size) {
   fuse_write_in in = {};
+  in.fh = kFirstFile;
   in.size = static_cast<uint32_t>(size);
   return Raw(in);
 }
 std::string IoctlHeader(size_t out_size) {
   fuse_ioctl_in in = {};
+  in.fh = kFirstFile;
   in.out_size = static_cast<uint32_t>(out_size);
   return Raw(in);
 }
@@ -351,19 +467,38 @@ class FileSystemTest : public ::testing::Test {
     std::string path = ::testing::TempDir() + "/device.XXXXXX";
     ASSERT_OK_AND_ASSIGN(device_, bedrock::syscalls::mkstemp(path));
     serving_.Start();
+    // Nodes and open files that a request can be about.
+    for (uint64_t node : {kNode, kOther}) {
+      files_.gives = node;
+      Send(FUSE_LOOKUP, "", Name("n"), FUSE_ROOT_ID);
+    }
+    files_.gives = kGiven;
+    for (int i = 0; i < 2; ++i) Send(FUSE_OPEN, Raw(fuse_open_in{}), "");
+    files_.calls.clear();
+    files_.nodes.clear();
   }
 
   // Sends a request, whose reply is then in queue_.
   void Send(uint32_t opcode, std::string_view op_header,
-            std::string_view payload) {
-    queue_.Send(opcode, kUnique, op_header, payload, kNode);
+            std::string_view payload, uint64_t node = kNode) {
+    queue_.Send(opcode, kUnique, op_header, payload, node);
   }
   int Error() const { return -queue_.reply_header().error; }
+  // The kernel's forget, which comes through the device.
+  void Forget(uint64_t node, uint64_t lookups) {
+    dcfs::ForgetOne forget = {.nodeid = node, .nlookup = lookups};
+    server_.Forget(std::span(&forget, 1));
+  }
+  // The errno of a request about the node.
+  int StatErrno(uint64_t node) {
+    Send(FUSE_GETATTR, Raw(fuse_getattr_in{}), "", node);
+    return Error();
+  }
 
   bedrock::FileDescriptor device_;
   FakeQueue queue_;
   FakeFileSystem files_;
-  FileSystemServer server_{files_};
+  FileSystemServer server_{files_, std::make_shared<FakeNode>(FUSE_ROOT_ID)};
   RingSlot slot_{device_, 0, kPayloadSize};
   co::Request<absl::Status> serving_{queue_, slot_.Serve(server_)};
 };
@@ -373,178 +508,177 @@ TEST_F(FileSystemTest, EachRequestGetsTheReplyOfItsMethod) {
     uint32_t opcode;
     std::string op_header;
     std::string payload;
-    std::string method;
+    std::string call;
     std::string reply;
   };
   std::vector<Case> cases = {
       {.opcode = FUSE_LOOKUP,
        .op_header = "",
        .payload = Name("n"),
-       .method = "Lookup",
-       .reply = EntryBytes()},
+       .call = "Lookup node 5",
+       .reply = EntryBytes(S_IFREG)},
       {.opcode = FUSE_MKNOD,
-       .op_header = Raw(fuse_mknod_in{}),
+       .op_header = MknodHeader(),
        .payload = Name("n"),
-       .method = "Mknod",
-       .reply = EntryBytes()},
+       .call = "Mknod node 5",
+       .reply = EntryBytes(S_IFREG)},
       {.opcode = FUSE_MKDIR,
        .op_header = Raw(fuse_mkdir_in{}),
        .payload = Name("n"),
-       .method = "Mkdir",
-       .reply = EntryBytes()},
+       .call = "Mkdir node 5",
+       .reply = EntryBytes(S_IFDIR)},
       {.opcode = FUSE_SYMLINK,
        .op_header = "",
        .payload = Name("n") + Name("to"),
-       .method = "Symlink",
-       .reply = EntryBytes()},
+       .call = "Symlink node 5",
+       .reply = EntryBytes(S_IFLNK)},
       {.opcode = FUSE_LINK,
-       .op_header = Raw(fuse_link_in{}),
+       .op_header = LinkHeader(kOther),
        .payload = Name("n"),
-       .method = "Link",
-       .reply = EntryBytes()},
+       .call = "Link node 6 node 5",
+       .reply = EntryBytes(S_IFREG)},
       {.opcode = FUSE_UNLINK,
        .op_header = "",
        .payload = Name("n"),
-       .method = "Unlink",
+       .call = "Unlink node 5",
        .reply = ""},
       {.opcode = FUSE_RMDIR,
        .op_header = "",
        .payload = Name("n"),
-       .method = "Rmdir",
+       .call = "Rmdir node 5",
        .reply = ""},
       {.opcode = FUSE_RENAME2,
-       .op_header = Raw(fuse_rename2_in{}),
+       .op_header = RenameHeader(kOther),
        .payload = Name("n") + Name("to"),
-       .method = "Rename",
+       .call = "Rename node 5 node 6",
        .reply = ""},
       {.opcode = FUSE_GETATTR,
        .op_header = Raw(fuse_getattr_in{}),
        .payload = "",
-       .method = "Getattr",
+       .call = "Getattr node 5 no file",
        .reply = AttrBytes()},
       {.opcode = FUSE_SETATTR,
        .op_header = Raw(fuse_setattr_in{}),
        .payload = "",
-       .method = "Setattr",
+       .call = "Setattr node 5 no file",
        .reply = AttrBytes()},
       {.opcode = FUSE_READLINK,
        .op_header = "",
        .payload = "",
-       .method = "Readlink",
+       .call = "Readlink node 5",
        .reply = std::string(kText)},
       {.opcode = FUSE_ACCESS,
        .op_header = Raw(fuse_access_in{}),
        .payload = "",
-       .method = "Access",
+       .call = "Access node 5",
        .reply = ""},
       {.opcode = FUSE_STATFS,
        .op_header = "",
        .payload = "",
-       .method = "Statfs",
+       .call = "Statfs node 5",
        .reply = Text(dcfs::EncodeStatfs(Stats()))},
       {.opcode = FUSE_GETXATTR,
        .op_header = GetxattrHeader(kRoom),
        .payload = Name("n"),
-       .method = "Getxattr",
+       .call = "Getxattr node 5",
        .reply = std::string(kText)},
       {.opcode = FUSE_LISTXATTR,
        .op_header = GetxattrHeader(kRoom),
        .payload = "",
-       .method = "Listxattr",
+       .call = "Listxattr node 5",
        .reply = std::string(kText)},
       {.opcode = FUSE_SETXATTR,
        .op_header = SetxattrHeader(),
        .payload = Name("n") + "v",
-       .method = "Setxattr",
+       .call = "Setxattr node 5",
        .reply = ""},
       {.opcode = FUSE_REMOVEXATTR,
        .op_header = "",
        .payload = Name("n"),
-       .method = "Removexattr",
+       .call = "Removexattr node 5",
        .reply = ""},
       {.opcode = FUSE_OPEN,
        .op_header = Raw(fuse_open_in{}),
        .payload = "",
-       .method = "Open",
-       .reply = OpenBytes()},
+       .call = "Open node 5",
+       .reply = OpenBytes(kThirdFile)},
       {.opcode = FUSE_OPENDIR,
        .op_header = Raw(fuse_open_in{}),
        .payload = "",
-       .method = "Opendir",
-       .reply = OpenBytes()},
+       .call = "Opendir node 5",
+       .reply = OpenBytes(kThirdFile + 1)},
       {.opcode = FUSE_CREATE,
        .op_header = Raw(fuse_create_in{}),
        .payload = Name("n"),
-       .method = "Create",
-       .reply = CreateBytes()},
+       .call = "Create node 5",
+       .reply = CreateBytes(kThirdFile + 2)},
       {.opcode = FUSE_TMPFILE,
        .op_header = Raw(fuse_create_in{}),
        .payload = Name("/"),
-       .method = "Tmpfile",
-       .reply = CreateBytes()},
+       .call = "Tmpfile node 5",
+       .reply = CreateBytes(kLastFile)},
       {.opcode = FUSE_WRITE,
        .op_header = WriteHeader(1),
        .payload = "d",
-       .method = "Write",
+       .call = "Write file 1",
        .reply = Text(dcfs::EncodeWritten(kCount))},
       {.opcode = FUSE_COPY_FILE_RANGE,
-       .op_header = Raw(fuse_copy_file_range_in{}),
+       .op_header = CopyHeader(kFirstFile, kSecondFile),
        .payload = "",
-       .method = "CopyFileRange",
+       .call = "CopyFileRange file 1 file 2",
        .reply = Text(dcfs::EncodeCopied(dcfs::CopyWidth::kNarrow, kCount))},
       {.opcode = FUSE_COPY_FILE_RANGE_64,
-       .op_header = Raw(fuse_copy_file_range_in{}),
+       .op_header = CopyHeader(kFirstFile, kSecondFile),
        .payload = "",
-       .method = "CopyFileRange",
+       .call = "CopyFileRange file 1 file 2",
        .reply = Text(dcfs::EncodeCopied(dcfs::CopyWidth::kWide, kCount))},
       {.opcode = FUSE_LSEEK,
-       .op_header = Raw(fuse_lseek_in{}),
+       .op_header = AboutFile<fuse_lseek_in>(kFirstFile),
        .payload = "",
-       .method = "Lseek",
+       .call = "Lseek file 1",
        .reply = Text(dcfs::EncodeLseek(kCount))},
       {.opcode = FUSE_IOCTL,
        .op_header = IoctlHeader(kRoom),
        .payload = "",
-       .method = "Ioctl",
+       .call = "Ioctl file 1",
        .reply = dcfs::EncodeIoctl(-EAGAIN, kText)},
       {.opcode = FUSE_FALLOCATE,
-       .op_header = Raw(fuse_fallocate_in{}),
+       .op_header = AboutFile<fuse_fallocate_in>(kFirstFile),
        .payload = "",
-       .method = "Fallocate",
+       .call = "Fallocate file 1",
        .reply = ""},
       {.opcode = FUSE_FSYNC,
-       .op_header = Raw(fuse_fsync_in{}),
+       .op_header = AboutFile<fuse_fsync_in>(kFirstFile),
        .payload = "",
-       .method = "Fsync",
+       .call = "Fsync file 1",
        .reply = ""},
       {.opcode = FUSE_FLUSH,
-       .op_header = Raw(fuse_flush_in{}),
+       .op_header = AboutFile<fuse_flush_in>(kFirstFile),
        .payload = "",
-       .method = "Flush",
-       .reply = ""},
-      {.opcode = FUSE_RELEASE,
-       .op_header = Raw(fuse_release_in{}),
-       .payload = "",
-       .method = "Release",
+       .call = "Flush file 1",
        .reply = ""},
       {.opcode = FUSE_FSYNCDIR,
-       .op_header = Raw(fuse_fsync_in{}),
+       .op_header = AboutFile<fuse_fsync_in>(kFirstFile),
        .payload = "",
-       .method = "Fsyncdir",
+       .call = "Fsyncdir file 1",
        .reply = ""},
-      {.opcode = FUSE_RELEASEDIR,
-       .op_header = Raw(fuse_release_in{}),
+      {.opcode = FUSE_GETATTR,
+       .op_header = GetattrHeader(kSecondFile),
        .payload = "",
-       .method = "Releasedir",
-       .reply = ""},
+       .call = "Getattr node 5 file 2",
+       .reply = AttrBytes()},
+      {.opcode = FUSE_SETATTR,
+       .op_header = SetattrHeader(kSecondFile),
+       .payload = "",
+       .call = "Setattr node 5 file 2",
+       .reply = AttrBytes()},
   };
   for (const Case &each : cases) {
-    SCOPED_TRACE(each.method);
+    SCOPED_TRACE(each.call);
     files_.calls.clear();
     files_.status = absl::OkStatus();
     Send(each.opcode, each.op_header, each.payload);
-    EXPECT_THAT(files_.calls,
-                ElementsAre(absl::StrCat(each.method, " ", kNode)));
+    EXPECT_THAT(files_.calls, ElementsAre(each.call));
     EXPECT_THAT(Error(), Eq(0));
     EXPECT_THAT(queue_.reply(), Eq(each.reply));
 
@@ -555,25 +689,262 @@ TEST_F(FileSystemTest, EachRequestGetsTheReplyOfItsMethod) {
   }
 }
 
-TEST_F(FileSystemTest, AForgetGoesToTheFileSystem) {
-  dcfs::ForgetOne forget = {.nodeid = kNode, .nlookup = 1};
-  server_.Forget(std::span(&forget, 1));
-  EXPECT_THAT(files_.calls, ElementsAre(absl::StrCat("Forget ", kNode)));
+TEST_F(FileSystemTest, TheFileSystemSaysWhetherForgetsComeFirst) {
   EXPECT_FALSE(server_.ForgetsFirst());
   files_.forgets_first = true;
   EXPECT_TRUE(server_.ForgetsFirst());
 }
 
+TEST_F(FileSystemTest, ANodeIsKeptForEachReplyThatGivesIt) {
+  constexpr uint64_t kGivers = 7;
+  Send(FUSE_LOOKUP, "", Name("n"));
+  Send(FUSE_MKNOD, MknodHeader(), Name("n"));
+  Send(FUSE_MKDIR, Raw(fuse_mkdir_in{}), Name("n"));
+  Send(FUSE_SYMLINK, "", Name("n") + Name("to"));
+  Send(FUSE_LINK, LinkHeader(kOther), Name("n"));
+  Send(FUSE_CREATE, Raw(fuse_create_in{}), Name("n"));
+  Send(FUSE_TMPFILE, Raw(fuse_create_in{}), Name("/"));
+  ASSERT_THAT(files_.nodes, SizeIs(kGivers));
+  Forget(kGiven, kGivers - 1);
+  EXPECT_THAT(StatErrno(kGiven), Eq(0));
+  // The last one that was given is the one that counts.
+  EXPECT_FALSE(files_.nodes.back().expired());
+  Forget(kGiven, 1);
+  EXPECT_THAT(StatErrno(kGiven), Eq(ESTALE));
+  EXPECT_TRUE(files_.nodes.back().expired());
+}
+
+TEST_F(FileSystemTest, ANameThatDoesNotExistHoldsNothing) {
+  files_.gives = 0;
+  files_.gives_null = true;
+  Send(FUSE_LOOKUP, "", Name("n"));
+  EXPECT_THAT(Error(), Eq(0));
+  EXPECT_THAT(queue_.reply(),
+              Eq(Text(dcfs::EncodeEntry(Wire(EntryOf(0, S_IFREG))))));
+  EXPECT_THAT(StatErrno(0), Eq(ESTALE));
+}
+
+// The kernel gives each of them up without a forget.
+TEST_F(FileSystemTest, AnEntryThatTheKernelRefusesIsNotKept) {
+  struct Case {
+    std::string what;
+    uint32_t opcode;
+    std::string op_header;
+    uint64_t gives;
+    mode_t type;
+    bool null;
+  };
+  std::vector<Case> cases = {
+      {.what = "a type that is none",
+       .opcode = FUSE_LOOKUP,
+       .op_header = "",
+       .gives = kGiven,
+       .type = S_IRUSR,
+       .null = false},
+      {.what = "a number without a node",
+       .opcode = FUSE_LOOKUP,
+       .op_header = "",
+       .gives = kGiven,
+       .type = S_IFREG,
+       .null = true},
+      {.what = "a node without a number",
+       .opcode = FUSE_LOOKUP,
+       .op_header = "",
+       .gives = 0,
+       .type = S_IFREG,
+       .null = false},
+      {.what = "a new name of nothing",
+       .opcode = FUSE_MKNOD,
+       .op_header = MknodHeader(),
+       .gives = 0,
+       .type = S_IFREG,
+       .null = true},
+      {.what = "a new name of the root",
+       .opcode = FUSE_LINK,
+       .op_header = LinkHeader(kOther),
+       .gives = FUSE_ROOT_ID,
+       .type = S_IFDIR,
+       .null = false},
+      {.what = "a FIFO for a file",
+       .opcode = FUSE_MKNOD,
+       .op_header = MknodHeader(),
+       .gives = kGiven,
+       .type = S_IFIFO,
+       .null = false},
+      {.what = "a file for a directory",
+       .opcode = FUSE_MKDIR,
+       .op_header = Raw(fuse_mkdir_in{}),
+       .gives = kGiven,
+       .type = S_IFREG,
+       .null = false},
+      {.what = "a link of another type than its node",
+       .opcode = FUSE_LINK,
+       .op_header = LinkHeader(kOther),
+       .gives = kGiven,
+       .type = S_IFIFO,
+       .null = false},
+      {.what = "a directory for an open file",
+       .opcode = FUSE_CREATE,
+       .op_header = Raw(fuse_create_in{}),
+       .gives = kGiven,
+       .type = S_IFDIR,
+       .null = false},
+  };
+  for (const Case &each : cases) {
+    SCOPED_TRACE(each.what);
+    files_.gives = each.gives;
+    files_.gives_type = each.type;
+    files_.gives_null = each.null;
+    Send(each.opcode, each.op_header, Name("n"));
+    EXPECT_THAT(Error(), Eq(EIO));
+    EXPECT_THAT(StatErrno(kGiven), Eq(ESTALE));
+  }
+  files_.gives_null = true;
+  Send(FUSE_OPEN, Raw(fuse_open_in{}), "");
+  EXPECT_THAT(Error(), Eq(EIO));
+}
+
+TEST_F(FileSystemTest, ARequestAboutWhatIsNotHeldComesToNoMethod) {
+  struct Case {
+    uint32_t opcode;
+    std::string op_header;
+    std::string payload;
+    uint64_t node;
+    int error;
+  };
+  // No node and no open file has it.
+  constexpr uint64_t kNone = 99;
+  std::vector<Case> cases = {
+      {.opcode = FUSE_LOOKUP,
+       .op_header = "",
+       .payload = Name("n"),
+       .node = kNone,
+       .error = ESTALE},
+      {.opcode = FUSE_GETATTR,
+       .op_header = Raw(fuse_getattr_in{}),
+       .payload = "",
+       .node = kNone,
+       .error = ESTALE},
+      {.opcode = FUSE_GETATTR,
+       .op_header = GetattrHeader(kNone),
+       .payload = "",
+       .node = kNode,
+       .error = EBADF},
+      {.opcode = FUSE_READLINK,
+       .op_header = "",
+       .payload = "",
+       .node = kNone,
+       .error = ESTALE},
+      {.opcode = FUSE_RENAME2,
+       .op_header = RenameHeader(kNone),
+       .payload = Name("n") + Name("to"),
+       .node = kNode,
+       .error = ESTALE},
+      {.opcode = FUSE_RENAME2,
+       .op_header = RenameHeader(kNode),
+       .payload = Name("n") + Name("to"),
+       .node = kNone,
+       .error = ESTALE},
+      {.opcode = FUSE_LINK,
+       .op_header = LinkHeader(kNone),
+       .payload = Name("n"),
+       .node = kNode,
+       .error = ESTALE},
+      {.opcode = FUSE_LINK,
+       .op_header = LinkHeader(kNode),
+       .payload = Name("n"),
+       .node = kNone,
+       .error = ESTALE},
+      {.opcode = FUSE_READ,
+       .op_header = AboutFile<fuse_read_in>(kNone),
+       .payload = "",
+       .node = kNode,
+       .error = EBADF},
+      {.opcode = FUSE_READDIR,
+       .op_header = AboutFile<fuse_read_in>(kNone),
+       .payload = "",
+       .node = kNode,
+       .error = EBADF},
+      {.opcode = FUSE_FSYNC,
+       .op_header = AboutFile<fuse_fsync_in>(kNone),
+       .payload = "",
+       .node = kNode,
+       .error = EBADF},
+      {.opcode = FUSE_COPY_FILE_RANGE,
+       .op_header = CopyHeader(kNone, kFirstFile),
+       .payload = "",
+       .node = kNode,
+       .error = EBADF},
+      {.opcode = FUSE_COPY_FILE_RANGE,
+       .op_header = CopyHeader(kFirstFile, kNone),
+       .payload = "",
+       .node = kNode,
+       .error = EBADF},
+      {.opcode = FUSE_RELEASE,
+       .op_header = AboutFile<fuse_release_in>(kNone),
+       .payload = "",
+       .node = kNode,
+       .error = EBADF},
+      {.opcode = FUSE_RELEASEDIR,
+       .op_header = AboutFile<fuse_release_in>(kNone),
+       .payload = "",
+       .node = kNode,
+       .error = EBADF},
+  };
+  for (const Case &each : cases) {
+    SCOPED_TRACE(each.opcode);
+    Send(each.opcode, each.op_header, each.payload, each.node);
+    EXPECT_THAT(Error(), Eq(each.error));
+  }
+  EXPECT_THAT(files_.calls, IsEmpty());
+}
+
+// An NFS client's handle outlives what the kernel holds.
+TEST_F(FileSystemTest, ANodeThatIsNotHeldIsFoundAgainByItsNumber) {
+  Send(FUSE_LOOKUP, "", Name("."), kGiven);
+  EXPECT_THAT(files_.calls, ElementsAre("LookupId node 7"));
+  EXPECT_THAT(queue_.reply(), Eq(EntryBytes(S_IFREG)));
+  EXPECT_THAT(StatErrno(kGiven), Eq(0));
+
+  files_.status = bedrock::ErrnoToStatus(ENOENT, "a node that is gone");
+  Send(FUSE_LOOKUP, "", Name("."), kGiven);
+  EXPECT_THAT(Error(), Eq(ENOENT));
+}
+
+TEST_F(FileSystemTest, AReleaseGivesTheOpenFileBack) {
+  // The forget of the node may come first.
+  Forget(kNode, 1);
+  Send(FUSE_RELEASE, AboutFile<fuse_release_in>(kFirstFile), "");
+  EXPECT_THAT(Error(), Eq(0));
+  Send(FUSE_RELEASEDIR, AboutFile<fuse_release_in>(kSecondFile), "");
+  EXPECT_THAT(Error(), Eq(0));
+  EXPECT_THAT(files_.calls, ElementsAre("Release file 1", "Releasedir file 2"));
+
+  Send(FUSE_FSYNC, AboutFile<fuse_fsync_in>(kFirstFile), "");
+  EXPECT_THAT(Error(), Eq(EBADF));
+}
+
+// The kernel waits for the reply to it, unlike to one of the device.
+TEST_F(FileSystemTest, AForgetThatComesAsARequestIsAnswered) {
+  Send(FUSE_LOOKUP, "", Name("n"));
+  Send(FUSE_FORGET, ForgetHeader(1), "", kGiven);
+  EXPECT_THAT(Error(), Eq(0));
+  EXPECT_THAT(queue_.reply(), IsEmpty());
+  EXPECT_THAT(StatErrno(kGiven), Eq(ESTALE));
+}
+
 TEST_F(FileSystemTest, OnlyAnOperationNobodyServesIsNotAskedForAgain) {
   files_.status = bedrock::ErrnoToStatus(ENOSYS, "a disk's own");
-  Send(FUSE_FSYNC, Raw(fuse_fsync_in{}), "");
+  Send(FUSE_FSYNC, AboutFile<fuse_fsync_in>(kFirstFile), "");
   EXPECT_THAT(Error(), Eq(EOPNOTSUPP));
   Send(FUSE_BMAP, Raw(fuse_bmap_in{}), "");
   EXPECT_THAT(Error(), Eq(ENOSYS));
 }
 
 TEST_F(FileSystemTest, WhatOnlyTheDeviceGivesIsRefused) {
-  Send(FUSE_FORGET, Raw(fuse_forget_in{}), "");
+  Send(FUSE_INTERRUPT, Raw(fuse_interrupt_in{}), "");
+  EXPECT_THAT(Error(), Eq(EIO));
+  Send(FUSE_BATCH_FORGET, Raw(fuse_batch_forget_in{}), "");
   EXPECT_THAT(Error(), Eq(EIO));
   Send(FUSE_OPEN, "", "");
   EXPECT_THAT(Error(), Eq(EIO));
@@ -627,9 +998,58 @@ TEST_F(FileSystemTest, ADirectoryPlusCountsOnlyTheEntriesThatFit) {
   constexpr size_t kOne = dcfs::DirentWriter::PlusSize(1);
   Send(FUSE_READDIRPLUS, ReadHeader((2 * kOne) - 1), "");
   std::array<char, kOne> expected = {};
-  ASSERT_TRUE(dcfs::DirentWriter(expected).AddPlus("a", Entry(), 1));
+  ASSERT_TRUE(dcfs::DirentWriter(expected).AddPlus(
+      "a", Wire(EntryOf(kGiven, S_IFREG)), 1));
   EXPECT_THAT(queue_.reply(), Eq(Text(expected)));
   EXPECT_THAT(files_.taken, Eq(1));
+  // Of the two that were given.
+  Forget(kGiven, 1);
+  EXPECT_THAT(StatErrno(kGiven), Eq(ESTALE));
+}
+
+TEST_F(FileSystemTest, ADirectoryPlusHoldsNoneOfItsDots) {
+  files_.names = {".", ".."};
+  Send(FUSE_READDIRPLUS, ReadHeader(kRoom), "");
+  EXPECT_THAT(files_.taken, Eq(2));
+  EXPECT_THAT(StatErrno(kGiven), Eq(ESTALE));
+  files_.gives_null = true;
+  Send(FUSE_READDIRPLUS, ReadHeader(kRoom), "");
+  EXPECT_THAT(Error(), Eq(0));
+}
+
+TEST_F(FileSystemTest, ADirectoryPlusStopsAtAnEntryWithHalfANode) {
+  files_.gives_null = true;
+  files_.names = {"a"};
+  Send(FUSE_READDIRPLUS, ReadHeader(kRoom), "");
+  EXPECT_THAT(Error(), Eq(EIO));
+  // What came before it is given.
+  files_.names = {".", "a"};
+  Send(FUSE_READDIRPLUS, ReadHeader(kRoom), "");
+  EXPECT_THAT(Error(), Eq(0));
+  EXPECT_THAT(queue_.reply().size(), Eq(dcfs::DirentWriter::PlusSize(1)));
+  // The kernel holds no node for one without a number.
+  files_.gives = 0;
+  files_.names = {"a"};
+  Send(FUSE_READDIRPLUS, ReadHeader(kRoom), "");
+  EXPECT_THAT(Error(), Eq(0));
+}
+
+// The kernel would link and forget neither it nor what follows.
+TEST_F(FileSystemTest, ADirectoryPlusStopsAtANameThatTheKernelRefuses) {
+  for (const std::string &name :
+       {std::string(), std::string("a/b"), std::string(PATH_MAX, 'a')}) {
+    SCOPED_TRACE(name);
+    files_.names = {name, "b"};
+    Send(FUSE_READDIRPLUS, ReadHeader(kPayloadSize), "");
+    EXPECT_THAT(Error(), Eq(EIO));
+    EXPECT_THAT(StatErrno(kGiven), Eq(ESTALE));
+    // What came before it is given.
+    files_.names = {".", name, "b"};
+    Send(FUSE_READDIRPLUS, ReadHeader(kPayloadSize), "");
+    EXPECT_THAT(Error(), Eq(0));
+    EXPECT_THAT(queue_.reply().size(), Eq(dcfs::DirentWriter::PlusSize(1)));
+    EXPECT_THAT(StatErrno(kGiven), Eq(ESTALE));
+  }
 }
 
 TEST_F(FileSystemTest, ADirectorysErrorIsSeenOnlyBeforeItsFirstEntry) {
