@@ -1,3 +1,5 @@
 # What the tests run of fusewire/ (`bazel coverage //fusewire/...`), which no
-# change may lower (CI's check `coverage`).
+# change may lower (CI's check `coverage`). The program that compares the report
+# with it refuses that.
+# shrink-only: no
 fusewire/ lines 93.90 branches 91.98

@@ -1,14 +1,19 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+load("@bazel_skylib//rules:run_binary.bzl", "run_binary")
 
 # The pinned headers (MODULE.bazel) under the name a C program includes them
 # by, so that `#include <linux/fuse.h>` in a target that depends on one finds
 # it before the sysroot's older copy (README.md). :fuse_h is the one that
 # //fusewire speaks; //fusewire:fuse_layout_test compares the others with it.
-[genrule(
+[run_binary(
     name = name,
     srcs = ["@%s//file" % repository],
     outs = [directory + "/linux/fuse.h"],
-    cmd = "cp $< $@",
+    args = [
+        "$(location @%s//file)" % repository,
+        "$(location %s/linux/fuse.h)" % directory,
+    ],
+    tool = "@bedrock//tools/copy_file",
     visibility = ["//visibility:public"],
 ) for name, repository, directory in [
     ("fuse_h", "linux_uapi_fuse_h", "include"),
