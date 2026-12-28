@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# The file system that docs/tutorial.md writes. Its test is in
+# //examples/hello/guest. testonly: no package ships it.
+load("@bedrock//tools:style_checks.bzl", "style_findings_here")
+load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_test")
+
+package(default_testonly = 1)
+
+cc_binary(
+    name = "hello",
+    srcs = [
+        "hello.cc",
+        "hello.h",
+        "main.cc",
+        "read_only_file_system.cc",
+        "read_only_file_system.h",
+    ],
+    visibility = ["//visibility:public"],
+    deps = [
+        "//examples:serve_mount",
+        "//fusewire:file_system",
+        "//fusewire:fuse_wire",
+        "//fusewire:init_choice",
+        "//fusewire:kernel_holds",
+        "//fusewire:linux_uapi_fuse",
+        "@absl//absl/base:nullability",
+        "@absl//absl/status",
+        "@absl//absl/status:status_macros",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings:str_format",
+        "@absl//absl/time",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@ringwork//ringwork:co",
+    ],
+)
+
+cc_test(
+    name = "tutorial_test",
+    size = "small",
+    srcs = ["tutorial_test.cc"],
+    data = [
+        "hello.cc",
+        "main.cc",
+        "//docs:tutorial.md",
+    ],
+    deps = [
+        "@absl//absl/strings",
+        "@bedrock//bedrock:whole_file",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
+# Last: it takes the targets declared above it.
+style_findings_here()

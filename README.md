@@ -8,6 +8,9 @@ a file system of coroutines and encodes the answer. The coroutines are
 commit from before the older server, one thread that read every request from
 `/dev/fuse`, was removed (its last is `fab61b7`).
 
+New here? [The tutorial](docs/tutorial.md) writes a first file system and mounts
+it.
+
 ## Libraries
 
 Each is a target of `//fusewire`, with a header of the same name, which has the
@@ -84,19 +87,22 @@ depends on dircachefs and fsgauntlet. A project that uses fusewire gets neither.
 A comment that names a file of `docs/`, `dcfs/` or `test/qemu/` means
 dircachefs's.
 
-## The example
+## The examples
+
+[`//examples/hello`](examples/hello/hello.cc) is a file system with one file in
+it, which [the tutorial](docs/tutorial.md) explains step by step.
 
 [`//examples/loopback`](examples/loopback/loopback.h) is a file system on
 `file_system` that serves an existing directory and passes every operation on to
-it. It is the place to start for another: `loopback.cc` has the requests, and
-`serve.cc` the mount, the threads and the end.
+it: `loopback.cc` has the requests. Both programs mount, serve and end with
+[`serve_mount.cc`](examples/serve_mount.cc).
 
 ```sh
 echo 1 >/sys/module/fuse/parameters/enable_uring
 bazel run //examples/loopback -- /srv/source /mnt
 ```
 
-`//examples/loopback/guest` has its tests, in guests with Linux 6.18 and 7.3.
+The package `guest` in each has its tests, in guests with Linux 6.18 and 7.3.
 
 ## Using it
 
