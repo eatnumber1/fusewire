@@ -1,14 +1,10 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Mergify's merge queue, as in dircachefs (README.md, "Submitting a change"). A
 # pull request enters it when somebody with write access puts the label `submit`
-# on it (the comment `@mergifyio queue` needs the label too), and is submitted
-# once the check `//:presubmit` (buildbuddy.yaml) passed on what main will hold.
-# Mergify reads this file from main, so a pull request can't change the rules it
-# is submitted by.
-#
-# This is a trial for the other repositories (russ, 2026-12-28): a pull request
-# enters without waiting for its own check. Mergify calls this a two-step CI
-# (docs.mergify.com/merge-queue/two-step).
+# on it, or comments `@mergifyio queue`, and is submitted once the check
+# `//:presubmit` (buildbuddy.yaml) passed on what main will hold. Mergify reads
+# this file from main, so a pull request can't change the rules it is submitted
+# by.
 #
 # Pull requests that wait together are tested together, in a batch. If a batch
 # fails, Mergify splits it to find the pull request at fault.
@@ -24,9 +20,13 @@ merge_protections_settings:
   auto_merge_conditions:
     - label = submit
     # After a push, submit-label.yml takes the label off. The queue waits until
-    # it has. It asks for the job's success, not only for no failure: nothing
-    # else keeps a push out in the moment before GitHub starts the job.
+    # it has. It asks for the job's success, not only for no failure: GitHub may
+    # never start the job, as for a push while the branch conflicts with main,
+    # and the label is then still on.
     - check-success = take-off
+    # A check belongs to a commit, so one that passed before, in this pull
+    # request or another, might otherwise count until the new run ends.
+    - -check-pending = //:presubmit
 
 queue_rules:
   - name: default
@@ -41,25 +41,17 @@ queue_rules:
     # ends its own hangs (buildbuddy.yaml); this only ends a wait for a check that
     # never comes.
     checks_timeout: 6 h
-    # By default (`queue`) the check that the ruleset of main requires is also
-    # asked for before a pull request may enter.
-    branch_protection_injection_mode: merge
     # No fork: the queue tests a pull request on a branch of this repository,
     # where the fork's code could read the secret BUILDBUDDY_API_KEY.
-    #
-    # A pull request whose own check failed stays out, or leaves: it would fail
-    # its batch too.
     queue_conditions:
       - base = main
       - -draft
       - -from-fork
-      # Also asked for here, so that taking the label off takes a pull request
-      # out. Checks belong to a commit: a branch that is pushed back to an older
-      # one has that one's `take-off`, and is out once the new job ends.
-      - label = submit
-      - -check-failure = //:presubmit
+      - check-success = //:presubmit
     # What has to pass where the queue tested the pull request, before it is
-    # submitted.
+    # submitted. It equals queue_conditions, so a pull request that is already on
+    # top of main is submitted at once. With two different lists it would be
+    # tested a second time.
     merge_conditions:
       - base = main
       - -draft

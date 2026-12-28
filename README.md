@@ -196,11 +196,11 @@ CI also reads the commits of a pull request, with the
 ## Submitting a change
 
 Changes reach `main` through [Mergify](https://docs.mergify.com/merge-queue/)'s
-merge queue (`.mergify.yml`). When a pull request is reviewed, put the label
-`submit` on it. The queue tests it on top of `main` and of the pull requests
-ahead of it, and once the check `//:presubmit` passes there, submits its commits
-by a rebase: each keeps its message, but its id changes. So it holds only its
-own commits, each fit for `main`.
+merge queue (`.mergify.yml`). When a pull request is reviewed and its check
+`//:presubmit` passes, put the label `submit` on it. The queue tests it on top
+of `main` and of the pull requests ahead of it, and submits its commits by a
+rebase: each keeps its message, but its id changes. So it holds only its own
+commits, each fit for `main`.
 
 [BuildBuddy](https://www.buildbuddy.io/docs/workflows-config) makes that check
 (`buildbuddy.yaml`) on a saved machine, whose Bazel has read the tree already;
@@ -208,17 +208,11 @@ own commits, each fit for `main`.
 next ones run, and the last step lists those that failed. A pull request from a
 fork gets no key and fails at once.
 
-The label need not wait for the pull request's own check. Set it early only on a
-change that you expect to pass, such as a small fix of one that did: a failure
-in the queue holds up the pull requests that are tested with it. For any other,
-let the pull request's own check end first.
-
 - A push takes the label off (`.github/workflows/submit-label.yml`). Set it
   again once the new commits are reviewed and that workflow's run has ended. If
   it failed, run it again first: until it passes, the queue doesn't take the
   pull request. The same workflow takes off a label that was set in the first
   seconds after the pull request was opened.
-- To take a pull request out of the queue, take the label off.
 - CI fails if that rebase would give other files than the branch has, as when a
   merge commit resolved a conflict. Rebase the branch on `main` then.
 - The queue takes no pull request from a fork, because its tests could read the
