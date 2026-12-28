@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // The rows of one kernel (analysis.h):
 //   fuse_extract --kernel=LABEL --bundle=FILE --excluded=FILE --read=FILE
-//       --rules=FILE --synchronous=FUNCTION --callers=FILE,FILE --out=FILE
-//       --stats=FILE
+//       --rules=FILE --callers=FILE,FILE --out=FILE --stats=FILE
 // `--bundle` has what is read of the kernel (gather.h). `--read` and `--rules`
 // are for read_functions.h, `--callers` sources outside fs/fuse whose functions
 // call back its own with a reference to a file (references.h). `--excluded`
 // lists the fs/fuse sources the config does not build (inputs.h).
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <memory>
 #include <span>
@@ -31,6 +31,8 @@
 #include "bedrock/span_of.h"
 #include "bedrock/status.h"
 #include "clang/AST/ASTContext.h"
+#include "clang/AST/Decl.h"
+#include "clang/AST/DeclBase.h"
 #include "clang/Frontend/ASTUnit.h"
 #include "kernel/extract/analysis.h"
 #include "kernel/extract/answers.h"
@@ -50,6 +52,7 @@
 #include "kernel/extract/table.h"
 #include "llvm/ADT/IntrusiveRefCntPtr.h"
 #include "llvm/ADT/StringRef.h"
+#include "llvm/Support/Casting.h"
 #include "llvm/Support/CommandLine.h"
 #include "llvm/Support/ErrorOr.h"
 #include "llvm/Support/MemoryBuffer.h"
@@ -64,8 +67,15 @@ namespace {
 
 constexpr char kUsage[] =
     "usage: fuse_extract --kernel=LABEL --bundle=FILE --excluded=FILE "
-    "--read=FILE --rules=FILE --synchronous=FUNCTION --callers=FILE,FILE "
-    "--out=FILE --stats=FILE\n";
+    "--read=FILE --rules=FILE --callers=FILE,FILE --out=FILE --stats=FILE\n";
+
+// The funnel members that wait for the reply before they return (analysis.h,
+// SliceOptions::synchronous), as read from fs/fuse: each calls
+// __fuse_request_send, which sleeps in request_wait_answer until the request is
+// finished. A kernel's is the first that it has: from 7.2 on
+// __fuse_simple_request calls fuse_chan_send.
+constexpr std::array<std::string_view, 2> kSynchronous = {
+    "fuse_chan_send", "__fuse_simple_request"};
 
 constexpr std::string_view kRoot = dcfs::kSourceName;
 
@@ -91,9 +101,6 @@ struct Flags {
   std::string callers;  // sources in the kernel's tree, by commas
   std::string out;
   std::string stats;
-  // The funnel member of this kernel that waits for the reply (analysis.h,
-  // SliceOptions::synchronous): there is no default.
-  std::string synchronous;
 };
 
 absl::StatusOr<Flags> ParseFlags(const std::vector<std::string> &arguments) {
@@ -112,14 +119,13 @@ absl::StatusOr<Flags> ParseFlags(const std::vector<std::string> &arguments) {
         !value("--excluded=", flags.excluded) &&
         !value("--read=", flags.read) && !value("--rules=", flags.rules) &&
         !value("--callers=", flags.callers) && !value("--out=", flags.out) &&
-        !value("--stats=", flags.stats) &&
-        !value("--synchronous=", flags.synchronous)) {
+        !value("--stats=", flags.stats)) {
       return absl::InvalidArgumentError(absl::StrCat("unknown ", argument));
     }
   }
   if (flags.kernel.empty() || flags.bundle.empty() || flags.excluded.empty() ||
       flags.read.empty() || flags.rules.empty() || flags.callers.empty() ||
-      flags.out.empty() || flags.stats.empty() || flags.synchronous.empty()) {
+      flags.out.empty() || flags.stats.empty()) {
     return absl::InvalidArgumentError("every flag is required");
   }
   return flags;
@@ -236,6 +242,26 @@ absl::StatusOr<Units> ParseUnits(const Tree &tree,
   return parsed;
 }
 
+// The one of kSynchronous that waits in the kernel of `units`.
+absl::StatusOr<std::string> Synchronous(
+    std::span<clang::ASTContext *const> units) {
+  absl::btree_set<std::string> defined;
+  for (const clang::ASTContext *unit : units) {
+    for (const clang::Decl *decl : unit->getTranslationUnitDecl()->decls()) {
+      const auto *function = llvm::dyn_cast<clang::FunctionDecl>(decl);
+      if (function != nullptr && function->doesThisDeclarationHaveABody()) {
+        defined.insert(function->getNameAsString());
+      }
+    }
+  }
+  for (std::string_view name : kSynchronous) {
+    if (defined.contains(name)) return std::string(name);
+  }
+  return dcfs::NotFoundErrorBuilder()
+         << "no function that waits for a reply is known: "
+         << absl::StrJoin(kSynchronous, ", ");
+}
+
 absl::StatusOr<std::vector<std::string>> Run(const Flags &flags) {
   ASSIGN_OR_RETURN(std::string bundle, ReadFile(flags.bundle));
   Tree tree;
@@ -253,12 +279,11 @@ absl::StatusOr<std::vector<std::string>> Run(const Flags &flags) {
   ASSIGN_OR_RETURN(std::string read_list, ReadFile(flags.read));
   ASSIGN_OR_RETURN(std::string rules_list, ReadFile(flags.rules));
   auto file = [&](const std::string &name) { return tree.Source(name); };
-  ASSIGN_OR_RETURN(dcfs::ReadFunctions read,
-                   dcfs::ReadIn(read_list, flags.kernel, file));
-  ASSIGN_OR_RETURN(dcfs::ReadFunctions rules,
-                   dcfs::ReadIn(rules_list, flags.kernel, file));
+  ASSIGN_OR_RETURN(dcfs::ReadFunctions read, dcfs::ReadIn(read_list, file));
+  ASSIGN_OR_RETURN(dcfs::ReadFunctions rules, dcfs::ReadIn(rules_list, file));
   ASSIGN_OR_RETURN(Units parsed, ParseUnits(tree, split.analysed, log));
   std::vector<clang::ASTContext *> &contexts = parsed.contexts;
+  ASSIGN_OR_RETURN(std::string synchronous, Synchronous(contexts));
   std::vector<std::string> by_hand =
       dcfs::HandBuiltRows(flags.kernel, contexts, kRoot);
   // The functions that build a request by hand, by the rows that say how.
@@ -279,7 +304,7 @@ absl::StatusOr<std::vector<std::string>> Run(const Flags &flags) {
   ASSIGN_OR_RETURN(std::vector<std::string> rows,
                    dcfs::KernelRows(flags.kernel, contexts, kRoot,
                                     {.stages = {kCompatStage},
-                                     .synchronous = {flags.synchronous}}));
+                                     .synchronous = {synchronous}}));
   ASSIGN_OR_RETURN(Units callers,
                    ParseUnits(tree, absl::StrSplit(flags.callers, ','), log));
   rows = dcfs::Counted(flags.kernel, contexts, callers.contexts, kRoot,

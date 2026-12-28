@@ -10,7 +10,7 @@ load("@dircachefs//third_party/linux:linux.bzl", "linux_prepared_tree_run")
 # fs/fuse, and the files that user_memory_read.txt and reply_rules_read.txt name
 # functions of. One that a kernel lacks is not in its bundle, and the analysis
 # says so where it needs it.
-_WANTED = [
+WANTED = [
     "arch/x86/include/asm/uaccess_64.h",
     "fs/backing-file.c",
     "fs/fuse",
@@ -28,14 +28,19 @@ _WANTED = [
     "lib/usercopy.c",
 ]
 
-def kernel_bundle(name, tarball, config, callers):
+# The sources outside fs/fuse that call its functions back in a round of
+# write-back, which has a reference to a file (//kernel/extract:references.h):
+# the first does up to Linux 6.16, the second from 6.17 on. Without the right
+# one that is not derived, and the row says who is missing.
+_CALLERS = ["mm/page-writeback.c", "fs/iomap/buffered-io.c"]
+
+def kernel_bundle(name, tarball, config):
     """What the analysis reads of a kernel (//kernel/extract:gather.h).
 
     Args:
       name: the target; the bundle is `NAME.bundle`.
       tarball: label of the kernel's release.
       config: label of its .config.
-      callers: the sources outside fs/fuse that are analysed with it.
     """
     linux_prepared_tree_run(
         name = name,
@@ -44,9 +49,9 @@ def kernel_bundle(name, tarball, config, callers):
         cmd = " ".join([
             '"$$exec_root/$(location //kernel/extract:bundle)"',
             '"$$src" "$$work/build" "$$work/compile.log"',
-        ] + _WANTED + ['>"$$exec_root/$@"']),
+        ] + WANTED + ['>"$$exec_root/$@"']),
         compile_files = ["fs/fuse/"] +
-                        [c.removesuffix(".c") + ".o" for c in callers],
+                        [c.removesuffix(".c") + ".o" for c in _CALLERS],
         config = config,
         tarball = tarball,
         tools = ["//kernel/extract:bundle"],
@@ -57,9 +62,8 @@ def _kernel_rows_impl(ctx):
     stats = ctx.actions.declare_file(ctx.label.name + ".stats")
     args = ctx.actions.args()
     args.add(ctx.attr.kernel, format = "--kernel=%s")
-    args.add(ctx.attr.synchronous, format = "--synchronous=%s")
     args.add_joined(
-        ctx.attr.callers,
+        _CALLERS,
         join_with = ",",
         format_joined = "--callers=%s",
     )
@@ -90,8 +94,10 @@ kernel_rows = rule(
     implementation = _kernel_rows_impl,
     attrs = {
         "bundle": attr.label(allow_single_file = True, mandatory = True),
-        "callers": attr.string_list(mandatory = True),
-        "excluded": attr.label(allow_single_file = True, mandatory = True),
+        "excluded": attr.label(
+            allow_single_file = True,
+            default = "//kernel/extract:excluded.txt",
+        ),
         "kernel": attr.string(mandatory = True),
         "read": attr.label(
             allow_single_file = True,
@@ -101,7 +107,6 @@ kernel_rows = rule(
             allow_single_file = True,
             default = "//kernel/extract:reply_rules_read.txt",
         ),
-        "synchronous": attr.string(mandatory = True),
         # A tool of the exec configuration, so that it runs on the executor
         # whatever the target; with the asserts of LLVM on in every build mode.
         "_tool": attr.label(

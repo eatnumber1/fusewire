@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //
 // The kernel's functions whose doing with user memory a person has read
-// (user_memory_read.txt): what each does, where its source is, and, for each
-// kernel, the digest of what was read. A body that is another asks to be read
-// again (design: "The copy to the daemon").
+// (user_memory_read.txt): what each does, where its source is, and the digest of
+// each text of it that was read, for the kernels differ. A body that is another
+// asks to be read too (design: "The copy to the daemon").
 #ifndef KERNEL_EXTRACT_READ_FUNCTIONS_H_
 #define KERNEL_EXTRACT_READ_FUNCTIONS_H_
 
@@ -44,17 +44,16 @@ using ReadFunctions = absl::btree_map<std::string, ReadFunction>;
 // `#define` and the lines that continue it.
 std::string DefinitionsOf(std::string_view source, std::string_view name);
 
-// The functions of `list` that `kernel` has, with what each does. `list` has a
+// The functions of `list` that a kernel has, with what each does. `list` has a
 // line for each function,
 //   read NAME | DOES | FILE:FUNC FILE:FUNC | what it does, in words
 // where DOES is `out N`, `in`, `pages`, `nothing`, `copier N`, `inside`
-// or `rule`, whose NAME is the rule's, and a line for each kernel,
-// `KERNEL NAME DIGEST`, or `KERNEL NAME absent`. `file` gives the text of a
-// file of the kernel's tree; `FILE:FUNC?` may be in none. Fails, with the line
-// to write once it is read, for each function whose text has another digest
-// than the list says, or none.
+// or `rule`, whose NAME is the rule's, and a line `digest NAME DIGEST` for each
+// text of it that was read. `file` gives the text of a file of the kernel's
+// tree; `FILE:FUNC?` may be in none. Fails, with the line to write once it is
+// read, for each function whose text has a digest that the list does not have.
 absl::StatusOr<ReadFunctions> ReadIn(
-    std::string_view list, std::string_view kernel,
+    std::string_view list,
     absl::FunctionRef<absl::StatusOr<std::string>(const std::string &)> file);
 
 }  // namespace dcfs

@@ -9,6 +9,7 @@ CapEff	Linux, fs/proc/array.c
 CheckSubElementType	Clang, clang/lib/Sema/SemaInit.cpp
 ChooseInit	dircachefs, dcfs/dir_cache_fs.cc
 ConnectionLives	dircachefs, dcfs/dead_connections.h
+DiagConsumer	Clang, clang/include/clang/Tooling/Tooling.h
 EndPassthrough	dircachefs, dcfs/dir_cache_fs.h
 ExprWithCleanups	Clang, clang/include/clang/AST/ExprCXX.h
 FileIoOf	dircachefs, dcfs/dir_cache_fs.cc
@@ -21,6 +22,7 @@ HoldStandardNumbers	dircachefs, dcfs/main.cc
 IgnoreAllWarnings	Clang, clang/include/clang/Basic/Diagnostic.h
 IgnoredValueConversions	Clang, clang/lib/Sema/SemaExprCXX.cpp
 MaterializeTemporaryExpr	Clang, clang/include/clang/AST/ExprCXX.h
+ModificationTime	LLVM, llvm/include/llvm/Support/VirtualFileSystem.h
 MountFuse	dircachefs, dcfs/main.cc
 MountFusectl	bedrock, bedrock/fusectl.h
 PassthroughRightsFactsTest	dircachefs, test/qemu/guest/kernel_facts_passthrough_rights_test.cc
@@ -39,6 +41,7 @@ TraverseInitListExpr	Clang, clang/include/clang/AST/RecursiveASTVisitor.h
 TypeClass	Clang, clang/include/clang/AST/TypeBase.h
 TypeTrait	Clang, clang/include/clang/Basic/TypeTraits.h
 UnaryExprOrTypeTrait	Clang, clang/include/clang/Basic/TypeTraits.h
+VirtualMappedFiles	Clang, clang/include/clang/Tooling/Tooling.h
 VisitDeclSubExpr	Clang, clang/lib/Analysis/CFG.cpp
 VisitDoStmt	Clang, clang/lib/Analysis/CFG.cpp
 VisitForStmt	Clang, clang/lib/Analysis/CFG.cpp

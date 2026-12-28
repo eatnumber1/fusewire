@@ -97,9 +97,9 @@ cc_library(
     tags = ["clang_libraries"],
     visibility = ["//visibility:private"],
     deps = [
-        "//third_party/clang:tooling",
         ":bundle_lib",
         ":inputs_lib",
+        "//third_party/clang:tooling",
         "@absl//absl/base:nullability",
         "@absl//absl/container:btree",
         "@absl//absl/status",
@@ -117,9 +117,9 @@ cc_test(
     srcs = ["gather_test.cc"],
     tags = ["clang_libraries"],
     deps = [
-        "//third_party/clang:tooling",
         ":bundle_lib",
         ":gather_lib",
+        "//third_party/clang:tooling",
         "@absl//absl/status",
         "@absl//absl/status:status_matchers",
         "@absl//absl/status:statusor",
@@ -135,11 +135,11 @@ cc_binary(
     srcs = ["bundle_main.cc"],
     linkstatic = True,
     tags = ["clang_libraries"],
-    visibility = ["//kernel/rows:__pkg__"],
+    visibility = ["//kernel:__subpackages__"],
     deps = [
-        "//third_party/clang:tooling",
         ":bundle_lib",
         ":gather_lib",
+        "//third_party/clang:tooling",
         "@absl//absl/base:nullability",
         "@absl//absl/status",
         "@absl//absl/status:status_macros",
@@ -1137,7 +1137,7 @@ with_assertions(
     testonly = True,
     binary = ":fuse_extract",
     tags = ["clang_libraries"],
-    visibility = ["//kernel/rows:__pkg__"],
+    visibility = ["//kernel:__subpackages__"],
 )
 
 # Last: it takes the targets declared above it.

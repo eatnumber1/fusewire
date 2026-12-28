@@ -138,18 +138,15 @@ TEST(SplitUnitsTest, EveryFileNeitherBuiltNorListedIsNamedInTheFailure) {
                                                  "fs/fuse/cuse.c")));
 }
 
-TEST(SplitUnitsTest, AnExcludedFileThatWasBuiltIsRefused) {
-  EXPECT_THAT(SplitUnits({"fs/fuse/file.c"},
-                         {absl::StrCat("fs/fuse/file.c", kNotBuilt)}, kLog),
-              StatusIs(absl::StatusCode::kFailedPrecondition,
-                       testing::HasSubstr("fs/fuse/file.c")));
-}
-
-TEST(SplitUnitsTest, AnExcludedFileThatIsNotInTheTreeIsRefused) {
-  EXPECT_THAT(SplitUnits({"fs/fuse/file.c"},
-                         {absl::StrCat("fs/fuse/gone.c", kNotBuilt)}, kLog),
-              StatusIs(absl::StatusCode::kFailedPrecondition,
-                       testing::HasSubstr("fs/fuse/gone.c")));
+TEST(SplitUnitsTest, AKernelMayBuildAFileOfTheListOrLackIt) {
+  absl::StatusOr<UnitSplit> split =
+      SplitUnits({"fs/fuse/file.c"},
+                 {absl::StrCat("fs/fuse/file.c", kNotBuilt),
+                  absl::StrCat("fs/fuse/gone.c", kNotBuilt)},
+                 kLog);
+  ASSERT_THAT(split, absl_testing::IsOk());
+  EXPECT_THAT(split->analysed, ElementsAre("fs/fuse/file.c"));
+  EXPECT_THAT(split->excluded, testing::IsEmpty());
 }
 
 TEST(SplitUnitsTest, ALineWithNoReasonIsRefused) {

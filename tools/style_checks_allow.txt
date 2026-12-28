@@ -12,7 +12,7 @@ kernel/extract/analysis.cc|ParseUnit|status_without_builder|2
 kernel/extract/extract_main.cc|ParseFlags|status_without_builder|2
 kernel/extract/extract_main.cc|main|pointer_without_nullability|1
 kernel/extract/inputs.cc|CompileArguments|status_without_builder|2
-kernel/extract/inputs.cc|SplitUnits|status_without_builder|4
+kernel/extract/inputs.cc|SplitUnits|status_without_builder|2
 kernel/extract/inputs.cc|Words|status_without_builder|1
 kernel/extract/kinds.cc|AnyHeld|pointer_without_nullability|1
 kernel/extract/kinds.cc|Attributes|pointer_without_nullability|3
