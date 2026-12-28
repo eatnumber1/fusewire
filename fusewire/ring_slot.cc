@@ -52,6 +52,7 @@ int NoRing() { return -EOPNOTSUPP; }
 }  // namespace
 
 SlotServer::~SlotServer() = default;
+co::Co<absl::Status> RequestServer::Work() { co_return absl::OkStatus(); }
 bool RequestServer::ForgetsFirst(const RingSlot &) const { return false; }
 
 RingSlot::RingSlot(const bedrock::FileDescriptor &device, uint16_t queue,

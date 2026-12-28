@@ -12,6 +12,8 @@ TEMPORAL = "Temporal properties were violated."
 
 FREED = "Invariant NoWriteAfterFree is violated"
 
+LEFT = "Invariant WorkIsOver is violated"
+
 # The lookups, replies and forgets of a node.
 tlc_test(
     name = "kernel_holds_test",
@@ -90,6 +92,7 @@ broken_model(
         ("ring_interrupt", "long", "default"),
         ("ring_late", "long", "default"),
         ("ring_slots", "long", "default"),
+        ("ring_work", "long", "default"),
     ]
 ]
 
@@ -130,9 +133,12 @@ broken_model(
         ("add without a wake", "ring_slots.cfg", TEMPORAL),
         ("ask who serves it", "ring_interrupt.cfg", TEMPORAL),
         ("cancel once", "ring_late.cfg", TEMPORAL),
+        ("do not cancel the work", "ring_work.cfg", TEMPORAL),
+        ("do not wait for the work", "ring_work.cfg", LEFT),
         ("free at the end", "ring_late.cfg", FREED),
         ("interrupts first", "ring_interrupt.cfg", TEMPORAL),
         ("keep a failure", "ring_failure.cfg", TEMPORAL),
+        ("keep a failure of the work", "ring_work.cfg", TEMPORAL),
         ("take no waiting request", "ring_slots.cfg", TEMPORAL),
     ]
 ]

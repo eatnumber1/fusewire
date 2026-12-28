@@ -82,6 +82,13 @@ class FileSystemServer final : public RequestServer {
     }
     co_return absl::OkStatus();
   }
+  [[clang::coro_wrapper]] co::Co<absl::Status> Work() override {
+    if constexpr (HasWork<F>) {
+      return file_system_.Work();
+    } else {
+      return RequestServer::Work();
+    }
+  }
   bool one_thread() const override { return WantsOneThread<F>(); }
   bool ForgetsFirst(const RingSlot &slot) const override {
     if constexpr (HasForgetsFirst<F>) {

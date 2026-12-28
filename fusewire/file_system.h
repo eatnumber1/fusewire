@@ -506,6 +506,20 @@ concept HasForgetsFirst = requires(const F &files, const Header &header) {
   { files.ForgetsFirst(header) } -> std::same_as<bool>;
 };
 
+// What the file system does beside its requests. It starts when the kernel can
+// send requests, and runs as they do, on one of their threads, which it must
+// not block. So with kOneThread it never runs at the same moment as another
+// method, though others may be at a co_await of theirs. It may wait for
+// descriptors of its own (co::OnRing) and for a co::Event that a method sets.
+//
+// What it fails with ends the connection and is what Connection::Serve returns.
+// If the connection ends first it is cancelled, and Serve waits for it, except
+// when the ring of its thread has failed. ECANCELED is no failure then.
+template <typename F>
+concept HasWork = requires(F &files) {
+  { files.Work() } -> std::same_as<Done>;
+};
+
 // Whether one thread is to run all of the file system's code, so that it needs
 // no locks against itself: `static constexpr bool kOneThread = true;`.
 // Coroutines still take turns at each co_await. The methods, the destructors of
@@ -580,6 +594,7 @@ concept FileSystem =
       requires HasReleasedir<F> || !requires { &F::Releasedir; };
       requires HasForgotten<F> || !requires { &F::Forgotten; };
       requires HasForgetsFirst<F> || !requires { &F::ForgetsFirst; };
+      requires HasWork<F> || !requires { &F::Work; };
       requires HasOneThread<F> || !requires { &F::kOneThread; };
     };
 
@@ -635,6 +650,7 @@ consteval bool ServesOnly(std::initializer_list<std::string_view> names) {
       {.name = "Releasedir", .served = HasReleasedir<F>},
       {.name = "Forgotten", .served = HasForgotten<F>},
       {.name = "ForgetsFirst", .served = HasForgetsFirst<F>},
+      {.name = "Work", .served = HasWork<F>},
       {.name = "kOneThread", .served = WantsOneThread<F>()},
   });
   auto is_named = [&names](const Method &method) {

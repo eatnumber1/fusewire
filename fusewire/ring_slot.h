@@ -72,6 +72,13 @@ class RequestServer : public SlotServer {
   // served at once.
   virtual bool ForgetsFirst(const RingSlot &slot) const;
 
+  // What the server does beside its requests. Called once, on one of the
+  // threads, when the kernel can send requests, unless the connection has ended
+  // by then. It must not block the thread. It is cancelled when the connection
+  // has ended, which waits for it, and may end before. What it fails with ends
+  // the connection, except for ECANCELED after its cancel. Without it: nothing.
+  virtual co::Co<absl::Status> Work();
+
   // Whether one thread is to make all of these calls.
   virtual bool one_thread() const { return false; }
 };
