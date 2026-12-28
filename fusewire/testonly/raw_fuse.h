@@ -157,6 +157,8 @@ class RawFuse {
     // With `passthrough`: how many filesystems may lie on one another, the
     // FUSE one included (fs/fuse/backing.c:fuse_backing_open's ELOOP).
     uint32_t max_stack_depth = 1;
+    // The INIT reply's max_background; 0 leaves the kernel its own.
+    uint16_t max_background = 0;
     // FUSE_ASYNC_READ, which dcfs grants: a readahead does not wait for its
     // reply.
     bool async_read = false;
@@ -669,6 +671,7 @@ class RawFuse {
       s.Send(h.unique,
              EncodeInit(grants,
                         {.max_readahead = r.offer.max_readahead,
+                         .max_background = s.options_.max_background,
                          .max_write = kMaxWrite,
                          .time_gran = 1,
                          .max_stack_depth = s.options_.passthrough
