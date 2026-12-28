@@ -98,7 +98,7 @@ build --linkopt -Wl,--fatal-warnings
 build --dynamic_mode=off
 
 # The lint's: the old code is in dcfs, and the new in fusewire.
-build --@bedrock//tools/style_matchers:namespaces=dcfs,fusewire
+build --@bedrock//tools/style_matchers:namespaces=dcfs,fusewire,loopback
 
 # The checks of the shared rules, on each target that is built (README.md, "The
 # rules"), and what they let pass.
