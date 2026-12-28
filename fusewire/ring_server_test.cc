@@ -347,6 +347,69 @@ TEST_F(RingServerTest, OneThreadServesWhereItsCallerMayRun) {
   threads.reset();
 }
 
+// Answers each request at once, and says where the thread may run once it has
+// had a good many.
+class BoundRecorder final : public RequestServer {
+ public:
+  co::Co<absl::StatusOr<size_t>> Serve(RingSlot &) override
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    Count();
+    co_return size_t{0};
+  }
+  co::Co<absl::Status> Forget(std::span<const dcfs::ForgetOne>) override {
+    co_return absl::OkStatus();
+  }
+
+  absl::StatusOr<std::vector<RingThread>> Wait()
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    absl::MutexLock lock(mutex_);
+    auto enough = [&]() ABSL_SHARED_LOCKS_REQUIRED(mutex_) {
+      return count_ >= kEnough;
+    };
+    mutex_.Await(absl::Condition(&enough));
+    return place_;
+  }
+
+ private:
+  // chosen: several rounds of a thread with the queues of a few CPUs.
+  static constexpr size_t kEnough = 10000;
+
+  void Count() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    absl::MutexLock lock(mutex_);
+    if (++count_ == kEnough) place_ = RingThreadsHere();
+  }
+
+  absl::Mutex mutex_;
+  size_t count_ ABSL_GUARDED_BY(mutex_) = 0;
+  // Once it has counted enough.
+  absl::StatusOr<std::vector<RingThread>> place_ ABSL_GUARDED_BY(mutex_);
+};
+
+// /dev/null has a request for each queue in each round, so of one queue all
+// come from CPU 0.
+// No proof tried: crux-llvm runs no coroutine and no kernel.
+TEST_F(RingServerTest, OneThreadRunsWhereAllItsRequestsComeFrom) {
+  ASSERT_OK_AND_ASSIGN(int possible, PossibleCpus());
+  std::vector<int> only_first = {0};
+  bool may_run_there = plan_.front().cpu == 0;
+  for (int queues : {1, possible}) {
+    SCOPED_TRACE(queues);
+    ASSERT_OK_AND_ASSIGN(bedrock::FileDescriptor device,
+                         bedrock::syscalls::open("/dev/null", O_RDWR));
+    BoundRecorder server;
+    std::optional<RingServer> threads(std::in_place, device, kNoMount,
+                                      kPayloadSize, server, *pool_,
+                                      [](const absl::Status &) {});
+    ASSERT_THAT(threads->StartOne(static_cast<uint16_t>(queues)), IsOk());
+    EXPECT_THAT(server.Wait(),
+                IsOkAndHolds(queues == 1 && may_run_there
+                                 ? PlanRingThreads(possible, only_first)
+                                 : plan_));
+    ASSERT_THAT(bedrock::syscalls::dup2(file_, device), IsOk());
+    threads.reset();
+  }
+}
+
 TEST_F(RingServerTest, AStartThatTheKernelRefusesFails) {
   auto on_failure = [](const absl::Status &status) {
     ADD_FAILURE() << "Start says it: " << status;

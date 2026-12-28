@@ -529,7 +529,9 @@ concept HasWork = requires(F &files) {
 // Coroutines still take turns at each co_await. The methods, the destructors of
 // nodes and open files, and whatever else the connection calls are then never
 // run at the same moment. It is slower where programs call from several CPUs.
-// Without it: false.
+// While they call from one, the thread is bound to that CPU, and so is a thread
+// or a program that a method starts: it sets its own affinity
+// (sched_setaffinity(2)) or is started on the pool. Without it: false.
 template <typename F>
 concept HasOneThread = requires {
   { F::kOneThread } -> std::same_as<const bool &>;

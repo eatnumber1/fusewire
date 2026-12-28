@@ -174,9 +174,13 @@ one thread for each CPU that the process may use, fixed to that CPU. The queue
 of any other CPU goes to the thread with the nearest number.
 
 A file system that says `kOneThread` has one thread for all of the queues, so
-that its code needs no locks against itself. That thread is not fixed to a CPU:
-the process has other threads, which would have to share it. dircachefs wants
-it, because its state is written for one thread.
+that its code needs no locks against itself. dircachefs wants it, because its
+state is written for one thread. That thread is not fixed to a CPU, but follows
+the programs (`NearCallers`): once 16 requests in a row came from one CPU it is
+bound to that one, until others come. The kernel would otherwise wake it on
+another, idle CPU for each request. On the example loopback with one thread, 4
+CPUs and one program, that is 3.3 us instead of 26 for a getattr, and 18 instead
+of 113 for an open and close.
 
 A `RingSlot` is memory for one request at a time, and its reply is written over
 the request. Each slot has one coroutine, which hands the slot to the kernel,

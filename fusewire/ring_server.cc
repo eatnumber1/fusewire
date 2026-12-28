@@ -33,6 +33,7 @@
 #include "bedrock/syscalls.h"
 #include "bedrock/thread.h"
 #include "fusewire/device_messages.h"
+#include "fusewire/near_callers.h"
 #include "fusewire/own_requests.h"
 #include "fusewire/ring_slot.h"
 #include "fusewire/ring_threads.h"
@@ -50,11 +51,17 @@ namespace {
 constexpr unsigned kRingEntries = 256;
 
 // Has `own` answer its requests of one queue, and `others` serve the rest. Sets
-// `none_free` when all slots of the queue serve one. All three outlive this.
+// `none_free` when all slots of the queue serve one, and notes each in
+// `callers`. All four outlive this.
 class OwnFirst final : public SlotServer {
  public:
-  OwnFirst(OwnRequests &own, AfterForgets &others, bool &none_free)
-      : own_(own), others_(others), none_free_(none_free) {}
+  OwnFirst(uint16_t queue, OwnRequests &own, AfterForgets &others,
+           bool &none_free, NearCallers &callers)
+      : queue_(queue),
+        own_(own),
+        others_(others),
+        none_free_(none_free),
+        callers_(callers) {}
   OwnFirst(const OwnFirst &) = delete;
   OwnFirst &operator=(const OwnFirst &) = delete;
   OwnFirst(OwnFirst &&) = delete;
@@ -64,6 +71,7 @@ class OwnFirst final : public SlotServer {
   // No coroutine, so that a request costs no other than the server's.
   [[clang::coro_wrapper]] co::Co<absl::StatusOr<size_t>> Serve(
       RingSlot &slot) override {
+    callers_.Note(queue_);
     ++serving_;
     if (AllServe()) none_free_ = true;
     return own_.IsOurs(slot.header()) ? OwnRequests::Answer(slot)
@@ -77,9 +85,11 @@ class OwnFirst final : public SlotServer {
   bool AllServe() const { return serving_ == slots_; }
 
  private:
+  const uint16_t queue_;
   OwnRequests &own_;
   AfterForgets &others_;
   bool &none_free_;
+  NearCallers &callers_;
   size_t slots_ = 0;
   size_t serving_ = 0;
 };
@@ -190,7 +200,8 @@ class RingServer::Lane {
   // Hands the kernel the first slots of `queue`, with the next RunOnce.
   void Add(const bedrock::FileDescriptor &device, uint16_t queue,
            size_t payload_size) ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
-    Queue &added = queues_.emplace_back(queue, requests_, in_order_, look_);
+    Queue &added =
+        queues_.emplace_back(queue, requests_, in_order_, look_, callers_);
     for (size_t i = 0; i < kSlotsOfQueue; ++i) {
       AddSlot(added, device, payload_size);
     }
@@ -241,6 +252,10 @@ class RingServer::Lane {
                          "a wake of a ring's thread");
   }
   absl::Status RunOnce() { return ring_->RunOnce(); }
+  // Has a thread that may move run where its requests come from.
+  void FollowCallers() {
+    if (!stays_) callers_.Follow();
+  }
 
   // Has the thread interrupt the request `unique` if it has it. From any
   // thread.
@@ -315,10 +330,10 @@ class RingServer::Lane {
  private:
   // One of the kernel's queues, and its slots.
   struct Queue {
-    // The last three are OwnFirst's.
+    // OwnFirst's.
     Queue(uint16_t queue, OwnRequests &own, AfterForgets &others,
-          bool &none_free)
-        : number(queue), server(own, others, none_free) {}
+          bool &none_free, NearCallers &callers)
+        : number(queue), server(queue, own, others, none_free, callers) {}
 
     uint16_t number;
     OwnFirst server;
@@ -387,6 +402,7 @@ class RingServer::Lane {
   std::optional<co::PoolIo> blocking_;
   absl_nullable std::unique_ptr<co::Ring> ring_;
   SlotEnds ends_;
+  NearCallers callers_;
   // Whether AddFreeSlots has to look at the queues: a slot was the last free
   // one, or was added.
   bool look_ = false;
@@ -527,6 +543,7 @@ absl::Status RingServer::RunToEnd(Lane &lane, bool reported) {
     if (lane.MetTheEnd() && !std::exchange(ended, true)) CancelAll();
     if (lane.AllEnded()) return absl::OkStatus();
     lane.AddFreeSlots(device_, payload_size_);
+    lane.FollowCallers();
     if (absl::Status ran = lane.RunOnce(); !ran.ok()) {
       if (!reported) on_failure_(ran);
       return ran;
