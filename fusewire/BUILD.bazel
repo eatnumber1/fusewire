@@ -65,10 +65,6 @@ cc_library(
     name = "fuse_wire",
     srcs = ["fuse_wire.cc"],
     hdrs = ["fuse_wire.h"],
-    # It includes only headers of its direct deps. The first include of
-    # :linux_uapi_fuse that this checks, so it holds system_header to naming the
-    # header in a module map.
-    features = ["layering_check"],
     visibility = ["//visibility:public"],
     deps = [
         ":linux_uapi_fuse",
@@ -386,6 +382,7 @@ cc_test(
     srcs = ["chown_calls_test.cc"],
     deps = [
         ":chown_calls",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -779,6 +776,7 @@ cc_library(
         ":fuse_device",
         ":fuse_wire",
         ":init_choice",
+        ":linux_uapi_fuse",
         "@absl//absl/functional:function_ref",
         "@absl//absl/status",
         "@absl//absl/status:status_macros",
