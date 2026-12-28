@@ -11,7 +11,6 @@
 #include <sys/mount.h>  // IWYU pragma: keep (MNT_DETACH)
 
 #include <array>
-#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -22,6 +21,7 @@
 #include "absl/status/status.h"
 #include "absl/status/status_macros.h"
 #include "absl/status/statusor.h"
+#include "bedrock/blocking_pool.h"
 #include "bedrock/fd.h"
 #include "bedrock/status.h"
 #include "bedrock/syscalls.h"
@@ -31,7 +31,6 @@
 #include "fusewire/init_choice.h"
 #include "fusewire/kernel_ring.h"
 #include "fusewire/ring_slot.h"
-#include "ringwork/pool.h"
 
 namespace examples {
 namespace {
@@ -103,12 +102,8 @@ absl::Status ServeMount(
         choose,
     fusewire::RequestServer &server,
     absl::FunctionRef<absl::Status()> on_served) {
-  // chosen: more than the CPUs of a small machine, because the calls mostly
-  // wait for a disk, and few enough to cost nothing when idle.
-  constexpr size_t kPoolThreads = 16;
-  ASSIGN_OR_RETURN(
-      absl_nonnull std::unique_ptr<co::ThreadPool> pool,
-      co::ThreadPool::Create({.name = "pool", .threads = kPoolThreads}));
+  ASSIGN_OR_RETURN(absl_nonnull std::unique_ptr<bedrock::BlockingPool> pool,
+                   bedrock::BlockingPool::Create("pool"));
 
   ASSIGN_OR_RETURN(uint64_t served, MountDevice(mount, device));
   absl::Cleanup unmount = [&mount, served] {

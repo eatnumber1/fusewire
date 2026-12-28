@@ -22,6 +22,7 @@
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
 #include "absl/synchronization/mutex.h"
+#include "bedrock/blocking_pool.h"
 #include "bedrock/fd.h"
 #include "bedrock/status.h"
 #include "bedrock/syscalls.h"
@@ -74,7 +75,7 @@ bool IsFailure(const absl::Status &ended) { return !IsEnd(ended); }
 class RingServer::Lane {
  public:
   // Makes the ring.
-  absl::Status Open(co::ThreadPool &pool) {
+  absl::Status Open(bedrock::BlockingPool &pool) {
     ASSIGN_OR_RETURN(wake_, bedrock::syscalls::eventfd(0));
     blocking_.emplace(pool, inbox_);
     ASSIGN_OR_RETURN(ring_,

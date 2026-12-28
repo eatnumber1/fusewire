@@ -199,12 +199,12 @@ answered:
 - The queue is that of a CPU which the process may not use.
 
 **A request stays on one thread.** A coroutine runs only on the thread that its
-request came to, and that thread is fixed to its CPU. A call on the `ThreadPool`
-runs on another thread, but its answer comes back through the first thread's
-`co::Inbox`, and the coroutine goes on there. So the reply goes over the ring
-that the request came on. The kernel needs that too: a slot belongs to one queue
-and was handed over on one ring. The program that waits for the reply may have
-moved to another CPU meanwhile, which changes nothing here.
+request came to, and that thread is fixed to its CPU. A call on the
+`BlockingPool` runs on another thread, but its answer comes back through the
+first thread's `co::Inbox`, and the coroutine goes on there. So the reply goes
+over the ring that the request came on. The kernel needs that too: a slot
+belongs to one queue and was handed over on one ring. The program that waits for
+the reply may have moved to another CPU meanwhile, which changes nothing here.
 
 ### The life of a request
 
@@ -216,7 +216,7 @@ moved to another CPU meanwhile, which changes nothing here.
    names. A number that the server does not hold is `ESTALE` or `EBADF`, and no
    method is called.
 4. The method runs, on the thread that the request came to, and must not block
-   that thread. It awaits io_uring operations, or calls on the `ThreadPool`.
+   that thread. It awaits io_uring operations, or calls on the `BlockingPool`.
 5. The result is checked, recorded and encoded into the slot, and sent.
 
 ### Forgets and their order

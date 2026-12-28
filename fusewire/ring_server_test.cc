@@ -23,6 +23,7 @@
 #include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
 #include "absl/synchronization/mutex.h"
+#include "bedrock/blocking_pool.h"
 #include "bedrock/fd.h"
 #include "bedrock/status.h"
 #include "bedrock/syscalls.h"
@@ -35,7 +36,6 @@
 #include "gtest/gtest.h"
 #include "ringwork/co.h"
 #include "ringwork/event.h"
-#include "ringwork/pool.h"
 
 namespace fusewire {
 namespace {
@@ -88,14 +88,13 @@ class CpuRecorder final : public RequestServer {
 class RingServerTest : public ::testing::Test {
  protected:
   void SetUp() override {
-    ASSERT_OK_AND_ASSIGN(
-        pool_, co::ThreadPool::Create({.name = "blocking", .threads = 1}));
+    ASSERT_OK_AND_ASSIGN(pool_, bedrock::BlockingPool::Create("blocking"));
     ASSERT_OK_AND_ASSIGN(plan_, RingThreadsHere());
     std::string path = ::testing::TempDir() + "/file.XXXXXX";
     ASSERT_OK_AND_ASSIGN(file_, bedrock::syscalls::mkstemp(path));
   }
 
-  absl_nullable std::unique_ptr<co::ThreadPool> pool_;
+  absl_nullable std::unique_ptr<bedrock::BlockingPool> pool_;
   std::vector<RingThread> plan_;
   bedrock::FileDescriptor file_;
   CpuRecorder server_;
