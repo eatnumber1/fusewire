@@ -7,6 +7,7 @@
 #include <sys/types.h>
 
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <utility>
@@ -27,10 +28,24 @@
 #include "fusewire/fuse_wire.h"
 #include "fusewire/init_answer.h"
 #include "fusewire/init_choice.h"
+#include "fusewire/ring_server.h"
 #include "fusewire/ring_slot.h"
 #include "fusewire/ring_threads.h"
 
 namespace fusewire {
+namespace {
+
+// Starts `threads`, as many as `server` wants and as fits this machine.
+absl::Status StartHere(const RequestServer &server, RingServer &threads) {
+  if (server.one_thread()) {
+    ASSIGN_OR_RETURN(int queues, PossibleCpus());
+    return threads.StartOne(static_cast<uint16_t>(queues));
+  }
+  ASSIGN_OR_RETURN(std::vector<RingThread> plan, RingThreadsHere());
+  return threads.Start(plan);
+}
+
+}  // namespace
 
 absl::StatusOr<absl_nonnull std::unique_ptr<Connection>> Connection::Start(
     const bedrock::FileDescriptor &device, const std::string &mountpoint,
@@ -46,11 +61,10 @@ absl::StatusOr<absl_nonnull std::unique_ptr<Connection>> Connection::Start(
   // From here on its destructor ends the connection.
   auto connection = absl::WrapUnique(new Connection(device, std::move(abort)));
   ASSIGN_OR_RETURN(size_t payload_size, AnswerInit(device, choose));
-  ASSIGN_OR_RETURN(std::vector<RingThread> plan, RingThreadsHere());
   dev_t mount = makedev(root.stx_dev_major, root.stx_dev_minor);
   connection->threads_.emplace(device, mount, payload_size, server, pool,
                                connection->on_failure_);
-  RETURN_IF_ERROR(connection->threads_->Start(plan));
+  RETURN_IF_ERROR(StartHere(server, *connection->threads_));
   return connection;
 }
 

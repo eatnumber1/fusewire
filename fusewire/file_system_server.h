@@ -82,6 +82,7 @@ class FileSystemServer final : public RequestServer {
     }
     co_return absl::OkStatus();
   }
+  bool one_thread() const override { return WantsOneThread<F>(); }
   bool ForgetsFirst(const RingSlot &slot) const override {
     if constexpr (HasForgetsFirst<F>) {
       return file_system_.ForgetsFirst(

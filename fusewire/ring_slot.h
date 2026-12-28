@@ -71,6 +71,9 @@ class RequestServer : public SlotServer {
   // on the request's thread before Serve. One that is cancelled meanwhile is
   // served at once.
   virtual bool ForgetsFirst(const RingSlot &slot) const;
+
+  // Whether one thread is to make all of these calls.
+  virtual bool one_thread() const { return false; }
 };
 
 // Memory that the kernel puts one request at a time into and takes its reply

@@ -41,10 +41,14 @@ std::vector<RingThread> PlanRingThreads(int possible,
   return threads;
 }
 
-absl::StatusOr<std::vector<RingThread>> RingThreadsHere() {
+absl::StatusOr<int> PossibleCpus() {
   ASSIGN_OR_RETURN(std::string possible,
                    bedrock::ReadProcFile("/sys/devices/system/cpu/possible"));
-  ASSIGN_OR_RETURN(int count, CountCpus(possible));
+  return CountCpus(possible);
+}
+
+absl::StatusOr<std::vector<RingThread>> RingThreadsHere() {
+  ASSIGN_OR_RETURN(int count, PossibleCpus());
   ASSIGN_OR_RETURN(cpu_set_t mask, bedrock::syscalls::sched_getaffinity(0));
   constexpr size_t kBits = std::numeric_limits<uint64_t>::digits;
   // What CPU_ISSET reads: -Wunsafe-buffer-usage refuses that macro.
