@@ -4,7 +4,9 @@
 // encoded field by field against the kernel's structs.
 #include "fusewire/fuse_wire.h"
 
+#include <fcntl.h>
 #include <linux/fuse.h>
+#include <linux/stat.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <sys/sysmacros.h>
@@ -185,9 +187,8 @@ TEST(FuseWireDecodeTest, OnlyForgetsAndInterruptsAwaitNoReply) {
 TEST(FuseWireDecodeTest, AnUnknownOrUnservedOpcodeIsUnsupported) {
   // chosen: an opcode no protocol minor has.
   constexpr uint32_t kUnknownOpcode = 9999;
-  for (uint32_t opcode :
-       {uint32_t{FUSE_GETLK}, uint32_t{FUSE_SETLK}, uint32_t{FUSE_POLL},
-        uint32_t{FUSE_STATX}, uint32_t{FUSE_SYNCFS}, kUnknownOpcode}) {
+  for (uint32_t opcode : {uint32_t{FUSE_GETLK}, uint32_t{FUSE_SETLK},
+                          uint32_t{FUSE_POLL}, kUnknownOpcode}) {
     SCOPED_TRACE(opcode);
     std::string message = Message(opcode, "xyz");
     absl::StatusOr<DecodedRequest> decoded = Decode(message);
@@ -209,6 +210,18 @@ TEST(FuseWireDecodeTest, ANameLongerThanNameMaxIsTakenWhole) {
   std::string name(kLongName, 'n');
   std::string lookup_message = Message(FUSE_LOOKUP, Name(name));
   EXPECT_EQ(DecodeAs<LookupRequest>(lookup_message).name, name);
+}
+
+// ---- What STATX asks for ----
+
+TEST(FuseWireDecodeTest, StatxSaysWhatTheProgramAskedFor) {
+  fuse_statx_in statx = {};
+  statx.sx_flags = AT_STATX_FORCE_SYNC;
+  statx.sx_mask = STATX_BASIC_STATS | STATX_BTIME;
+  std::string message = Message(FUSE_STATX, Raw(statx));
+  StatxRequest request = DecodeAs<StatxRequest>(message);
+  EXPECT_EQ(request.flags, statx.sx_flags);
+  EXPECT_EQ(request.mask, statx.sx_mask);
 }
 
 // ---- Refusals, opcode by opcode ----
@@ -235,6 +248,7 @@ std::vector<Fixed> FixedRequests() {
       {FUSE_FORGET, Raw(fuse_forget_in{})},
       {FUSE_INTERRUPT, Raw(fuse_interrupt_in{})},
       {FUSE_GETATTR, Raw(fuse_getattr_in{})},
+      {FUSE_STATX, Raw(fuse_statx_in{})},
       {FUSE_SETATTR, Raw(fuse_setattr_in{})},
       {FUSE_ACCESS, Raw(fuse_access_in{})},
       {FUSE_OPEN, Raw(fuse_open_in{})},
@@ -248,6 +262,7 @@ std::vector<Fixed> FixedRequests() {
       {FUSE_FSYNC, Raw(fuse_fsync_in{})},
       {FUSE_FSYNCDIR, Raw(fuse_fsync_in{})},
       {FUSE_FLUSH, Raw(fuse_flush_in{})},
+      {FUSE_SYNCFS, Raw(fuse_syncfs_in{})},
       {FUSE_IOCTL, Raw(fuse_ioctl_in{})},
       {FUSE_FALLOCATE, Raw(fuse_fallocate_in{})},
       {FUSE_LSEEK, Raw(fuse_lseek_in{})},
@@ -447,6 +462,14 @@ TEST(FuseWireDecodeTest, AFieldWithoutItsFlagIsNoneOfTheRequest) {
   message = Message(FUSE_GETATTR, Raw(getattr));
   EXPECT_EQ(DecodeAs<GetattrRequest>(message).fh, kFh);
 
+  fuse_statx_in statx = {};
+  statx.fh = kFh;
+  message = Message(FUSE_STATX, Raw(statx));
+  EXPECT_EQ(DecodeAs<StatxRequest>(message).fh, std::nullopt);
+  statx.getattr_flags = FUSE_GETATTR_FH;
+  message = Message(FUSE_STATX, Raw(statx));
+  EXPECT_EQ(DecodeAs<StatxRequest>(message).fh, kFh);
+
   fuse_setattr_in setattr = {};
   setattr.fh = kFh;
   message = Message(FUSE_SETATTR, Raw(setattr));
@@ -636,6 +659,41 @@ TEST(FuseWireEncodeTest, EntryAndAttr) {
   EXPECT_EQ(attr.attr_valid_nsec, kNanoseconds);
   EXPECT_EQ(attr.dummy, 0u);
   ExpectAttrOf(attr.attr, SomeStat());
+}
+
+void ExpectTimeOf(const fuse_sx_time &time, const struct timespec &want) {
+  EXPECT_EQ(time.tv_sec, want.tv_sec);
+  EXPECT_EQ(time.tv_nsec, want.tv_nsec);
+}
+
+TEST(FuseWireEncodeTest, StatxHasTheBirthTimeOnlyIfItIsKnown) {
+  struct stat st = SomeStat();
+  absl::Time birth = absl::FromUnixSeconds(-1) + absl::Nanoseconds(1);
+  auto out = As<fuse_statx_out>(EncodeStatx(st, birth, absl::Seconds(kNode)));
+  EXPECT_EQ(out.attr_valid, kNode);
+  EXPECT_EQ(out.attr_valid_nsec, 0u);
+  EXPECT_EQ(out.flags, 0u);
+  const fuse_statx &stat = out.stat;
+  EXPECT_EQ(stat.mask, STATX_BASIC_STATS | STATX_BTIME);
+  EXPECT_EQ(stat.ino, st.st_ino);
+  EXPECT_EQ(stat.mode, st.st_mode);
+  EXPECT_EQ(stat.nlink, st.st_nlink);
+  EXPECT_EQ(stat.uid, st.st_uid);
+  EXPECT_EQ(stat.gid, st.st_gid);
+  EXPECT_EQ(stat.size, static_cast<uint64_t>(st.st_size));
+  EXPECT_EQ(stat.blksize, static_cast<uint32_t>(st.st_blksize));
+  EXPECT_EQ(stat.blocks, static_cast<uint64_t>(st.st_blocks));
+  EXPECT_EQ(stat.rdev_major, kLargestMajor);
+  EXPECT_EQ(stat.rdev_minor, kLargestMinor);
+  ExpectTimeOf(stat.atime, st.st_atim);
+  ExpectTimeOf(stat.mtime, st.st_mtim);
+  ExpectTimeOf(stat.ctime, st.st_ctim);
+  ExpectTimeOf(stat.btime, {.tv_sec = -1, .tv_nsec = 1});
+
+  auto unknown =
+      As<fuse_statx_out>(EncodeStatx(st, std::nullopt, absl::ZeroDuration()));
+  EXPECT_EQ(unknown.stat.mask, uint32_t{STATX_BASIC_STATS});
+  ExpectTimeOf(unknown.stat.btime, {});
 }
 
 TEST(FuseWireEncodeTest, ANegativeEntryIsNodeZero) {

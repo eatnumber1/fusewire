@@ -7,7 +7,6 @@
 // directory's own at that moment. It is the example of a file system on this
 // library: to write another, replace the methods and keep serve.cc.
 
-#include <sys/stat.h>
 #include <sys/statvfs.h>
 
 #include <cstddef>
@@ -73,6 +72,10 @@ class Loopback final : public fusewire::FileSystem {
       const Header &header, fusewire::Node &node,
       fusewire::OpenFile *absl_nullable file,
       const dcfs::GetattrRequest &request) override;
+  co::Co<absl::StatusOr<fusewire::StatxReply>> Statx(
+      const Header &header, fusewire::Node &node,
+      fusewire::OpenFile *absl_nullable file,
+      const dcfs::StatxRequest &request) override;
   co::Co<absl::StatusOr<fusewire::AttrReply>> Setattr(
       const Header &header, fusewire::Node &node,
       fusewire::OpenFile *absl_nullable file,
@@ -86,6 +89,10 @@ class Loopback final : public fusewire::FileSystem {
   co::Co<absl::StatusOr<struct statvfs>> Statfs(
       const Header &header, fusewire::Node &node,
       const dcfs::StatfsRequest &request) override;
+  // Synchronizes the file system that the root of the source is on, not those
+  // that are mounted below it.
+  co::Co<absl::Status> Syncfs(const Header &header, fusewire::Node &node,
+                              const dcfs::SyncfsRequest &request) override;
 
   co::Co<absl::StatusOr<std::string>> Getxattr(
       const Header &header, fusewire::Node &node,
@@ -163,8 +170,10 @@ class Loopback final : public fusewire::FileSystem {
   co::Co<absl::StatusOr<fusewire::Entry>> KnownEntry(const SourceNode &parent,
                                                      std::string_view name);
   // The attributes of `name` in `parent`, or of `parent` itself without one.
-  co::Co<absl::StatusOr<struct stat>> Attributes(const SourceNode &parent,
-                                                 std::string_view name) const;
+  // The kernel must not keep them: the source can change without its hearing of
+  // it.
+  co::Co<absl::StatusOr<fusewire::StatxReply>> Attributes(
+      const SourceNode &parent, std::string_view name) const;
 
   SourceNodes &nodes_;
   Closer &closer_;

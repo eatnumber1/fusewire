@@ -54,6 +54,7 @@ bool IsInitFlag(InitFlag flag) {
     case InitFlag::kInitExt:
     case InitFlag::kPassthrough:
     case InitFlag::kOverIoUring:
+    case InitFlag::kHasSyncfs:
       return true;
   }
   return false;

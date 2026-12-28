@@ -71,6 +71,8 @@ absl::StatusOr<struct stat> ChangeAttributes(
     const SourceNode &node, const dcfs::SetattrRequest &request);
 absl::StatusOr<std::string> ReadLink(const SourceNode &node);
 absl::StatusOr<struct statvfs> StatFileSystem(const SourceNode &node);
+// Makes durable all of the file system that the directory `node` is on.
+absl::Status SyncFileSystem(const SourceNode &node);
 
 absl::StatusOr<std::string> GetXattr(const SourceNode &node,
                                      std::string_view name);

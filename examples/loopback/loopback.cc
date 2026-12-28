@@ -46,6 +46,7 @@ using ::fusewire::AttrReply;
 using ::fusewire::Created;
 using ::fusewire::Entry;
 using ::fusewire::Opened;
+using ::fusewire::StatxReply;
 
 // A file or directory of the source that a program has open.
 class SourceFile final : public fusewire::OpenFile {
@@ -107,8 +108,14 @@ struct stat StatOf(const struct statx &stx) {
   return st;
 }
 
-// Attributes that the kernel must not keep: the source can change without its
-// hearing of it.
+// When the object was made, if its file system says so.
+std::optional<absl::Time> BirthOf(const struct statx &stx) {
+  if ((stx.stx_mask & STATX_BTIME) == 0) return std::nullopt;
+  return absl::FromUnixSeconds(stx.stx_btime.tv_sec) +
+         absl::Nanoseconds(stx.stx_btime.tv_nsec);
+}
+
+// As Loopback::Attributes, not for the kernel to keep.
 AttrReply AttrOf(const struct stat &st) {
   return {.attr = st, .timeout = absl::ZeroDuration()};
 }
@@ -147,7 +154,7 @@ absl::StatusOr<dcfs::InitChoice> Loopback::Init(
   // Not READDIRPLUS, which would look up every name of a directory, for
   // attributes that are not kept.
   for (dcfs::InitFlag flag : {kAsyncRead, kBigWrites, kAutoInvalData, kAsyncDio,
-                              kInitExt, kPosixAcl, kDontMask}) {
+                              kInitExt, kPosixAcl, kDontMask, kHasSyncfs}) {
     grants.Grant(flag);
   }
   if (nodes_.Lasting()) grants.Grant(kExportSupport);
@@ -186,30 +193,33 @@ co::Co<absl::StatusOr<Entry>> Loopback::Lookup(
 
 co::Co<absl::StatusOr<Entry>> Loopback::KnownEntry(const SourceNode &parent,
                                                    std::string_view name) {
-  absl::StatusOr<struct stat> found = co_await Attributes(parent, name);
+  absl::StatusOr<StatxReply> found = co_await Attributes(parent, name);
   if (!found.ok()) co_return found.status();
-  std::shared_ptr<SourceNode> node = nodes_.Find(IdentityOf(*found));
+  std::shared_ptr<SourceNode> node = nodes_.Find(IdentityOf(found->attr));
   if (node == nullptr) co_return Entry{};
   // The object of `found` may have been deleted since, and its inode number
   // given to the one of `node`. No other gets it from here on.
-  absl::StatusOr<struct stat> still = co_await Attributes(parent, name);
+  absl::StatusOr<StatxReply> still = co_await Attributes(parent, name);
   if (!still.ok()) co_return still.status();
-  if (IdentityOf(*still) != node->identity()) co_return Entry{};
-  co_return EntryOf(std::move(node), *still);
+  if (IdentityOf(still->attr) != node->identity()) co_return Entry{};
+  co_return EntryOf(std::move(node), still->attr);
 }
 
-co::Co<absl::StatusOr<struct stat>> Loopback::Attributes(
+co::Co<absl::StatusOr<StatxReply>> Loopback::Attributes(
     const SourceNode &parent, std::string_view name) const {
   constexpr int kFlags = AT_SYMLINK_NOFOLLOW | AT_EMPTY_PATH;
+  constexpr unsigned int kMask = STATX_BASIC_STATS | STATX_BTIME;
   // Other file systems than the root's may ask a server.
   absl::StatusOr<struct statx> stx =
       nodes_.OnLocalRoot(parent)
-          ? co_await co::Shielded(ring::statx_from_memory(
-                parent.fd(), name, kFlags, STATX_BASIC_STATS))
+          ? co_await co::Shielded(
+                ring::statx_from_memory(parent.fd(), name, kFlags, kMask))
           : co_await co::Shielded(
-                ring::statx(parent.fd(), name, kFlags, STATX_BASIC_STATS));
+                ring::statx(parent.fd(), name, kFlags, kMask));
   if (!stx.ok()) co_return stx.status();
-  co_return StatOf(*stx);
+  co_return StatxReply{.attr = StatOf(*stx),
+                       .birth_time = BirthOf(*stx),
+                       .timeout = absl::ZeroDuration()};
 }
 
 co::Co<absl::StatusOr<Entry>> Loopback::LookupId(const Header & /*header*/,
@@ -246,13 +256,13 @@ co::Co<absl::StatusOr<Entry>> Loopback::Link(const Header & /*header*/,
   absl::Status linked = co_await co::Shielded(ring::linkat(
       object.fd(), "", SourceOf(parent).fd(), request.newname, AT_EMPTY_PATH));
   if (!linked.ok()) co_return linked;
-  absl::StatusOr<struct stat> st = co_await Attributes(object, "");
+  absl::StatusOr<StatxReply> st = co_await Attributes(object, "");
   if (!st.ok()) co_return st.status();
   std::shared_ptr<SourceNode> linked_node = nodes_.Find(object.identity());
   if (linked_node == nullptr) {
     co_return absl::InternalError("the kernel linked a node it does not know");
   }
-  co_return EntryOf(std::move(linked_node), *st);
+  co_return EntryOf(std::move(linked_node), st->attr);
 }
 
 co::Co<absl::Status> Loopback::Unlink(const Header & /*header*/,
@@ -282,9 +292,16 @@ co::Co<absl::StatusOr<AttrReply>> Loopback::Getattr(
     const Header & /*header*/, fusewire::Node &node,
     fusewire::OpenFile *absl_nullable /*file*/,
     const dcfs::GetattrRequest & /*request*/) {
-  absl::StatusOr<struct stat> st = co_await Attributes(SourceOf(node), "");
+  absl::StatusOr<StatxReply> st = co_await Attributes(SourceOf(node), "");
   if (!st.ok()) co_return st.status();
-  co_return AttrOf(*st);
+  co_return AttrOf(st->attr);
+}
+
+co::Co<absl::StatusOr<StatxReply>> Loopback::Statx(
+    const Header & /*header*/, fusewire::Node &node,
+    fusewire::OpenFile *absl_nullable /*file*/,
+    const dcfs::StatxRequest & /*request*/) {
+  co_return co_await Attributes(SourceOf(node), "");
 }
 
 co::Co<absl::StatusOr<AttrReply>> Loopback::Setattr(
@@ -313,6 +330,12 @@ co::Co<absl::StatusOr<struct statvfs>> Loopback::Statfs(
     const Header & /*header*/, fusewire::Node &node,
     const dcfs::StatfsRequest & /*request*/) {
   co_return co_await OnPool([&] { return StatFileSystem(SourceOf(node)); });
+}
+
+co::Co<absl::Status> Loopback::Syncfs(const Header & /*header*/,
+                                      fusewire::Node &node,
+                                      const dcfs::SyncfsRequest & /*request*/) {
+  co_return co_await OnPool([&] { return SyncFileSystem(SourceOf(node)); });
 }
 
 co::Co<absl::StatusOr<std::string>> Loopback::Getxattr(

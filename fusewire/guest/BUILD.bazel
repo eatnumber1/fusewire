@@ -86,6 +86,7 @@ ring_guest_test(
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
         "@absl//absl/synchronization",
+        "@absl//absl/time",
         "@bedrock//bedrock:backing_syscalls",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",

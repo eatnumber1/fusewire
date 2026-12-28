@@ -45,6 +45,7 @@ inline constexpr size_t kFuseInHeaderSize = 40;   // fuse_in_header
 inline constexpr size_t kFuseOutHeaderSize = 16;  // fuse_out_header
 inline constexpr size_t kFuseEntryOutSize = 128;  // fuse_entry_out
 inline constexpr size_t kFuseAttrOutSize = 104;   // fuse_attr_out
+inline constexpr size_t kFuseStatxOutSize = 288;  // fuse_statx_out
 inline constexpr size_t kFuseOpenOutSize = 16;    // fuse_open_out
 // CREATE's and TMPFILE's reply: fuse_entry_out, then fuse_open_out.
 inline constexpr size_t kFuseCreateOutSize =
@@ -142,6 +143,13 @@ WireBytes<kFuseEntryOutSize> EncodeEntry(const EntryReply &entry);
 // GETATTR's and SETATTR's reply.
 WireBytes<kFuseAttrOutSize> EncodeAttr(const struct stat &attr,
                                        absl::Duration attr_timeout);
+// STATX's reply: every attribute of `attr` and, if it is known, when the object
+// was made. No device number of `attr` is sent: the kernel gives the mount's
+// (fs/fuse/dir.c:fuse_fillattr, Linux v7.3.9).
+// Pinned: HeldNodesTest.AProgramGetsTheTimeAFileWasMade
+WireBytes<kFuseStatxOutSize> EncodeStatx(const struct stat &attr,
+                                         std::optional<absl::Time> birth_time,
+                                         absl::Duration attr_timeout);
 
 // OPEN's and OPENDIR's reply, and half of CREATE's. dcfs sets none of
 // libfuse's other open flags (direct_io, keep_cache and the rest are never
@@ -261,6 +269,13 @@ enum class InitFlag : uint64_t {
   kPassthrough = uint64_t{1} << 37,
   // Granted by AnswerInit alone (init_answer.h).
   kOverIoUring = uint64_t{1} << 41,
+  // FUSE_HAS_SYNCFS (Linux 7.4, protocol 7.47): syncfs(2) and sync(2) wait for
+  // the server's answer to SYNCFS. A mount without it gets none, but for
+  // virtio-fs and, since Linux 6.18, fuseblk (fs/fuse/inode.c:fuse_sync_fs).
+  // The kernel ignores the grant if whoever opened /dev/fuse had no
+  // CAP_SYS_ADMIN in the initial user namespace (fs/fuse/inode.c:
+  // fuse_syncfs_enable, Linux v7.4).
+  kHasSyncfs = uint64_t{1} << 44,
 };
 
 // What the kernel's INIT offers, decoded once.
@@ -347,6 +362,16 @@ struct BatchForgetRequest {
 struct GetattrRequest {
   // Under FUSE_GETATTR_FH: the handle of the open file stat'ed.
   std::optional<uint64_t> fh;
+};
+// A GETATTR of a program that asks for the birth time too. The kernel falls
+// back to GETATTR for good at an ENOSYS.
+struct StatxRequest {
+  // As GetattrRequest's.
+  std::optional<uint64_t> fh;
+  // statx(2)'s flags and mask. Linux v7.3.9 sends no flag, and always the mask
+  // of the basic attributes and the birth time (fs/fuse/dir.c:fuse_do_statx).
+  uint32_t flags = 0;
+  uint32_t mask = 0;
 };
 // The attributes a SETATTR changes: the kernel's FATTR_* bits that libfuse
 // passes on (lib/fuse_lowlevel.c:_do_setattr, libfuse 3.18.2), and one flag
@@ -473,6 +498,9 @@ struct FsyncdirRequest {
   uint64_t fh = 0;
   bool datasync = false;
 };
+// syncfs(2) or sync(2) of the whole mount, of which the header has the root
+// (InitFlag::kHasSyncfs).
+struct SyncfsRequest {};
 // The opcode header is fuse_setxattr_in's first 8 bytes
 // (FUSE_COMPAT_SETXATTR_IN_SIZE): dcfs never grants FUSE_SETXATTR_EXT,
 // which would add setxattr_flags.
@@ -547,8 +575,8 @@ struct CopyFileRangeRequest {
   CopyWidth width = CopyWidth::kNarrow;
 };
 // An opcode dcfs answers ENOSYS (the note's section 1.2: locks, BMAP, POLL,
-// STATX, SYNCFS, the DAX mappings, NOTIFY_REPLY), or one this protocol does
-// not know. The header's opcode says which.
+// the DAX mappings, NOTIFY_REPLY), or one this protocol does not know. The
+// header's opcode says which.
 struct UnsupportedRequest {};
 
 using RequestBody = std::variant<
@@ -561,7 +589,7 @@ using RequestBody = std::variant<
     SetxattrRequest, GetxattrRequest, ListxattrRequest, RemovexattrRequest,
     FlushRequest, AccessRequest, CreateRequest, TmpfileRequest,
     InterruptRequest, FuseIoctlRequest, FallocateRequest, LseekRequest,
-    CopyFileRangeRequest, UnsupportedRequest>;
+    CopyFileRangeRequest, StatxRequest, SyncfsRequest, UnsupportedRequest>;
 
 struct DecodedRequest {
   RequestHeader header;
