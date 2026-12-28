@@ -5,9 +5,11 @@
 #include <cstddef>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "absl/algorithm/container.h"
+#include "absl/base/nullability.h"
 #include "absl/container/btree_map.h"
 #include "absl/container/btree_set.h"
 #include "absl/status/status.h"
@@ -17,6 +19,7 @@
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_join.h"
 #include "absl/strings/str_split.h"
+#include "absl/strings/strip.h"
 #include "bedrock/status.h"
 
 namespace dcfs {
@@ -24,44 +27,89 @@ namespace {
 
 // The write of an answer.
 constexpr std::string_view kWrite = "fs/fuse/dev.c:fuse_dev_do_write";
-constexpr std::string_view kRefusal = " | then returns -EINVAL | ";
-// A condition of the answers to an INTERRUPT alone: it stands in the branch of
-// `oh.unique & FUSE_INT_REQ_BIT`. fusewire answers none (AwaitsReply), so it is
-// no rule of the proof's.
-constexpr std::string_view kOfInterrupts =
-    "nbytes != sizeof(struct fuse_out_header)";
-// The rules of the function that a person read (reply_rules_read.txt), which
-// the generated header does not have. harness_reply.cc holds the one of an
-// error's length by a type and names the one of the unique among what it
-// trusts; the other two are of notifications. Another asks to be looked at.
-constexpr auto kRead = std::to_array<std::string_view>(
-    {"answer-to-a-request", "error-is-the-header-alone", "notify-after-init",
-     "notify-code"});
+// A row of the function: `if `C`, which is `D` where W | then ...`.
+struct Rule {
+  // With what its macros stand for, where the row says that.
+  std::string_view condition;
+  std::string_view where;  // empty where the row says none
+  std::string_view ends;   // from its `then` on, but for whose answer it is
 
-// The condition of `row`, with what its macros stand for where the row says
-// that: "... if `C`, which is `D` | then ...".
-absl::StatusOr<std::string_view> ConditionOf(std::string_view row) {
-  std::vector<std::string_view> quoted = absl::StrSplit(row, '`');
-  // What the quotes split a row into: what is before, in and after the one
-  // pair, or the two.
-  constexpr size_t kPlain = 3;
-  constexpr size_t kExpanded = 5;  // of two pairs
-  bool expanded = quoted.size() == kExpanded && quoted[2] == ", which is ";
-  if (!absl::EndsWith(quoted[0], " if ") ||
-      absl::EndsWith(quoted[0], " holds if ") ||
-      (quoted.size() != kPlain && !expanded) ||
-      !absl::StartsWith(quoted.back(), kRefusal)) {
+  auto operator<=>(const Rule &other) const = default;
+};
+
+constexpr std::string_view kRefusal = "then returns -EINVAL | else goes on";
+constexpr std::string_view kIsGone = "then returns -ENOENT | else goes on";
+// Where a condition is of a notification, which is no answer; of any answer;
+// and of one that is not to an INTERRUPT.
+constexpr std::string_view kOfNotifications = "`!oh.unique`";
+constexpr std::string_view kOfAnswers = "not `!oh.unique`";
+constexpr std::string_view kOfRequests =
+    "not `!oh.unique`, not `oh.unique & FUSE_INT_REQ_BIT`, which is "
+    "`oh.unique & (1ULL << 0)`";
+// The rows of the function that are not in the generated header, each of which
+// a kernel has once. A row that is neither one of these, to the letter, nor a
+// refusal of what the header says asks to be looked at.
+constexpr auto kOthers = std::to_array<Rule>({
+    // Whether the connection is still there, and whether the unique is that of
+    // a request: harness_reply.cc names the unique among what it trusts.
+    {.condition = "!fpq->connected", .where = kOfRequests, .ends = kIsGone},
+    {.condition = "!req", .where = kOfAnswers, .ends = kIsGone},
+    {.condition = "fpq->connected",
+     .where = kOfAnswers,
+     .ends = "then goes on | else returns -ENOENT"},
+    // Of an answer with an error, that it is the header alone: harness_reply.cc
+    // holds that by a type.
+    {.condition = "nbytes != sizeof(oh)",
+     .where = "`oh.error`, not `!oh.unique`, not `oh.unique & "
+              "FUSE_INT_REQ_BIT`, which is `oh.unique & (1ULL << 0)`",
+     .ends = "then returns -EINVAL or -ENOENT | else goes on"},
+    // Of the answers to an INTERRUPT alone. fusewire answers none
+    // (AwaitsReply).
+    {.condition = "nbytes != sizeof(struct fuse_out_header)",
+     .where = "`oh.unique & FUSE_INT_REQ_BIT`, which is `oh.unique & "
+              "(1ULL << 0)`, not `!oh.unique`",
+     .ends = kRefusal},
+    // What an answer with an error comes to: the rows above, or that it is
+    // taken.
+    {.condition = "oh.error",
+     .where = kOfRequests,
+     .ends = "then returns -EINVAL or -ENOENT or 0 or goes on | else goes on"},
+});
+
+// What `rest` has before the first `end`, which are both taken from it.
+std::string_view TakeTo(std::string_view end, std::string_view &rest) {
+  std::pair<std::string_view, std::string_view> parts =
+      absl::StrSplit(rest, absl::MaxSplits(end, 1));
+  rest = parts.second;
+  return parts.first;
+}
+
+absl::StatusOr<Rule> RuleOf(std::string_view row) {
+  std::string_view rest = row;
+  std::string_view before = TakeTo("`", rest);
+  Rule rule;
+  rule.condition = TakeTo("`", rest);
+  if (absl::ConsumePrefix(&rest, ", which is `")) {
+    rule.condition = TakeTo("`", rest);
+  }
+  if (absl::ConsumePrefix(&rest, " where ")) {
+    rule.where = TakeTo(" | ", rest);
+  } else if (!absl::ConsumePrefix(&rest, " | ")) {
+    rest = "";
+  }
+  if (!absl::EndsWith(before, " if ") || absl::EndsWith(before, " holds if ") ||
+      !absl::StartsWith(rest, "then ")) {
     return InvalidArgumentErrorBuilder()
            << "a rule of an answer's write this cannot read: " << row;
   }
-  return quoted[quoted.size() - 2];
+  rule.ends = TakeTo(" | for=", rest);
+  return rule;
 }
 
 // What the table says of the write of an answer, for one kernel.
 struct KernelRules {
   std::vector<std::string_view> conditions;  // of every answer
-  int of_interrupts = 0;                     // how many are kOfInterrupts
-  absl::btree_set<std::string_view> read;    // the names of the `rule` rows
+  absl::btree_multiset<Rule> others;         // which of kOthers
 };
 using Kernels = absl::btree_map<std::string_view, KernelRules>;
 
@@ -74,16 +122,22 @@ absl::Status AddRow(std::string_view row, Kernels &kernels) {
   }
   if (words[1] == "op") kernels.try_emplace(words[0]);
   if (words[1] == kWrite && absl::StartsWith(words[2], "reply#")) {
-    ASSIGN_OR_RETURN(std::string_view condition, ConditionOf(row));
+    ASSIGN_OR_RETURN(Rule rule, RuleOf(row));
     KernelRules &rules = kernels[words[0]];
-    if (condition == kOfInterrupts) {
-      ++rules.of_interrupts;
-    } else {
-      rules.conditions.push_back(condition);
+    bool of_all = rule.where.empty() || rule.where == kOfAnswers;
+    if (absl::c_linear_search(kOthers, rule)) {
+      rules.others.insert(rule);
+    } else if (of_all && rule.ends == kRefusal) {
+      rules.conditions.push_back(rule.condition);
+    } else if (rule.where != kOfNotifications) {
+      return InvalidArgumentErrorBuilder()
+             << "a rule of an answer's write the proof was not written for: "
+             << row;
     }
   }
   if (words[1] == "rule" && absl::c_linear_search(words, kWrite)) {
-    kernels[words[0]].read.insert(words[2]);
+    return InvalidArgumentErrorBuilder()
+           << "a rule of an answer's write that a person read: " << row;
   }
   return absl::OkStatus();
 }
@@ -104,16 +158,15 @@ absl::StatusOr<std::string> ReplyRulesHeader(std::string_view table) {
       return InvalidArgumentErrorBuilder()
              << kernel << " has no condition of an answer's write";
     }
-    // It is known by its words alone: a second one may be of every answer.
-    if (rules.of_interrupts != 1) {
+    if (!absl::c_equal(rules.others, kOthers)) {
       return InvalidArgumentErrorBuilder()
-             << kernel << " has " << rules.of_interrupts << " conditions `"
-             << kOfInterrupts << "`, not the one of an INTERRUPT's answer";
-    }
-    if (!absl::c_equal(rules.read, kRead)) {
-      return InvalidArgumentErrorBuilder()
-             << kernel << " has other rules of an answer's write than those "
-             << "the proof was written for: " << absl::StrJoin(rules.read, " ");
+             << kernel << " has not each condition once that the proof leaves "
+             << "out, but: "
+             << absl::StrJoin(
+                    rules.others, ", ",
+                    [](std::string *absl_nonnull out, const Rule &rule) {
+                      absl::StrAppend(out, "`", rule.condition, "`");
+                    });
     }
     conditions.insert(rules.conditions.begin(), rules.conditions.end());
   }

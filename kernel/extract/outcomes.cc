@@ -1,0 +1,707 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+#include "kernel/extract/outcomes.h"
+
+#include <asm-generic/errno.h>
+
+#include <array>
+#include <cerrno>
+#include <cstddef>
+#include <cstdint>
+#include <iterator>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "absl/algorithm/container.h"
+#include "absl/base/nullability.h"
+#include "absl/container/btree_set.h"
+#include "absl/container/flat_hash_set.h"
+#include "absl/strings/str_cat.h"
+#include "clang/AST/Decl.h"
+#include "clang/AST/Expr.h"
+#include "clang/AST/OperationKinds.h"
+#include "clang/AST/Stmt.h"
+#include "clang/Analysis/CFG.h"
+#include "kernel/extract/program.h"
+#include "llvm/Support/Casting.h"
+
+namespace dcfs {
+namespace {
+
+using clang::Expr;
+using clang::Stmt;
+using clang::VarDecl;
+
+constexpr int64_t kLastErrno = 511;  // what fuse_dev_do_write takes for one
+
+bool IsError(int64_t value) { return value < 0 && value >= -kLastErrno; }
+
+// `e` past what keeps its value (parentheses, a cast, __builtin_expect, and
+// ERR_PTR, whose pointer is an error's number), with the signs on it.
+struct Signed {
+  const Expr *absl_nonnull e;
+  std::vector<clang::UnaryOperatorKind> signs = {};  // the outermost first
+};
+
+Signed PastSigns(const Expr *absl_nonnull e) {
+  constexpr auto kGiveTheirFirst =
+      std::to_array<std::string_view>({"__builtin_expect", "ERR_PTR"});
+  Signed at = {.e = e};
+  for (;;) {
+    at.e = at.e->IgnoreParens();
+    const auto *unary = llvm::dyn_cast<clang::UnaryOperator>(at.e);
+    const auto *cast = llvm::dyn_cast<clang::CastExpr>(at.e);
+    const clang::FunctionDecl *callee = CalleeOf(at.e);
+    if (unary != nullptr && (unary->getOpcode() == clang::UO_LNot ||
+                             unary->getOpcode() == clang::UO_Minus)) {
+      at.signs.push_back(unary->getOpcode());
+      at.e = unary->getSubExpr();
+    } else if (cast != nullptr) {
+      if (cast->getCastKind() == clang::CK_IntegralToBoolean) {
+        at.signs.insert(at.signs.end(), 2, clang::UO_LNot);
+      }
+      at.e = cast->getSubExpr();
+    } else if (callee != nullptr &&
+               absl::c_contains(kGiveTheirFirst, NameOf(callee))) {
+      at.e = llvm::cast<clang::CallExpr>(at.e)->getArg(0);
+    } else {
+      return at;
+    }
+  }
+}
+
+// Whether `s` is one of the two sorts of `?:`.
+bool IsChoice(const Stmt *absl_nullable s) {
+  return s != nullptr && llvm::isa<clang::AbstractConditionalOperator>(s);
+}
+
+std::unique_ptr<clang::CFG> absl_nonnull CfgOf(const clang::FunctionDecl &f) {
+  clang::CFG::BuildOptions build;
+  build.setAllAlwaysAdd();
+  return clang::CFG::buildCFG(&f, f.getBody(), &f.getASTContext(), build);
+}
+
+// The errors fs/fuse returns for what the daemon wrote, by name; any other is
+// said by its number: -1, which is no error in readdir.c, and the kernel's own
+// that no program gets (include/linux/errno.h).
+struct Errno {
+  int64_t number;
+  std::string_view name;
+};
+constexpr auto kErrnos = std::to_array<Errno>({
+    {.number = E2BIG, .name = "E2BIG"},
+    {.number = EACCES, .name = "EACCES"},
+    {.number = EAGAIN, .name = "EAGAIN"},
+    {.number = EBADF, .name = "EBADF"},
+    {.number = EBUSY, .name = "EBUSY"},
+    {.number = ECHILD, .name = "ECHILD"},
+    {.number = ECONNABORTED, .name = "ECONNABORTED"},
+    {.number = ECONNREFUSED, .name = "ECONNREFUSED"},
+    {.number = EEXIST, .name = "EEXIST"},
+    {.number = EFAULT, .name = "EFAULT"},
+    {.number = EINTR, .name = "EINTR"},
+    {.number = EINVAL, .name = "EINVAL"},
+    {.number = EIO, .name = "EIO"},
+    {.number = EISDIR, .name = "EISDIR"},
+    {.number = ELOOP, .name = "ELOOP"},
+    {.number = ENAMETOOLONG, .name = "ENAMETOOLONG"},
+    {.number = ENOBUFS, .name = "ENOBUFS"},
+    {.number = ENODEV, .name = "ENODEV"},
+    {.number = ENOENT, .name = "ENOENT"},
+    {.number = ENOMEM, .name = "ENOMEM"},
+    {.number = ENOTCONN, .name = "ENOTCONN"},
+    {.number = ENOTDIR, .name = "ENOTDIR"},
+    {.number = ENOTEMPTY, .name = "ENOTEMPTY"},
+    {.number = ENOTTY, .name = "ENOTTY"},
+    {.number = EOPNOTSUPP, .name = "EOPNOTSUPP"},
+    {.number = EOVERFLOW, .name = "EOVERFLOW"},
+    {.number = ESTALE, .name = "ESTALE"},
+    {.number = ETXTBSY, .name = "ETXTBSY"},
+});
+
+// The block after `block` by its `edge`; null where no path goes there. A
+// `switch` over an enum with a case for each name goes to its `default` too:
+// Clang says not, but the daemon may write another number.
+const clang::CFGBlock *absl_nullable NextOf(const clang::CFGBlock &block,
+                                            unsigned edge) {
+  const clang::CFGBlock::AdjacentBlock &next =
+      *std::next(block.succ_begin(), edge);
+  const auto *choice =
+      llvm::dyn_cast_or_null<clang::SwitchStmt>(block.getTerminatorStmt());
+  const clang::CFGBlock *skipped = next.getPossiblyUnreachableBlock();
+  return choice != nullptr && choice->isAllEnumCasesCovered() &&
+                 skipped != nullptr
+             ? skipped
+             : next.getReachableBlock();
+}
+
+// Whether a path goes from `at`, which may be null, to `to` and not through
+// `past`.
+bool Reaches(const clang::CFGBlock *absl_nullable at, const clang::CFGBlock &to,
+             const clang::CFGBlock &past) {
+  std::vector<const clang::CFGBlock *> work = {at};
+  absl::flat_hash_set<const clang::CFGBlock *> seen = {&past, nullptr};
+  while (!work.empty()) {
+    const clang::CFGBlock *block = work.back();
+    work.pop_back();
+    if (!seen.insert(block).second) {
+      continue;
+    }
+    if (block == &to) {
+      return true;
+    }
+    absl::c_copy(block->succs(), std::back_inserter(work));
+  }
+  return false;
+}
+
+// Whether a path that leaves `from` by its `edge` comes to `to` before it is at
+// `from` again.
+bool ComesTo(const clang::CFGBlock &from, unsigned edge,
+             const clang::CFGBlock &to) {
+  return Reaches(NextOf(from, edge), to, from);
+}
+
+// Whether a path comes to `to` from one side of `decides` and not from the
+// other, and which side that is; none for both, and for a `switch`.
+std::optional<bool> SideTo(const clang::CFGBlock &decides,
+                           const clang::CFGBlock &to) {
+  constexpr unsigned kTwo = 2;  // the first is taken when it holds
+  if (decides.succ_size() != kTwo ||
+      llvm::isa<clang::SwitchStmt>(decides.getTerminatorStmt())) {
+    return std::nullopt;
+  }
+  bool holds = ComesTo(decides, 0, to);
+  return holds != ComesTo(decides, 1, to) ? std::optional(holds) : std::nullopt;
+}
+
+}  // namespace
+
+std::string NumberText(int64_t n) {
+  const auto *error = absl::c_find_if(
+      kErrnos, [&](const Errno &each) { return each.number == -n; });
+  return error == kErrnos.end() ? absl::StrCat(n)
+                                : absl::StrCat("-", error->name);
+}
+
+bool Outcome::Refuses() const {
+  return !marks.empty() ||
+         (!goes_on && !returns.empty() && absl::c_all_of(returns, IsError));
+}
+
+Paths::Paths(const FuseFunction &f)
+    : context_(f.decl->getASTContext()),
+      returns_nothing_(f.decl->getReturnType()->isVoidType()),
+      cfg_(CfgOf(*f.decl)),
+      depends_(cfg_.get()) {
+  for (clang::CFGBlock *block : *cfg_) {
+    for (const clang::CFGElement &element : *block) {
+      blocks_.emplace(element.castAs<clang::CFGStmt>().getStmt(), block);
+    }
+    if (const Stmt *branch = block->getTerminatorStmt()) {
+      blocks_.emplace(branch, block);  // where its condition was asked
+    }
+  }
+  for (const Stmt *s : f.stmts) {
+    if (const auto *unary = llvm::dyn_cast<clang::UnaryOperator>(s);
+        unary != nullptr && (unary->getOpcode() == clang::UO_AddrOf ||
+                             unary->isIncrementDecrementOp())) {
+      changed_.insert(NamedVariable(unary->getSubExpr()));
+    }
+    if (const auto *assembly = llvm::dyn_cast<clang::GCCAsmStmt>(s)) {
+      for (const Expr *output : assembly->outputs()) {
+        changed_.insert(NamedVariable(output));
+      }
+    }
+  }
+  whole_ = RunFrom(cfg_->getEntry(), {});
+}
+
+// What holds on both.
+Paths::State Paths::Join(const State &a, const State &b) {
+  State both;
+  for (const auto &[var, value] : a.values) {
+    auto it = b.values.find(var);
+    Numbers either =
+        it == b.values.end() ? Numbers{} : Either(value, it->second);
+    if (!either.empty()) {
+      both.values.emplace(var, std::move(either));
+    }
+  }
+  for (const auto &[choice, holds] : a.taken) {
+    auto it = b.taken.find(choice);
+    if (it != b.taken.end() && it->second == holds) {
+      both.taken.emplace(choice, holds);
+    }
+  }
+  absl::c_set_intersection(a.marks, b.marks,
+                           std::inserter(both.marks, both.marks.end()));
+  return both;
+}
+
+// Whether `numbers` are none of them 0, or all; none where that is not known.
+std::optional<bool> Paths::TruthOf(const Numbers &numbers) {
+  if (numbers.empty()) {
+    return std::nullopt;
+  }
+  bool has_zero = numbers.contains(0);
+  return has_zero && numbers.size() > 1 ? std::nullopt
+                                        : std::optional(!has_zero);
+}
+
+// The two below call one another, as deep as a condition of fs/fuse has an &&
+// in an ||. NOLINTBEGIN(misc-no-recursion): the comment above.
+
+// The value of an && or an ||, where what is known of its sides says it.
+Paths::Numbers Paths::LogicalValue(const clang::BinaryOperator &both,
+                                   const State &state) const {
+  bool is_or = both.getOpcode() == clang::BO_LOr;
+  std::optional<bool> left = TruthOf(SimpleValue(both.getLHS(), state));
+  std::optional<bool> right = TruthOf(SimpleValue(both.getRHS(), state));
+  if (left == is_or || right == is_or) {
+    return {int64_t{is_or}};
+  }
+  return left.has_value() && right.has_value() ? Numbers{int64_t{!is_or}}
+                                               : Numbers{};
+}
+
+// The values of a constant or of a variable, with signs, or of an && or an ||
+// of them; none where one may be anything.
+Paths::Numbers Paths::SimpleValue(const Expr *absl_nonnull e,
+                                  const State &state) const {
+  Signed at = PastSigns(e);
+  Expr::EvalResult result;
+  Numbers numbers;
+  if (auto it = state.values.find(NamedVariable(at.e));
+      it != state.values.end()) {
+    numbers = it->second;
+  } else if (const auto *both = llvm::dyn_cast<clang::BinaryOperator>(at.e);
+             both != nullptr && both->isLogicalOp()) {
+    numbers = LogicalValue(*both, state);
+  } else if (at.e->EvaluateAsInt(result, context_)) {
+    if (std::optional<int64_t> n = result.Val.getInt().tryExtValue()) {
+      numbers = {*n};
+    }
+  }
+  while (!at.signs.empty()) {
+    bool negates = at.signs.back() == clang::UO_LNot;
+    Numbers with;
+    for (int64_t n : numbers) {
+      with.insert(negates ? int64_t{n == 0} : -n);
+    }
+    numbers = std::move(with);
+    at.signs.pop_back();
+  }
+  return numbers;
+}
+
+// NOLINTEND(misc-no-recursion)
+
+// The values of `e`: SimpleValue's, or those of each side of a `?:` that the
+// path may have taken.
+std::vector<Paths::Numbers> Paths::ValuesOf(const Expr *absl_nonnull e,
+                                            const State &state) const {
+  const Expr *bare = e->IgnoreParenImpCasts();
+  const auto *choice = llvm::dyn_cast<clang::AbstractConditionalOperator>(bare);
+  if (choice == nullptr) {
+    return {SimpleValue(e, state)};
+  }
+  const auto *either = llvm::dyn_cast<clang::BinaryConditionalOperator>(choice);
+  const Expr *condition =
+      either == nullptr ? choice->getCond() : either->getCommon();
+  std::optional<bool> holds = TruthOf(SimpleValue(condition, state));
+  if (auto taken = state.taken.find(choice);
+      !holds.has_value() && taken != state.taken.end()) {
+    holds = taken->second;
+  }
+  std::vector<Numbers> values;
+  if (holds.value_or(true)) {
+    values.push_back(SimpleValue(
+        either == nullptr ? choice->getTrueExpr() : condition, state));
+  }
+  if (!holds.value_or(false)) {
+    values.push_back(SimpleValue(choice->getFalseExpr(), state));
+  }
+  return values;
+}
+
+// The same as one; none where one may be anything, or there are too many.
+Paths::Numbers Paths::ValueOf(const Expr *absl_nonnull e,
+                              const State &state) const {
+  std::vector<Numbers> values = ValuesOf(e, state);
+  return Either(values.front(), values.back());
+}
+
+// What is in one of two; none where one may be anything, or for too many.
+Paths::Numbers Paths::Either(const Numbers &a, const Numbers &b) {
+  // So that a loop which counts comes to an end. No number of the kernel's: a
+  // variable of fs/fuse is given fewer constants than this.
+  constexpr size_t kMost = 8;
+  Numbers both = a;
+  both.insert(b.begin(), b.end());
+  return a.empty() || b.empty() || both.size() > kMost ? Numbers{} : both;
+}
+
+void Paths::Store(const VarDecl *absl_nullable var,
+                  const Expr *absl_nonnull value, State &state) const {
+  if (!IsTracked(var)) {
+    return;
+  }
+  Numbers numbers = ValueOf(value, state);
+  if (numbers.empty()) {
+    state.values.erase(var);
+  } else {
+    state.values[var] = std::move(numbers);
+  }
+}
+
+void Paths::Assign(const clang::BinaryOperator &assign, State &state) const {
+  const VarDecl *var = NamedVariable(assign.getLHS());
+  if (const auto *member =
+          llvm::dyn_cast<clang::MemberExpr>(assign.getLHS()->IgnoreParens());
+      member != nullptr && FieldOf(member)->getName() == "conn_error" &&
+      TruthOf(ValueOf(assign.getRHS(), state)).value_or(false)) {
+    state.marks.insert("the connection has an error");
+  }
+  if (assign.getOpcode() == clang::BO_Assign) {
+    Store(var, assign.getRHS(), state);
+  } else {
+    state.values.erase(var);
+  }
+}
+
+void Paths::Declare(const clang::DeclStmt &declared, State &state) const {
+  for (const clang::Decl *decl : declared.decls()) {
+    // The CFG has the declarations of variables, and no others.
+    const auto *var = llvm::cast<VarDecl>(decl);
+    if (var->hasInit()) {
+      Store(var, var->getInit(), state);
+    }
+  }
+}
+
+// fuse_make_bad's callers refuse an answer by it; and a function that returns
+// nothing does by the error that it gives another.
+void Paths::Call(const clang::CallExpr &call, State &state) const {
+  const clang::FunctionDecl *callee = CalleeOf(&call);
+  if (callee == nullptr) {
+    return;
+  }
+  if (NameOf(callee) == "fuse_make_bad") {
+    state.marks.insert("the inode is bad");
+  }
+  for (const Expr *argument : call.arguments()) {
+    auto known = state.values.find(NamedVariable(argument));
+    // -1 is a position that is not known, or a length: no error's name.
+    if (returns_nothing_ && known != state.values.end() &&
+        known->second.size() == 1 && !known->second.contains(-1) &&
+        absl::c_all_of(known->second, IsError)) {
+      state.marks.insert(absl::StrCat(NameOf(callee), " is given ",
+                                      NumberText(*known->second.begin())));
+    }
+  }
+}
+
+// Runs `s`, one step of a block: its parts have run.
+void Paths::Step(const Stmt *absl_nonnull s, State &state,
+                 std::vector<End> &ends) const {
+  const auto *binary = llvm::dyn_cast<clang::BinaryOperator>(s);
+  if (binary != nullptr && binary->isAssignmentOp()) {
+    Assign(*binary, state);
+  }
+  if (const auto *declared = llvm::dyn_cast<clang::DeclStmt>(s)) {
+    Declare(*declared, state);
+  }
+  if (const auto *call = llvm::dyn_cast<clang::CallExpr>(s)) {
+    Call(*call, state);
+  }
+  if (const auto *end = llvm::dyn_cast<clang::ReturnStmt>(s)) {
+    const Expr *value = end->getRetValue();
+    if (value == nullptr) {
+      ends.push_back({.values = {}, .marks = state.marks});
+      return;
+    }
+    for (Numbers &each : ValuesOf(value, state)) {
+      ends.push_back({.values = std::move(each), .marks = state.marks});
+    }
+  }
+}
+
+// Whether a path may leave `from` by its `edge`: not by one its condition,
+// which is known, does not choose.
+bool Paths::MayGo(const clang::CFGBlock &from, unsigned edge,
+                  const State &state) const {
+  const auto *condition =
+      llvm::dyn_cast_or_null<Expr>(from.getTerminatorCondition());
+  constexpr unsigned kTwo = 2;  // the first is taken when it holds
+  if (condition == nullptr || from.succ_size() != kTwo ||
+      llvm::isa_and_nonnull<clang::SwitchStmt>(from.getTerminatorStmt())) {
+    return true;
+  }
+  std::optional<bool> holds = TruthOf(ValueOf(condition, state));
+  return !holds.has_value() || *holds == (edge == 0);
+}
+
+// The state after `block`, with the returns in it added to `ends`.
+Paths::State Paths::Through(const clang::CFGBlock &block, State state,
+                            std::vector<End> &ends) const {
+  for (const clang::CFGElement &element : block) {
+    Step(element.castAs<clang::CFGStmt>().getStmt(), state, ends);
+  }
+  return state;
+}
+
+// The state of a path that leaves `block`, after which it is `at`, by its
+// `edge`; none where none does.
+std::optional<Paths::State> Paths::Along(const clang::CFGBlock &block,
+                                         unsigned edge, State at) const {
+  if (!MayGo(block, edge, at)) {
+    return std::nullopt;
+  }
+  if (const Stmt *decides = block.getTerminatorStmt(); IsChoice(decides)) {
+    at.taken[decides] = edge == 0;
+  }
+  return at;
+}
+
+// Takes `at`, the state after `block`, to each block that may be next, which is
+// added to `work` when less is known there now.
+void Paths::Follow(const clang::CFGBlock &block, const State &at, Run &run,
+                   std::vector<const clang::CFGBlock *> &work) const {
+  unsigned edge = 0;
+  for (const clang::CFGBlock *next : block.succs()) {
+    std::optional<State> then = Along(block, edge++, at);
+    if (next == nullptr || !then.has_value()) {
+      continue;
+    }
+    auto [it, added] = run.in.try_emplace(next, *then);
+    State joined = Join(it->second, *then);
+    if (added || joined != it->second) {
+      it->second = std::move(joined);
+      work.push_back(next);
+    }
+  }
+}
+
+// Every path that starts at `start` in `state`. One that comes to the end of
+// the function with no `return` may do anything.
+Paths::Run Paths::RunFrom(const clang::CFGBlock &start, State state) const {
+  Run run = {.in = {{&start, std::move(state)}}};
+  std::vector<const clang::CFGBlock *> work = {&start};
+  while (!work.empty()) {
+    const clang::CFGBlock &block = *work.back();
+    work.pop_back();
+    std::vector<End> ends;  // those of a block are counted once, below
+    Follow(block, Through(block, run.in.at(&block), ends), run, work);
+  }
+  for (const clang::CFGBlock *block : *cfg_) {
+    auto in = run.in.find(block);
+    if (in == run.in.end()) {
+      continue;
+    }
+    size_t before = run.ends.size();
+    State at = Through(*block, in->second, run.ends);
+    if (run.ends.size() == before &&
+        absl::c_linear_search(block->succs(), &cfg_->getExit())) {
+      run.ends.push_back({.values = {}, .marks = at.marks});
+    }
+  }
+  return run;
+}
+
+// The state of the paths that go at once from `block`, which they come to in
+// `in`, to `target`; none where none does.
+std::optional<Paths::State> Paths::Into(const clang::CFGBlock &target,
+                                        const clang::CFGBlock &block,
+                                        const State &in) const {
+  std::vector<End> ends;
+  State at = Through(block, in, ends);
+  std::optional<State> state;
+  unsigned edge = 0;
+  for (const clang::CFGBlock *next : block.succs()) {
+    std::optional<State> then = Along(block, edge++, at);
+    if (then.has_value() && next == &target) {
+      state = state.has_value() ? Join(*state, *then) : *then;
+    }
+  }
+  return state;
+}
+
+// What is known where the paths come to `target` from the condition of
+// `branch`, by any of its parts; none where there is no such path.
+std::optional<Paths::State> Paths::StateAt(const clang::CFGBlock &target,
+                                           const Stmt &branch) const {
+  Statements parts;
+  if (const auto *when = llvm::dyn_cast<clang::IfStmt>(&branch)) {
+    parts.TraverseStmt(when->getCond());
+  } else if (const auto *choice =
+                 llvm::dyn_cast<clang::AbstractConditionalOperator>(&branch)) {
+    parts.TraverseStmt(choice->getCond());
+  }
+  std::optional<State> state;
+  for (const clang::CFGBlock *block : *cfg_) {
+    const Stmt *decides = block->getTerminatorStmt();
+    auto in = whole_.in.find(block);
+    // A part of a condition ends a block too, as `&&` does.
+    if (in == whole_.in.end() ||
+        (decides != &branch && !absl::c_linear_search(parts.all, decides))) {
+      continue;
+    }
+    if (std::optional<State> then = Into(target, *block, in->second)) {
+      state = state.has_value() ? Join(*state, *then) : *then;
+    }
+  }
+  return state;
+}
+
+std::optional<Outcome> Paths::OutcomeFrom(const clang::CFGBlock &start,
+                                          std::optional<State> state) const {
+  if (!state.has_value()) {
+    return std::nullopt;
+  }
+  std::vector<End> ends = RunFrom(start, *std::move(state)).ends;
+  Outcome outcome;
+  if (!ends.empty()) {
+    outcome.marks = ends.front().marks;
+  }
+  for (const End &end : ends) {
+    outcome.returns.insert(end.values.begin(), end.values.end());
+    outcome.goes_on = outcome.goes_on || end.values.empty();
+    absl::erase_if(outcome.marks, [&](const std::string &mark) {
+      return !end.marks.contains(mark);
+    });
+  }
+  // One that never returns.
+  outcome.goes_on = outcome.goes_on || ends.empty();
+  return outcome;
+}
+
+std::optional<Outcome> Paths::After(const Stmt &branch, bool holds) const {
+  for (const clang::CFGBlock *block : *cfg_) {
+    if (block->getTerminatorStmt() != &branch) {
+      continue;
+    }
+    const clang::CFGBlock *target =
+        holds ? *block->succ_begin() : *block->succ_rbegin();
+    if (target == nullptr) {
+      return std::nullopt;
+    }
+    std::optional<State> state = StateAt(*target, branch);
+    if (state.has_value() && IsChoice(&branch)) {
+      state->taken[&branch] = holds;
+    }
+    return OutcomeFrom(*target, std::move(state));
+  }
+  return std::nullopt;
+}
+
+std::optional<Outcome> Paths::AfterEdge(const clang::CFGBlock &block,
+                                        unsigned edge) const {
+  auto in = whole_.in.find(&block);
+  const clang::CFGBlock *next = NextOf(block, edge);
+  if (in == whole_.in.end() || next == nullptr) {
+    return std::nullopt;
+  }
+  std::vector<End> ends;
+  return OutcomeFrom(*next,
+                     Along(block, edge, Through(block, in->second, ends)));
+}
+
+std::vector<Paths::Way> Paths::AfterEach(
+    const clang::SwitchStmt &choice) const {
+  std::vector<Way> ways;
+  for (const clang::CFGBlock *block : *cfg_) {
+    if (block->getTerminatorStmt() != &choice) {
+      continue;
+    }
+    for (unsigned edge = 0; edge < block->succ_size(); ++edge) {
+      std::optional<Outcome> outcome = AfterEdge(*block, edge);
+      if (!outcome.has_value()) {
+        continue;
+      }
+      const clang::CFGBlock *next = NextOf(*block, edge);
+      ways.push_back(
+          {.of = llvm::dyn_cast_or_null<clang::CaseStmt>(next->getLabel()),
+           .outcome = *std::move(outcome)});
+    }
+  }
+  return ways;
+}
+
+// Whether what goes to `to` from `block` does so only because it did not refuse
+// there: it only refuses one way, and that way does not lead to `to`.
+bool Paths::IsPast(const clang::CFGBlock &block,
+                   const clang::CFGBlock &to) const {
+  bool refuses = false;
+  for (unsigned edge = 0; edge < block.succ_size(); ++edge) {
+    std::optional<Outcome> outcome = AfterEdge(block, edge);
+    if (!outcome.has_value() || !outcome->Refuses()) {
+      continue;
+    }
+    if (ComesTo(block, edge, to)) {
+      return false;
+    }
+    refuses = true;
+  }
+  return refuses;
+}
+
+std::vector<const Expr *> Paths::Deciding(const Stmt *absl_nonnull s) const {
+  auto at = blocks_.find(s);
+  if (at == blocks_.end()) {
+    return {};
+  }
+  std::vector<const Expr *> conditions;
+  absl::flat_hash_set<clang::CFGBlock *> seen;
+  std::vector<clang::CFGBlock *> work = {at->second};
+  while (!work.empty()) {
+    clang::CFGBlock *block = work.back();
+    work.pop_back();
+    for (clang::CFGBlock *decides : depends_.getControlDependencies(block)) {
+      if (!seen.insert(decides).second) {
+        continue;
+      }
+      work.push_back(decides);
+      const Expr *condition = decides->getLastCondition();
+      if (condition != nullptr && !IsPast(*decides, *at->second)) {
+        conditions.push_back(condition);
+      }
+    }
+  }
+  return conditions;
+}
+
+std::vector<Paths::Side> Paths::Around(const Stmt *absl_nonnull branch,
+                                       const Expr *absl_nonnull asks) const {
+  Statements own;
+  own.TraverseStmt(asks);
+  std::vector<Side> sides;
+  absl::flat_hash_set<clang::CFGBlock *> seen;
+  std::vector<clang::CFGBlock *> work = {blocks_.at(branch)};
+  while (!work.empty()) {
+    clang::CFGBlock *block = work.back();
+    work.pop_back();
+    for (clang::CFGBlock *decides : depends_.getControlDependencies(block)) {
+      const Expr *condition = decides->getLastCondition();
+      if (condition == nullptr || !seen.insert(decides).second) {
+        continue;
+      }
+      if (absl::c_linear_search(own.all, condition)) {
+        work.push_back(decides);  // `X`, of `X && Y`
+        continue;
+      }
+      std::optional<bool> holds = SideTo(*decides, *block);
+      // One that a path goes round is not known there.
+      if (holds.has_value() && !Reaches(&cfg_->getEntry(), *block, *decides) &&
+          !IsPast(*decides, *blocks_.at(branch))) {
+        sides.push_back({.condition = condition, .holds = *holds});
+      }
+    }
+  }
+  return sides;
+}
+
+}  // namespace dcfs
