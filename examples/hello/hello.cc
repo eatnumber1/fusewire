@@ -22,6 +22,7 @@
 #include "fusewire/file_system.h"
 #include "fusewire/fuse_wire.h"
 #include "fusewire/init_choice.h"
+#include "fusewire/node_ref.h"
 #include "ringwork/co.h"
 
 namespace hello {
@@ -61,9 +62,7 @@ struct stat GreetingAttr() {
 
 }  // namespace
 
-Hello::Hello()
-    : root_(std::make_shared<HelloNode>(RootAttr())),
-      greeting_(std::make_shared<HelloNode>(GreetingAttr())) {}
+Hello::Hello() : root_(RootAttr()), greeting_(GreetingAttr()) {}
 
 absl::StatusOr<dcfs::InitChoice> Hello::Init(const dcfs::InitOffer &offer) {
   return dcfs::InitChoice{.grants = dcfs::InitGrants(offer),
@@ -77,8 +76,8 @@ co::Co<absl::StatusOr<Entry>> Hello::Lookup(
     co_return bedrock::ErrnoToStatus(ENOENT, request.name);
   }
   co_return Entry{.id = kGreetingId,
-                  .node = greeting_,
-                  .attr = greeting_->attr,
+                  .node = fusewire::Borrowed(greeting_),
+                  .attr = greeting_.attr,
                   .entry_timeout = kKept,
                   .attr_timeout = kKept};
 }

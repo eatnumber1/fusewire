@@ -26,6 +26,7 @@
 #include "absl/status/statusor.h"
 #include "absl/time/time.h"
 #include "fusewire/fuse_wire.h"
+#include "fusewire/node_ref.h"
 #include "ringwork/co.h"
 
 namespace fusewire {
@@ -54,7 +55,7 @@ struct Entry {
   // chooses. Never 0, but for a name that does not exist: the kernel keeps that
   // for `entry_timeout`, and `node` is null.
   uint64_t id = 0;
-  absl_nullable std::shared_ptr<Node> node = nullptr;
+  absl_nullable NodeRef<Node> node = nullptr;
   uint64_t generation = 0;
   struct stat attr = {};
   absl::Duration entry_timeout;

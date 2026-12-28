@@ -40,7 +40,7 @@ TEST(SourceCallsTest, SyncfsTakesWhatTheRootIsOpenedAs) {
   ASSERT_OK_AND_ASSIGN(absl_nonnull std::unique_ptr<SourceNodes> nodes,
                        SourceNodes::Of(std::move(root), std::nullopt, *closer));
 
-  EXPECT_THAT(SyncFileSystem(*nodes->root()), IsOk());
+  EXPECT_THAT(SyncFileSystem(nodes->root()), IsOk());
 }
 
 }  // namespace

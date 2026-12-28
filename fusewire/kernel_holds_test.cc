@@ -11,9 +11,9 @@
 #include <utility>
 #include <vector>
 
-#include "absl/base/nullability.h"
 #include "absl/container/flat_hash_set.h"
 #include "fusewire/fuse_wire.h"
+#include "fusewire/node_ref.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 
@@ -38,12 +38,12 @@ class KernelHoldsTest : public testing::Test {
     holds_.Forget(forgets);
   }
 
-  absl_nonnull std::shared_ptr<Node> root_ = std::make_shared<Node>();
+  Node root_;
   KernelHolds<Node, OpenFile> holds_{root_};
 };
 
 TEST_F(KernelHoldsTest, ANodeStaysUntilItsLastLookupIsForgotten) {
-  auto node = std::make_shared<Node>();
+  auto node = MakeNode<Node>();
   std::weak_ptr<Node> watched = node;
   holds_.AddLookup(kId, S_IFREG, node);
   holds_.AddLookup(kId, S_IFREG, node);
@@ -59,8 +59,8 @@ TEST_F(KernelHoldsTest, ANodeStaysUntilItsLastLookupIsForgotten) {
 }
 
 TEST_F(KernelHoldsTest, AForgottenNodeStaysForWhoeverUsesIt) {
-  holds_.AddLookup(kId, S_IFREG, std::make_shared<Node>());
-  std::shared_ptr<Node> used = holds_.FindNode(kId);
+  holds_.AddLookup(kId, S_IFREG, MakeNode<Node>());
+  NodeRef<Node> used = holds_.FindNode(kId);
   std::weak_ptr<Node> watched = used;
 
   Forget(kId, 1);
@@ -71,8 +71,8 @@ TEST_F(KernelHoldsTest, AForgottenNodeStaysForWhoeverUsesIt) {
 }
 
 TEST_F(KernelHoldsTest, OneMessageForgetsSeveralNodes) {
-  holds_.AddLookup(kId, S_IFREG, std::make_shared<Node>());
-  holds_.AddLookup(kId + 1, S_IFREG, std::make_shared<Node>());
+  holds_.AddLookup(kId, S_IFREG, MakeNode<Node>());
+  holds_.AddLookup(kId + 1, S_IFREG, MakeNode<Node>());
   std::vector<dcfs::ForgetOne> forgets = {{.nodeid = kId, .nlookup = 1},
                                           {.nodeid = kId + 1, .nlookup = 1}};
   holds_.Forget(forgets);
@@ -81,9 +81,9 @@ TEST_F(KernelHoldsTest, OneMessageForgetsSeveralNodes) {
 }
 
 TEST_F(KernelHoldsTest, ANewNodeTakesTheNumberOfAnotherAndItsLookups) {
-  auto first = std::make_shared<Node>();
+  auto first = MakeNode<Node>();
   std::weak_ptr<Node> watched = first;
-  auto second = std::make_shared<Node>();
+  auto second = MakeNode<Node>();
   holds_.AddLookup(kId, S_IFREG, std::move(first));
   holds_.AddLookup(kId, S_IFREG, second);
   EXPECT_TRUE(watched.expired());
@@ -97,16 +97,16 @@ TEST_F(KernelHoldsTest, ANewNodeTakesTheNumberOfAnotherAndItsLookups) {
 TEST_F(KernelHoldsTest, ANodeHasTheTypeThatItWasLastGivenWith) {
   EXPECT_EQ(holds_.TypeOf(FUSE_ROOT_ID), S_IFDIR);
   EXPECT_EQ(holds_.TypeOf(kId), 0);
-  holds_.AddLookup(kId, S_IFREG, std::make_shared<Node>());
+  holds_.AddLookup(kId, S_IFREG, MakeNode<Node>());
   EXPECT_EQ(holds_.TypeOf(kId), S_IFREG);
-  holds_.AddLookup(kId, S_IFLNK, std::make_shared<Node>());
+  holds_.AddLookup(kId, S_IFLNK, MakeNode<Node>());
   EXPECT_EQ(holds_.TypeOf(kId), S_IFLNK);
 }
 
 TEST_F(KernelHoldsTest, TheRootIsNeverForgotten) {
-  holds_.AddLookup(FUSE_ROOT_ID, S_IFREG, root_);
+  holds_.AddLookup(FUSE_ROOT_ID, S_IFREG, Borrowed(root_));
   Forget(FUSE_ROOT_ID, 2);
-  EXPECT_EQ(holds_.FindNode(FUSE_ROOT_ID), root_);
+  EXPECT_EQ(holds_.FindNode(FUSE_ROOT_ID).get(), &root_);
 }
 
 TEST_F(KernelHoldsTest, AForgetOfANodeThatIsNotHeldDoesNothing) {
@@ -148,7 +148,7 @@ TEST_F(KernelHoldsTest, ThreadsUseItAtOnce) {
       mine.reserve(kEach);
       for (uint64_t i = 0; i < kEach; ++i) {
         uint64_t id = kId + (i * kThreads) + thread;
-        holds_.AddLookup(id, S_IFREG, std::make_shared<Node>());
+        holds_.AddLookup(id, S_IFREG, MakeNode<Node>());
         mine.push_back(holds_.AddOpenFile(std::make_unique<OpenFile>()));
         EXPECT_THAT(holds_.FindNode(id), NotNull());
         Forget(id, 1);

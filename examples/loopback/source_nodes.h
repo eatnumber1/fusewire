@@ -20,6 +20,7 @@
 #include "examples/loopback/closer.h"
 #include "examples/loopback/source_handles.h"
 #include "fusewire/file_system.h"
+#include "fusewire/node_ref.h"
 #include "ringwork/inbox.h"
 
 namespace loopback {
@@ -38,6 +39,7 @@ class SourceNodes;
 class SourceNode;
 
 using Entry = fusewire::Entry<SourceNode>;
+using NodeRef = fusewire::NodeRef<SourceNode>;
 
 // What the kernel knows an object of the source by. The O_PATH descriptor
 // keeps the object's inode number from being given to another one for as long
@@ -87,7 +89,7 @@ class SourceNodes {
   ~SourceNodes() = default;
 
   // The node of the served directory.
-  const absl_nonnull std::shared_ptr<SourceNode> &root() const { return root_; }
+  SourceNode &root() { return root_; }
 
   // Whether an object is found by its node id after the kernel forgot it, and
   // after this process has ended.
@@ -100,7 +102,7 @@ class SourceNodes {
   }
 
   // The node of the object `identity`, or null if the kernel can't name it.
-  absl_nullable std::shared_ptr<SourceNode> Find(const Identity &identity)
+  absl_nullable NodeRef Find(const Identity &identity)
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_);
 
   // The entry of the object behind the O_PATH descriptor `fd`. It may block.
@@ -120,9 +122,8 @@ class SourceNodes {
               uint64_t first);
 
   // The node of `fd`, a new one unless another thread has just made it.
-  absl_nonnull std::shared_ptr<SourceNode> Add(bedrock::FileDescriptor fd,
-                                               const Identity &identity,
-                                               uint32_t generation)
+  absl_nonnull NodeRef Add(bedrock::FileDescriptor fd, const Identity &identity,
+                           uint32_t generation)
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_);
   // For the end of a node.
   void Drop(const Identity &identity, bedrock::FileDescriptor fd)
@@ -132,6 +133,7 @@ class SourceNodes {
   const std::optional<SourceHandles> handles_;
   Closer &closer_;
   absl::Mutex mutex_;
+  // All but the root.
   absl::flat_hash_map<Identity, std::weak_ptr<SourceNode>> by_identity_
       ABSL_GUARDED_BY(mutex_);
   // The node id of the next object that has none of its own: with handles_, an
@@ -143,12 +145,11 @@ class SourceNodes {
   // above every inode number of ext4.
   uint64_t next_ ABSL_GUARDED_BY(mutex_);
   // Last: its end uses the members above.
-  absl_nonnull std::shared_ptr<SourceNode> root_;
+  SourceNode root_;
 };
 
 // The entry that names `node`, whose attributes are `st`.
-Entry EntryOf(absl_nonnull std::shared_ptr<SourceNode> node,
-              const struct stat &st);
+Entry EntryOf(absl_nonnull NodeRef node, const struct stat &st);
 
 }  // namespace loopback
 

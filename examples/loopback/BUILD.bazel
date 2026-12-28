@@ -59,6 +59,7 @@ cc_library(
         "//fusewire:file_system",
         "//fusewire:fuse_wire",
         "//fusewire:init_choice",
+        "//fusewire:node_ref",
         "@absl//absl/base:core_headers",
         "@absl//absl/base:nullability",
         "@absl//absl/cleanup",

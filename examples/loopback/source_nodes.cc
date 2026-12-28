@@ -22,6 +22,7 @@
 #include "bedrock/syscalls.h"
 #include "examples/loopback/closer.h"
 #include "examples/loopback/source_handles.h"
+#include "fusewire/node_ref.h"
 
 namespace loopback {
 namespace {
@@ -56,13 +57,10 @@ SourceNodes::SourceNodes(FileDescriptor root, const Identity &identity,
       closer_(closer),
       next_(first),
       // The kernel names the root without a lookup and never forgets it.
-      root_(std::make_shared<SourceNode>(*this, std::move(root), identity,
-                                         kRoot, /*generation=*/0)) {
-  by_identity_[identity] = root_;
-}
+      root_(*this, std::move(root), identity, kRoot, /*generation=*/0) {}
 
-absl_nullable std::shared_ptr<SourceNode> SourceNodes::Find(
-    const Identity &identity) {
+absl_nullable NodeRef SourceNodes::Find(const Identity &identity) {
+  if (identity == root_.identity()) return fusewire::Borrowed(root_);
   absl::MutexLock lock(mutex_);
   auto known = by_identity_.find(identity);
   return known == by_identity_.end() ? nullptr : known->second.lock();
@@ -72,7 +70,7 @@ absl::StatusOr<Entry> SourceNodes::Enter(FileDescriptor fd) {
   ASSIGN_OR_RETURN(struct stat st, syscalls::fstat(fd));
   Identity identity = IdentityOf(st);
   // `fd` keeps the inode number from another object meanwhile.
-  std::shared_ptr<SourceNode> node = Find(identity);
+  NodeRef node = Find(identity);
   if (node == nullptr) {
     uint32_t generation = 0;
     if (Lasting() && st.st_dev == device_) {
@@ -93,16 +91,17 @@ absl::StatusOr<Entry> SourceNodes::EnterId(uint64_t id) {
   return Enter(std::move(fd));
 }
 
-absl_nonnull std::shared_ptr<SourceNode> SourceNodes::Add(
-    FileDescriptor fd, const Identity &identity, uint32_t generation) {
+absl_nonnull NodeRef SourceNodes::Add(FileDescriptor fd,
+                                      const Identity &identity,
+                                      uint32_t generation) {
   absl::MutexLock lock(mutex_);
   std::weak_ptr<SourceNode> &known = by_identity_[identity];
-  std::shared_ptr<SourceNode> node = known.lock();
+  NodeRef node = known.lock();
   if (node != nullptr) return node;
   uint64_t id =
       Lasting() && identity.first == device_ ? identity.second : next_++;
-  node = std::make_shared<SourceNode>(*this, std::move(fd), identity, id,
-                                      generation);
+  node = fusewire::MakeNode<SourceNode>(*this, std::move(fd), identity, id,
+                                        generation);
   known = node;
   return node;
 }
@@ -119,8 +118,7 @@ void SourceNodes::Drop(const Identity &identity, FileDescriptor fd) {
   closer_.Close(std::move(fd));
 }
 
-Entry EntryOf(absl_nonnull std::shared_ptr<SourceNode> node,
-              const struct stat &st) {
+Entry EntryOf(absl_nonnull NodeRef node, const struct stat &st) {
   uint64_t id = node->id();
   uint64_t generation = node->generation();
   // No timeouts: the source can change without the kernel hearing of it.

@@ -23,6 +23,11 @@
 
 namespace fusewire {
 
+// Shared by those that wait for it and the one that sets it: a waiter may go on
+// before Set has returned, or be cancelled before it, so nobody can say which
+// ends last.
+using SharedEvent = std::shared_ptr<co::Event>;
+
 // Reads the messages of `device` once its FUSE_INIT is answered, and tells
 // `server` of the forgets. `on_interrupt` gets the `unique` of each request
 // whose program a signal has interrupted, answered or not. Each thread that
@@ -74,7 +79,7 @@ class DeviceMessages {
   // What ends when a thread is done with the message that it has read, for the
   // first one from number `reader` on that has one. `reader` is then the number
   // after it. Null when no more has one.
-  absl_nullable std::shared_ptr<co::Event> NextUnderWay(size_t &reader) const;
+  absl_nullable SharedEvent NextUnderWay(size_t &reader) const;
 
   const bedrock::FileDescriptor &device_;
   const size_t size_;

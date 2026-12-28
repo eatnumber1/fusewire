@@ -4,11 +4,9 @@
 
 #include <sys/types.h>
 
-#include <memory>
 #include <string>
 #include <string_view>
 
-#include "absl/base/nullability.h"
 #include "absl/status/statusor.h"
 #include "bedrock/fd.h"
 #include "bedrock/proc_status.h"
@@ -20,7 +18,7 @@ namespace dcfs {
 // never by a "/proc/..." path, which after startup may lead elsewhere (a
 // mount over /proc in the daemon's mount namespace;
 // docs/rules/style/no-paths-after-startup.md). The reads go through the
-// Backing* wrappers. Copies share the one descriptor.
+// Backing* wrappers.
 class ProcDir final {
  public:
   // None opened: every read fails with EBADF, as an unreadable /proc does,
@@ -97,17 +95,17 @@ class ProcDir final {
   // The descriptor itself, /proc's root (O_PATH), for what the daemon reads
   // of its own process beneath it: its mount table and its start time.
   // Invalid in a default ProcDir.
-  const FileDescriptor &fd() const { return *fd_; }
+  const FileDescriptor &fd() const { return fd_; }
 
  private:
-  ProcDir(absl_nonnull std::shared_ptr<const FileDescriptor> fd,
-          dev_t user_namespace_dev, ino_t user_namespace_ino);
+  ProcDir(FileDescriptor fd, dev_t user_namespace_dev,
+          ino_t user_namespace_ino);
 
   // The whole of the file `name` beneath the descriptor, read to its end.
   absl::StatusOr<std::string> ReadFile(std::string_view name) const;
 
   // An invalid descriptor in a default ProcDir.
-  absl_nonnull std::shared_ptr<const FileDescriptor> fd_;
+  FileDescriptor fd_;
   // This process's user namespace: the nsfs inode of self/ns/user.
   dev_t user_namespace_dev_ = 0;
   ino_t user_namespace_ino_ = 0;

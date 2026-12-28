@@ -7,7 +7,6 @@
 #include <sys/stat.h>
 
 #include <cstddef>
-#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
@@ -45,7 +44,7 @@ class Hello final {
   Hello();
 
   // The node of the directory that the mount shows.
-  absl_nonnull std::shared_ptr<HelloNode> root() const { return root_; }
+  HelloNode &root() { return root_; }
   // What to answer the kernel's first message with.
   static absl::StatusOr<dcfs::InitChoice> Init(const dcfs::InitOffer &offer);
 
@@ -71,8 +70,8 @@ class Hello final {
       const dcfs::ReaddirRequest &request);
 
  private:
-  const absl_nonnull std::shared_ptr<HelloNode> root_;
-  const absl_nonnull std::shared_ptr<HelloNode> greeting_;
+  HelloNode root_;
+  HelloNode greeting_;
 };
 
 // A misspelt method would be left out without a word.

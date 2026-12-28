@@ -20,6 +20,7 @@
 #include "absl/synchronization/mutex.h"
 #include "bedrock/sharded.h"
 #include "fusewire/fuse_wire.h"
+#include "fusewire/node_ref.h"
 
 namespace fusewire {
 
@@ -29,9 +30,9 @@ namespace fusewire {
 template <typename Node, typename OpenFile>
 class KernelHolds {
  public:
-  // The kernel holds `root` from the start and never forgets it.
-  explicit KernelHolds(absl_nonnull std::shared_ptr<Node> root)
-      : root_(std::move(root)) {}
+  // The kernel holds `root` from the start and never forgets it. It outlives
+  // this and every NodeRef that this gives.
+  explicit KernelHolds(Node &root) : root_(root) {}
   KernelHolds(const KernelHolds &) = delete;
   KernelHolds &operator=(const KernelHolds &) = delete;
   KernelHolds(KernelHolds &&) = delete;
@@ -43,14 +44,13 @@ class KernelHolds {
   // had the number, `node` takes its place, and the kernel's forgets of both
   // count together, because they have only the number. `type` is the file type
   // that the reply gives it, as S_IFREG.
-  void AddLookup(uint64_t id, mode_t type,
-                 absl_nonnull std::shared_ptr<Node> node);
+  void AddLookup(uint64_t id, mode_t type, absl_nonnull NodeRef<Node> node);
   // Takes back lookups, and lets go of each node that has none left. They are
   // taken one after another: another thread may see one forgotten and the next
   // not yet, and may add a lookup of a node that this has just let go of.
   void Forget(std::span<const dcfs::ForgetOne> forgets);
   // The node numbered `id`, or null if the kernel holds none.
-  absl_nullable std::shared_ptr<Node> FindNode(uint64_t id) const;
+  absl_nullable NodeRef<Node> FindNode(uint64_t id) const;
 
   // The type that it was last given with, or 0 if the kernel holds none. The
   // root is a directory.
@@ -67,7 +67,7 @@ class KernelHolds {
 
  private:
   struct HeldNode {
-    absl_nullable std::shared_ptr<Node> node;
+    absl_nullable NodeRef<Node> node;
     uint64_t lookups = 0;
     mode_t type = 0;
   };
@@ -77,7 +77,7 @@ class KernelHolds {
     uint64_t last = 0;
   };
 
-  const std::shared_ptr<Node> root_;
+  Node &root_;
   // By number.
   bedrock::Sharded<absl::flat_hash_map<uint64_t, HeldNode>> nodes_;
   // By the CPU that opened them, which is mostly the one that uses them. The
@@ -86,8 +86,8 @@ class KernelHolds {
 };
 
 template <typename Node, typename OpenFile>
-void KernelHolds<Node, OpenFile>::AddLookup(
-    uint64_t id, mode_t type, absl_nonnull std::shared_ptr<Node> node) {
+void KernelHolds<Node, OpenFile>::AddLookup(uint64_t id, mode_t type,
+                                            absl_nonnull NodeRef<Node> node) {
   if (id == FUSE_ROOT_ID) return;
   auto &shard = nodes_.Of(id);
   absl::MutexLock lock(shard.mutex);
@@ -104,7 +104,7 @@ void KernelHolds<Node, OpenFile>::Forget(
   for (const dcfs::ForgetOne &forget : forgets) {
     // Destroyed after the lock: what a file system does there is its own
     // affair.
-    absl_nullable std::shared_ptr<Node> gone;
+    absl_nullable NodeRef<Node> gone;
     auto &shard = nodes_.Of(forget.nodeid);
     absl::MutexLock lock(shard.mutex);
     auto held = shard.value.find(forget.nodeid);
@@ -119,9 +119,9 @@ void KernelHolds<Node, OpenFile>::Forget(
 }
 
 template <typename Node, typename OpenFile>
-absl_nullable std::shared_ptr<Node> KernelHolds<Node, OpenFile>::FindNode(
+absl_nullable NodeRef<Node> KernelHolds<Node, OpenFile>::FindNode(
     uint64_t id) const {
-  if (id == FUSE_ROOT_ID) return root_;
+  if (id == FUSE_ROOT_ID) return Borrowed(root_);
   const auto &shard = nodes_.Of(id);
   absl::MutexLock lock(shard.mutex);
   auto held = shard.value.find(id);
