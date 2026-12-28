@@ -7,11 +7,19 @@
 // kernel and the program ask for zero copy; each path that does not fail must
 // put the parts in the same places.
 //
-// Taken for granted: nobody else changes a request or an entry while the
-// request is copied; an entry has no zero copy of an earlier request then
-// (`zero_copied`); and fuse_copy_one, fuse_copy_pages and fuse_copy_folios copy
-// what they are given to the payload, one after the other, or fail, as was read
-// (user_memory_read.txt). Which bytes the registered buffer has is not derived.
+// Taken for granted:
+// - nobody else changes a request or an entry while the request is copied, and
+//   an entry has no zero copy of an earlier request then (`zero_copied`);
+// - what is not followed, a function that is not of fs/fuse or a store to an
+//   address that is not known, changes a request only where it was given that
+//   or its arguments, and what was copied only where it was given a pointer
+//   into the ring's headers or, once some is there, the payload: each of these
+//   is refused;
+// - fuse_copy_one, fuse_copy_pages and fuse_copy_folios copy what they are
+//   given to the payload, one after the other, or fail, as was read
+//   (user_memory_read.txt).
+//
+// Which bytes the registered buffer has is not derived.
 #ifndef KERNEL_EXTRACT_RING_H_
 #define KERNEL_EXTRACT_RING_H_
 

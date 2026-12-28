@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #include "kernel/extract/path_runner.h"
 
+#include <climits>
 #include <compare>
 #include <cstddef>
 #include <cstdint>
@@ -27,6 +28,7 @@
 #include "kernel/extract/path_body.h"
 #include "kernel/extract/path_state.h"
 #include "kernel/extract/program.h"
+#include "llvm/ADT/APInt.h"
 #include "llvm/Support/Casting.h"
 
 namespace dcfs {
@@ -124,8 +126,38 @@ Val Member(const State &s, const clang::MemberExpr *absl_nonnull e) {
   return v;
 }
 
+// `n` and `by` times `size` more, as the kernel's numbers wrap.
+int64_t Plus(int64_t n, int64_t by, int64_t size) {
+  return static_cast<int64_t>(
+      static_cast<uint64_t>(n) +
+      (static_cast<uint64_t>(by) * static_cast<uint64_t>(size)));
+}
+
+// What `v` is as a value of `type`: a number has the bits that fit.
+Val InType(const Val &v, clang::QualType type,
+           const clang::ASTContext &context) {
+  if (v.kind != Kind::kInt || !type->isIntegralOrEnumerationType()) {
+    return v;
+  }
+  if (type->isBooleanType()) {
+    return Val::Int(v.n != 0 ? 1 : 0);
+  }
+  bool is_unsigned = type->isUnsignedIntegerOrEnumerationType();
+  unsigned width = context.getIntWidth(type);
+  if (width >= llvm::APInt::APINT_BITS_PER_WORD) {
+    // One that is too much for Val::n.
+    return is_unsigned && v.n < 0 ? Val::NonZero() : v;
+  }
+  llvm::APInt bits =
+      llvm::APInt(llvm::APInt::APINT_BITS_PER_WORD, static_cast<uint64_t>(v.n))
+          .trunc(width);
+  return Val::Int(is_unsigned ? static_cast<int64_t>(bits.getZExtValue())
+                              : bits.getSExtValue());
+}
+
 // Puts the value of `e`, no list, in `to`.
-void InitialiseOne(State &s, PathCell to, const Expr *absl_nonnull e) {
+void InitialiseOne(State &s, PathCell to, const Expr *absl_nonnull e,
+                   const clang::ASTContext &context) {
   if (llvm::isa<clang::ImplicitValueInitExpr>(e)) {
     return;
   }
@@ -135,7 +167,8 @@ void InitialiseOne(State &s, PathCell to, const Expr *absl_nonnull e) {
     s.bases.at(to.first).zeroed = false;
     return;
   }
-  s.cells[to] = v.kind == Kind::kAny ? s.New() : v;
+  s.Put(to, SizeOf(e->getType(), context) * CHAR_BIT,
+        v.kind == Kind::kAny ? s.New() : v);
 }
 
 // Whether `a == b`, or `a != b` where not `equal`; not known for some.
@@ -155,6 +188,11 @@ Val Fitted(const Val &v, const clang::FieldDecl *absl_nonnull field) {
   return !field->isBitField() || field->getType()->isBooleanType() || v.IsZero()
              ? v
              : Val{};
+}
+// The same of what `lvalue` is.
+Val Fitted(const Val &v, const Expr *absl_nonnull lvalue) {
+  const clang::MemberExpr *member = MemberOf(lvalue);
+  return member == nullptr ? v : Fitted(v, FieldOf(member));
 }
 
 // Whether something can be added to `v`.
@@ -197,8 +235,9 @@ void Enter(State &s, const FunctionDecl *absl_nonnull f,
     const VarDecl *parameter = f->getParamDecl(static_cast<unsigned>(i));
     int base = s.LocalOf(parameter);
     if (!parameter->getType()->isRecordType()) {
-      s.cells[{base, 0}] =
-          arguments[i].kind == Kind::kAny ? s.New() : arguments[i];
+      s.Put({base, 0},
+            SizeOf(parameter->getType(), f->getASTContext()) * CHAR_BIT,
+            arguments[i].kind == Kind::kAny ? s.New() : arguments[i]);
     }
   }
 }
@@ -325,7 +364,7 @@ Val PathRunner::Unary(State &s, const clang::UnaryOperator *absl_nonnull e) {
     case clang::UO_LNot:
       return s.TruthOf(v, /*negate=*/true);
     case clang::UO_Minus:
-      return v.kind == Kind::kInt ? Val::Int(-v.n) : Val{};
+      return v.kind == Kind::kInt ? Val::Int(Plus(0, -1, v.n)) : Val{};
     default:
       return e->isIncrementDecrementOp() ? Step(s, e, v) : Val{};
   }
@@ -338,15 +377,17 @@ Val PathRunner::Step(State &s, const clang::UnaryOperator *absl_nonnull e,
   Val after;
   if (counts_) {
     before = Load(s, address, e->getSubExpr());
-    after = Sum(before, Val::Int(e->isIncrementOp() ? 1 : -1), e->getType());
+    after =
+        InType(Sum(before, Val::Int(e->isIncrementOp() ? 1 : -1), e->getType()),
+               e->getType(), Context());
     // One more than a number that is not known is not known: a loop that adds
     // to it would have no end.
     bool known = e->getType()->isPointerType()
                      ? after.n <= kMostPassed
                      : after.kind == Kind::kInt && after.n <= kMostCounted;
-    after = known ? after : Val{};
+    after = known ? Fitted(after, e->getSubExpr()) : Val{};
   }
-  Store(s, address, after, e->getType(), "");
+  Store(s, address, after, e->getSubExpr());
   return e->isPrefix() ? after : before;
 }
 
@@ -355,11 +396,10 @@ Val PathRunner::Sum(Val left, const Val &right, clang::QualType type) const {
   if (right.kind != Kind::kInt || !HasNumber(left)) {
     return {};
   }
-  left.n += type->isPointerType()
-                ? right.n * SizeOf(type->getPointeeType(), Context())
-                : right.n;
-  // One below 0 is some other number where there is none such.
-  return type->isUnsignedIntegerType() && left.n < 0 ? Val{} : left;
+  left.n = Plus(
+      left.n, right.n,
+      type->isPointerType() ? SizeOf(type->getPointeeType(), Context()) : 1);
+  return left;
 }
 
 Val PathRunner::Assign(State &s, const clang::BinaryOperator *absl_nonnull e) {
@@ -368,9 +408,8 @@ Val PathRunner::Assign(State &s, const clang::BinaryOperator *absl_nonnull e) {
     v = s.New();
   }
   Assigning(s, e, v);
-  const clang::MemberExpr *to = MemberOf(e->getLHS());
-  Store(s, s.Get(e->getLHS()), to == nullptr ? v : Fitted(v, FieldOf(to)),
-        e->getType(), to == nullptr ? "" : NameOfField(FieldOf(to)));
+  v = Fitted(v, e->getLHS());
+  Store(s, s.Get(e->getLHS()), v, e->getLHS());
   return v;
 }
 
@@ -382,9 +421,13 @@ Val PathRunner::AssignMore(State &s,
   if (counts_ && e->getOpcode() == clang::BO_OrAssign &&
       more.kind == Kind::kInt) {
     Val before = Load(s, address, e->getLHS());
-    after = before.kind == Kind::kInt ? Val::Int(before.n | more.n) : Val{};
+    if (before.kind == Kind::kInt) {
+      after =
+          Fitted(InType(Val::Int(before.n | more.n), e->getType(), Context()),
+                 e->getLHS());
+    }
   }
-  Store(s, address, after, e->getType(), "");
+  Store(s, address, after, e->getLHS());
   return after;
 }
 
@@ -396,7 +439,7 @@ Val PathRunner::Past(const clang::BinaryOperator *absl_nonnull e, Val left,
     return {.kind = Kind::kWithin, .base = left.base};
   }
   int64_t size = SizeOf(e->getLHS()->getType()->getPointeeType(), Context());
-  left.n += (e->getOpcode() == clang::BO_Add ? *by : -*by) * size;
+  left.n = Plus(left.n, *by, e->getOpcode() == clang::BO_Add ? size : -size);
   return left;
 }
 
@@ -423,7 +466,8 @@ Val PathRunner::Binary(State &s, const clang::BinaryOperator *absl_nonnull e) {
     return Order(s, e, left, right);
   }
   if (counts_ && e->isAdditiveOp() && right.kind == Kind::kInt) {
-    Val by = Val::Int(e->getOpcode() == clang::BO_Add ? right.n : -right.n);
+    Val by =
+        Val::Int(Plus(0, right.n, e->getOpcode() == clang::BO_Add ? 1 : -1));
     return Sum(left, by, e->getType());
   }
   if (std::optional<int64_t> n = ConstantOf(e, Context())) {
@@ -451,12 +495,15 @@ Val PathRunner::Cast(State &s, const clang::CastExpr *absl_nonnull e) {
     case clang::CK_IntegralToBoolean:
     case clang::CK_PointerToBoolean:
       return s.TruthOf(v, /*negate=*/false);
-    case clang::CK_IntegralCast:
-      // A narrower one may be 0 where it was not.
-      return v.kind == Kind::kInt || SizeOf(e->getType(), Context()) >=
-                                         SizeOf(from->getType(), Context())
+    case clang::CK_IntegralCast: {
+      int64_t to_size = SizeOf(e->getType(), Context());
+      int64_t from_size = SizeOf(from->getType(), Context());
+      // A narrower one may be 0 where it was not, and a sum may have wrapped.
+      return v.kind == Kind::kInt || to_size == from_size ||
+                     (to_size > from_size && v.n == 0)
                  ? v
                  : Val{};
+    }
     case clang::CK_BitCast:
     case clang::CK_NoOp:
     case clang::CK_PointerToIntegral:
@@ -475,7 +522,7 @@ Val PathRunner::Element(State &s,
   Val v = s.Get(e->getBase());
   std::optional<int64_t> index = NumberOf(s.Get(e->getIdx()), e->getIdx());
   if (v.kind == Kind::kPointer && index.has_value()) {
-    v.n += *index * SizeOf(e->getType(), Context());
+    v.n = Plus(v.n, *index, SizeOf(e->getType(), Context()));
     return v;
   }
   Escape(v);
@@ -496,6 +543,11 @@ Val PathRunner::EvaluateOther(State &s, const Expr *absl_nonnull e) {
 }
 
 Val PathRunner::Evaluate(State &s, const Expr *absl_nonnull e) {
+  Val v = EvaluateOne(s, e);
+  return e->isPRValue() ? InType(v, e->getType(), Context()) : v;
+}
+
+Val PathRunner::EvaluateOne(State &s, const Expr *absl_nonnull e) {
   if (const auto *ref = llvm::dyn_cast<clang::DeclRefExpr>(e)) {
     return Name(s, ref);
   }
@@ -534,6 +586,7 @@ void PathRunner::InitialiseField(State &s, PathCell record,
   PathCell to = {record.first, record.second + PlaceOf(field)};
   Initialise(s, to, e);
   if (auto it = s.cells.find(to); it != s.cells.end()) {
+    s.widths[to] = WidthOf(field);
     if (Val v = Fitted(it->second, field); v.kind == Kind::kAny) {
       it->second = s.New();
     }
@@ -544,11 +597,11 @@ void PathRunner::InitialiseField(State &s, PathCell record,
 void PathRunner::Initialise(State &s, PathCell to, const Expr *absl_nonnull e) {
   const auto *list = llvm::dyn_cast<clang::InitListExpr>(e->IgnoreParens());
   if (list == nullptr) {
-    InitialiseOne(s, to, e);
+    InitialiseOne(s, to, e, Context());
     return;
   }
   if (list->getType()->isScalarType()) {
-    InitialiseOne(s, to, list->getInit(0));
+    InitialiseOne(s, to, list->getInit(0), Context());
     return;
   }
   if (const clang::FieldDecl *field = list->getInitializedFieldInUnion()) {

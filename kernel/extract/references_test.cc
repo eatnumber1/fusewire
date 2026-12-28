@@ -639,9 +639,11 @@ TEST(ReferencesTest, WhatIsKnownOfAValueStaysKnown) {
         "int all[2] = {1}; if (all[1]) fuse_file_put(ff);",
         "int all[2] = {1, 0}; if (all[1]) fuse_file_put(ff);",
         "union either one = {.a = 0}; if (one.a) fuse_file_put(ff);",
+        "struct bits b = {0}; b.yes = 1; if (b.no) fuse_file_put(ff);",
         "if (sizeof(int) == 5) fuse_file_put(ff);"}) {
     ExpectShown(
         absl::StrCat("enum { NONE, SOME };"
+                     "struct bits { _Bool no:1; _Bool yes:1; };"
                      "union either { int a; int b; };"
                      "void more(struct fuse_file *ff) {",
                      never, "}"));
@@ -649,6 +651,7 @@ TEST(ReferencesTest, WhatIsKnownOfAValueStaysKnown) {
   for (std::string_view maybe :
        {"int n = 0; n += ask(); if (n) fuse_file_put(ff);",
         "int n = 0; n++; if (n) fuse_file_put(ff);",
+        "union some n; n.all = 0; n.bit = ask(); if (n.all) fuse_file_put(ff);",
         "int n; n = ask() & 3; if (n) fuse_file_put(ff);",
         "int n = ask() ? ask() * 2 : 0; if (n) fuse_file_put(ff);",
         "static int n; if (n) fuse_file_put(ff);",
@@ -661,6 +664,7 @@ TEST(ReferencesTest, WhatIsKnownOfAValueStaysKnown) {
         {absl::StrCat("extern int known;"
                       "static const int sizes[2] = {1, 1};"
                       "static const union { int a; } either = {1};"
+                      "union some { int all; _Bool bit:1; };"
                       "void more(struct fuse_file *ff, void *other) {",
                       maybe, "}"),
          "was not taken for it"}});

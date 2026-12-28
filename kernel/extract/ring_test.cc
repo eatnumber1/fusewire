@@ -387,6 +387,123 @@ TEST(RingTest, WhatIsNotFollowedIsRefused) {
   });
 }
 
+// The start of copy_to_ring, and what follows the copies of the arguments.
+constexpr std::string_view kStart =
+    "  if (req->in.h.unique == 0) return -22;\n";
+constexpr std::string_view kEnd = "  in_header = req->in.h;\n";
+
+TEST(RingTest, APartIsAllOfItAndNoMore) {
+  ExpectRefused({
+      {"in_args->value, in_args->size)", "in_args->value, in_args->size + 8)",
+       "what is not followed"},
+      {"arg->value, arg->size)", "arg->value, arg->size + 8)",
+       "what is not followed"},
+      {"fuse_copy_folios(cs, arg->size, zeroing)",
+       "fuse_copy_folios(cs, arg->size + 8, zeroing)", "what is not followed"},
+      {".commit_id = req->in.h.unique", ".commit_id = req->in.h.unique + 1",
+       "what is not followed"},
+      {"RING_ENT, &ent_in_out, sizeof(ent_in_out)", "RING_ENT, &ent_in_out, 8",
+       "what is not followed"},
+      // One more, in a type that has no room for it, is 0 for some.
+      {"arg->value, arg->size)",
+       "arg->value, (unsigned)((size_t)(arg->size + 1) - 1))",
+       "what is not followed"},
+  });
+}
+
+TEST(RingTest, ARecordThatChangedIsNoMoreTheCopy) {
+  ExpectRefused({
+      {kEnd, "  in_header = req->in.h;\n  in_header.nodeid = 5;\n",
+       "what is not followed"},
+      {kEnd, "  in_header = req->in.h;\n  in_header.unique = 5;\n",
+       "what is not followed"},
+      {kEnd, "  in_header = req->in.h;\n  in_header.len++;\n",
+       "what is not followed"},
+      {kEnd, "  in_header = req->in.h;\n  look(&in_header);\n",
+       "what is not followed"},
+      {kEnd, "  in_header = req->in.h;\n  ((char *)&in_header)[warn()] = 1;\n",
+       "what is not followed"},
+  });
+}
+
+TEST(RingTest, ANumberHasWhatFitsInItsType) {
+  for (std::string_view returns :
+       {"int n = 256; unsigned char d = n; if (!d)",
+        "unsigned u = -1; if (u > 5)", "unsigned one = 1; if (-one > 5)",
+        "unsigned char c = 255; c++; if (!c)",
+        "unsigned char c = 0; c |= 256; if (!c)",
+        "unsigned zero = 0; if (zero - 1 > 5)",
+        "_Bool b = 0; b |= 2; if (b == 1)",
+        "struct { unsigned bit:1; } s = { 0 }; s.bit |= 2; if (!s.bit)",
+        "struct { unsigned bit:1; } s = { 1 }; s.bit++; if (!s.bit)",
+        "struct { unsigned bit:1; } s = { 0 }; if (!(s.bit = 2))",
+        "u64 most = -1; if (most)"}) {
+    ExpectRefused(
+        {{kStart, absl::StrCat("  ", returns, " return 0;\n"), "it copies"}});
+  }
+  // Where there is no argument, there is one less than none.
+  ExpectRefused(
+      {{"    in_args++;\n    num_args--;\n  }\n",
+        "  }\n  in_args++;\n  num_args--;\n", "what is not followed"}});
+}
+
+TEST(RingTest, AStoreOfAnotherSizeChangesWhatItIsOver) {
+  for (std::string_view returns :
+       {"made.a = 0; *(unsigned *)&made = 1; if (made.a)",
+        "*(unsigned *)&made = 1; if (made.a)",
+        "*(unsigned *)&made = 65536; if (made.b)",
+        "made.b = 1; if (*(unsigned *)&made)",
+        "*(unsigned char *)&made = 1; if (made.bit)",
+        "((char *)&made)[warn()] = 1; if (made.a)",
+        "look(&made); if (made.a)"}) {
+    ExpectRefused(
+        {{kStart,
+          absl::StrCat("  struct { union { struct { unsigned short a, b; };"
+                       " unsigned bit:1; }; } made = { 0 }; ",
+                       returns, " return 0;\n"),
+          "it copies"}});
+  }
+  ExpectRefused({
+      {kEnd, "  in_header = req->in.h;\n  *(unsigned *)&ent->headers = 0;\n",
+       "to where is not"},
+      {kEnd,
+       "  in_header = req->in.h;\n  ((unsigned *)&ent->headers)[1] = 0;\n",
+       "to where is not"},
+  });
+  // What it is not over stays, and what is stored over it is known again.
+  ExpectDerived({
+      {kStart,
+       "  struct { u64 a; unsigned b, c; } made = { 0 };\n"
+       "  made.b = 1; if (made.a || made.c) return 0;\n"
+       "  look(&made); made.c = 0; if (made.c) return 0;\n"},
+  });
+}
+
+TEST(RingTest, WhatIsCopiedStaysAsItIs) {
+  ExpectRefused({
+      {kEnd, "  in_header = req->in.h;\n  look(ent->headers);\n",
+       "gives the ring's memory to look"},
+      {kEnd, "  in_header = req->in.h;\n  look(&ent->headers->op_in);\n",
+       "gives the ring's memory to look"},
+      {kEnd, "  in_header = req->in.h;\n  look(ent->payload);\n",
+       "gives the ring's memory to look"},
+      {kEnd,
+       "  in_header = req->in.h;\n  __asm__(\"\" : : \"r\"(ent->headers));\n",
+       "gives the ring's memory to assembly"},
+      {kEnd, "  in_header = req->in.h;\n  ent->headers->op_in[0] = 1;\n",
+       "stores in the ring's memory"},
+      {kEnd,
+       "  in_header = req->in.h;\n"
+       "  struct { void *in; } leads = { ent->headers }; look(&leads);\n",
+       "gives the ring's memory to look"},
+      {kStart, "  __asm__(\"\" : : \"r\"(req->args));\n",
+       "gives a request to assembly"},
+      {kStart, "  struct { void *in; } leads = { req }; look(&leads);\n",
+       "gives a request to look"},
+      {kStart, "  ((char *)req->args)[warn()] = 1;\n", "stores in a request"},
+  });
+}
+
 TEST(RingTest, PartsWithoutTheHeaderAreRefused) {
   EXPECT_THAT(
       RowsOf(
@@ -408,6 +525,7 @@ TEST(RingTest, AStructThatIsNotAsItWasKnownIsRefused) {
            {"in_args[4]", "*in_args", {}},
            {"u64 unique;", "u64 id;", {{"in.h.unique", "in.h.id"}}},
            {"*headers;", "*parts;", {{"ent->headers", "ent->parts"}}},
+           {"void *payload;", "void *buffer;", {}},
            {"struct fuse_in_arg { unsigned size;",
             "struct fuse_in_arg { unsigned bytes;",
             {{"in_args[0].size", "in_args[0].bytes"},
@@ -423,8 +541,6 @@ TEST(RingTest, AStructThatIsNotAsItWasKnownIsRefused) {
 
 // A bit-field may have room for less than what it is made with.
 TEST(RingTest, ABitFieldHasWhatFitsInIt) {
-  constexpr std::string_view kStart =
-      "  if (req->in.h.unique == 0) return -22;\n";
   auto with = [&](std::string_view made) {
     return RowsOf(With(kRing, kStart,
                        absl::StrCat("  struct { unsigned bit:1; } made = { ",

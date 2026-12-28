@@ -120,8 +120,8 @@ class Follower : private PathRunner {
                   const Expr *absl_nonnull lvalue);
   void LoadSent(State &s, PathCell cell,
                 const clang::FieldDecl *absl_nonnull field, Base &loaded);
-  void Store(State &s, const Val &address, Val v, clang::QualType type,
-             const std::string &name) override;
+  void Store(State &s, const Val &address, Val v,
+             const Expr *absl_nonnull lvalue) override;
   void StoreInMemory(State &s, const Val &address, const Val &v,
                      const std::string &name);
   void StoreInFile(State &s, const Val &v);
@@ -394,8 +394,9 @@ void Follower::Hold(State &s, PathCell cell, const Val &v,
   }
 }
 
-void Follower::Store(State &s, const Val &address, Val v, clang::QualType type,
-                     const std::string &name) {
+void Follower::Store(State &s, const Val &address, Val v,
+                     const Expr *absl_nonnull lvalue) {
+  std::string name = NameOfLvalue(lvalue);
   if (address.kind != Kind::kPointer &&
       (code_.IsHolder(name) || name == code_.sent())) {
     Refuse(
@@ -416,13 +417,13 @@ void Follower::Store(State &s, const Val &address, Val v, clang::QualType type,
   if (!s.IsLocal(address.base)) {
     StoreInMemory(s, address, v, name);
   }
-  int64_t size = SizeOf(type, Context());
+  int64_t size = SizeOf(lvalue->getType(), Context());
   s.EraseCells([&](const auto &cell) {
     return cell.first.first == address.base &&
            (within ||
             Overlaps(address.n, size, cell.first.second, kPointerSize));
   });
-  if (within || type->isRecordType()) {
+  if (within || lvalue->getType()->isRecordType()) {
     s.bases.at(address.base).zeroed = false;
     return;
   }
