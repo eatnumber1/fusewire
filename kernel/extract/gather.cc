@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #include "kernel/extract/gather.h"
 
-#include <system_error>
 #include <memory>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 #include <vector>
 
-#include "absl/base/nullability.h"
 #include "absl/container/btree_set.h"
 #include "absl/status/status.h"
 #include "absl/status/status_macros.h"
@@ -43,17 +42,17 @@ class Includes : public clang::DependencyCollector {
 
 class ListIncludes : public clang::PreprocessOnlyAction {
  public:
-  explicit ListIncludes(absl_nonnull std::shared_ptr<Includes> into)
-      : into_(std::move(into)) {}
+  // Lists them in `into`, which outlives the action.
+  explicit ListIncludes(Includes &into) : into_(into) {}
 
  protected:
   bool BeginSourceFileAction(clang::CompilerInstance &compiler) override {
-    into_->attachToPreprocessor(compiler.getPreprocessor());
+    into_.attachToPreprocessor(compiler.getPreprocessor());
     return clang::PreprocessOnlyAction::BeginSourceFileAction(compiler);
   }
 
  private:
-  absl_nonnull std::shared_ptr<Includes> into_;
+  Includes &into_;
 };
 
 class Gatherer {
@@ -116,7 +115,7 @@ class Gatherer {
   // The source of `command` and all it includes.
   absl::Status AddUnit(const CompileCommand &command) {
     ASSIGN_OR_RETURN(std::string code, Text(command.source));
-    auto includes = std::make_shared<Includes>();
+    Includes includes;
     std::vector<std::string> arguments = {"-x", "c"};
     arguments.insert(arguments.end(), command.arguments.begin(),
                      command.arguments.end());
@@ -127,7 +126,7 @@ class Gatherer {
              << "Clang could not preprocess " << command.source;
     }
     RETURN_IF_ERROR(Add(command.source));
-    for (const std::string &path : includes->getDependencies()) {
+    for (const std::string &path : includes.getDependencies()) {
       RETURN_IF_ERROR(Add(path));
     }
     return absl::OkStatus();

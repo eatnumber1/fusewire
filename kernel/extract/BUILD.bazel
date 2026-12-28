@@ -100,7 +100,6 @@ cc_library(
         ":bundle_lib",
         ":inputs_lib",
         "//third_party/clang:tooling",
-        "@absl//absl/base:nullability",
         "@absl//absl/container:btree",
         "@absl//absl/status",
         "@absl//absl/status:status_macros",

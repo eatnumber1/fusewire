@@ -10106,6 +10106,7 @@ absl::StatusOr<std::unique_ptr<clang::ASTUnit>> ParseUnit(
   std::unique_ptr<clang::ASTUnit> unit =
       clang::tooling::buildASTFromCodeWithArgs(
           code, checked, file_name, "clang-tool",
+          // Shared, since Clang's function takes no other.
           std::make_shared<clang::PCHContainerOperations>(),
           clang::tooling::getClangStripDependencyFileAdjuster(),
           /*VirtualMappedFiles=*/{}, /*DiagConsumer=*/nullptr,
