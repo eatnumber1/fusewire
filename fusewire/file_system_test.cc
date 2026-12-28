@@ -18,6 +18,7 @@
 #include <cerrno>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <span>
@@ -48,6 +49,7 @@ namespace {
 
 using ::testing::ElementsAre;
 using ::testing::Eq;
+using ::testing::Ge;
 using ::testing::IsEmpty;
 using ::testing::SizeIs;
 
@@ -61,12 +63,8 @@ constexpr uint32_t kRoom = 512;
 constexpr size_t kPayloadSize = 8192;
 constexpr std::string_view kText = "text";
 constexpr uint64_t kInode = 8;
-// The open files that a test starts with, as the server numbers them.
-constexpr uint64_t kFirstFile = 1;
-constexpr uint64_t kSecondFile = 2;
-// The four that the test of every method opens.
-constexpr uint64_t kThirdFile = 3;
-constexpr uint64_t kLastFile = 6;
+// No node and no open file has it.
+constexpr uint64_t kNone = std::numeric_limits<uint64_t>::max();
 
 struct FakeNode final : Node {
   explicit FakeNode(uint64_t number) : id(number) {}
@@ -427,10 +425,6 @@ dcfs::OpenReply OpenOf(uint64_t handle) {
 std::string OpenBytes(uint64_t handle) {
   return Text(dcfs::EncodeOpen(OpenOf(handle)));
 }
-std::string CreateBytes(uint64_t handle) {
-  return Text(
-      dcfs::EncodeCreate(Wire(EntryOf(kGiven, S_IFREG)), OpenOf(handle)));
-}
 // The header of a request about the open file `handle`.
 template <typename T>
 std::string AboutFile(uint64_t handle, T in = {}) {
@@ -489,21 +483,21 @@ std::string GetxattrHeader(size_t size) {
   in.size = static_cast<uint32_t>(size);
   return Raw(in);
 }
-std::string ReadHeader(size_t size) {
+std::string ReadHeader(uint64_t file, size_t size) {
   fuse_read_in in = {};
-  in.fh = kFirstFile;
+  in.fh = file;
   in.size = static_cast<uint32_t>(size);
   return Raw(in);
 }
-std::string WriteHeader(size_t size) {
+std::string WriteHeader(uint64_t file, size_t size) {
   fuse_write_in in = {};
-  in.fh = kFirstFile;
+  in.fh = file;
   in.size = static_cast<uint32_t>(size);
   return Raw(in);
 }
-std::string IoctlHeader(size_t out_size) {
+std::string IoctlHeader(uint64_t file, size_t out_size) {
   fuse_ioctl_in in = {};
-  in.fh = kFirstFile;
+  in.fh = file;
   in.out_size = static_cast<uint32_t>(out_size);
   return Raw(in);
 }
@@ -521,7 +515,10 @@ class FileSystemTest : public ::testing::Test {
       Send(FUSE_LOOKUP, "", Name("n"), FUSE_ROOT_ID);
     }
     files_.gives = kGiven;
-    for (int i = 0; i < 2; ++i) Send(FUSE_OPEN, Raw(fuse_open_in{}), "");
+    for (uint64_t *file : {&first_file_, &second_file_}) {
+      Send(FUSE_OPEN, Raw(fuse_open_in{}), "");
+      *file = OpenedFile();
+    }
     files_.calls.clear();
     files_.nodes.clear();
   }
@@ -532,6 +529,16 @@ class FileSystemTest : public ::testing::Test {
     queue_.Send(opcode, kUnique, op_header, payload, node);
   }
   int Error() const { return -queue_.reply_header().error; }
+  // The number that the reply to an open gives, at its end.
+  uint64_t OpenedFile() const {
+    std::string reply(queue_.reply());
+    std::array<char, sizeof(fuse_open_out)> opened = {};
+    EXPECT_THAT(reply.size(), Ge(opened.size()));
+    if (reply.size() < opened.size()) return kNone;
+    std::ranges::copy(reply.substr(reply.size() - opened.size()),
+                      opened.begin());
+    return std::bit_cast<fuse_open_out>(opened).fh;
+  }
   // The kernel's forget, which comes through the device.
   void Forget(uint64_t node, uint64_t lookups) {
     dcfs::ForgetOne forget = {.nodeid = node, .nlookup = lookups};
@@ -549,6 +556,9 @@ class FileSystemTest : public ::testing::Test {
   FileSystemServer server_{files_, std::make_shared<FakeNode>(FUSE_ROOT_ID)};
   RingSlot slot_{device_, 0, kPayloadSize};
   co::Request<absl::Status> serving_{queue_, slot_.Serve(server_)};
+  // The open files that a test starts with, as the server numbers them.
+  uint64_t first_file_ = kNone;
+  uint64_t second_file_ = kNone;
 };
 
 TEST_F(FileSystemTest, EachRequestGetsTheReplyOfItsMethod) {
@@ -655,103 +665,83 @@ TEST_F(FileSystemTest, EachRequestGetsTheReplyOfItsMethod) {
        .payload = Name("n"),
        .call = "Removexattr node 5",
        .reply = ""},
-      {.opcode = FUSE_OPEN,
-       .op_header = Raw(fuse_open_in{}),
-       .payload = "",
-       .call = "Open node 5",
-       .reply = OpenBytes(kThirdFile)},
-      {.opcode = FUSE_OPENDIR,
-       .op_header = Raw(fuse_open_in{}),
-       .payload = "",
-       .call = "Opendir node 5",
-       .reply = OpenBytes(kThirdFile + 1)},
-      {.opcode = FUSE_CREATE,
-       .op_header = Raw(fuse_create_in{}),
-       .payload = Name("n"),
-       .call = "Create node 5",
-       .reply = CreateBytes(kThirdFile + 2)},
-      {.opcode = FUSE_TMPFILE,
-       .op_header = Raw(fuse_create_in{}),
-       .payload = Name("/"),
-       .call = "Tmpfile node 5",
-       .reply = CreateBytes(kLastFile)},
       {.opcode = FUSE_WRITE,
-       .op_header = WriteHeader(1),
+       .op_header = WriteHeader(first_file_, 1),
        .payload = "d",
        .call = "Write file 1",
        .reply = Text(dcfs::EncodeWritten(kCount))},
       {.opcode = FUSE_COPY_FILE_RANGE,
-       .op_header = CopyHeader(kFirstFile, kSecondFile),
+       .op_header = CopyHeader(first_file_, second_file_),
        .payload = "",
        .call = "CopyFileRange file 1 file 2",
        .reply = Text(dcfs::EncodeCopied(dcfs::CopyWidth::kNarrow, kCount))},
       {.opcode = FUSE_COPY_FILE_RANGE_64,
-       .op_header = CopyHeader(kFirstFile, kSecondFile),
+       .op_header = CopyHeader(first_file_, second_file_),
        .payload = "",
        .call = "CopyFileRange file 1 file 2",
        .reply = Text(dcfs::EncodeCopied(dcfs::CopyWidth::kWide, kCount))},
       {.opcode = FUSE_LSEEK,
-       .op_header = AboutFile<fuse_lseek_in>(kFirstFile),
+       .op_header = AboutFile<fuse_lseek_in>(first_file_),
        .payload = "",
        .call = "Lseek file 1",
        .reply = Text(dcfs::EncodeLseek(kCount))},
       {.opcode = FUSE_IOCTL,
-       .op_header = IoctlHeader(kRoom),
+       .op_header = IoctlHeader(first_file_, kRoom),
        .payload = "",
        .call = "Ioctl file 1",
        .reply = dcfs::EncodeIoctl(-EAGAIN, kText)},
       {.opcode = FUSE_FALLOCATE,
-       .op_header = AboutFile<fuse_fallocate_in>(kFirstFile),
+       .op_header = AboutFile<fuse_fallocate_in>(first_file_),
        .payload = "",
        .call = "Fallocate file 1",
        .reply = ""},
       {.opcode = FUSE_FSYNC,
-       .op_header = AboutFile<fuse_fsync_in>(kFirstFile),
+       .op_header = AboutFile<fuse_fsync_in>(first_file_),
        .payload = "",
        .call = "Fsync file 1",
        .reply = ""},
       {.opcode = FUSE_FLUSH,
-       .op_header = AboutFile<fuse_flush_in>(kFirstFile),
+       .op_header = AboutFile<fuse_flush_in>(first_file_),
        .payload = "",
        .call = "Flush file 1",
        .reply = ""},
       {.opcode = FUSE_GETLK,
-       .op_header = AboutFile<fuse_lk_in>(kFirstFile),
+       .op_header = AboutFile<fuse_lk_in>(first_file_),
        .payload = "",
        .call = "Getlk file 1",
        .reply = Text(dcfs::EncodeLock(Lock()))},
       {.opcode = FUSE_SETLK,
-       .op_header = AboutFile<fuse_lk_in>(kFirstFile),
+       .op_header = AboutFile<fuse_lk_in>(first_file_),
        .payload = "",
        .call = "Setlk file 1",
        .reply = ""},
       {.opcode = FUSE_SETLKW,
-       .op_header = AboutFile<fuse_lk_in>(kFirstFile),
+       .op_header = AboutFile<fuse_lk_in>(first_file_),
        .payload = "",
        .call = "Setlkw file 1",
        .reply = ""},
       {.opcode = FUSE_POLL,
-       .op_header = AboutFile<fuse_poll_in>(kFirstFile),
+       .op_header = AboutFile<fuse_poll_in>(first_file_),
        .payload = "",
        .call = "Poll file 1",
        .reply = Text(dcfs::EncodePoll(POLLIN))},
       {.opcode = FUSE_FSYNCDIR,
-       .op_header = AboutFile<fuse_fsync_in>(kFirstFile),
+       .op_header = AboutFile<fuse_fsync_in>(first_file_),
        .payload = "",
        .call = "Fsyncdir file 1",
        .reply = ""},
       {.opcode = FUSE_GETATTR,
-       .op_header = GetattrHeader(kSecondFile),
+       .op_header = GetattrHeader(second_file_),
        .payload = "",
        .call = "Getattr node 5 file 2",
        .reply = AttrBytes()},
       {.opcode = FUSE_STATX,
-       .op_header = StatxHeader(kSecondFile),
+       .op_header = StatxHeader(second_file_),
        .payload = "",
        .call = "Statx node 5 file 2",
        .reply = StatxBytes()},
       {.opcode = FUSE_SETATTR,
-       .op_header = SetattrHeader(kSecondFile),
+       .op_header = SetattrHeader(second_file_),
        .payload = "",
        .call = "Setattr node 5 file 2",
        .reply = AttrBytes()},
@@ -764,6 +754,60 @@ TEST_F(FileSystemTest, EachRequestGetsTheReplyOfItsMethod) {
     EXPECT_THAT(files_.calls, ElementsAre(each.call));
     EXPECT_THAT(Error(), Eq(0));
     EXPECT_THAT(queue_.reply(), Eq(each.reply));
+
+    files_.status = bedrock::ErrnoToStatus(EDQUOT, "a full quota");
+    Send(each.opcode, each.op_header, each.payload);
+    EXPECT_THAT(Error(), Eq(EDQUOT));
+    EXPECT_THAT(queue_.reply(), IsEmpty());
+  }
+}
+
+TEST_F(FileSystemTest, AnOpenGivesTheNumberOfItsFile) {
+  struct Case {
+    uint32_t opcode;
+    std::string op_header;
+    std::string payload;
+    std::string call;
+    // What comes before the open file in the reply.
+    std::string entry;
+    std::string file;
+  };
+  std::vector<Case> cases = {
+      {.opcode = FUSE_OPEN,
+       .op_header = Raw(fuse_open_in{}),
+       .payload = "",
+       .call = "Open node 5",
+       .entry = "",
+       .file = "Fsync file 3"},
+      {.opcode = FUSE_OPENDIR,
+       .op_header = Raw(fuse_open_in{}),
+       .payload = "",
+       .call = "Opendir node 5",
+       .entry = "",
+       .file = "Fsync file 4"},
+      {.opcode = FUSE_CREATE,
+       .op_header = Raw(fuse_create_in{}),
+       .payload = Name("n"),
+       .call = "Create node 5",
+       .entry = EntryBytes(S_IFREG),
+       .file = "Fsync file 5"},
+      {.opcode = FUSE_TMPFILE,
+       .op_header = Raw(fuse_create_in{}),
+       .payload = Name("/"),
+       .call = "Tmpfile node 5",
+       .entry = EntryBytes(S_IFREG),
+       .file = "Fsync file 6"},
+  };
+  for (const Case &each : cases) {
+    SCOPED_TRACE(each.call);
+    files_.calls.clear();
+    files_.status = absl::OkStatus();
+    Send(each.opcode, each.op_header, each.payload);
+    EXPECT_THAT(Error(), Eq(0));
+    uint64_t handle = OpenedFile();
+    EXPECT_THAT(queue_.reply(), Eq(each.entry + OpenBytes(handle)));
+    Send(FUSE_FSYNC, AboutFile<fuse_fsync_in>(handle), "");
+    EXPECT_THAT(files_.calls, ElementsAre(each.call, each.file));
 
     files_.status = bedrock::ErrnoToStatus(EDQUOT, "a full quota");
     Send(each.opcode, each.op_header, each.payload);
@@ -895,8 +939,6 @@ TEST_F(FileSystemTest, ARequestAboutWhatIsNotHeldComesToNoMethod) {
     uint64_t node;
     int error;
   };
-  // No node and no open file has it.
-  constexpr uint64_t kNone = 99;
   std::vector<Case> cases = {
       {.opcode = FUSE_LOOKUP,
        .op_header = "",
@@ -964,12 +1006,12 @@ TEST_F(FileSystemTest, ARequestAboutWhatIsNotHeldComesToNoMethod) {
        .node = kNode,
        .error = EBADF},
       {.opcode = FUSE_COPY_FILE_RANGE,
-       .op_header = CopyHeader(kNone, kFirstFile),
+       .op_header = CopyHeader(kNone, first_file_),
        .payload = "",
        .node = kNode,
        .error = EBADF},
       {.opcode = FUSE_COPY_FILE_RANGE,
-       .op_header = CopyHeader(kFirstFile, kNone),
+       .op_header = CopyHeader(first_file_, kNone),
        .payload = "",
        .node = kNode,
        .error = EBADF},
@@ -1007,13 +1049,13 @@ TEST_F(FileSystemTest, ANodeThatIsNotHeldIsFoundAgainByItsNumber) {
 TEST_F(FileSystemTest, AReleaseGivesTheOpenFileBack) {
   // The forget of the node may come first.
   Forget(kNode, 1);
-  Send(FUSE_RELEASE, AboutFile<fuse_release_in>(kFirstFile), "");
+  Send(FUSE_RELEASE, AboutFile<fuse_release_in>(first_file_), "");
   EXPECT_THAT(Error(), Eq(0));
-  Send(FUSE_RELEASEDIR, AboutFile<fuse_release_in>(kSecondFile), "");
+  Send(FUSE_RELEASEDIR, AboutFile<fuse_release_in>(second_file_), "");
   EXPECT_THAT(Error(), Eq(0));
   EXPECT_THAT(files_.calls, ElementsAre("Release file 1", "Releasedir file 2"));
 
-  Send(FUSE_FSYNC, AboutFile<fuse_fsync_in>(kFirstFile), "");
+  Send(FUSE_FSYNC, AboutFile<fuse_fsync_in>(first_file_), "");
   EXPECT_THAT(Error(), Eq(EBADF));
 }
 
@@ -1028,7 +1070,7 @@ TEST_F(FileSystemTest, AForgetThatComesAsARequestIsAnswered) {
 
 TEST_F(FileSystemTest, OnlyAnOperationNobodyServesIsNotAskedForAgain) {
   files_.status = bedrock::ErrnoToStatus(ENOSYS, "a disk's own");
-  Send(FUSE_FSYNC, AboutFile<fuse_fsync_in>(kFirstFile), "");
+  Send(FUSE_FSYNC, AboutFile<fuse_fsync_in>(first_file_), "");
   EXPECT_THAT(Error(), Eq(EOPNOTSUPP));
   Send(FUSE_BMAP, Raw(fuse_bmap_in{}), "");
   EXPECT_THAT(Error(), Eq(ENOSYS));
@@ -1047,16 +1089,16 @@ TEST_F(FileSystemTest, WhatOnlyTheDeviceGivesIsRefused) {
 TEST_F(FileSystemTest, ReadGivesWhatItReadAndNoMoreThanAsked) {
   files_.data = "data";
   files_.read_size = files_.data.size();
-  Send(FUSE_READ, ReadHeader(files_.data.size()), "");
+  Send(FUSE_READ, ReadHeader(first_file_, files_.data.size()), "");
   EXPECT_THAT(Error(), Eq(0));
   EXPECT_THAT(queue_.reply(), Eq("data"));
 
-  Send(FUSE_READ, ReadHeader(files_.data.size() - 1), "");
+  Send(FUSE_READ, ReadHeader(first_file_, files_.data.size() - 1), "");
   EXPECT_THAT(Error(), Eq(EIO));
-  Send(FUSE_READ, ReadHeader(kPayloadSize + 1), "");
+  Send(FUSE_READ, ReadHeader(first_file_, kPayloadSize + 1), "");
   EXPECT_THAT(Error(), Eq(EIO));
   files_.status = bedrock::ErrnoToStatus(EBADF, "read");
-  Send(FUSE_READ, ReadHeader(files_.data.size()), "");
+  Send(FUSE_READ, ReadHeader(first_file_, files_.data.size()), "");
   EXPECT_THAT(Error(), Eq(EBADF));
 }
 
@@ -1070,14 +1112,14 @@ TEST_F(FileSystemTest, AnAttributeIsGivenByTheSizeAskedFor) {
 }
 
 TEST_F(FileSystemTest, AnIoctlGivesNoMoreThanAsked) {
-  Send(FUSE_IOCTL, IoctlHeader(kText.size() - 1), "");
+  Send(FUSE_IOCTL, IoctlHeader(first_file_, kText.size() - 1), "");
   EXPECT_THAT(Error(), Eq(EIO));
 }
 
 TEST_F(FileSystemTest, ADirectoryStopsAtTheEntryThatDoesNotFit) {
   files_.names = {"a", "b", "c"};
   constexpr size_t kTwo = 2 * dcfs::DirentWriter::Size(1);
-  Send(FUSE_READDIR, ReadHeader(kTwo + 1), "");
+  Send(FUSE_READDIR, ReadHeader(first_file_, kTwo + 1), "");
   std::array<char, kTwo> expected = {};
   dcfs::DirentWriter writer(expected);
   ASSERT_TRUE(writer.Add("a", kInode, S_IFREG, 1));
@@ -1089,7 +1131,7 @@ TEST_F(FileSystemTest, ADirectoryStopsAtTheEntryThatDoesNotFit) {
 TEST_F(FileSystemTest, ADirectoryPlusCountsOnlyTheEntriesThatFit) {
   files_.names = {"a", "b"};
   constexpr size_t kOne = dcfs::DirentWriter::PlusSize(1);
-  Send(FUSE_READDIRPLUS, ReadHeader((2 * kOne) - 1), "");
+  Send(FUSE_READDIRPLUS, ReadHeader(first_file_, (2 * kOne) - 1), "");
   std::array<char, kOne> expected = {};
   ASSERT_TRUE(dcfs::DirentWriter(expected).AddPlus(
       "a", Wire(EntryOf(kGiven, S_IFREG)), 1));
@@ -1102,28 +1144,28 @@ TEST_F(FileSystemTest, ADirectoryPlusCountsOnlyTheEntriesThatFit) {
 
 TEST_F(FileSystemTest, ADirectoryPlusHoldsNoneOfItsDots) {
   files_.names = {".", ".."};
-  Send(FUSE_READDIRPLUS, ReadHeader(kRoom), "");
+  Send(FUSE_READDIRPLUS, ReadHeader(first_file_, kRoom), "");
   EXPECT_THAT(files_.taken, Eq(2));
   EXPECT_THAT(StatErrno(kGiven), Eq(ESTALE));
   files_.gives_null = true;
-  Send(FUSE_READDIRPLUS, ReadHeader(kRoom), "");
+  Send(FUSE_READDIRPLUS, ReadHeader(first_file_, kRoom), "");
   EXPECT_THAT(Error(), Eq(0));
 }
 
 TEST_F(FileSystemTest, ADirectoryPlusStopsAtAnEntryWithHalfANode) {
   files_.gives_null = true;
   files_.names = {"a"};
-  Send(FUSE_READDIRPLUS, ReadHeader(kRoom), "");
+  Send(FUSE_READDIRPLUS, ReadHeader(first_file_, kRoom), "");
   EXPECT_THAT(Error(), Eq(EIO));
   // What came before it is given.
   files_.names = {".", "a"};
-  Send(FUSE_READDIRPLUS, ReadHeader(kRoom), "");
+  Send(FUSE_READDIRPLUS, ReadHeader(first_file_, kRoom), "");
   EXPECT_THAT(Error(), Eq(0));
   EXPECT_THAT(queue_.reply().size(), Eq(dcfs::DirentWriter::PlusSize(1)));
   // The kernel holds no node for one without a number.
   files_.gives = 0;
   files_.names = {"a"};
-  Send(FUSE_READDIRPLUS, ReadHeader(kRoom), "");
+  Send(FUSE_READDIRPLUS, ReadHeader(first_file_, kRoom), "");
   EXPECT_THAT(Error(), Eq(0));
 }
 
@@ -1133,12 +1175,12 @@ TEST_F(FileSystemTest, ADirectoryPlusStopsAtANameThatTheKernelRefuses) {
        {std::string(), std::string("a/b"), std::string(PATH_MAX, 'a')}) {
     SCOPED_TRACE(name);
     files_.names = {name, "b"};
-    Send(FUSE_READDIRPLUS, ReadHeader(kPayloadSize), "");
+    Send(FUSE_READDIRPLUS, ReadHeader(first_file_, kPayloadSize), "");
     EXPECT_THAT(Error(), Eq(EIO));
     EXPECT_THAT(StatErrno(kGiven), Eq(ESTALE));
     // What came before it is given.
     files_.names = {".", name, "b"};
-    Send(FUSE_READDIRPLUS, ReadHeader(kPayloadSize), "");
+    Send(FUSE_READDIRPLUS, ReadHeader(first_file_, kPayloadSize), "");
     EXPECT_THAT(Error(), Eq(0));
     EXPECT_THAT(queue_.reply().size(), Eq(dcfs::DirentWriter::PlusSize(1)));
     EXPECT_THAT(StatErrno(kGiven), Eq(ESTALE));
@@ -1147,19 +1189,19 @@ TEST_F(FileSystemTest, ADirectoryPlusStopsAtANameThatTheKernelRefuses) {
 
 TEST_F(FileSystemTest, ADirectorysErrorIsSeenOnlyBeforeItsFirstEntry) {
   files_.status = bedrock::ErrnoToStatus(EUCLEAN, "a disk's");
-  Send(FUSE_READDIR, ReadHeader(kRoom), "");
+  Send(FUSE_READDIR, ReadHeader(first_file_, kRoom), "");
   EXPECT_THAT(Error(), Eq(EUCLEAN));
   files_.names = {"a"};
-  Send(FUSE_READDIR, ReadHeader(kRoom), "");
+  Send(FUSE_READDIR, ReadHeader(first_file_, kRoom), "");
   EXPECT_THAT(Error(), Eq(0));
   EXPECT_THAT(queue_.reply().size(), Eq(dcfs::DirentWriter::Size(1)));
 }
 
 TEST_F(FileSystemTest, AnEntryWithNoRoomIsNoEndOfTheDirectory) {
   files_.names = {"a"};
-  Send(FUSE_READDIR, ReadHeader(1), "");
+  Send(FUSE_READDIR, ReadHeader(first_file_, 1), "");
   EXPECT_THAT(Error(), Eq(EINVAL));
-  Send(FUSE_READDIR, ReadHeader(kPayloadSize + 1), "");
+  Send(FUSE_READDIR, ReadHeader(first_file_, kPayloadSize + 1), "");
   EXPECT_THAT(Error(), Eq(EIO));
 }
 
