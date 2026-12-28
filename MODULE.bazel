@@ -44,6 +44,15 @@ git_override(
     remote = "https://github.com/eatnumber1/fsgauntlet.git",
 )
 
+# https://github.com/eatnumber1/groundrules, the rules in AGENTS.md. A dev
+# dependency: a project that depends on this one gets none of it.
+bazel_dep(name = "groundrules", dev_dependency = True)
+git_override(
+    module_name = "groundrules",
+    commit = "fd37e6952e8f0a872f19f0b6e1f995a9b1c45c6c",
+    remote = "https://github.com/eatnumber1/groundrules.git",
+)
+
 # The compiler. Without these lines Bazel takes the machine's, without a word.
 llvm = use_extension("@bedrock//third_party/llvm:toolchain.bzl", "toolchain")
 use_repo(llvm, "llvm_toolchain")
