@@ -465,12 +465,13 @@ absl::StatusOr<RequestBody> DecodeSetxattr(ArgReader &reader) {
 absl::StatusOr<RequestBody> DecodeWrite(ArgReader &reader) {
   ASSIGN_OR_RETURN(auto in, reader.Struct<fuse_write_in>());
   ASSIGN_OR_RETURN(std::span<const char> data, reader.Data(in.size));
-  return RequestBody(
-      WriteRequest{.fh = in.fh,
-                   .offset = in.offset,
-                   .data = data,
-                   .flags = in.flags,
-                   .cache = (in.write_flags & FUSE_WRITE_CACHE) != 0});
+  return RequestBody(WriteRequest{
+      .fh = in.fh,
+      .offset = in.offset,
+      .data = data,
+      .flags = in.flags,
+      .cache = (in.write_flags & FUSE_WRITE_CACHE) != 0,
+      .kill_suidgid = (in.write_flags & FUSE_WRITE_KILL_SUIDGID) != 0});
 }
 
 absl::StatusOr<RequestBody> DecodeIoctl(ArgReader &reader) {

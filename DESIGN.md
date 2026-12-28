@@ -114,8 +114,7 @@ growth is refused, because the two cannot be told apart.
 `kFlockLocks`); otherwise it keeps the locks itself, at no cost here. It sends
 `SYNCFS` only for `kHasSyncfs`, which Linux 7.4 honours for a server of
 `/dev/fuse`. `POLL` has no flag: the kernel asks until the answer is `ENOSYS`,
-which it gets the first time if the file system says that it does not poll
-(`FileSystem::Polls`).
+which it gets the first time if the file system has no method `Poll`.
 
 **Opcodes that are not served.** `BMAP` and unknown opcodes decode to
 `UnsupportedRequest`, which is answered `ENOSYS`. The kernel then stops asking
@@ -335,19 +334,42 @@ read, and the requests of the thread wait for that. So the destructor of a
 
 ## 6. The interface of a file system
 
-`FileSystem` has one coroutine for each operation. The result is the reply, and
-an error status is the program's errno. A directory read is a generator, which
+`FileSystem` is a concept: a file system is any class whose public methods have
+the names, arguments and results that `file_system.h` gives. Each method is a
+coroutine for one operation. Its result is the reply, and an error status is the
+program's errno. A directory read is a generator, which
 stops when the reply is full.
 
 ```c++
 co::Co<absl::StatusOr<size_t>> Read(const Header &header, OpenFile &file,
                                     const dcfs::ReadRequest &request,
-                                    std::span<char> out) override;
+                                    std::span<char> out);
 ```
 
-Every method is pure virtual. A file system that lacks an operation says so, and
-an operation that the library gains later is a compile error and no silent
-default.
+`Node` and `OpenFile` are types of the file system's own, which its methods get
+as they are, with no cast.
+
+russ, 2026-12-28: "Is it reasonable to use concepts instead of interfaces?"
+There were virtual methods before, all pure. What the concept gives:
+
+- **A missing operation costs nothing.** Only `Lookup` and `Getattr` must be
+  there. For each other the server knows, when it is compiled, what the kernel
+  is to hear. Where that is `ENOSYS` the kernel asks once and never again, which
+  a virtual method that refuses cannot bring about: its `ENOSYS` may be a disk's
+  own, and becomes `EOPNOTSUPP`.
+- **The library can gain an operation** without a change of any file system.
+- **A mistake is still an error.** A method with a wrong argument or result does
+  not compile. A misspelt name is taken for no method, so a file system lists
+  what it means to have: `static_assert(ServesOnly<Hello>({"Lookup", ...}))`.
+- **One file system can wrap another** as a template of it, whose methods each
+  have a `requires` for the wrapped one's.
+
+The call itself gains little: on the example loopback the two were the same
+within the noise (4 CPUs, Linux 6.18). There is no adapter for a file system
+that is chosen as the program runs, since a daemon is written for one. A program
+that needs it makes a file system that passes the calls on. One virtual call for
+each request is left, that of `RingServer` to its `RequestServer`, so that the
+ring server is no template.
 
 The methods run on all threads at once, so shared state in a file system needs
 its own locks. Lookups in one directory run at the same time too.
@@ -596,3 +618,29 @@ needs. Step 4 was then done first.
 5. Rename what is left of `dcfs` to `fusewire`, in one change.
 6. Lift what stops refold: a mount type of its own, a server without root, and
    the open flags.
+
+### Speed
+
+fusewire is to be the fastest FUSE library there is.
+[`//bench:loopback_bench`](/bench/loopback_bench.cc) shows how far it is, on the
+example's mount beside one by libfuse. This order was agreed on 2026-12-28 too,
+and goes on beside the one above:
+
+1. Let the table of `KernelHolds` grow without stopping the threads for long.
+2. Make creates and 4 KiB reads at least as fast as libfuse's.
+3. **Zero copy.** From Linux 7.3 on (protocol 7.46) the kernel can put the pages
+   of a READ or WRITE into the ring as a registered buffer, and the server then
+   reads or writes the backing file with them. No byte is copied for the server,
+   which never sees one. The kernel wants `CAP_SYS_ADMIN` for the queue
+   (`FUSE_URING_ZERO_COPY`), a pool of buffers that the slots of the queue share
+   (`FUSE_HAS_IO_URING_BUFPOOL`), and `FOPEN_IO_URING_ZERO_COPY` in the reply to
+   the open. A file system that looks at the bytes does not set it, and gets the
+   copy as now (`fs/fuse/dev_uring.c`, Linux v7.3).
+4. **Passthrough.** From Linux 6.9 on a file can be opened so that the kernel
+   itself reads and writes the backing file, and the server gets no READ or
+   WRITE for it. That is faster still, but the server cannot even see that
+   they happen. It takes `CAP_SYS_ADMIN` too, and a file system that is not
+   itself stacked too deep (`fs/fuse/backing.c`, Linux v7.3).
+
+The example gets each of the two when it is there, and the benchmark measures it
+with and without.

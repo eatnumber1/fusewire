@@ -113,6 +113,31 @@ xfstests takes too long for each change, so run that by hand:
 bazel test //examples/loopback/suites:xfstests_test
 ```
 
+## Benchmarks
+
+`//bench:loopback_bench` runs the same operations on one directory, on the
+example's mount of it, and on a mount by libfuse's `passthrough_hp`
+([third_party/libfuse](third_party/libfuse/README.md)), by one thread and by one
+for each CPU. Both servers use FUSE over io_uring, let the kernel keep no
+attributes, and get every read and write. `-c opt` leaves out the assertions of
+all three programs. As root, with `enable_uring` on as above:
+
+```sh
+bazel run -c opt //bench:loopback_bench -- /a/directory \
+    --benchmark_repetitions=5 --benchmark_enable_random_interleaving \
+    --benchmark_report_aggregates_only
+```
+
+The directory should be on the file system that you care about: a server waits
+where the source does. With more than 12 threads, reads and writes on libfuse's
+mount also wait for each other: the kernel lets 12 be under way at once
+(`max_background`), which the example leaves as it is and fusewire's raises. For
+each write on libfuse's mount the kernel also asks for an extended attribute.
+fusewire's example takes setuid away from a file itself
+(`FUSE_HANDLE_KILLPRIV_V2`), so that it need not.
+`//bench/guest` tests that the benchmarks run. It says
+nothing of how fast.
+
 ## Using it
 
 fusewire is in no registry, so `MODULE.bazel` names a commit of it, and of
@@ -137,7 +162,8 @@ and an include `"fusewire/fuse_wire.h"`.
 `bazel test //...` runs every test. Those that need root or a certain kernel,
 `//fusewire/guest` and `//kernel/facts`, run in guests that the build makes, so
 the machine needs neither. `--config=sanitize` adds the address and
-undefined-behaviour sanitizers. They leave out the proofs and what needs Clang.
+undefined-behaviour sanitizers. They leave out the proofs, what needs Clang and
+the benchmark, which runs libfuse.
 
 Without BuildBuddy the first run compiles Clang, which takes long. To leave out
 what needs it, add

@@ -1,2 +1,8 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # shrink-only: bar-count
+# loopback_bench.cc has no backing file system: it times these calls on a mount.
+bench/loopback_bench.cc|AskAttributes|thin_syscall_twin|1
+bench/loopback_bench.cc|KeepSyncing|thin_syscall_twin|2
+bench/loopback_bench.cc|LookUpMissing|thin_syscall_twin|1
+bench/loopback_bench.cc|RequireExtendedAttributes|thin_syscall_twin|1
+bench/loopback_bench.cc|Transfer|thin_syscall_twin|2

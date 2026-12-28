@@ -4,53 +4,39 @@
 #ifndef FUSEWIRE_KERNEL_HOLDS_H_
 #define FUSEWIRE_KERNEL_HOLDS_H_
 
+#include <linux/fuse.h>
+#include <sched.h>
+#include <sys/stat.h>
 #include <sys/types.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <span>
+#include <utility>
 
 #include "absl/base/nullability.h"
 #include "absl/container/flat_hash_map.h"
+#include "absl/synchronization/mutex.h"
 #include "bedrock/sharded.h"
 #include "fusewire/fuse_wire.h"
 
 namespace fusewire {
 
-// What a file system keeps for a node. It may be destroyed on the thread that
-// reads the kernel's forgets, which its destructor must not block.
-class Node {
- public:
-  Node() = default;
-  Node(const Node &) = delete;
-  Node &operator=(const Node &) = delete;
-  Node(Node &&) = delete;
-  Node &operator=(Node &&) = delete;
-  virtual ~Node();
-};
-
-// What a file system keeps for a file or a directory that a program has open.
-class OpenFile {
- public:
-  OpenFile() = default;
-  OpenFile(const OpenFile &) = delete;
-  OpenFile &operator=(const OpenFile &) = delete;
-  OpenFile(OpenFile &&) = delete;
-  OpenFile &operator=(OpenFile &&) = delete;
-  virtual ~OpenFile();
-};
-
 // What the kernel holds of one connection. Any thread may call each method, and
-// those that use different nodes or files seldom wait for each other.
+// those that use different nodes or files seldom wait for each other. `Node`
+// and `OpenFile` are the file system's (fusewire::FileSystem).
+template <typename Node, typename OpenFile>
 class KernelHolds {
  public:
   // The kernel holds `root` from the start and never forgets it.
-  explicit KernelHolds(absl_nonnull std::shared_ptr<Node> root);
+  explicit KernelHolds(absl_nonnull std::shared_ptr<Node> root)
+      : root_(std::move(root)) {}
   KernelHolds(const KernelHolds &) = delete;
   KernelHolds &operator=(const KernelHolds &) = delete;
   KernelHolds(KernelHolds &&) = delete;
   KernelHolds &operator=(KernelHolds &&) = delete;
-  ~KernelHolds();
+  ~KernelHolds() = default;
 
   // Counts a lookup of the node numbered `id`, for a reply that is yet to be
   // sent: the kernel may forget it before the sender goes on. If another node
@@ -98,6 +84,89 @@ class KernelHolds {
   // rest of a handle divided by the number of parts says which part has it.
   bedrock::Sharded<OpenFiles> open_files_;
 };
+
+template <typename Node, typename OpenFile>
+void KernelHolds<Node, OpenFile>::AddLookup(
+    uint64_t id, mode_t type, absl_nonnull std::shared_ptr<Node> node) {
+  if (id == FUSE_ROOT_ID) return;
+  auto &shard = nodes_.Of(id);
+  absl::MutexLock lock(shard.mutex);
+  HeldNode &held = shard.value[id];
+  // The one before goes with the argument, after the lock.
+  held.node.swap(node);
+  ++held.lookups;
+  held.type = type;
+}
+
+template <typename Node, typename OpenFile>
+void KernelHolds<Node, OpenFile>::Forget(
+    std::span<const dcfs::ForgetOne> forgets) {
+  for (const dcfs::ForgetOne &forget : forgets) {
+    // Destroyed after the lock: what a file system does there is its own
+    // affair.
+    absl_nullable std::shared_ptr<Node> gone;
+    auto &shard = nodes_.Of(forget.nodeid);
+    absl::MutexLock lock(shard.mutex);
+    auto held = shard.value.find(forget.nodeid);
+    if (held == shard.value.end()) continue;
+    if (forget.nlookup < held->second.lookups) {
+      held->second.lookups -= forget.nlookup;
+      continue;
+    }
+    gone = std::move(held->second.node);
+    shard.value.erase(held);
+  }
+}
+
+template <typename Node, typename OpenFile>
+absl_nullable std::shared_ptr<Node> KernelHolds<Node, OpenFile>::FindNode(
+    uint64_t id) const {
+  if (id == FUSE_ROOT_ID) return root_;
+  const auto &shard = nodes_.Of(id);
+  absl::MutexLock lock(shard.mutex);
+  auto held = shard.value.find(id);
+  return held == shard.value.end() ? nullptr : held->second.node;
+}
+
+template <typename Node, typename OpenFile>
+mode_t KernelHolds<Node, OpenFile>::TypeOf(uint64_t id) const {
+  if (id == FUSE_ROOT_ID) return S_IFDIR;
+  const auto &shard = nodes_.Of(id);
+  absl::MutexLock lock(shard.mutex);
+  auto held = shard.value.find(id);
+  return held == shard.value.end() ? 0 : held->second.type;
+}
+
+template <typename Node, typename OpenFile>
+uint64_t KernelHolds<Node, OpenFile>::AddOpenFile(
+    absl_nonnull std::unique_ptr<OpenFile> file) {
+  constexpr size_t kParts = decltype(open_files_)::kShards;
+  // The -1 of a failure would give a part too.
+  auto part = static_cast<unsigned>(sched_getcpu()) % kParts;
+  auto &shard = open_files_.At(part);
+  absl::MutexLock lock(shard.mutex);
+  uint64_t handle = (++shard.value.last * kParts) + part;
+  shard.value.files.emplace(handle, std::move(file));
+  return handle;
+}
+
+template <typename Node, typename OpenFile>
+OpenFile *absl_nullable KernelHolds<Node, OpenFile>::FindOpenFile(
+    uint64_t handle) const {
+  const auto &shard = open_files_.At(handle);
+  absl::MutexLock lock(shard.mutex);
+  auto open = shard.value.files.find(handle);
+  return open == shard.value.files.end() ? nullptr : open->second.get();
+}
+
+template <typename Node, typename OpenFile>
+absl_nullable std::unique_ptr<OpenFile>
+KernelHolds<Node, OpenFile>::TakeOpenFile(uint64_t handle) {
+  auto &shard = open_files_.At(handle);
+  absl::MutexLock lock(shard.mutex);
+  auto open = shard.value.files.extract(handle);
+  return open.empty() ? nullptr : std::move(open.mapped());
+}
 
 }  // namespace fusewire
 

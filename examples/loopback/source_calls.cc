@@ -29,7 +29,6 @@
 #include "bedrock/status.h"
 #include "bedrock/syscalls.h"
 #include "examples/loopback/source_nodes.h"
-#include "fusewire/file_system.h"
 #include "fusewire/fuse_wire.h"
 
 namespace loopback {
@@ -40,7 +39,6 @@ using ::bedrock::DirFd;
 using ::bedrock::FileDescriptor;
 using ::bedrock::ProcFdPath;
 using ::dcfs::RequestHeader;
-using ::fusewire::Entry;
 
 // Runs `create` with the caller's umask, user and group, so that what it makes
 // belongs to the caller. The kernel has checked the caller's permission already
@@ -156,6 +154,18 @@ absl::StatusOr<struct stat> ChangeAttributes(
   // object itself, a symbolic link included.
   std::string path = ProcFdPath(node.fd());
   const dcfs::AttrChanges &changes = request.changes;
+  // The kernel leaves it to the server to take setuid and setgid away
+  // (kHandleKillprivV2). Before a write or a fallocate it sends a request with
+  // no change for that (fs/fuse/dir.c:fuse_setattr, Linux v6.18). It does not
+  // say whether the caller may keep them (CAP_FSETID), so root also loses them
+  // where the file has capabilities. A change of owner takes them by itself.
+  if (changes.kill_suidgid || changes == dcfs::AttrChanges{}) {
+    ASSIGN_OR_RETURN(struct stat st, syscalls::fstat(node.fd()));
+    mode_t mode = WithoutSetids(st.st_mode);
+    if (mode != st.st_mode) {
+      RETURN_IF_ERROR(syscalls::chmod(path, mode & ALLPERMS));
+    }
+  }
   // In the order in which one does not undo another: a change of owner clears
   // setuid bits, and a change of size sets the times.
   if (changes.uid || changes.gid) {

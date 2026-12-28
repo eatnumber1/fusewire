@@ -31,7 +31,7 @@
 #include "examples/loopback/source_handles.h"
 #include "examples/loopback/source_nodes.h"
 #include "examples/serve_mount.h"
-#include "fusewire/file_system.h"
+#include "fusewire/file_system_server.h"
 #include "fusewire/fuse_wire.h"
 
 namespace loopback {

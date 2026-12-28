@@ -90,8 +90,8 @@ cc_test(
 # the same file.
 _FILE_SYSTEM_PROOF_DEPS = [
     "//fusewire:file_system",
+    "//fusewire:file_system_server",
     "//fusewire:fuse_wire",
-    "//fusewire:kernel_holds",
     "@absl//absl/base:nullability",
     "@absl//absl/status",
     "@absl//absl/status:statusor",
@@ -119,11 +119,10 @@ proof(
     errnos = True,
     plants = [planted(
         name = "another_errno",
-        src = "//fusewire:file_system.cc",
+        src = "//fusewire:file_system_server.h",
         check = "*error == ENOSYS",
-        library = "//fusewire:file_system",
-        new = "if (!file_system.Polls()) return kNotOfARing;",
-        old = "if (!file_system.Polls()) return kUnsupported;",
+        new = "&F::Poll;\n    } else {\n      return Absent<EIO>();",
+        old = "&F::Poll;\n    } else {\n      return Absent<ENOSYS>();",
     )],
     sometimes = ["poll.waits"],
     source = "file_system_proof_test.cc",

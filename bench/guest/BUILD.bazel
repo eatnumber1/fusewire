@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# That the benchmarks run. A guest may be emulated, so nothing here looks at how
+# fast they are.
+load("@bedrock//test/qemu:guest_tables.bzl", "guest_tables")
+load("@bedrock//tools:style_checks.bzl", "style_findings_here")
+load("@fsgauntlet//test/qemu:guest_filesystem.bzl", "guest_filesystem")
+load("@fsgauntlet//test/qemu:qemu_cc_test.bzl", "qemu_cc_test")
+
+package(default_testonly = 1)
+
+LOOPBACK = guest_filesystem(
+    name = "loopback",
+    daemons = {"plain": "//examples/loopback"},
+    tables = guest_tables(unmeasured = ["//bench/guest:loopback_bench_test"]),
+)
+
+qemu_cc_test(
+    name = "loopback_bench_test",
+    size = "small",
+    srcs = ["loopback_bench_test.cc"],
+    # The benchmarks run by more than one thread.
+    cpus = 4,
+    dcfs = True,
+    disks = [("vdb", "ext4", "256M")],
+    fs = LOOPBACK,
+    kernel = "@bedrock//test/env:kernel_6_18",
+    kernel_series = "a guest test here declares its kernels itself",
+    programs = {
+        "loopback_bench": "//bench:loopback_bench",
+        "passthrough_hp": "@libfuse//:passthrough_hp",
+    },
+    # The address sanitizer ends passthrough_hp as it starts: libnuma frees what
+    # the C library allocated (numactl 2.0.19, libnuma.c:set_nodemask_size). The
+    # loopback's own guest tests run with the sanitizers.
+    tags = ["libfuse"],
+    deps = [
+        "//fusewire:kernel_ring",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:whole_file",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@bedrock//bedrock/testonly:files",
+        "@bedrock//test/qemu:guest",
+        "@bedrock//test/qemu:spawn",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
+# Last: it takes the targets declared above it.
+style_findings_here()

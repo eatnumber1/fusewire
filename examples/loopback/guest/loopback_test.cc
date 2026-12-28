@@ -3,18 +3,25 @@
 // done to the source, and what changes in the source shows in the mount.
 
 #include <asm-generic/errno.h>
+#include <bits/types/sigset_t.h>
 #include <fcntl.h>
+#include <linux/capability.h>
 #include <linux/falloc.h>
 #include <linux/stat.h>
+// The SIG* names: include-cleaner looks for them in <signal.h>, not
+// <csignal>.
+// NOLINTNEXTLINE(modernize-deprecated-headers): the names' header.
+#include <signal.h>
 #include <sys/mman.h>
 #include <sys/mount.h>  // IWYU pragma: keep (MNT_DETACH)
+#include <sys/poll.h>
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
 
 #include <algorithm>
 #include <array>
 #include <bit>
-#include <csignal>
+#include <cerrno>
 #include <cstddef>
 #include <cstdint>
 #include <ctime>
@@ -28,6 +35,7 @@
 
 #include "absl/base/nullability.h"
 #include "absl/cleanup/cleanup.h"
+#include "absl/functional/function_ref.h"
 #include "absl/status/status.h"
 #include "absl/status/status_macros.h"
 #include "absl/status/status_matchers.h"
@@ -44,9 +52,11 @@
 #include "bedrock/testonly/assert_ok_and_assign.h"
 #include "bedrock/testonly/case_name.h"
 #include "bedrock/testonly/files.h"
+#include "bedrock/thread.h"
 #include "bedrock/whole_file.h"
 #include "examples/loopback/source_handles.h"
 #include "fusewire/kernel_ring.h"
+#include "fusewire/ring_threads.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "test/qemu/guest/daemon_mount.h"
@@ -242,6 +252,128 @@ TEST_F(LoopbackTest, AUserOwnsWhatTheyMake) {
   ASSERT_OK_AND_ASSIGN(struct stat st, syscalls::stat(Source("open/file")));
   EXPECT_EQ(st.st_uid, dcfs::kAliceUid);
   EXPECT_EQ(st.st_gid, dcfs::kAliceGid);
+}
+
+// A change of the contents takes setuid and setgid from a file, unless root
+// makes it. The kernel leaves that to the server, and has not seen the bits
+// here: they are set in the source once the file is open. No proof is possible:
+// it is about what the kernel asks for.
+class LoopbackSetidTest : public LoopbackTest {
+ protected:
+  static constexpr mode_t kWithoutSetids = 0777;
+  static constexpr mode_t kSetids = S_ISUID | S_ISGID | kWithoutSetids;
+  static dcfs::Identity Alice() {
+    return {.uid = dcfs::kAliceUid, .gid = dcfs::kAliceGid, .groups = {}};
+  }
+  static dcfs::Identity Root() { return {.uid = 0, .gid = 0, .groups = {}}; }
+
+  // The mode of a file with both after `change` by `who`.
+  absl::StatusOr<mode_t> ModeAfter(
+      const dcfs::Identity &who,
+      absl::FunctionRef<absl::Status(const FileDescriptor &file)> change) {
+    RETURN_IF_ERROR(WriteFile(Source("file"), "program"));
+    ASSIGN_OR_RETURN(FileDescriptor file,
+                     syscalls::open(Mount("file"), O_WRONLY));
+    RETURN_IF_ERROR(syscalls::chmod(Source("file"), kSetids));
+    auto as_who = [&]() -> absl::StatusOr<std::string> {
+      RETURN_IF_ERROR(change(file));
+      return std::string();
+    };
+    RETURN_IF_ERROR(dcfs::InChild(as_who, who).status());
+    ASSIGN_OR_RETURN(struct stat st, syscalls::stat(Source("file")));
+    return st.st_mode & ALLPERMS;
+  }
+};
+
+TEST_F(LoopbackSetidTest, AWriteByAUserTakesThemAway) {
+  auto write = [](const FileDescriptor &file) {
+    return syscalls::pwrite(file, "P", 1, 0).status();
+  };
+  EXPECT_THAT(ModeAfter(Alice(), write), IsOkAndHolds(kWithoutSetids));
+  EXPECT_THAT(ModeAfter(Root(), write), IsOkAndHolds(kSetids));
+}
+
+TEST_F(LoopbackSetidTest, ATruncationByAUserTakesThemAway) {
+  auto truncate = [](const FileDescriptor &file) {
+    return syscalls::ftruncate(file, 1);
+  };
+  EXPECT_THAT(ModeAfter(Alice(), truncate), IsOkAndHolds(kWithoutSetids));
+  EXPECT_THAT(ModeAfter(Root(), truncate), IsOkAndHolds(kSetids));
+}
+
+// The kernel asks for them to go before it allocates, once it has seen them.
+TEST_F(LoopbackSetidTest, AnAllocationByAUserTakesThemAway) {
+  auto allocate = [](const FileDescriptor &file) -> absl::Status {
+    RETURN_IF_ERROR(syscalls::fstat(file).status());
+    return syscalls::fallocate(file, 0, 0, 1);
+  };
+  EXPECT_THAT(ModeAfter(Alice(), allocate), IsOkAndHolds(kWithoutSetids));
+  EXPECT_THAT(ModeAfter(Root(), allocate), IsOkAndHolds(kSetids));
+}
+
+// So does a write take a file's capabilities, of whoever makes it, as on the
+// source (security/commoncap.c:cap_inode_killpriv, Linux v6.18). No proof is
+// possible: the source's kernel takes them.
+TEST_F(LoopbackTest, AWriteTakesCapabilitiesAway) {
+  constexpr std::string_view kCapabilities = "security.capability";
+  constexpr vfs_cap_data kNone = {.magic_etc = VFS_CAP_REVISION_2, .data = {}};
+  ASSERT_THAT(WriteFile(Source("file"), "program"), IsOk());
+  ASSERT_OK_AND_ASSIGN(FileDescriptor file,
+                       syscalls::open(Mount("file"), O_WRONLY));
+  ASSERT_THAT(syscalls::setxattr(
+                  Source("file"), kCapabilities,
+                  std::bit_cast<std::array<uint8_t, sizeof(kNone)>>(kNone), 0),
+              IsOk());
+  ASSERT_THAT(syscalls::pwrite(file, "P", 1, 0), IsOkAndHolds(1));
+  EXPECT_EQ(bedrock::StatusToErrno(
+                syscalls::getxattr(Source("file"), kCapabilities, nullptr, 0)
+                    .status()),
+            ENODATA);
+}
+
+// A read waits for what the source has only on its disk. No proof is possible:
+// the source's kernel decides whether a read fails or waits.
+TEST_F(LoopbackTest, AReadWaitsForTheDisk) {
+  constexpr std::string_view kText = "on the disk";
+  ASSERT_THAT(WriteFile(Source("file"), kText), IsOk());
+  ASSERT_OK_AND_ASSIGN(FileDescriptor source,
+                       syscalls::open(Source("file"), O_RDONLY));
+  ASSERT_THAT(syscalls::fsync(source), IsOk());
+  ASSERT_THAT(syscalls::posix_fadvise(source, 0, 0, POSIX_FADV_DONTNEED),
+              IsOk());
+  EXPECT_THAT(ReadFileToString(Mount("file")), IsOkAndHolds(kText));
+}
+
+// An open that conflicts with a lease waits for its holder, and the server goes
+// on meanwhile. No proof is possible: the source's kernel decides who waits.
+TEST_F(LoopbackTest, AnOpenWaitsForTheHolderOfALease) {
+  ASSERT_THAT(WriteFile(Source("file"), "leased"), IsOk());
+  sigset_t broken = {};
+  sigaddset(&broken, SIGIO);
+  ASSERT_THAT(syscalls::pthread_sigmask(SIG_BLOCK, broken), IsOk());
+  ASSERT_OK_AND_ASSIGN(FileDescriptor breaks, syscalls::signalfd(broken));
+  ASSERT_OK_AND_ASSIGN(FileDescriptor holder,
+                       syscalls::open(Source("file"), O_RDONLY));
+  ASSERT_THAT(syscalls::fcntl<F_SETLEASE>(holder, F_RDLCK), IsOk());
+  std::future<absl::Status> opened = std::async(std::launch::async, [this] {
+    return syscalls::open(Mount("file"), O_WRONLY).status();
+  });
+  ASSERT_THAT(syscalls::poll(breaks, POLLIN, /*timeout_ms=*/-1), IsOk());
+  // Each CPU's requests go to a thread of the server's, one of which has the
+  // open.
+  ASSERT_OK_AND_ASSIGN(std::vector<fusewire::RingThread> threads,
+                       fusewire::RingThreadsHere());
+  for (const fusewire::RingThread &thread : threads) {
+    ASSERT_OK_AND_ASSIGN(
+        bedrock::Thread asks,
+        bedrock::Thread::Start(
+            {.name = "asks", .affinity = fusewire::OnlyCpu(thread.cpu)},
+            [this] { EXPECT_THAT(syscalls::stat(Mount("file")), IsOk()); }));
+  }
+  // The kernel takes the lease from who does not give it up, and then says that
+  // there is none (fcntl(2), "Leases"). So this fails if the server waited.
+  ASSERT_THAT(syscalls::fcntl<F_SETLEASE>(holder, F_UNLCK), IsOk());
+  EXPECT_THAT(opened.get(), IsOk());
 }
 
 // A file that lost its name is still there for who has it open.
@@ -466,6 +598,23 @@ TEST_F(LoopbackTest, AMappingOfAFileOpenedToAppendWritesInPlace) {
   EXPECT_THAT(ReadFileToString(Source("file")), IsOkAndHolds("mapped+end"));
 }
 
+// The end of the mapping would write it back too (fs/fuse/file.c:
+// fuse_vma_close, Linux v6.18), so the mapping is still there.
+TEST_F(LoopbackTest, ACloseWritesBackWhatAMappingChanged) {
+  ASSERT_THAT(WriteFile(Source("file"), "before"), IsOk());
+  ASSERT_OK_AND_ASSIGN(FileDescriptor file,
+                       syscalls::open(Mount("file"), O_RDWR));
+  ASSERT_OK_AND_ASSIGN(
+      void *mapped,
+      syscalls::mmap(nullptr, 6, PROT_READ | PROT_WRITE, MAP_SHARED, file, 0));
+  absl::Cleanup unmap = [mapped] {
+    EXPECT_THAT(syscalls::munmap(mapped, 6), IsOk());
+  };
+  std::ranges::copy(std::string_view("mapped"), static_cast<char *>(mapped));
+  ASSERT_THAT(file.Close(), IsOk());
+  EXPECT_THAT(ReadFileToString(Source("file")), IsOkAndHolds("mapped"));
+}
+
 TEST_F(LoopbackTest, ADirectoryIsSynchronized) {
   ASSERT_OK_AND_ASSIGN(FileDescriptor directory,
                        syscalls::open(Mount(""), O_RDONLY | O_DIRECTORY));
@@ -597,9 +746,9 @@ TEST_P(LoopbackReplacedTest, Stays) {
 // NOLINTNEXTLINE(modernize-type-traits): gtest macro expansion.
 INSTANTIATE_TEST_SUITE_P(
     Cases, LoopbackReplacedTest,
-    testing::Values(
-        bedrock::NamedInput<bool>{"AnothersMountStays", false},
-        bedrock::NamedInput<bool>{"AnothersMountStaysAfterASignal", true}),
+    testing::Values(bedrock::NamedInput<bool>{"AnothersMountStays", false},
+                    bedrock::NamedInput<bool>{"AnothersMountStaysAfterASignal",
+                                              true}),
     bedrock::CaseName());
 
 // `umount -f` of a busy mount ends the connection, and leaves the mount.
