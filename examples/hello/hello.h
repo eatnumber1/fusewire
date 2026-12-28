@@ -35,12 +35,12 @@ struct HelloFile final {
 
 using Entry = fusewire::Entry<HelloNode>;
 using Opened = fusewire::Opened<HelloFile>;
+using ::fusewire::Header;
 
 class Hello final {
  public:
   using Node = HelloNode;
   using OpenFile = HelloFile;
-  using Header = fusewire::Header;
 
   Hello();
 

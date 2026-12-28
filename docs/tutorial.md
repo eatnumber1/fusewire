@@ -1,7 +1,7 @@
 # Write a file system with fusewire
 
 This tutorial writes a file system with one file in it, `greeting`, and mounts
-it. The code takes about 200 lines. You need C++ and Bazel, but no knowledge of
+it. The code takes about 250 lines. You need C++ and Bazel, but no knowledge of
 FUSE.
 
 The finished code is in [`//examples/hello`](/examples/hello/hello.cc), and a
@@ -48,9 +48,10 @@ method returns is the answer.
 
 Your class derives from nothing. fusewire finds its methods by their names when
 it is compiled, and [`file_system.h`](/fusewire/file_system.h) has the name,
-the arguments and the result of each. Only `Lookup` and `Getattr` must be there.
-For any other that you leave out, the kernel gets a sensible answer: a file
-system without `Write` cannot be written to. This tutorial's class has six:
+the arguments and the result of each. Only `Lookup` and `Getattr` must be there,
+and the two types `Node` and `OpenFile`, which come next. For any other that you
+leave out, the kernel gets a sensible answer: a file system without `Write`
+cannot be written to. This tutorial's class has six:
 
 | Method | The kernel asks |
 | --- | --- |
@@ -80,7 +81,15 @@ class Hello final {
  public:
   using Node = HelloNode;
   using OpenFile = HelloFile;
-  using Header = fusewire::Header;
+```
+
+fusewire's results contain them. Above the class stand short names for the two
+that it returns, and for what each request begins with:
+
+```cpp
+using Entry = fusewire::Entry<HelloNode>;
+using Opened = fusewire::Opened<HelloFile>;
+using ::fusewire::Header;
 ```
 
 Each node also has a number, which the kernel calls it by. You choose the
@@ -157,7 +166,17 @@ struct HelloFile final {
 };
 ```
 
-`Open` makes one, and fusewire hands it to each `Read`:
+`Open` makes one:
+
+```cpp
+co::Co<absl::StatusOr<Opened>> Hello::Open(
+    const Header & /*header*/, HelloNode & /*node*/,
+    const dcfs::OpenRequest & /*request*/) {
+  co_return Opened{.file = std::make_unique<HelloFile>(kText)};
+}
+```
+
+fusewire keeps it, and hands it to each `Read`:
 
 ```cpp
 co::Co<absl::StatusOr<size_t>> Hello::Read(const Header & /*header*/,
@@ -204,6 +223,10 @@ method is not there. So say which methods you mean to have:
 static_assert(fusewire::ServesOnly<Hello>({"Lookup", "Getattr", "Open", "Read",
                                            "Opendir", "Readdir"}));
 ```
+
+It is false, and the program does not compile, when a name is in the list and no
+such method in the class, or the other way round. So a method that you add goes
+into the list too.
 
 ## Serving it
 
@@ -334,7 +357,8 @@ cc_binary(
    every open has to see the same one, and the open file points to the node. Add
    `Write`, `Setattr` and `Fsync`, have `Lookup` and `Getattr` give the text's
    size at that moment, and take `MS_RDONLY` out of `main.cc`. Other users can
-   write only if the mode lets them.
+   write only if the mode lets them. The three names go into the `static_assert`
+   too.
 3. Let files be made and deleted, with `Create` and `Unlink`.
 
 For a whole file system, read [`//examples/loopback`](/examples/loopback/loopback.cc).
