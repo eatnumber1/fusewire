@@ -50,8 +50,8 @@ cc_library(
         "//third_party/clang:analysis",
         "//third_party/clang:tooling",
         "@absl//absl/algorithm:container",
-        "@absl//absl/base:nullability",
         "@absl//absl/base:no_destructor",
+        "@absl//absl/base:nullability",
         "@absl//absl/container:btree",
         "@absl//absl/container:flat_hash_map",
         "@absl//absl/container:flat_hash_set",
@@ -248,8 +248,8 @@ cc_test(
     name = "kept_test",
     size = "small",
     timeout = "short",
-    shard_count = 30,
     srcs = ["kept_test.cc"],
+    shard_count = 30,
     tags = ["clang_libraries"],
     deps = [
         ":analysis_fixture",
@@ -326,7 +326,6 @@ cc_library(
     visibility = ["//visibility:private"],
     deps = [
         ":kinds_lib",
-        "@bedrock//bedrock:status",
         "//third_party/clang:analysis",
         "//third_party/clang:tooling",
         "@absl//absl/algorithm:container",
@@ -337,6 +336,7 @@ cc_library(
         "@absl//absl/status:status_macros",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
+        "@bedrock//bedrock:status",
     ],
 )
 
@@ -367,13 +367,13 @@ cc_library(
     visibility = ["//visibility:private"],
     deps = [
         ":inputs_lib",
-        "@bedrock//bedrock:status",
         "//third_party/clang:tooling",
         "@absl//absl/container:btree",
         "@absl//absl/functional:function_ref",
         "@absl//absl/status:status_macros",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
+        "@bedrock//bedrock:status",
     ],
 )
 
@@ -385,11 +385,11 @@ cc_test(
     tags = ["clang_libraries"],
     deps = [
         ":read_functions_lib",
-        "@bedrock//bedrock:status",
         "@absl//absl/status",
         "@absl//absl/status:status_matchers",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
+        "@bedrock//bedrock:status",
         "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
@@ -633,7 +633,6 @@ cc_library(
         ":opcodes_lib",
         ":program_lib",
         ":read_functions_lib",
-        "@bedrock//bedrock:status",
         "//third_party/clang:analysis",
         "@absl//absl/algorithm:container",
         "@absl//absl/base:nullability",
@@ -643,6 +642,7 @@ cc_library(
         "@absl//absl/status:status_macros",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
+        "@bedrock//bedrock:status",
     ],
 )
 
@@ -680,7 +680,6 @@ cc_library(
         ":kinds_lib",
         ":program_lib",
         ":read_functions_lib",
-        "@bedrock//bedrock:status",
         "//third_party/clang:analysis",
         "//third_party/clang:tooling",
         "@absl//absl/algorithm:container",
@@ -692,6 +691,7 @@ cc_library(
         "@absl//absl/status:status_macros",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
+        "@bedrock//bedrock:status",
     ],
 )
 
@@ -839,9 +839,9 @@ cc_binary(
 # every compilation mode (asserting.bzl): the table is made by it.
 with_assertions(
     name = "fuse_extract_asserted",
+    testonly = True,
     binary = ":fuse_extract",
     tags = ["clang_libraries"],
-    testonly = True,
     visibility = ["//kernel/rows:__pkg__"],
 )
 
