@@ -31,6 +31,7 @@
 #include "kernel/extract/program.h"
 #include "llvm/ADT/APInt.h"
 #include "llvm/Support/Casting.h"
+#include "llvm/Support/MathExtras.h"
 
 namespace dcfs {
 namespace {
@@ -190,7 +191,14 @@ Val Compare(const State &s, const Val &a, const Val &b, bool equal) {
 // What `field` has once `v` is stored in it: a bit-field may have room for
 // less.
 Val Fitted(const Val &v, const clang::FieldDecl *absl_nonnull field) {
-  return !field->isBitField() || field->getType()->isBooleanType() || v.IsZero()
+  if (!field->isBitField() || field->getType()->isBooleanType()) {
+    return v;
+  }
+  // The top bit of a signed one is its sign.
+  unsigned bits = field->getBitWidthValue() -
+                  (field->getType()->isSignedIntegerType() ? 1 : 0);
+  return v.kind == Kind::kInt && v.n >= 0 &&
+                 llvm::isUIntN(bits, static_cast<uint64_t>(v.n))
              ? v
              : Val{};
 }
