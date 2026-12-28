@@ -18,19 +18,22 @@ it, with what is left to copy as a value of its own: a copy takes from that, and
 the pointer, the offset and the number are followed until they say the same
 again. The room that is left in the state's page is followed too, and what else
 the state says must follow from what was copied: where the next byte goes, and
-which buffer of the pipe is next. A path that stores in the bytes, or gives them
-to a function that is not known to leave them, is refused, but where they are
-yet to be copied over. One that fails returns a number below 0, and none changes
-which request the state has. The loop over the pages is run with up to three of
-them.
+which buffer of the pipe is next. A state whose page is taken from it has no
+room until it is given another. A path that stores in the bytes, or clears a
+page, is refused, but where they are yet to be copied over. So is one that calls
+a function outside fs/fuse that is not in one of the three lists of
+copy_whole.cc and gives it more than numbers, and one with assembly or a
+cleanup. One that fails returns a number below 0, and none changes which request
+the state has. The loop over the pages is run with up to three of them.
 
 Taken for granted:
 
 - memcpy does as it says, and kmap_local_folio and kmap_local_page give the
   address of the page's bytes;
-- a function that is not of fs/fuse, or assembly, that is given a place in the
-  request or the state changes that place alone, and those in kLeaveBytes
-  (copy_whole.cc) leave the bytes of a page as they are;
+- the functions outside fs/fuse in the lists of copy_whole.cc do as those say:
+  those in kLeaveBytes leave the bytes of a page as they are, those in
+  kOfRequest change only the place in the request that they are given, and those
+  in kClear clear only the page that they are given;
 - a request has each page that it counts, and nobody else changes it, or which
   way the state copies, during the copy;
 - no page is moved in the place of the reply's (`move_pages`, `move_folios`):
@@ -46,8 +49,10 @@ to a reader is run (path_runner.h) for each number of arguments that a request
 can have, with and without pages, and so is fuse_copy_args by itself, which
 copies a reply's too. A path that says it gave a request must have copied all of
 that one, in that order, and return the length that its header has; any other
-must fail, or copy nothing of a request: an interrupt and a FORGET are messages
-of their own, each made of whole variables and of what a FORGET has.
+must fail, or copy nothing of a request. An interrupt and a FORGET are messages
+of their own: a header that a function makes, with an opcode that is always the
+same, and then whole structs that it makes or that a FORGET has. That what these
+have is right was not derived.
 
 Taken for granted:
 

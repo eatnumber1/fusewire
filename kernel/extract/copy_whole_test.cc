@@ -42,9 +42,11 @@ void *kmap_local_page(struct page *page);
 void __kunmap_local(const void *address);
 void flush_dcache_folio(struct folio *folio);
 void put_page(struct page *page);
+struct page *_compound_head(struct page *page);
+void set_bit(long bit, unsigned long *flags);
 void folio_put(struct folio *folio);
 _Bool folio_get_checked(struct folio *folio);
-_Bool test_bit(long bit, const unsigned long *flags);
+_Bool _test_bit(long bit, const unsigned long *flags);
 void *kmap_local_folio(struct folio *folio, size_t offset);
 # 1 "/src/include/linux/highmem.h"
 static inline _Bool folio_test_highmem(struct folio *folio) { return 0; }
@@ -73,7 +75,7 @@ constexpr std::string_view kCopies = R"(
 static int lock_request(struct fuse_req *req) {
   int err = 0;
   if (req) {
-    if (test_bit(1, &req->flags)) err = -2;
+    if (_test_bit(1, &req->flags)) err = -2;
   }
   return err;
 }
@@ -413,6 +415,7 @@ TEST(CopyWholeTest, TheStatesPageIsUsedAsItSays) {
   constexpr std::string_view kWhere = "it copies where the state does not say";
   constexpr std::string_view kMore = "that may be more than are left";
   constexpr std::string_view kStores = "what does not follow from what was";
+  constexpr std::string_view kCalls = "it calls look, which may change";
   ExpectRefused(
       "fuse_copy_one",
       {{"  cs->len -= ncpy;\n", "", kNotes},
@@ -434,8 +437,13 @@ TEST(CopyWholeTest, TheStatesPageIsUsedAsItSays) {
        // One that may be more than the page has room for.
        {"y = cs->len;\n                     x < y ? x : y;",
         "y = cs->len;\n                     x;", kMore},
+       {"  cs->offset += ncpy;\n", "  look(cs);\n", kCalls},
+       {"  cs->offset += ncpy;\n", "  look(&cs->len);\n", kCalls},
+       {"  cs->offset += ncpy;\n", "  set_bit(1, (void *)&cs->offset);\n",
+        "it calls set_bit, which may change"},
        // The state may have another page.
-       {"    if (cs->write)\n", "    look(cs);\n    if (cs->write)\n", kWhere},
+       {"    if (cs->write)\n", "    fuse_copy_fill(cs);\n    if (cs->write)\n",
+        kWhere},
        {"  if (val) {\n", "  if (fuse_copy_fill(cs)) return 0;\n  if (val) {\n",
         kMore}});
 }
@@ -444,6 +452,7 @@ TEST(CopyWholeTest, ThePipeIsGivenWhatIsLeft) {
   constexpr std::string_view kPipe = "it gives the pipe what is not all";
   constexpr std::string_view kGiven = "the buffer that the pipe was given";
   constexpr std::string_view kCount = "it does not count the buffer";
+  constexpr std::string_view kCalls = "it calls look, which may change";
   ExpectRefused(
       "fuse_copy_folio",
       {{"buf->offset = offset;", "buf->offset = 0;", kPipe},
@@ -452,8 +461,16 @@ TEST(CopyWholeTest, ThePipeIsGivenWhatIsLeft) {
        {"  buf->page = &folio->page;\n",
         "  buf->page = &folio->page;\n  *(unsigned *)&buf->page = 0;\n", kPipe},
        {"  buf->offset = offset;\n", "  buf->offset = offset;\n  look(buf);\n",
-        kPipe},
+        kCalls},
        {"  cs->len = 0;\n", "  buf->len--;\n", kGiven},
+       {"  cs->len = 0;\n", "  look(buf);\n  cs->len = 0;\n", kCalls},
+       {"  cs->len = 0;\n", "  look(cs->pipebufs - 1);\n  cs->len = 0;\n",
+        kCalls},
+       {"  cs->len = 0;\n", "  look(cs);\n  cs->len = 0;\n", kCalls},
+       {"  cs->len = 0;\n", "  put_page((void *)cs);\n  cs->len = 0;\n",
+        "it calls put_page, which may change"},
+       // The state has no page then, and so no room.
+       {"  cs->len = 0;\n", "", "does not note what it used"},
        {"  cs->pipebufs++;\n", "  buf->offset = 0;\n  cs->pipebufs++;\n",
         kGiven},
        {"  cs->pipebufs++;\n",
@@ -477,7 +494,7 @@ TEST(CopyWholeTest, ThePipeIsGivenWhatIsLeft) {
 // What was copied is not changed after.
 TEST(CopyWholeTest, TheBytesStayAsTheyWereCopied) {
   constexpr std::string_view kStores = "it stores in what may be the bytes";
-  constexpr std::string_view kGives = "which may change them";
+  constexpr std::string_view kGives = "which may change what it is given";
   ExpectRefused(
       "fuse_copy_one",
       {{"    __kunmap_local(pgaddr);\n",
@@ -494,6 +511,19 @@ TEST(CopyWholeTest, TheBytesStayAsTheyWereCopied) {
        {"    __kunmap_local(pgaddr);\n", "    look(*val);\n", kGives},
        {"    __kunmap_local(pgaddr);\n", "    look(val);\n", kGives},
        {"    __kunmap_local(pgaddr);\n", "    look(cs->pg);\n", kGives},
+       // By an address that is made of theirs.
+       {"    __kunmap_local(pgaddr);\n", "    look(_compound_head(cs->pg));\n",
+        kGives},
+       {"    __kunmap_local(pgaddr);\n",
+        "    look((void *)((unsigned long)*val & ~4095UL));\n", kGives},
+       {"    __kunmap_local(pgaddr);\n", "    set_bit(1, *val);\n", kGives},
+       {"    __kunmap_local(pgaddr);\n",
+        "    static void *kept; kept = *val; look(kept);\n", kGives},
+       {"    __kunmap_local(pgaddr);\n", "    __asm__(\"\" : : \"r\"(*val));\n",
+        "it has assembly"},
+       {"    __kunmap_local(pgaddr);\n",
+        "    __attribute__((cleanup(look))) int held = 0;\n",
+        "it has a cleanup"},
        {"    fuse_copy_do(cs, &val, &size);\n  }\n  return 0;",
         "    fuse_copy_do(cs, &val, &size);\n  }\n"
         "  *(char *)val = 0;\n  return 0;",
@@ -504,6 +534,11 @@ TEST(CopyWholeTest, TheBytesStayAsTheyWereCopied) {
         "  folio_zero_range(folio, 0, 4096);\n", kGives},
        {"  if (folio && !cs->write) flush_dcache_folio(folio);\n",
         "  if (!cs->write) folio_zero_range(folio, 0, 4096);\n", kGives},
+       {"  if (folio && !cs->write) flush_dcache_folio(folio);\n",
+        "  look(kmap_local_folio(folio, 0));\n", kGives},
+       {"  if (folio && !cs->write) flush_dcache_folio(folio);\n",
+        "  folio_zero_range((void *)_compound_head(&folio->page), 0, 4096);\n",
+        kGives},
        {"  if (folio && !cs->write) flush_dcache_folio(folio);\n",
         "  *foliop = ((void *)0);\n", kStores}});
   // The page that was copied, or, for the daemon, one that is yet to be.
@@ -551,12 +586,9 @@ TEST(CopyWholeTest, WhatSaysWhatToCopyStays) {
 
 TEST(CopyWholeTest, WhatIsBesideTheCopyDoesNotMatter) {
   for (std::string_view beside :
-       {"  __attribute__((cleanup(look))) int held = 0;\n",
-        "  if (__builtin_expect(!cs->iter, 0)) return -5;\n",
-        "  __asm__(\"\" : : \"r\"(cs));\n", "  static int seen; seen = 1;\n",
-        "  { int two[2] = {1, 2}; two[ask()] = 3; }\n",
-        "  struct fuse_copy_state other = *cs; look(&other);\n",
-        "  look(&cs->req->args->opcode);\n"}) {
+       {"  if (__builtin_expect(!cs->iter, 0)) return -5;\n",
+        "  static int seen; seen = 1;\n", "  look(0);\n",
+        "  { int two[2] = {1, 2}; two[ask()] = 3; }\n"}) {
     EXPECT_THAT(Found(With(kCopies, "  while (size) {",
                            absl::StrCat(beside, "  while (size) {")))
                     .rows,

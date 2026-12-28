@@ -196,8 +196,10 @@ class ReadRunner : private PathRunner {
   // Whether the `size` bytes of the header at `from` are all of it, and of the
   // first request that is sent; that is the one that is, then.
   bool SendHeader(State &s, const Val &from, const Val &size) const;
-  // Whether the `size` bytes at `from`, of the type of `e`, are all of what is
-  // of no request: a variable of a function, or what a FORGET has.
+  // Whether the `size` bytes at `from`, of the type of `e`, are all of a part
+  // of a message that is no request: a header that a function made, with an
+  // opcode that is always the same, or, after one, a struct that it made or
+  // that a FORGET has.
   bool IsOfAnother(const State &s, const Val &from, const Val &size,
                    const Expr *absl_nonnull e) const;
   // What `size` bytes at `from`, of the type of `e`, are.
@@ -338,7 +340,7 @@ bool ReadRunner::IsOfArgs(const State &s, const Val &v,
 
 bool ReadRunner::SendHeader(State &s, const Val &from, const Val &size) const {
   std::string &field = s.bases.at(from.base).field;
-  if (!field.empty() || size.kind != Kind::kInt ||
+  if (!field.empty() || s.IsLocal(from.base) || size.kind != Kind::kInt ||
       size.n != layout_.header_size) {
     return false;
   }
@@ -359,7 +361,24 @@ bool ReadRunner::IsOfAnother(const State &s, const Val &from, const Val &size,
       size.n != SizeOf(type->getPointeeType(), Context())) {
     return false;
   }
-  return s.IsLocal(from.base) || IsRecord(type, "fuse_forget_one");
+  bool begun = !s.copied.empty() && s.copied.back() == kOther;
+  if (IsRecord(type, "fuse_forget_one")) {
+    return begun;
+  }
+  const clang::RecordDecl *record = RecordOf(type);
+  if (record == nullptr || !s.IsLocal(from.base)) {
+    return false;
+  }
+  if (IsRecord(type, "fuse_in_header")) {
+    // That of a request has any opcode.
+    const FieldDecl *opcode = FieldNamed(record, "opcode");
+    return opcode != nullptr &&
+           s.Held({from.base, PlaceOf(opcode)}, WidthOf(opcode))
+                   .value_or(Val{})
+                   .kind == Kind::kInt;
+  }
+  std::string_view name = record->getName();
+  return begun && name.starts_with("fuse_") && name.ends_with("_in");
 }
 
 std::string ReadRunner::WhatIs(State &s, const Val &from, const Val &size,
