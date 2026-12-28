@@ -23,7 +23,7 @@ explains TLA+ in five minutes, has the rule that runs TLC.
 | `NodeFound` | A request that names a node finds it: no program gets `ESTALE` for a file that it has |
 | `CountsAgree` | The server's count is the kernel's and what is under way between them. So it keeps no node for ever, and lets go of none too early |
 | `ForgetsServedFirst` | With `ForgetsFirst`, every forget that was queued before a request is served before its method runs |
-| `EveryRequestAnswered` | A request is answered though others wait for it. This does not hold: see below |
+| `EveryRequestAnswered` | A request is answered though others wait for it. This does not hold for a CPU that the process may not use: see below |
 | `InterruptEnds` | An interrupt that the kernel sends cancels its request, which then ends, if what is cancelled finishes |
 | `EndEndsThreads` | Once the connection ends every thread does, so `Connection::Serve` returns. Each request that is served is cancelled, also one that comes after the end. This too needs what is cancelled to finish |
 | `FailureEnds` | A slot that the kernel refuses ends the connection |
@@ -31,21 +31,20 @@ explains TLA+ in five minutes, has the rule that runs TLC.
 
 ## What the models found
 
-`EveryRequestAnswered` fails in three ways. In each a request waits in the
-kernel although a slot is free, and stays there until another is answered. That
-is for ever if the other waits for it, as a lock does for the unlock. The tests
-`ring_gap_*` hold each one, so whoever mends it sees the test fail.
+`EveryRequestAnswered` failed in three ways. In each a request waited in the
+kernel although a slot was free, and stayed there until another was answered.
+That is for ever if the other waits for it, as a lock does for the unlock.
+`OwnRequests::Ask` mends them, and a test holds each:
 
-- `none_served`: **no slot serves a request when `AddFreeSlots` looks.** This
-  was not known before. A thread adds a slot, and in the same `RunOnce` the
-  requests that were served finish. `Lane::TakeWaiting` then has no node to ask
-  with, and `added` is cleared all the same, so nothing asks again. The replies
-  that go out next take one waiting request each, and the others stay. It takes
-  more waiting requests than those that finished.
-- `directories`: every request that is served is about a directory
-  (`kSlotsOfQueue`'s comment).
-- `other_cpu`: the queue is that of a CPU which the process may not use (the
-  same comment).
+- `ring_none_served`: **no slot serves a request when `AddFreeSlots` looks.**
+  This was not known before. A thread adds a slot, and in the same `RunOnce` the
+  requests that were served finish. So no node is left to ask with.
+- `ring_directories`: every request that is served is about a directory.
+- `ring_other_cpu`: the thread does not run on the CPU of the queue.
+
+Where `OwnRequests::Ask` has no effect, a request still waits so: the test
+`ring_gap_cpu_not_allowed` holds one such case, a CPU that the process may not
+use, so whoever mends it sees the test fail. The others are not modelled.
 
 The other properties hold. For the kernel's part of that, `RunOnce` returns only
 once it has handled every completion, and the ring has `DEFER_TASKRUN`: so a
@@ -81,8 +80,12 @@ them.
   `InterruptEnds` leaves it out. If the signal kills the program and the request
   is still in the queue, the kernel takes it out. That is not modelled: it
   leaves the queue shorter, and the program does not wait.
+- An `Ask` that has no effect for a limit on threads, or because the process may
+  not use the mount (`allow_other`). The request then waits as in the gap above.
 - An interrupt and the end of a connection in one run, and a refused slot
   together with either.
+- The end of a connection with two lanes while one of them asks for a request of
+  its own. `ring_late_directories` has it with one lane.
 - Background requests, which the kernel holds back by a limit of its own, open
   files, and a number that the file system gives to a second node.
 - The order of the kernel's memory accesses, and of the server's: each step is

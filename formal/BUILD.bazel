@@ -82,7 +82,8 @@ broken_model(
         spec = "MCring_server.tla",
     )
     for config, timeout, resources in [
-        # More than 7 million states.
+        # More than 7 million states, though no lane asks for a request of its
+        # own (MayUseCpu). ring_late_directories_test has an end while one does.
         ("ring_end", "eternal", "largest"),
         ("ring_failure", "long", "default"),
         ("ring_interrupt", "long", "default"),
@@ -91,17 +92,24 @@ broken_model(
     ]
 ]
 
-# An end while a request that comes has the forgets served first.
-changed_model(
-    name = "ring_late_forgets_first_test",
-    size = "large",
-    timeout = "long",
-    srcs = ["ring_server.tla"],
-    change = {"ForgetsFirst = FALSE": "ForgetsFirst = TRUE"},
-    config = "ring_late.cfg",
-    resources = "default",
-    spec = "MCring_server.tla",
-)
+# An end while a request that comes has the forgets served first, and one while
+# the lane asks for a request of its own.
+[
+    changed_model(
+        name = "ring_late_%s_test" % case,
+        size = "large",
+        timeout = "long",
+        srcs = ["ring_server.tla"],
+        change = change,
+        config = "ring_late.cfg",
+        resources = "default",
+        spec = "MCring_server.tla",
+    )
+    for case, change in {
+        "directories": {"Regular = {r1, r2}": "Regular = {}"},
+        "forgets_first": {"ForgetsFirst = FALSE": "ForgetsFirst = TRUE"},
+    }.items()
+]
 
 # Mistakes that this model has to find.
 [
@@ -128,12 +136,12 @@ changed_model(
     ]
 ]
 
-# Faults that the code has: a request that waits though a slot is free
-# (README.md, "What the models found"). Whoever mends one changes the model with
-# the code, and the test here to one that holds.
+# Requests that wait though the kernel does not look at the queue for the new
+# slot, where only a call of ustat makes it look (README.md, "What the models
+# found").
 [
-    broken_model(
-        name = "ring_gap_%s_test" % gap,
+    changed_model(
+        name = "ring_%s_test" % case,
         size = "large",
         timeout = "long",
         srcs = ["ring_server.tla"],
@@ -141,11 +149,27 @@ changed_model(
         config = "ring_slots.cfg",
         resources = "default",
         spec = "MCring_server.tla",
-        violation = TEMPORAL,
     )
-    for gap, change in {
+    for case, change in {
         "directories": {"Regular = {r1, r2, r3}": "Regular = {}"},
         "none_served": {"WaitForLast": "SecondWaitsForLast"},
         "other_cpu": {"OwnCpu = TRUE": "OwnCpu = FALSE"},
     }.items()
 ]
+
+# A fault that the code has: a request that waits though a slot is free. Whoever
+# mends it changes the model with the code, and this test to one that holds.
+broken_model(
+    name = "ring_gap_cpu_not_allowed_test",
+    size = "large",
+    timeout = "long",
+    srcs = ["ring_server.tla"],
+    change = {
+        "MayUseCpu = TRUE": "MayUseCpu = FALSE",
+        "OwnCpu = TRUE": "OwnCpu = FALSE",
+    },
+    config = "ring_slots.cfg",
+    resources = "default",
+    spec = "MCring_server.tla",
+    violation = TEMPORAL,
+)
