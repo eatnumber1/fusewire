@@ -1,17 +1,9 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-# The FUSE layer: it reads /dev/fuse, decodes each request with code checked
+# The FUSE layer: it takes the kernel's requests, decodes each with code checked
 # against the kernel's source, hands it to a filesystem and encodes the answer.
 load("@bedrock//tools:style_checks.bzl", "style_findings_here")
 load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
 load("//third_party/linux_uapi:system_header.bzl", "system_header")
-
-# What the tests of the loop in //fusewire/guest hold, for a project that names
-# a case. It is not in that package, whose rules come from a dev dependency, so
-# another module cannot load it.
-exports_files(
-    ["loop_cases.txt"],
-    visibility = ["//visibility:public"],
-)
 
 # The sources that dircachefs proves, copied with one break planted for each
 # canary.
@@ -20,31 +12,6 @@ exports_files(
         "fuse_wire.cc",
     ],
     visibility = ["//visibility:public"],
-)
-
-cc_library(
-    name = "fuse_request",
-    srcs = ["fuse_request.cc"],
-    hdrs = ["fuse_request.h"],
-    visibility = ["//visibility:public"],
-    deps = [
-        ":caller",
-        ":fuse_wire",
-        ":init_choice",
-        ":proc_dir",
-        "@absl//absl/container:fixed_array",
-        "@absl//absl/container:flat_hash_set",
-        "@absl//absl/log",
-        "@absl//absl/log:check",
-        "@absl//absl/status",
-        "@absl//absl/status:status_macros",
-        "@absl//absl/status:statusor",
-        "@absl//absl/time",
-        "@bedrock//bedrock:capability_set",
-        "@bedrock//bedrock:credentials",
-        "@bedrock//bedrock:ret_check",
-        "@bedrock//bedrock:status",
-    ],
 )
 
 # include/uapi/linux/fuse.h of Linux v7.3, the FUSE protocol, minor 46
@@ -115,8 +82,8 @@ cc_test(
 # fuse_layout_test compares each kernel's with the vendored header's. The
 # kernels' headers are pinned one by one (//third_party/linux_uapi:fuse_h_*).
 # Each table's library depends on its own header only: two would put two
-# `<linux/fuse.h>` on one include path. 6.12 (protocol 7.41) lacks the
-# 7.45 facts, so only the others include them.
+# `<linux/fuse.h>` on one include path. The facts of protocol 7.45 are in a file
+# of their own, which a kernel with an older protocol leaves out.
 cc_library(
     name = "fuse_layout_facts",
     hdrs = ["fuse_layout_facts.h"],
@@ -143,7 +110,6 @@ cc_library(
         ),
     )
     for series in [
-        "6_12",
         "6_18",
         "latest",
     ]
@@ -169,7 +135,6 @@ cc_library(
     visibility = ["//visibility:public"],
     deps = [
         ":fuse_layout_facts",
-        ":fuse_layout_facts_6_12",
         ":fuse_layout_facts_6_18",
         ":fuse_layout_facts_latest",
         ":fuse_layout_facts_vendored",
@@ -231,60 +196,6 @@ cc_test(
     deps = [
         ":fuse_mount_test_lib",
         "@googletest//:gtest_main",
-    ],
-)
-
-cc_library(
-    name = "interrupts",
-    srcs = ["interrupts.cc"],
-    hdrs = ["interrupts.h"],
-    visibility = ["//visibility:public"],
-    deps = ["@absl//absl/base:no_destructor"],
-)
-
-cc_library(
-    name = "kernel_cache",
-    srcs = ["kernel_cache.cc"],
-    hdrs = ["kernel_cache.h"],
-    visibility = ["//visibility:public"],
-    deps = [
-        "@absl//absl/base:no_destructor",
-        "@absl//absl/status",
-    ],
-)
-
-cc_library(
-    name = "session_loop",
-    srcs = ["session_loop.cc"],
-    hdrs = ["session_loop.h"],
-    visibility = ["//visibility:public"],
-    deps = [
-        ":fuse_device",
-        ":fuse_request",
-        ":fuse_wire",
-        ":init_choice",
-        ":interrupts",
-        ":kernel_cache",
-        ":linux_uapi_fuse",
-        ":proc_dir",
-        "@absl//absl/algorithm:container",
-        "@absl//absl/cleanup",
-        "@absl//absl/container:flat_hash_map",
-        "@absl//absl/container:flat_hash_set",
-        "@absl//absl/container:inlined_vector",
-        "@absl//absl/functional:any_invocable",
-        "@absl//absl/functional:overload",
-        "@absl//absl/log",
-        "@absl//absl/status",
-        "@absl//absl/status:status_macros",
-        "@absl//absl/status:statusor",
-        "@absl//absl/strings",
-        "@absl//absl/time",
-        "@bedrock//bedrock:ret_check",
-        "@bedrock//bedrock:span_of",
-        "@bedrock//bedrock:status",
-        "@bedrock//bedrock:syscalls",
-        "@bedrock//bedrock:termination_signals",
     ],
 )
 
@@ -445,8 +356,12 @@ cc_test(
     srcs = ["proc_dir_test.cc"],
     deps = [
         ":proc_dir",
+        "@absl//absl/status",
         "@absl//absl/status:status_matchers",
         "@bedrock//bedrock:proc_file",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock:syscalls_process",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@googletest//:gtest",
         "@googletest//:gtest_main",

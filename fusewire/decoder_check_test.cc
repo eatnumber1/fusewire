@@ -64,7 +64,7 @@
 // REPLIES. For an op whose derived row gives a reply size, the encoder fusewire
 // replies with has exactly that size (a compile-time constant of its return
 // type, compared with the row here). An op whose reply is no body (`out=-`)
-// is answered with a header alone by fusewire/fuse_request.cc, which this test
+// is answered with a header alone by fusewire/file_system.cc, which this test
 // does not read. Whether a request waits for a reply at all (`noreply`) is what
 // AwaitsReply says of its op.
 #include <linux/fuse.h>
@@ -1432,7 +1432,7 @@ TEST(DecoderCheckTest, ARequestAwaitsAReplyWhenItsRowSaysSo) {
 // The fields of a header built by hand that are not zero. fusewire reads the
 // node of a FORGET from it, and nothing but the opcode and the length of the
 // two others', whose nodes and target are in their arguments
-// (fusewire/session_loop.cc).
+// (fusewire/device_messages.cc).
 TEST(DecoderCheckTest, TheHeadersBuiltByHandHaveWhatFusewireReads) {
   absl::btree_map<std::string, absl::btree_set<std::string>> headers;
   std::string table = Read("TABLE");
