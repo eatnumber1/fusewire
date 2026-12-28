@@ -1,0 +1,102 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+#ifndef EXAMPLES_LOOPBACK_SOURCE_CALLS_H_
+#define EXAMPLES_LOOPBACK_SOURCE_CALLS_H_
+
+// The operations on the source that a ring cannot do: io_uring has no such
+// call, or it takes the caller's user and umask, or several calls in a row.
+// Each may block, so a coroutine has a thread of the pool make it.
+
+#include <sys/stat.h>
+#include <sys/statvfs.h>
+#include <sys/types.h>
+
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "absl/status/status.h"
+#include "absl/status/statusor.h"
+#include "bedrock/dirents.h"
+#include "bedrock/fd.h"
+#include "examples/loopback/source_nodes.h"
+#include "fusewire/file_system.h"
+#include "fusewire/fuse_wire.h"
+
+namespace loopback {
+
+// The flags to open the source's file with, of those the caller gave. O_DIRECT
+// goes: the buffers of the ring are not aligned. O_APPEND goes: each request
+// says where it writes, and pwrite(2) on a descriptor with O_APPEND would
+// append. So an append goes where the kernel believes the end is, and can
+// overwrite what another writer has just appended to the source itself.
+int SourceFlags(uint32_t flags);
+
+// What `name` leads to in `parent`. The kernel asks for ".." only to use a file
+// handle.
+absl::StatusOr<fusewire::Entry> LookUpName(SourceNodes &nodes,
+                                           const SourceNode &parent,
+                                           std::string_view name);
+
+// New objects. Each belongs to the caller, or to the group of a setgid
+// directory.
+absl::StatusOr<fusewire::Entry> MakeDirectory(
+    SourceNodes &nodes, const dcfs::RequestHeader &caller,
+    const SourceNode &parent, const dcfs::MkdirRequest &request);
+absl::StatusOr<fusewire::Entry> MakeNode(SourceNodes &nodes,
+                                         const dcfs::RequestHeader &caller,
+                                         const SourceNode &parent,
+                                         const dcfs::MknodRequest &request);
+absl::StatusOr<fusewire::Entry> MakeSymlink(
+    SourceNodes &nodes, const dcfs::RequestHeader &caller,
+    const SourceNode &parent, const dcfs::SymlinkRequest &request);
+
+struct NewFile {
+  fusewire::Entry entry;
+  bedrock::FileDescriptor file;
+};
+absl::StatusOr<NewFile> CreateFile(SourceNodes &nodes,
+                                   const dcfs::RequestHeader &caller,
+                                   const SourceNode &parent,
+                                   const dcfs::CreateRequest &request);
+// One without a name.
+absl::StatusOr<NewFile> CreateFile(SourceNodes &nodes,
+                                   const dcfs::RequestHeader &caller,
+                                   const SourceNode &parent,
+                                   const dcfs::TmpfileRequest &request);
+
+// Makes the changes, and gives the attributes after them.
+absl::StatusOr<struct stat> ChangeAttributes(
+    const SourceNode &node, const dcfs::SetattrRequest &request);
+absl::StatusOr<std::string> ReadLink(const SourceNode &node);
+absl::StatusOr<struct statvfs> StatFileSystem(const SourceNode &node);
+
+absl::StatusOr<std::string> GetXattr(const SourceNode &node,
+                                     std::string_view name);
+absl::StatusOr<std::string> ListXattrs(const SourceNode &node);
+absl::Status SetXattr(const SourceNode &node,
+                      const dcfs::SetxattrRequest &request);
+absl::Status RemoveXattr(const SourceNode &node, std::string_view name);
+
+absl::StatusOr<uint64_t> CopyRange(const bedrock::FileDescriptor &from,
+                                   const bedrock::FileDescriptor &to,
+                                   const dcfs::CopyFileRangeRequest &request);
+absl::StatusOr<int64_t> Seek(const bedrock::FileDescriptor &file,
+                             const dcfs::LseekRequest &request);
+absl::Status Allocate(const bedrock::FileDescriptor &file,
+                      const dcfs::FallocateRequest &request);
+
+// Entries of a directory, with the bytes that their names are in.
+struct Listing {
+  std::vector<char> records;
+  std::vector<bedrock::Dirent> entries;
+};
+// Those from `offset` (0 or an earlier entry's `next`) on, as many as
+// getdents64(2) puts into `size` bytes. None at the end.
+absl::StatusOr<Listing> ListDirectory(const bedrock::FileDescriptor &directory,
+                                      uint64_t offset, size_t size);
+
+}  // namespace loopback
+
+#endif  // EXAMPLES_LOOPBACK_SOURCE_CALLS_H_

@@ -8,6 +8,8 @@ style_checks_test(
     allowed = "style_checks_allow.txt",
     approved_macros = "approved_macros.txt",
     findings = [
+        "//examples/loopback:style_findings",
+        "//examples/loopback/guest:style_findings",
         "//fusewire:style_findings",
         "//fusewire/guest:style_findings",
         "//fusewire/proof:style_findings",

@@ -88,6 +88,20 @@ namespace `fusewire`, and no other project serves a mount with it yet:
 | `ring_server` | The threads that serve a connection, one for each CPU, each with a ring |
 | `ring_threads` | Which threads a server has, one for each CPU, and which queues of the kernel each serves |
 
+## The example
+
+[`//examples/loopback`](examples/loopback/loopback.h) is a file system on
+`file_system` that serves an existing directory and passes every operation on to
+it. It is the place to start for another: `loopback.cc` has the requests, and
+`serve.cc` the mount, the threads and the end.
+
+```sh
+echo 1 >/sys/module/fuse/parameters/enable_uring
+bazel run //examples/loopback -- /srv/source /mnt
+```
+
+`//examples/loopback/guest` has its tests, in guests with Linux 6.18 and 7.3.
+
 ## Using it
 
 fusewire is in no registry, so `MODULE.bazel` names a commit of it, and of
