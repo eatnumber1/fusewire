@@ -71,6 +71,12 @@ class PathRunner {
   virtual Outcomes Call(PathState s, const clang::CallExpr *absl_nonnull e) = 0;
   // Assembly that is given `given`.
   virtual void Assembly(PathState &s, const std::vector<PathValue> &given) = 0;
+  // The same, of `assembly`: `given` is its operands in order, an output by its
+  // address.
+  virtual void AssemblyOf(PathState &s, const clang::AsmStmt & /*assembly*/,
+                          const std::vector<PathValue> &given) {
+    Assembly(s, given);
+  }
   // A variable's cleanup function runs.
   virtual void Cleanup(PathState &s) = 0;
   // `e` is about to store `v`.
@@ -106,6 +112,13 @@ class PathRunner {
                              const clang::BinaryOperator *absl_nonnull /*e*/,
                              const PathValue &v, const PathValue & /*left*/,
                              const PathValue & /*right*/) {
+    return v;
+  }
+  // The same of `e`, which stores what it comes to, as `left |= right` does.
+  virtual PathValue Changed(PathState & /*s*/,
+                            const clang::BinaryOperator *absl_nonnull /*e*/,
+                            const PathValue &v, const PathValue & /*left*/,
+                            const PathValue & /*right*/) {
     return v;
   }
   // A path goes on where `v` is not 0, or is.

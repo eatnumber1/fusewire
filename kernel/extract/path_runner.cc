@@ -197,10 +197,11 @@ Val Fitted(const Val &v, const clang::FieldDecl *absl_nonnull field) {
   // The top bit of a signed one is its sign.
   unsigned bits = field->getBitWidthValue() -
                   (field->getType()->isSignedIntegerType() ? 1 : 0);
-  return v.kind == Kind::kInt && v.n >= 0 &&
-                 llvm::isUIntN(bits, static_cast<uint64_t>(v.n))
-             ? v
-             : Val{};
+  bool fits = v.kind == Kind::kTruth
+                  ? bits > 0
+                  : v.kind == Kind::kInt && v.n >= 0 &&
+                        llvm::isUIntN(bits, static_cast<uint64_t>(v.n));
+  return fits ? v : Val{};
 }
 // The same of what `lvalue` is.
 Val Fitted(const Val &v, const Expr *absl_nonnull lvalue) {
@@ -474,6 +475,7 @@ Val PathRunner::AssignMore(State &s,
           Added(s, op, before, more)
               .value_or(Settled(Sum(before, by, e->getType()), e->getType()));
     }
+    after = Changed(s, e, after, before, more);
     after = Fitted(InType(after, e->getType(), Context()), e->getLHS());
   }
   Store(s, address, after, e->getLHS());
@@ -766,7 +768,7 @@ void PathRunner::StepAssembly(State &s,
       s.frames.back().values.erase(operand->IgnoreParens());
     }
   }
-  Assembly(s, given);
+  AssemblyOf(s, *assembly, given);
 }
 
 // Runs one element of a block.
@@ -857,7 +859,11 @@ PathRunner::Outcomes PathRunner::Run(const FunctionDecl *absl_nonnull f,
       outcomes.push_back({.state = std::move(state), .returned = returned});
       continue;
     }
-    for (State &one : RunBlock(std::move(state), *block, code)) {
+    std::vector<State> after = RunBlock(std::move(state), *block, code);
+    if (block->hasNoReturnElement()) {
+      continue;  // the CFG goes on to the exit, and the path does not
+    }
+    for (State &one : after) {
       absl::c_move(Leave(std::move(one), *block, Context(), learned),
                    std::back_inserter(work));
     }

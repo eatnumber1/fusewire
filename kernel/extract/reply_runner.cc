@@ -352,6 +352,27 @@ bool HasStoreOf(const FuseFunction &f, std::string_view field) {
   });
 }
 
+absl::btree_set<std::string> LookersAt(const FuseProgram &program,
+                                       std::string_view name) {
+  absl::btree_set<std::string> lookers;
+  for (const auto &f : program.functions()) {
+    absl::flat_hash_set<const Expr *> set;
+    for (const Stmt *s : f->stmts) {
+      if (const BinaryOperator *store = AssignmentOf(s)) {
+        set.insert(store->getLHS()->IgnoreParens());
+      }
+    }
+    if (absl::c_any_of(f->stmts, [&](const Stmt *absl_nonnull s) {
+          const auto *member = llvm::dyn_cast<clang::MemberExpr>(s);
+          return member != nullptr && !set.contains(member) &&
+                 NameOfField(FieldOf(member)) == name;
+        })) {
+      lookers.insert(f->where);
+    }
+  }
+  return lookers;
+}
+
 std::string_view AskedBy(const Stmt *absl_nonnull s) {
   const BinaryOperator *assign = AssignmentOf(s);
   if (assign == nullptr || NameStoredIn(s) != "fuse_arg.value") {
