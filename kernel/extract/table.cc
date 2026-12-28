@@ -46,6 +46,17 @@ bool SaysOutsideQuotes(std::string_view row, std::string_view text) {
   return false;
 }
 
+// The comment lines of `file`.
+std::string HeaderOf(std::string_view file) {
+  std::string header;
+  for (std::string_view line : absl::StrSplit(file, '\n', absl::SkipEmpty())) {
+    if (line.front() == '#') {
+      absl::StrAppend(&header, line, "\n");
+    }
+  }
+  return header;
+}
+
 }  // namespace
 
 absl::StatusOr<std::optional<OpField>> OpFieldOf(std::string_view row) {
@@ -100,13 +111,6 @@ RowKind KindOf(std::string_view line) {
 absl::StatusOr<std::string> BuildFile(std::string_view old_file,
                                       const std::vector<std::string> &row_texts,
                                       RowKind kind) {
-  std::string header;
-  for (std::string_view line :
-       absl::StrSplit(old_file, '\n', absl::SkipEmpty())) {
-    if (line.front() == '#') {
-      absl::StrAppend(&header, line, "\n");
-    }
-  }
   std::vector<ReleaseTable> tables;
   for (const std::string &text : row_texts) {
     absl::btree_set<std::string_view> names;
@@ -129,7 +133,16 @@ absl::StatusOr<std::string> BuildFile(std::string_view old_file,
     tables.push_back({.releases = {release}, .rows = std::move(rows)});
   }
   ASSIGN_OR_RETURN(std::string rows, MergeTables(tables));
-  return absl::StrCat(header, rows);
+  return absl::StrCat(HeaderOf(old_file), rows);
+}
+
+std::string ArchitecturesFile(std::string_view old_file,
+                              std::span<const ArchitectureRows> architectures) {
+  std::string file = HeaderOf(old_file);
+  for (const ArchitectureRows &each : architectures) {
+    absl::StrAppend(&file, each.name, "\n", DiffTable(each.x86_64, each.rows));
+  }
+  return file;
 }
 
 std::string DiffTable(std::string_view expected, std::string_view actual) {

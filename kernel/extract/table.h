@@ -64,6 +64,19 @@ absl::StatusOr<std::string> BuildFile(std::string_view old_file,
                                       const std::vector<std::string> &row_texts,
                                       RowKind kind);
 
+// The rows of one release for another architecture, and for x86-64.
+struct ArchitectureRows {
+  std::string_view name;  // `7.4 mips`
+  std::string_view rows;
+  std::string_view x86_64;
+};
+
+// The file of the rows that are not x86-64's (architectures.txt): the comment
+// lines of `old_file`, then for each of `architectures` a line with its name,
+// and the lines of DiffTable, `- ROW` of x86-64 and `+ ROW` of its own.
+std::string ArchitecturesFile(std::string_view old_file,
+                              std::span<const ArchitectureRows> architectures);
+
 // The lines only `expected` has as `- LINE` and those only `actual` has as
 // `+ LINE`, in sorted order; empty when the tables are the same.
 std::string DiffTable(std::string_view expected, std::string_view actual);
