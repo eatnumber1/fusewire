@@ -24,26 +24,26 @@ exports_files(
 
 cc_library(
     name = "fuse_request",
-    hdrs = ["fuse_request.h"],
     srcs = ["fuse_request.cc"],
+    hdrs = ["fuse_request.h"],
     visibility = ["//visibility:public"],
     deps = [
-      ":init_choice",
-      ":fuse_wire",
-      ":caller",
-      ":proc_dir",
-      "@bedrock//bedrock:capability_set",
-      "@bedrock//bedrock:credentials",
-      "@bedrock//bedrock:ret_check",
-      "@bedrock//bedrock:status",
-      "@absl//absl/container:fixed_array",
-      "@absl//absl/container:flat_hash_set",
-      "@absl//absl/log",
-      "@absl//absl/log:check",
-      "@absl//absl/status",
-      "@absl//absl/status:status_macros",
-      "@absl//absl/status:statusor",
-      "@absl//absl/time",
+        ":caller",
+        ":fuse_wire",
+        ":init_choice",
+        ":proc_dir",
+        "@absl//absl/container:fixed_array",
+        "@absl//absl/container:flat_hash_set",
+        "@absl//absl/log",
+        "@absl//absl/log:check",
+        "@absl//absl/status",
+        "@absl//absl/status:status_macros",
+        "@absl//absl/status:statusor",
+        "@absl//absl/time",
+        "@bedrock//bedrock:capability_set",
+        "@bedrock//bedrock:credentials",
+        "@bedrock//bedrock:ret_check",
+        "@bedrock//bedrock:status",
     ],
 )
 
@@ -63,23 +63,23 @@ system_header(
 # syscalls and no FUSE library, so its tests are host tests.
 cc_library(
     name = "fuse_wire",
-    hdrs = ["fuse_wire.h"],
     srcs = ["fuse_wire.cc"],
+    hdrs = ["fuse_wire.h"],
     # It includes only headers of its direct deps. The first include of
     # :linux_uapi_fuse that this checks, so it holds system_header to naming the
     # header in a module map.
     features = ["layering_check"],
     visibility = ["//visibility:public"],
     deps = [
-      "@bedrock//bedrock:span_of",
-      "@bedrock//bedrock:status",
-      ":linux_uapi_fuse",
-      "@absl//absl/algorithm:container",
-      "@absl//absl/status",
-      "@absl//absl/status:status_macros",
-      "@absl//absl/status:statusor",
-      "@absl//absl/strings",
-      "@absl//absl/time",
+        ":linux_uapi_fuse",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/status",
+        "@absl//absl/status:status_macros",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@absl//absl/time",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
     ],
 )
 
@@ -89,16 +89,16 @@ cc_library(
     srcs = ["fuse_wire_test.cc"],
     visibility = ["//visibility:public"],
     deps = [
-      ":fuse_wire",
-      "@bedrock//bedrock:span_of",
-      "@bedrock//bedrock:status",
-      ":linux_uapi_fuse",
-      "@absl//absl/base:nullability",
-      "@absl//absl/status",
-      "@absl//absl/status:status_matchers",
-      "@absl//absl/status:statusor",
-      "@absl//absl/time",
-      "@googletest//:gtest",
+        ":fuse_wire",
+        ":linux_uapi_fuse",
+        "@absl//absl/base:nullability",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/time",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+        "@googletest//:gtest",
     ],
     alwayslink = True,
 )
@@ -146,7 +146,11 @@ cc_library(
             ],
         ),
     )
-    for series in ["6_12", "6_18", "latest"]
+    for series in [
+        "6_12",
+        "6_18",
+        "latest",
+    ]
 ]
 
 cc_library(
@@ -201,12 +205,12 @@ cc_library(
 # The data of the FUSE mount, which dcfs makes with mount(2) (fuse_mount.h).
 cc_library(
     name = "fuse_mount",
-    visibility = ["//visibility:public"],
-    hdrs = ["fuse_mount.h"],
     srcs = ["fuse_mount.cc"],
+    hdrs = ["fuse_mount.h"],
+    visibility = ["//visibility:public"],
     deps = [
-      "@absl//absl/strings",
-      "@absl//absl/strings:str_format",
+        "@absl//absl/strings",
+        "@absl//absl/strings:str_format",
     ],
 )
 
@@ -216,8 +220,8 @@ cc_library(
     srcs = ["fuse_mount_test.cc"],
     visibility = ["//visibility:public"],
     deps = [
-      ":fuse_mount",
-      "@googletest//:gtest",
+        ":fuse_mount",
+        "@googletest//:gtest",
     ],
     alwayslink = True,
 )
@@ -236,55 +240,55 @@ cc_test(
 
 cc_library(
     name = "interrupts",
-    visibility = ["//visibility:public"],
     srcs = ["interrupts.cc"],
     hdrs = ["interrupts.h"],
+    visibility = ["//visibility:public"],
     deps = ["@absl//absl/base:no_destructor"],
 )
 
 cc_library(
     name = "kernel_cache",
-    visibility = ["//visibility:public"],
     srcs = ["kernel_cache.cc"],
     hdrs = ["kernel_cache.h"],
+    visibility = ["//visibility:public"],
     deps = [
-      "@absl//absl/base:no_destructor",
-      "@absl//absl/status",
+        "@absl//absl/base:no_destructor",
+        "@absl//absl/status",
     ],
 )
 
 cc_library(
     name = "session_loop",
-    visibility = ["//visibility:public"],
     srcs = ["session_loop.cc"],
     hdrs = ["session_loop.h"],
+    visibility = ["//visibility:public"],
     deps = [
-      "@bedrock//bedrock:span_of",
-      ":fuse_device",
-      ":init_choice",
-      ":fuse_request",
-      ":fuse_wire",
-      ":interrupts",
-      ":kernel_cache",
-      ":linux_uapi_fuse",
-      ":proc_dir",
-      "@bedrock//bedrock:ret_check",
-      "@bedrock//bedrock:status",
-      "@bedrock//bedrock:syscalls",
-      "@bedrock//bedrock:termination_signals",
-      "@absl//absl/algorithm:container",
-      "@absl//absl/cleanup",
-      "@absl//absl/container:flat_hash_map",
-      "@absl//absl/container:flat_hash_set",
-      "@absl//absl/container:inlined_vector",
-      "@absl//absl/functional:any_invocable",
-      "@absl//absl/functional:overload",
-      "@absl//absl/log",
-      "@absl//absl/status",
-      "@absl//absl/status:status_macros",
-      "@absl//absl/status:statusor",
-      "@absl//absl/strings",
-      "@absl//absl/time",
+        ":fuse_device",
+        ":fuse_request",
+        ":fuse_wire",
+        ":init_choice",
+        ":interrupts",
+        ":kernel_cache",
+        ":linux_uapi_fuse",
+        ":proc_dir",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/cleanup",
+        "@absl//absl/container:flat_hash_map",
+        "@absl//absl/container:flat_hash_set",
+        "@absl//absl/container:inlined_vector",
+        "@absl//absl/functional:any_invocable",
+        "@absl//absl/functional:overload",
+        "@absl//absl/log",
+        "@absl//absl/status",
+        "@absl//absl/status:status_macros",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@absl//absl/time",
+        "@bedrock//bedrock:ret_check",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock:termination_signals",
     ],
 )
 
@@ -294,10 +298,10 @@ cc_library(
     srcs = ["fuse_device.cc"],
     hdrs = ["fuse_device.h"],
     deps = [
-        "@bedrock//bedrock:backing_syscalls",
-        "@bedrock//bedrock:syscalls",
         "@absl//absl/status",
         "@absl//absl/status:statusor",
+        "@bedrock//bedrock:backing_syscalls",
+        "@bedrock//bedrock:syscalls",
     ],
 )
 
@@ -308,10 +312,10 @@ cc_library(
     visibility = ["//visibility:public"],
     deps = [
         ":fuse_device",
+        "@absl//absl/status:status_matchers",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
-        "@absl//absl/status:status_matchers",
         "@googletest//:gtest",
     ],
     alwayslink = True,
@@ -336,9 +340,9 @@ cc_library(
     deps = [
         ":fuse_device",
         ":fuse_wire",
+        "@absl//absl/status",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
-        "@absl//absl/status",
     ],
 )
 
@@ -351,16 +355,16 @@ cc_library(
     deps = [
         ":fuse_wire",
         ":proc_dir",
+        "@absl//absl/log",
+        "@absl//absl/status",
+        "@absl//absl/status:status_macros",
+        "@absl//absl/status:statusor",
         "@bedrock//bedrock:capability_set",
         "@bedrock//bedrock:credentials",
         "@bedrock//bedrock:proc_status",
         "@bedrock//bedrock:ret_check",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
-        "@absl//absl/log",
-        "@absl//absl/status",
-        "@absl//absl/status:status_macros",
-        "@absl//absl/status:statusor",
     ],
 )
 
@@ -423,17 +427,17 @@ cc_library(
     deps = [
         ":chown_calls",
         ":deadly_signal",
+        "@absl//absl/base:nullability",
+        "@absl//absl/status:status_macros",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@absl//absl/strings:str_format",
         "@bedrock//bedrock:backing_syscalls",
         "@bedrock//bedrock:context_switches",
         "@bedrock//bedrock:proc_status",
         "@bedrock//bedrock:ret_check",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
-        "@absl//absl/base:nullability",
-        "@absl//absl/status:status_macros",
-        "@absl//absl/status:statusor",
-        "@absl//absl/strings",
-        "@absl//absl/strings:str_format",
     ],
 )
 
@@ -444,9 +448,9 @@ cc_test(
     srcs = ["proc_dir_test.cc"],
     deps = [
         ":proc_dir",
+        "@absl//absl/status:status_matchers",
         "@bedrock//bedrock:proc_file",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
-        "@absl//absl/status:status_matchers",
         "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
@@ -484,6 +488,7 @@ cc_test(
         ":fuse_wire",
         ":linux_uapi_fuse",
         ":ring_slot",
+        "//fusewire/testonly:fake_queue",
         "@absl//absl/status",
         "@absl//absl/status:status_matchers",
         "@absl//absl/status:statusor",
@@ -493,7 +498,6 @@ cc_test(
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@googletest//:gtest",
         "@googletest//:gtest_main",
-        "//fusewire/testonly:fake_queue",
         "@liburing",
         "@ringwork//ringwork:co",
         "@ringwork//ringwork:event",
@@ -879,10 +883,10 @@ cc_library(
     visibility = ["//visibility:public"],
     deps = [
         ":linux_uapi_fuse",
-        "@bedrock//bedrock:span_of",
         "@absl//absl/status",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
+        "@bedrock//bedrock:span_of",
     ],
 )
 
@@ -936,11 +940,9 @@ cc_test(
     },
     deps = [
         ":decoder_reference_lib",
-        ":served_lib",
         ":fuse_wire",
         ":linux_uapi_fuse",
-        "@bedrock//bedrock/testonly:files",
-        "@bedrock//bedrock:span_of",
+        ":served_lib",
         "//fusewire/testonly:test_environment",
         "@absl//absl/base:no_destructor",
         "@absl//absl/container:btree",
@@ -949,6 +951,8 @@ cc_test(
         "@absl//absl/strings",
         "@absl//absl/strings:str_format",
         "@absl//absl/time",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock/testonly:files",
         "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
@@ -977,7 +981,10 @@ cc_test(
 # Every C++ source of this package, for the checks of dircachefs that read them.
 filegroup(
     name = "all_cxx_sources",
-    srcs = glob(["*.cc", "*.h"]),
+    srcs = glob([
+        "*.cc",
+        "*.h",
+    ]),
     visibility = ["//visibility:public"],
 )
 
