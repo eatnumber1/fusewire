@@ -1363,6 +1363,9 @@ class Engine {
                                    const FunctionDecl *absl_nonnull f);
   bool GrownFrom(const Expr *absl_nonnull e, int64_t size,
                  const FunctionDecl *absl_nonnull f);
+  uint64_t MostGiven(const Expr *absl_nonnull e,
+                     const VarDecl *absl_nonnull var,
+                     const FunctionDecl *absl_nonnull f);
   uint64_t MostHeld(const Expr *absl_nonnull e,
                     const FunctionDecl *absl_nonnull f);
   uint64_t MostOf(const Expr *absl_nonnull e,
@@ -2530,8 +2533,8 @@ std::pair<const Expr *, const clang::CompoundStmt *> UnsignedValueOfBlock(
 }
 
 // The two variables that `value` is the lesser of: `a < b ? a : b`, which ends
-// the `block` that declares both, unsigned and with no other use there. Empty
-// for anything else.
+// the `block` that declares both, new, initialized and unsigned. Empty for
+// anything else.
 std::vector<const VarDecl *> LesserOf(
     const Expr *absl_nonnull value,
     const clang::CompoundStmt *absl_nullable block) {
@@ -2549,8 +2552,9 @@ std::vector<const VarDecl *> LesserOf(
        {std::pair(less->getLHS(), choice->getTrueExpr()),
         std::pair(less->getRHS(), choice->getFalseExpr())}) {
     const VarDecl *var = Loaded(compared);
-    if (var == nullptr || Loaded(chosen) != var || !var->hasInit() ||
-        !var->getType()->isUnsignedIntegerType() || !Declares(body, var)) {
+    if (var == nullptr || Loaded(chosen) != var || !var->hasLocalStorage() ||
+        !var->hasInit() || !var->getType()->isUnsignedIntegerType() ||
+        !Declares(body, var)) {
       return {};
     }
     two.push_back(var);
@@ -2562,8 +2566,10 @@ std::vector<const VarDecl *> LesserOf(
 // right, is no more than its type holds, divided; and the lesser of two (min,
 // include/linux/minmax.h) no more than either, which is nothing new where one
 // is `var` itself.
-uint64_t MostGiven(const Expr *absl_nonnull e, const VarDecl *absl_nonnull var,
-                   const ASTContext &context) {
+uint64_t Engine::MostGiven(const Expr *absl_nonnull e,
+                           const VarDecl *absl_nonnull var,
+                           const FunctionDecl *absl_nonnull f) {
+  const ASTContext &context = f->getASTContext();
   uint64_t most = MostOfOperand(e, context);
   if (e->isGLValue()) {  // used otherwise than by its name (StoresTo)
     return std::numeric_limits<uint64_t>::max();
@@ -2583,6 +2589,9 @@ uint64_t MostGiven(const Expr *absl_nonnull e, const VarDecl *absl_nonnull var,
     return most;
   }
   for (const VarDecl *lesser : LesserOf(value, block)) {
+    if (StoresTo(lesser, f).size() != 1) {  // more than its initializer
+      continue;
+    }
     most = std::min(most, Loaded(lesser->getInit()) == var
                               ? 0
                               : MostOfOperand(lesser->getInit(), context));
@@ -2603,7 +2612,7 @@ uint64_t Engine::MostHeld(const Expr *absl_nonnull e,
   }
   uint64_t held = 0;
   for (const Expr *given : StoresTo(var, f)) {
-    held = std::max(held, MostGiven(given, var, context));
+    held = std::max(held, MostGiven(given, var, f));
   }
   return std::min(most, held);
 }

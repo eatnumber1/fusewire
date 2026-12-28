@@ -700,6 +700,13 @@ TEST(CopiesTest, AFunctionNobodyReadFails) {
                          HasSubstr("put_there (fs/fuse/dev.c:control)")))
         << others;
   }
+  // What get_user is made of is not read, but what it is given is.
+  EXPECT_THAT(with("\n#define get_user(n, p) ((n) = fetch(p))\n"
+                   "int fetch(void __user *p);"
+                   "void __user *put_there(void __user *to);",
+                   "int n; get_user(n, put_there(p));"),
+              StatusIs(absl::StatusCode::kFailedPrecondition,
+                       HasSubstr(": put_there (fs/fuse/dev.c:control)")));
   EXPECT_THAT(
       RowsWith({.others = "int walk(struct iov_iter *i);"
                           "static long other(struct kiocb *iocb,"
@@ -768,6 +775,7 @@ TEST(CopiesTest, AStoreThatIsNoCallIsRefused) {
              "#define fetch(n, p) asm(\"load\" : \"=r\"(n) : \"r\"(p))\n"
              "extern int __user *mask(int __user *p); struct pair { int a, b; "
              "};"
+             "extern void (*lent)(int __user *);"
              "static long control(unsigned cmd, unsigned long arg) {"
              " int __user *p = (int __user *)arg;"
              " struct pair __user *q = (struct pair __user *)arg; int n = 0; ",
@@ -785,8 +793,9 @@ TEST(CopiesTest, AStoreThatIsNoCallIsRefused) {
   for (std::string_view use :
        {R"(asm("call __put_user_4" : : "a"(n), "c"(p));)", "fetch(n, p);",
         R"(asm("" : "=m"(*p));)", "*p = 1;", "p[1] = 1;", "q->b = 1;",
-        "q[1].b = 1;", "void *same = (void *)p;",
-        "extern void (*hook)(int __user *); hook(p);"}) {
+        "q[1].b = 1;", "void *same = (void *)p;", "get_user(n, (*p = 1, p));",
+        "get_user(n, (lent(p), p));", "get_user(n, ({ fetch(n, p); p; }));",
+        "get_user(*p, p);", "extern void (*hook)(int __user *); hook(p);"}) {
     EXPECT_THAT(control(use),
                 IsOkAndHolds(Contains(AllOf(HasSubstr("control copy#1"),
                                             HasSubstr(" not derived: ")))))
