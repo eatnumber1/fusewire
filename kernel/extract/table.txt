@@ -198,6 +198,21 @@
 # an inode that FUNC makes itself, and `forget` says what else sends FORGETs,
 # for which node, of how many. Of virtiofs, which alone has submounts, nothing is
 # said. What is taken for granted is in lookups.cc.
+#   RELEASES open FILE:FUNC | one; none if COND and COND | by=file,FUSE_RELEASE |
+#       for=NAME, NAME
+#   RELEASES release FILE:FUNC | one | by=FUSE_RELEASE | for=NAME, NAME
+#   RELEASES release FILE:FUNC | the last `STRUCT.COUNT` | after asking `COND`,
+#       `COND`
+# how many times the kernel releases the file handle of a reply that opened one
+# (struct fuse_open_out): once, but for what FUNC refuses the reply for. `by` is
+# how: `file` leaves it with a struct file, whose `release` makes the second
+# kind of row, and the others are the request that FUNC makes for it itself.
+# Which path does which is not said. An error for a reply opened nothing. The
+# request is sent when the last reference to the open file goes (`counted`),
+# also while it is still read or written, and only after what the third kind of
+# row asks: from 6.18.3 on none is sent for a FUSE_RELEASE once a FUSE_OPEN was
+# answered with ENOSYS (`no_open`), those opened before it included. What is
+# taken for granted is in opens.cc.
 #   RELEASES FILE:FUNC reply#N if `COND` where WHERE | then END | else END |
 #       for=NAME, NAME
 #   RELEASES FILE:FUNC reply#N holds if `COND` | for=NAME, NAME
@@ -1087,7 +1102,17 @@ releases 7.4
 6.14- op       4096 CUSE_INIT | derived=0
 6.14- op    1048576 CUSE_INIT_BSWAP_RESERVED | derived=0
 6.14- op  436207616 FUSE_INIT_BSWAP_RESERVED | derived=0
+6.14- open fs/fuse/dir.c:fuse_atomic_open | one; none if `fuse_invalid_attr(&outentry.attr)`; none if `invalid_nodeid(outentry.nodeid)`; none if not `S_ISREG(outentry.attr.mode)`, which is `(((outentry.attr.mode) & 61440) == 32768)` | by=FUSE_RELEASE,file | for=FUSE_CREATE, FUSE_MKNOD, FUSE_TMPFILE, fuse_dir_inode_operations.atomic_open
+6.14- open fs/fuse/dir.c:fuse_dir_open | one | by=file | for=fuse_dir_operations.open
+6.14- open fs/fuse/dir.c:fuse_tmpfile | one; none if `fuse_invalid_attr(&outentry.attr)`; none if `invalid_nodeid(outentry.nodeid)`; none if not `S_ISREG(outentry.attr.mode)`, which is `(((outentry.attr.mode) & 61440) == 32768)` | by=FUSE_RELEASE,file | for=FUSE_CREATE, FUSE_TMPFILE, fuse_dir_inode_operations.tmpfile
+6.14- open fs/fuse/file.c:fuse_open | one | by=FUSE_RELEASE,file | for=fuse_file_operations.open
+6.14- open fs/fuse/ioctl.c:fuse_fileattr_get | one | by=FUSE_RELEASE,FUSE_RELEASEDIR | for=FUSE_IOCTL, fuse_common_inode_operations.fileattr_get, fuse_dir_inode_operations.fileattr_get
+6.14- open fs/fuse/ioctl.c:fuse_fileattr_set | one | by=FUSE_RELEASE,FUSE_RELEASEDIR | for=FUSE_IOCTL, fuse_common_inode_operations.fileattr_set, fuse_dir_inode_operations.fileattr_set
 6.14- read fs/fuse/dev.c:fuse_dev_do_read | in.h | in_args, in order, the last by pages with in_pages | returns in.h.len, or fails
+6.14- release fs/fuse/dir.c:fuse_dir_release | one | by=FUSE_RELEASEDIR | for=fuse_dir_operations.release
+6.18.3- release fs/fuse/file.c:fuse_file_put | the last `fuse_file.count` | after asking `!args`, `args->opcode == FUSE_RELEASE`, `ff->fm->fc->no_open`, `refcount_dec_and_test(&ff->count)`, `sync`
+6.14-6.18.2 release fs/fuse/file.c:fuse_file_put | the last `fuse_file.count` | after asking `!args`, `refcount_dec_and_test(&ff->count)`, `sync`
+6.14- release fs/fuse/file.c:fuse_release | one | by=FUSE_RELEASE | for=fuse_file_operations.release
 6.14-7.2.15 ring fs/fuse/dev_uring.c:fuse_uring_copy_to_ring | in_out=in.h | op_in=in_args[0], where it has a size | payload=in_args[1] and on, the last by pages with in_pages | ring_ent_in_out=commit_id:in.h.unique,flags:0 | zero copy=-
 7.3- ring fs/fuse/dev_uring.c:fuse_uring_copy_to_ring | in_out=in.h | op_in=in_args[0], where it has a size | payload=in_args[1] and on, the last by pages with in_pages | ring_ent_in_out=commit_id:in.h.unique,flags:0 | zero copy=flags:1, and a registered buffer in the place of the pages
 6.14- rule init-map-alignment | fs/fuse/dax.c:fuse_dax_check_alignment? fs/fuse/dax.c:fuse_vdax_check_alignment? | with FUSE_MAP_ALIGNMENT granted, map_alignment is one that DAX takes; else the mount has a connection error

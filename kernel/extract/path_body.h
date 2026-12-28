@@ -30,7 +30,8 @@ struct PathBody {
   absl_nullable std::unique_ptr<clang::CFG> cfg = nullptr;
   // The expressions whose value is used, but for parentheses.
   absl::flat_hash_set<const clang::Stmt *> used = {};
-  absl::flat_hash_set<const clang::Stmt *> arms = {};  // of `a ? b : c`
+  absl::flat_hash_set<const clang::Stmt *> arms = {};  // of `a ? b : c`,
+  // and the `b` of `a || b`
   // The variables whose value may still be used, at the start of each block.
   absl::flat_hash_map<const clang::CFGBlock *,
                       absl::flat_hash_set<const clang::VarDecl *>>
