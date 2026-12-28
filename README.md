@@ -13,7 +13,8 @@ details.
 | Target | What it is for |
 | --- | --- |
 | `fuse_wire` | The wire format: requests decoded, replies encoded. No system calls |
-| `fuse_request` | One request: its caller's credentials and its one reply |
+| `fuse_request` | One request and its one reply |
+| `caller` | Who sent a request: its caller's credentials, from the request and `/proc` |
 | `session_loop` | The loop that reads requests and hands them to a file system |
 | `init_choice` | What a file system answers to `FUSE_INIT`, and the bounds of that |
 | `fuse_mount` | The data of the `mount(2)` of a FUSE file system |
