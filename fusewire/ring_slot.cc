@@ -22,6 +22,7 @@
 #include "bedrock/msan.h"
 #include "bedrock/span_of.h"
 #include "bedrock/status.h"
+#include "bedrock/unforked_memory.h"
 #include "fusewire/fuse_device.h"
 #include "ringwork/co.h"
 #include "ringwork/io.h"
@@ -55,15 +56,16 @@ RingSlot::RingSlot(const bedrock::FileDescriptor &device, uint16_t queue,
                    size_t payload_size)
     : device_(device),
       queue_(queue),
-      payload_size_(payload_size),
       buffers_(std::make_unique<fuse_uring_req_header>()),
-      payload_(std::make_unique_for_overwrite<char[]>(payload_size)) {}
+      payload_(bedrock::UnforkedMemory::OfSize(payload_size)) {}
 
 co::Co<absl::Status> RingSlot::Register() {
+  if (!payload_.ok()) co_return payload_.status();
+  std::span<char> payload = payload_->bytes();
   // The kernel reads it when the entry is submitted.
   std::array<iovec, 2> buffers = {
       iovec{.iov_base = buffers_.get(), .iov_len = sizeof(*buffers_)},
-      iovec{.iov_base = payload_.get(), .iov_len = payload_size_}};
+      iovec{.iov_base = payload.data(), .iov_len = payload.size()}};
   absl::StatusOr<int> registered = co_await co::OnRing(
       "FUSE_IO_URING_CMD_REGISTER",
       [&](co::RingEntry &entry) {
@@ -136,7 +138,7 @@ co::Co<absl::Status> RingSlot::Commit(int error, size_t size) {
 
 void RingSlot::TakeRequest() {
   header_ = bedrock::Load<fuse_in_header>(buffers_->in_out);
-  bedrock::KernelWrote(payload_.get(), buffers_->ring_ent_in_out.payload_sz);
+  bedrock::KernelWrote(payload().data(), payload().size());
 }
 
 absl::Status TakeWaitingRequest(const bedrock::FileDescriptor &device,

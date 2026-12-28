@@ -11,7 +11,6 @@
 #include <cerrno>
 #include <cstddef>
 #include <cstdint>
-#include <memory>
 #include <span>
 #include <utility>
 #include <variant>
@@ -26,6 +25,7 @@
 #include "bedrock/span_of.h"
 #include "bedrock/status.h"
 #include "bedrock/syscalls.h"
+#include "bedrock/unforked_memory.h"
 #include "fusewire/fuse_device.h"
 #include "fusewire/fuse_wire.h"
 #include "fusewire/ring_slot.h"
@@ -83,10 +83,11 @@ DeviceMessages::DeviceMessages(const bedrock::FileDescriptor &device,
     : device_(device),
       size_(payload_size + kHeaderRoom),
       server_(server),
-      memory_(std::make_unique_for_overwrite<char[]>(size_)),
       on_interrupt_(std::move(on_interrupt)) {}
 
 absl::Status DeviceMessages::Open() {
+  absl::MutexLock lock(mutex_);
+  ASSIGN_OR_RETURN(memory_, bedrock::UnforkedMemory::OfSize(size_));
   ASSIGN_OR_RETURN(int flags, bedrock::syscalls::fcntl<F_GETFL>(device_));
   return bedrock::syscalls::fcntl<F_SETFL>(device_, flags | O_NONBLOCK);
 }
@@ -113,13 +114,12 @@ absl::Status DeviceMessages::ServeThoseThere() {
 
 absl::StatusOr<bool> DeviceMessages::ServeOne() {
   absl::MutexLock lock(mutex_);
-  std::span<char> buffer = bedrock::SpanOf(memory_.get(), size_);
-  absl::StatusOr<size_t> read = dcfs::ReadFuseDevice(device_, buffer);
+  absl::StatusOr<size_t> read = dcfs::ReadFuseDevice(device_, memory_);
   if (!read.ok()) {
     if (bedrock::StatusToErrno(read.status()) == EAGAIN) return false;
     return read.status();
   }
-  RETURN_IF_ERROR(Take(buffer.first(*read)));
+  RETURN_IF_ERROR(Take(memory_.bytes().first(*read)));
   return true;
 }
 

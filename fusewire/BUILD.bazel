@@ -209,6 +209,7 @@ cc_library(
         "@absl//absl/status:statusor",
         "@bedrock//bedrock:backing_syscalls",
         "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock:unforked_memory",
     ],
 )
 
@@ -222,6 +223,7 @@ cc_library(
         "@absl//absl/status:status_matchers",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock:unforked_memory",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@googletest//:gtest",
     ],
@@ -384,6 +386,7 @@ cc_library(
         "@bedrock//bedrock:span_of",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock:unforked_memory",
         "@liburing",
         "@ringwork//ringwork:co",
         "@ringwork//ringwork:io",
@@ -396,7 +399,6 @@ cc_test(
     timeout = "short",
     srcs = ["ring_slot_test.cc"],
     deps = [
-        ":fuse_device",
         ":fuse_wire",
         ":linux_uapi_fuse",
         ":ring_slot",
@@ -405,9 +407,12 @@ cc_test(
         "@absl//absl/status:status_matchers",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
+        "@bedrock//bedrock:backing_syscalls",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock:syscalls_process",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@bedrock//bedrock/testonly:process",
         "@googletest//:gtest",
         "@googletest//:gtest_main",
         "@liburing",
@@ -582,6 +587,7 @@ cc_library(
         "@bedrock//bedrock:span_of",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock:unforked_memory",
         "@liburing",
         "@ringwork//ringwork:co",
         "@ringwork//ringwork:inbox",
@@ -699,6 +705,7 @@ cc_library(
         "@bedrock//bedrock:ret_check",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock:unforked_memory",
     ],
 )
 
@@ -716,6 +723,7 @@ cc_test(
         "@absl//absl/status",
         "@absl//absl/status:status_matchers",
         "@absl//absl/status:statusor",
+        "@bedrock//bedrock:backing_syscalls",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",

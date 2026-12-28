@@ -11,6 +11,7 @@
 #include <cerrno>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <span>
 #include <string>
@@ -138,6 +139,24 @@ TEST_F(DeviceMessagesTest, ReadsAllThatIsThereAndThenWaits) {
   io_.Finish(0);
   EXPECT_THAT(request.result(),
               Optional(ResultOf(&bedrock::StatusToErrno, Eq(EIO))));
+}
+
+// No proof tried: the proofs have no stand-ins for what this class is made of,
+// ringwork and Abseil's mutex. That OfSize gives the errno is proved
+// (bedrock/syscalls_proof/unforked_memory_proof_test.cc).
+TEST_F(DeviceMessagesTest, WithoutMemoryItDoesNotOpen) {
+  DeviceMessages messages(device_, std::numeric_limits<size_t>::max() / 2,
+                          server_, [](uint64_t) {});
+  EXPECT_THAT(bedrock::GetErrnoFromStatus(messages.Open()),
+              IsOkAndHolds(ENOMEM));
+}
+
+// No proof tried, as above.
+TEST_F(DeviceMessagesTest, WithoutADeviceItDoesNotOpen) {
+  bedrock::FileDescriptor none;
+  DeviceMessages messages(none, kPayloadSize, server_, [](uint64_t) {});
+  EXPECT_THAT(bedrock::GetErrnoFromStatus(messages.Open()),
+              IsOkAndHolds(EBADF));
 }
 
 TEST_F(DeviceMessagesTest, ACallerServesAllThatIsThere) {

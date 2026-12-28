@@ -10,7 +10,6 @@
 
 #include <array>
 #include <cerrno>
-#include <cstddef>
 #include <string>
 #include <string_view>
 
@@ -19,6 +18,7 @@
 #include "bedrock/status.h"
 #include "bedrock/syscalls.h"
 #include "bedrock/testonly/assert_ok_and_assign.h"
+#include "bedrock/unforked_memory.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 
@@ -42,15 +42,16 @@ TEST(FuseDeviceTest, AMessageIsWrittenAndReadWhole) {
   ASSERT_THAT(WriteFuseDevice(kernel, parts), IsOk());
   constexpr std::string_view kWhole = "headerbody";
   for (const FileDescriptor *end : {&kernel, &device, &device}) {
-    std::array<char, 2 * kWhole.size()> buffer = {};
+    ASSERT_OK_AND_ASSIGN(UnforkedMemory buffer,
+                         UnforkedMemory::OfSize(2 * kWhole.size()));
     ASSERT_THAT(ReadFuseDevice(*end, buffer), IsOkAndHolds(kWhole.size()));
-    EXPECT_EQ(std::string_view(buffer.data(), kWhole.size()), kWhole);
+    EXPECT_EQ(std::string_view(buffer.bytes().data(), kWhole.size()), kWhole);
   }
 }
 
 TEST(FuseDeviceTest, AFailureKeepsItsErrno) {
   FileDescriptor none;
-  std::array<char, 1> buffer = {};
+  ASSERT_OK_AND_ASSIGN(UnforkedMemory buffer, UnforkedMemory::OfSize(1));
   EXPECT_THAT(GetErrnoFromStatus(ReadFuseDevice(none, buffer).status()),
               IsOkAndHolds(EBADF));
   EXPECT_THAT(GetErrnoFromStatus(WriteFuseDevice(none, {})),

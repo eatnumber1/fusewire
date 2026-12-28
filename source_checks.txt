@@ -4,7 +4,6 @@
 fusewire/connection.h | written before the check came | long_comment_blocks | 1
 fusewire/file_system.h | written before the check came | long_comment_blocks | 1
 fusewire/guest/ring_mount.h | written before the check came | no_test_only_comments | 1
-fusewire/init_answer.cc | sized before the check came | fixed_arrays | 1
 fusewire/ring_server.h | written before the check came | long_comment_blocks | 1
 fusewire/ring_slot.h | written before the check came | long_comment_blocks | 2
 fusewire/served.h | written before the check came | no_test_only_comments | 1
