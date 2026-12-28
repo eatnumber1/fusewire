@@ -39,6 +39,7 @@ static int limit = 8192;
 struct list { struct list *next, *prev; };
 void list_move(struct list *from, struct list *to);
 struct fuse_in_header { unsigned len, opcode; u64 unique; u64 nodeid; };
+struct fuse_interrupt_in { u64 unique; };
 struct fuse_in_arg { unsigned size; const void *value; };
 struct fuse_arg { unsigned size; void *value; };
 struct fuse_args {
@@ -84,9 +85,9 @@ static void fuse_request_end(struct fuse_req *req) {
 }
 static int read_interrupt(struct fuse_copy_state *cs) {
   struct fuse_in_header ih = {.opcode = 36, .len = sizeof(ih) + 8};
-  u64 unique = ask();
+  struct fuse_interrupt_in arg = {.unique = ask()};
   int err = fuse_copy_one(cs, &ih, sizeof(ih));
-  if (!err) err = fuse_copy_one(cs, &unique, sizeof(unique));
+  if (!err) err = fuse_copy_one(cs, &arg, sizeof(arg));
   fuse_copy_finish(cs);
   return err ? err : ih.len;
 }
@@ -276,15 +277,33 @@ TEST(ReadRequestTest, APartOfARequestAloneIsRefused) {
                                  part, ");\n    return err ? err : 8;\n  }\n"),
                     kPart}});
   }
-  // Nor is some of a variable; one that a FORGET has is.
+  // Nor is some of a variable, one with no header before it, or a copy of a
+  // request's; what a FORGET has is.
+  constexpr std::string_view kHeader = "{.opcode = 36, .len = sizeof(ih) + 8}";
   ExpectRefused("fuse_dev_do_read",
-                {{"cs, &ih, sizeof(ih)", "cs, &ih, 8", kPart}});
+                {{"cs, &ih, sizeof(ih)", "cs, &ih, 8", kPart},
+                 {"cs, &ih, sizeof(ih)", "cs, &arg, sizeof(arg)", kPart},
+                 {"cs, &arg, sizeof(arg)", "cs, &err, sizeof(err)", kPart},
+                 {kHeader, "{.len = 8}; ih.opcode = ask()", kPart},
+                 {kHeader, "cs->req->in.h", kPart},
+                 {"  cs->req = req;\n",
+                  "  cs->req = req;\n  if (ask()) {\n"
+                  "    struct fuse_in_header h = req->in.h;\n"
+                  "    err = fuse_copy_one(cs, &h, sizeof(h));\n"
+                  "    return err ? err : h.len;\n  }\n",
+                  kPart},
+                 {"  cs->req = req;\n",
+                  "  cs->req = req;\n  if (ask()) {\n"
+                  "    err = fuse_copy_one(cs, &reqsize, sizeof(reqsize));\n"
+                  "    return err ? err : 4;\n  }\n",
+                  kPart}});
   EXPECT_THAT(
       Rows(absl::StrCat(
           "struct fuse_forget_one { u64 nodeid, nlookup; };",
           With(kRead, "  int err = fuse_copy_one(cs, &ih, sizeof(ih));\n",
                "  struct fuse_forget_one *one = wait(0);\n"
-               "  int err = fuse_copy_one(cs, one, sizeof(*one));\n"))),
+               "  int err = fuse_copy_one(cs, &ih, sizeof(ih));\n"
+               "  if (!err) err = fuse_copy_one(cs, one, sizeof(*one));\n"))),
       ElementsAre(kArgsRow, kReadRow));
 }
 

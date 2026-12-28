@@ -125,12 +125,21 @@ constexpr std::string_view kCounted = "counted";
 constexpr auto kRead = std::to_array<std::string_view>(
     {"fuse_copy_fill", "fuse_try_move_folio", "fuse_try_move_page"});
 
-// The functions of the kernel that may be given a page, or where its bytes are,
-// and leave those as they are.
+// The functions of the rest of the kernel that the copies may call: any other
+// is refused. These may be given a page, or where its bytes are, and leave
+// those as they are.
 constexpr auto kLeaveBytes = std::to_array<std::string_view>(
     {"__kunmap_local", "_compound_head", "flush_dcache_folio",
      "flush_dcache_page", "folio_get_checked", "folio_put", "kmap_local_folio",
      "kmap_local_page", "put_page", "set_page_dirty_lock"});
+
+// These change no more than they are given, which must be of the request.
+constexpr auto kOfRequest =
+    std::to_array<std::string_view>({"_test_bit", "clear_bit", "const_test_bit",
+                                     "set_bit", "spin_lock", "spin_unlock"});
+// These clear the page that they are given.
+constexpr auto kClear =
+    std::to_array<std::string_view>({"clear_highpage", "folio_zero_range"});
 
 // The most pages a request is run with.
 constexpr int kMostPages = 3;
@@ -170,19 +179,6 @@ bool IsOfBytes(std::string_view name) {
   return name.starts_with(kPageOf) ||
          IsAnyOf(name, {kNext, kPage, kMapped, kUsed, kStatePage, kStateMapped,
                         kSpotAt});
-}
-
-// Whether `v` leads to such bytes, by itself or by a variable.
-bool LeadsToBytes(const State &s, const Val &v) {
-  auto is_so = [&](const Val &one) {
-    return (one.kind == Kind::kPointer || one.kind == Kind::kWithin) &&
-           IsOfBytes(s.bases.at(one.base).field);
-  };
-  return is_so(v) || absl::c_any_of(s.LocalsFrom(v), [&](int local) {
-           return absl::c_any_of(s.CellsOf(local), [&](const auto &cell) {
-             return is_so(cell.second);
-           });
-         });
 }
 
 // What `b` was called is of before.
@@ -290,10 +286,12 @@ class CopyRunner : private PathRunner {
   void Store(State &s, const Val &address, Val v,
              const Expr *absl_nonnull lvalue) override;
   Outcomes Call(State s, const CallExpr *absl_nonnull e) override;
-  void Assembly(State &s, const std::vector<Val> &given) override {
-    Lose(s, given);
+  void Assembly(State & /*s*/, const std::vector<Val> & /*given*/) override {
+    Refuse("it has assembly, which is not followed");
   }
-  void Cleanup(State &s) override { Lose(s, {}); }
+  void Cleanup(State & /*s*/) override {
+    Refuse("it has a cleanup, which is not followed");
+  }
   std::optional<Val> Added(State &s, clang::BinaryOperatorKind op,
                            const Val &left, const Val &right) override;
   std::optional<Val> Ordered(State &s,
@@ -313,7 +311,9 @@ class CopyRunner : private PathRunner {
   void StoreInState(State &s, int64_t n, const Val &v,
                     const Expr *absl_nonnull lvalue);
   static void HasAnotherPage(State &s);
-  bool MayChange(const State &s, const Val &v) const;
+  bool MayClear(const State &s, const Val &v) const;
+  std::string WhyNoCall(const State &s, std::string_view name,
+                        const std::vector<Val> &given) const;
   // What is given `given` stores where that leads.
   static void Lose(State &s, const std::vector<Val> &given);
   // `size` bytes, no more than are left, were taken.
@@ -488,9 +488,9 @@ void CopyRunner::StoreInState(State &s, int64_t n, const Val &v,
     return;  // it counts what was copied for others
   }
   if (IsAnyOf(field, {"pg", "currbuf"}) && v.IsZero()) {
-    if (field == "pg") {
-      HasAnotherPage(s);
-    }
+    // It has no page, until it is given one, and must say so.
+    HasAnotherPage(s);
+    s.copied.push_back(absl::StrCat(kStale, kRoom));
     return;
   }
   std::string_view name = NameOfValue(s, v);
@@ -796,9 +796,6 @@ void CopyRunner::Lose(State &s, const std::vector<Val> &given) {
   bool state = false;
   for (int base : s.Give(given)) {
     state = state || s.bases.at(base).field == kState;
-    if (s.IsLocal(base)) {
-      s.Lose(base);
-    }
   }
   if (state) {
     HasAnotherPage(s);
@@ -806,12 +803,8 @@ void CopyRunner::Lose(State &s, const std::vector<Val> &given) {
   s.DropShared();
 }
 
-// Whether a function that may store in what `v` leads to does no harm: it has
-// none of the bytes, or some that are yet to be copied over.
-bool CopyRunner::MayChange(const State &s, const Val &v) const {
-  if (!LeadsToBytes(s, v)) {
-    return true;
-  }
+// Whether `v` is a page whose bytes are yet to be copied over.
+bool CopyRunner::MayClear(const State &s, const Val &v) const {
   if (way_.write || v.kind != Kind::kPointer) {
     return false;
   }
@@ -841,6 +834,33 @@ std::optional<Val> CopyRunner::Mapped(State &s, std::string_view name,
                           s.New({.nonzero = true, .field = std::string(at)}));
 }
 
+// Why a call of `name`, which is not run, is refused; empty where it is not.
+std::string CopyRunner::WhyNoCall(const State &s, std::string_view name,
+                                  const std::vector<Val> &given) const {
+  auto all = [&](auto &&may) { return absl::c_all_of(given, may); };
+  auto is_number = [](const Val &v) { return v.kind == Kind::kInt; };
+  auto is_in = [&](const Val &v, std::initializer_list<std::string_view> in) {
+    return (v.kind == Kind::kPointer || v.kind == Kind::kWithin) &&
+           IsAnyOf(s.bases.at(v.base).field, in);
+  };
+  bool may = all(is_number) || name == "__builtin_constant_p" ||
+             absl::c_linear_search(kRead, name);
+  if (absl::c_linear_search(kLeaveBytes, name)) {
+    may = !absl::c_any_of(given, [&](const Val &v) {
+      return is_in(v, {kState, kBuffer, kCurrent});
+    });
+  } else if (absl::c_linear_search(kOfRequest, name)) {
+    may =
+        all([&](const Val &v) { return is_number(v) || is_in(v, {kRequest}); });
+  } else if (absl::c_linear_search(kClear, name)) {
+    may = !given.empty() && MayClear(s, given[0]);
+  }
+  return may ? ""
+             : absl::StrCat("it calls ",
+                            name.empty() ? "what is not known" : name,
+                            ", which may change what it is given");
+}
+
 Val CopyRunner::CallOther(State &s, const FunctionDecl *absl_nullable callee,
                           const std::vector<Val> &given) {
   const FunctionDecl *f = callee;
@@ -858,11 +878,8 @@ Val CopyRunner::CallOther(State &s, const FunctionDecl *absl_nullable callee,
   if (std::optional<Val> mapped = Mapped(s, name, given)) {
     return *mapped;
   }
-  if (!absl::c_linear_search(kLeaveBytes, name) &&
-      !absl::c_all_of(given, [&](const Val &v) { return MayChange(s, v); })) {
-    Refuse(absl::StrCat("it gives the bytes to ",
-                        name.empty() ? "a function that is not known" : name,
-                        ", which may change them"));
+  if (std::string why = WhyNoCall(s, name, given); !why.empty()) {
+    Refuse(why);
     return {};
   }
   Lose(s, given);
