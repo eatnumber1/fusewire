@@ -147,6 +147,13 @@ class Loopback final : public fusewire::FileSystem {
       absl_nonnull std::unique_ptr<fusewire::OpenFile> file,
       const dcfs::ReleaseRequest &request) override;
 
+  // Without Poll the kernel takes every file to be ready at all times, which a
+  // regular file and a directory are. It serves every other kind itself.
+  bool Polls() const override { return false; }
+  co::Co<absl::StatusOr<uint32_t>> Poll(
+      const Header &header, fusewire::OpenFile &file,
+      const dcfs::PollRequest &request) override;
+
   co::Co<absl::StatusOr<fusewire::Opened>> Opendir(
       const Header &header, fusewire::Node &node,
       const dcfs::OpendirRequest &request) override;

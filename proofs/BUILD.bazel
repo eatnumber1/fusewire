@@ -8,6 +8,7 @@
 load("@bazel_skylib//rules:run_binary.bzl", "run_binary")
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("@bedrock//bedrock/proof:bitcode.bzl", "NOT_BUILT_NATIVELY")
+load("@bedrock//bedrock/proof:proved_test.bzl", "planted", "proof")
 load("@bedrock//tools:style_checks.bzl", "style_findings_here")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
 load(":proofs.bzl", "canary", "proof_shape")
@@ -83,6 +84,52 @@ cc_test(
         "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
+)
+
+# What the file system's server answers by itself: the test, and the proof of
+# the same file.
+_FILE_SYSTEM_PROOF_DEPS = [
+    "//fusewire:file_system",
+    "//fusewire:fuse_wire",
+    "//fusewire:kernel_holds",
+    "@absl//absl/base:nullability",
+    "@absl//absl/status",
+    "@absl//absl/status:statusor",
+    "@bedrock//bedrock:status",
+    "@googletest//:gtest",
+    "@ringwork//ringwork:co",
+    "@ringwork//ringwork:io",
+]
+
+cc_test(
+    name = "file_system_proof_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["file_system_proof_test.cc"],
+    deps = _FILE_SYSTEM_PROOF_DEPS + [
+        ":without_poll_named",
+        "@bedrock//bedrock/proof:proved_test",
+        "@bedrock//bedrock/proof:proved_test_native",
+        "@googletest//:gtest_main",
+    ],
+)
+
+proof(
+    name = "without_poll",
+    errnos = True,
+    plants = [planted(
+        name = "another_errno",
+        src = "//fusewire:file_system.cc",
+        check = "*error == ENOSYS",
+        library = "//fusewire:file_system",
+        new = "if (!file_system.Polls()) return kNotOfARing;",
+        old = "if (!file_system.Polls()) return kUnsupported;",
+    )],
+    sometimes = ["poll.waits"],
+    source = "file_system_proof_test.cc",
+    strategy = "split-dfs",
+    test = "FileSystemProof.WithoutPollTheAnswerIsThatNobodyServesIt",
+    deps = _FILE_SYSTEM_PROOF_DEPS,
 )
 
 # The rules of an answer's write, as the table's rows give them, written as a
@@ -230,6 +277,7 @@ OPS = [
     "FUSE_FSYNC",
     "FUSE_FSYNCDIR",
     "FUSE_FLUSH",
+    "FUSE_POLL",
     "FUSE_WRITE",
     "FUSE_IOCTL",
     "FUSE_FALLOCATE",
@@ -849,6 +897,24 @@ canary(
     },
     shape_source = "proof_only/harness_computed.cc",
     what = "wide",
+    deps = ["@absl//absl/time"],
+)
+
+canary(
+    name = "plant_a_poll_without_events",
+    src = "//fusewire:fuse_wire.cc",
+    plant = {"out.revents = events;": "static_cast<void>(events);"},
+    shape_source = "proof_only/harness_computed.cc",
+    what = "events",
+    deps = ["@absl//absl/time"],
+)
+
+canary(
+    name = "plant_a_wakeup_of_another_file",
+    src = "//fusewire:fuse_wire.cc",
+    plant = {"body.kh = kernel_handle;": "body.kh = kernel_handle + 1;"},
+    shape_source = "proof_only/harness_computed.cc",
+    what = "wakeup-handle",
     deps = ["@absl//absl/time"],
 )
 

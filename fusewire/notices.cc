@@ -31,4 +31,12 @@ absl::Status DropAttributes(const bedrock::FileDescriptor &device,
   return sent;
 }
 
+absl::Status WakePollers(const bedrock::FileDescriptor &device,
+                         uint64_t kernel_handle) {
+  auto notice = dcfs::EncodePollWakeup(kernel_handle);
+  std::array<iovec, 1> parts = {
+      iovec{.iov_base = notice.data(), .iov_len = notice.size()}};
+  return dcfs::WriteFuseDevice(device, parts);
+}
+
 }  // namespace fusewire

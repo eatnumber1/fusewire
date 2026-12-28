@@ -156,6 +156,10 @@ inline void NameEveryField(const fuse_fsync_in &fields) {
   Used(fh, fsync_flags, dropped_padding);
   Used(fields.padding);
 }
+inline void NameEveryField(const fuse_poll_in &fields) {
+  const auto &[fh, kh, flags, events] = fields;
+  Used(fh, kh, flags, events);
+}
 inline void NameEveryField(const fuse_flush_in &fields) {
   const auto &[fh, dropped_unused, dropped_padding, lock_owner] = fields;
   Used(fh, dropped_unused, dropped_padding, lock_owner);
@@ -278,6 +282,7 @@ static_assert(kFuseReleasedirShape0.size() == 1 &&
 static_assert(kFuseFsyncShapes == 1);
 static_assert(kFuseFsyncdirShapes == 1);
 static_assert(kFuseFlushShapes == 1);
+static_assert(kFusePollShapes == 1);
 static_assert(kFuseIoctlShapes == 2);
 static_assert(kFuseIoctlShape0.size() == 1 && kFuseIoctlShape1.size() == 2 &&
               kFuseIoctlShape0[0].kind == kFuseIoctlShape1[0].kind &&
@@ -363,6 +368,8 @@ constexpr std::span<const RowItem> Row(uint32_t op) {
       return kFuseFsyncShape0;
     case FUSE_FSYNCDIR:
       return kFuseFsyncdirShape0;
+    case FUSE_POLL:
+      return kFusePollShape0;
     case FUSE_FLUSH:
       return kFuseFlushShape0;
     case FUSE_IOCTL:
@@ -803,6 +810,20 @@ void CheckOp(Checker check, OpTag<FUSE_FSYNCDIR>, const RequestBody &body,
   auto in = At<fuse_fsync_in>(args, layout[0].offset);
   check(fh == in.fh, "fh");
   check(datasync == ((in.fsync_flags & FUSE_FSYNC_FDATASYNC) != 0), "datasync");
+}
+
+template <typename Checker>
+template <typename Checker>
+void CheckOp(Checker check, OpTag<FUSE_POLL>, const RequestBody &body,
+             std::span<const char> args, const RowLayout &layout) {
+  const auto *r = std::get_if<PollRequest>(&body);
+  check(r != nullptr, "type");
+  const auto &[fh, kernel_handle, events, waits] = *r;
+  auto in = At<fuse_poll_in>(args, layout[0].offset);
+  check(fh == in.fh, "fh");
+  check(kernel_handle == in.kh, "kernel_handle");
+  check(events == in.events, "events");
+  check(waits == ((in.flags & FUSE_POLL_SCHEDULE_NOTIFY) != 0), "waits");
 }
 
 template <typename Checker>

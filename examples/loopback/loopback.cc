@@ -461,6 +461,12 @@ co::Co<absl::Status> Loopback::Release(
   co_return absl::OkStatus();
 }
 
+co::Co<absl::StatusOr<uint32_t>> Loopback::Poll(
+    const Header & /*header*/, fusewire::OpenFile & /*file*/,
+    const dcfs::PollRequest & /*request*/) {
+  co_return bedrock::ErrnoToStatus(EOPNOTSUPP, "POLL");
+}
+
 co::Co<absl::StatusOr<Opened>> Loopback::Opendir(
     const Header & /*header*/, fusewire::Node &node,
     const dcfs::OpendirRequest &request) {

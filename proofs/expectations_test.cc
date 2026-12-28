@@ -353,10 +353,10 @@ TEST(ExpectationsTest,
          FUSE_REMOVEXATTR, FUSE_SYMLINK, FUSE_MKNOD, FUSE_MKDIR, FUSE_RENAME,
          FUSE_RENAME2, FUSE_LINK, FUSE_CREATE, FUSE_TMPFILE, FUSE_OPEN,
          FUSE_OPENDIR, FUSE_READ, FUSE_READDIR, FUSE_READDIRPLUS, FUSE_RELEASE,
-         FUSE_RELEASEDIR, FUSE_FSYNC, FUSE_FSYNCDIR, FUSE_FLUSH, FUSE_WRITE,
-         FUSE_IOCTL, FUSE_FALLOCATE, FUSE_LSEEK, FUSE_COPY_FILE_RANGE,
-         FUSE_COPY_FILE_RANGE_64, FUSE_GETXATTR, FUSE_LISTXATTR, FUSE_SETXATTR,
-         FUSE_BATCH_FORGET>{});
+         FUSE_RELEASEDIR, FUSE_FSYNC, FUSE_FSYNCDIR, FUSE_FLUSH, FUSE_POLL,
+         FUSE_WRITE, FUSE_IOCTL, FUSE_FALLOCATE, FUSE_LSEEK,
+         FUSE_COPY_FILE_RANGE, FUSE_COPY_FILE_RANGE_64, FUSE_GETXATTR,
+         FUSE_LISTXATTR, FUSE_SETXATTR, FUSE_BATCH_FORGET>{});
 }
 
 // A field no request holds (`dropped_` in NameEveryField, and the flag words'
@@ -376,7 +376,7 @@ TEST(ExpectationsTest, TheReasonsOfTheFieldsLeftOutHold) {
 
 // An opcode the decoder serves that the test above does not run is a gap.
 TEST(ExpectationsTest, NoServedOpcodeIsLeftOut) {
-  constexpr std::array<uint32_t, 43> kRun = {FUSE_INIT,
+  constexpr std::array<uint32_t, 44> kRun = {FUSE_INIT,
                                              FUSE_DESTROY,
                                              FUSE_FORGET,
                                              FUSE_INTERRUPT,
@@ -409,6 +409,7 @@ TEST(ExpectationsTest, NoServedOpcodeIsLeftOut) {
                                              FUSE_FSYNC,
                                              FUSE_FSYNCDIR,
                                              FUSE_FLUSH,
+                                             FUSE_POLL,
                                              FUSE_WRITE,
                                              FUSE_IOCTL,
                                              FUSE_FALLOCATE,

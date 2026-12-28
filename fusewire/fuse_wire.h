@@ -53,6 +53,7 @@ inline constexpr size_t kFuseCreateOutSize =
 // fuse_write_out, fuse_copy_file_range_out, fuse_lseek_out and
 // fuse_getxattr_out are 8 bytes each.
 inline constexpr size_t kFuseEightByteOutSize = 8;
+inline constexpr size_t kFusePollOutSize = 8;     // fuse_poll_out
 inline constexpr size_t kFuseStatfsOutSize = 80;  // fuse_statfs_out
 inline constexpr size_t kFuseIoctlOutSize = 16;   // fuse_ioctl_out
 inline constexpr size_t kFuseInitOutSize = 64;    // fuse_init_out
@@ -60,6 +61,8 @@ inline constexpr size_t kFuseWriteInSize = 40;    // fuse_write_in
 // FUSE_NOTIFY_INVAL_INODE: fuse_out_header, then
 // fuse_notify_inval_inode_out.
 inline constexpr size_t kFuseInvalInodeSize = kFuseOutHeaderSize + 24;
+// FUSE_NOTIFY_POLL: fuse_out_header, then fuse_notify_poll_wakeup_out.
+inline constexpr size_t kFusePollWakeupSize = kFuseOutHeaderSize + 8;
 
 template <size_t kSize>
 using WireBytes = std::array<char, kSize>;
@@ -200,6 +203,14 @@ std::string EncodeIoctl(int32_t result, std::string_view out);
 // Pinned: FuseInvalInodeFactsTest.ANegativeOffsetDropsTheAttributesAlone
 WireBytes<kFuseInvalInodeSize> EncodeInvalInode(uint64_t nodeid, int64_t offset,
                                                 int64_t length);
+
+// POLL's reply: poll(2)'s events that are there now.
+WireBytes<kFusePollOutSize> EncodePoll(uint32_t events);
+
+// FUSE_NOTIFY_POLL: wakes the programs that wait for the open file that the
+// kernel calls `kernel_handle` (PollRequest). The whole message, as
+// EncodeInvalInode's.
+WireBytes<kFusePollWakeupSize> EncodePollWakeup(uint64_t kernel_handle);
 
 // READDIR's and READDIRPLUS's reply: entries appended to `buffer` (the
 // request's size) while they fit, each a fuse_dirent (or a fuse_direntplus)
@@ -501,6 +512,18 @@ struct FsyncdirRequest {
 // syncfs(2) or sync(2) of the whole mount, of which the header has the root
 // (InitFlag::kHasSyncfs).
 struct SyncfsRequest {};
+// poll(2), select(2) or epoll(7) of an open file: which events are there.
+struct PollRequest {
+  uint64_t fh = 0;
+  // The kernel's own name for the open file, in FUSE_NOTIFY_POLL. It is of one
+  // open file for as long as the connection lasts.
+  uint64_t kernel_handle = 0;
+  // poll(2)'s: those that the program asks for.
+  uint32_t events = 0;
+  // Whether a program waits for the file, and so for a FUSE_NOTIFY_POLL
+  // (FUSE_POLL_SCHEDULE_NOTIFY).
+  bool waits = false;
+};
 // The opcode header is fuse_setxattr_in's first 8 bytes
 // (FUSE_COMPAT_SETXATTR_IN_SIZE): dcfs never grants FUSE_SETXATTR_EXT,
 // which would add setxattr_flags.
@@ -574,7 +597,7 @@ struct CopyFileRangeRequest {
   uint64_t flags = 0;
   CopyWidth width = CopyWidth::kNarrow;
 };
-// An opcode dcfs answers ENOSYS (the note's section 1.2: locks, BMAP, POLL,
+// An opcode dcfs answers ENOSYS (the note's section 1.2: locks, BMAP,
 // the DAX mappings, NOTIFY_REPLY), or one this protocol does not know. The
 // header's opcode says which.
 struct UnsupportedRequest {};
@@ -589,7 +612,8 @@ using RequestBody = std::variant<
     SetxattrRequest, GetxattrRequest, ListxattrRequest, RemovexattrRequest,
     FlushRequest, AccessRequest, CreateRequest, TmpfileRequest,
     InterruptRequest, FuseIoctlRequest, FallocateRequest, LseekRequest,
-    CopyFileRangeRequest, StatxRequest, SyncfsRequest, UnsupportedRequest>;
+    CopyFileRangeRequest, StatxRequest, SyncfsRequest, PollRequest,
+    UnsupportedRequest>;
 
 struct DecodedRequest {
   RequestHeader header;

@@ -151,6 +151,12 @@ class ReadOnlyFileSystem : public fusewire::FileSystem {
                                const dcfs::ReleaseRequest &) override {
     co_return absl::OkStatus();
   }
+  // Every file is always ready.
+  bool Polls() const override { return false; }
+  co::Co<absl::StatusOr<uint32_t>> Poll(const Header &, fusewire::OpenFile &,
+                                        const dcfs::PollRequest &) override {
+    co_return Refused(EOPNOTSUPP);
+  }
   co::Generator<fusewire::DirEntryPlus> Readdirplus(
       const Header &, fusewire::OpenFile &,
       const dcfs::ReaddirplusRequest &) override {

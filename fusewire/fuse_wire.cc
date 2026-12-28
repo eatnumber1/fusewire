@@ -55,12 +55,15 @@ static_assert(sizeof(fuse_write_out) == kFuseEightByteOutSize);
 static_assert(sizeof(fuse_copy_file_range_out) == kFuseEightByteOutSize);
 static_assert(sizeof(fuse_lseek_out) == kFuseEightByteOutSize);
 static_assert(sizeof(fuse_getxattr_out) == kFuseEightByteOutSize);
+static_assert(sizeof(fuse_poll_out) == kFusePollOutSize);
 static_assert(sizeof(fuse_statfs_out) == kFuseStatfsOutSize);
 static_assert(sizeof(fuse_ioctl_out) == kFuseIoctlOutSize);
 static_assert(sizeof(fuse_init_out) == kFuseInitOutSize);
 static_assert(sizeof(fuse_write_in) == kFuseWriteInSize);
 static_assert(sizeof(fuse_notify_inval_inode_out) + kFuseOutHeaderSize ==
               kFuseInvalInodeSize);
+static_assert(sizeof(fuse_notify_poll_wakeup_out) + kFuseOutHeaderSize ==
+              kFusePollWakeupSize);
 static_assert(FUSE_NAME_OFFSET == DirentWriter::Size(0));
 static_assert(FUSE_DIRENT_ALIGN(FUSE_NAME_OFFSET_DIRENTPLUS) ==
               DirentWriter::PlusSize(0));
@@ -510,6 +513,14 @@ absl::StatusOr<RequestBody> DecodeBody(ArgReader &reader, uint32_t opcode) {
       return DecodeSetattr(reader);
     case FUSE_READLINK:
       return RequestBody(ReadlinkRequest{});
+    case FUSE_POLL: {
+      ASSIGN_OR_RETURN(auto in, reader.LastStruct<fuse_poll_in>());
+      return RequestBody(
+          PollRequest{.fh = in.fh,
+                      .kernel_handle = in.kh,
+                      .events = in.events,
+                      .waits = (in.flags & FUSE_POLL_SCHEDULE_NOTIFY) != 0});
+    }
     case FUSE_SYNCFS:
       RETURN_IF_ERROR(reader.LastStruct<fuse_syncfs_in>().status());
       return RequestBody(SyncfsRequest{});
@@ -818,22 +829,44 @@ std::string EncodeIoctl(int32_t result, std::string_view out) {
   return absl::StrCat(std::string_view(bytes.data(), bytes.size()), out);
 }
 
+namespace {
+
+// A message of `body` that answers no request: a reply with unique 0 whose
+// error is its code (fs/fuse/dev.c:fuse_dev_do_write, Linux v7.3-rc7).
+// Pinned: FuseInvalInodeFactsTest.ANegativeOffsetDropsTheAttributesAlone
+template <typename Body>
+WireBytes<kFuseOutHeaderSize + sizeof(Body)> Notification(fuse_notify_code code,
+                                                          const Body &body) {
+  WireBytes<kFuseOutHeaderSize + sizeof(Body)> out;
+  fuse_out_header header = {};
+  header.len = static_cast<uint32_t>(out.size());
+  header.error = code;
+  StoreWire(out, header);
+  StoreWire(std::span(out).subspan(kFuseOutHeaderSize), body);
+  return out;
+}
+
+}  // namespace
+
 WireBytes<kFuseInvalInodeSize> EncodeInvalInode(uint64_t nodeid, int64_t offset,
                                                 int64_t length) {
-  fuse_out_header header = {};
-  header.len = kFuseInvalInodeSize;
-  // A notification is a reply with unique 0 whose error is its code
-  // (fs/fuse/dev.c:fuse_dev_do_write, Linux v7.3-rc7).
-  // Pinned: FuseInvalInodeFactsTest.ANegativeOffsetDropsTheAttributesAlone
-  header.error = FUSE_NOTIFY_INVAL_INODE;
   fuse_notify_inval_inode_out body = {};
   body.ino = nodeid;
   body.off = offset;
   body.len = length;
-  WireBytes<kFuseInvalInodeSize> out;
-  StoreWire(out, header);
-  StoreWire(std::span(out).subspan(kFuseOutHeaderSize), body);
-  return out;
+  return Notification(FUSE_NOTIFY_INVAL_INODE, body);
+}
+
+WireBytes<kFusePollOutSize> EncodePoll(uint32_t events) {
+  fuse_poll_out out = {};
+  out.revents = events;
+  return Bytes<kFusePollOutSize>(out);
+}
+
+WireBytes<kFusePollWakeupSize> EncodePollWakeup(uint64_t kernel_handle) {
+  fuse_notify_poll_wakeup_out body = {};
+  body.kh = kernel_handle;
+  return Notification(FUSE_NOTIFY_POLL, body);
 }
 
 bool DirentWriter::Add(std::string_view name, uint64_t ino, mode_t mode,

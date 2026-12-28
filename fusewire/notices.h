@@ -26,6 +26,16 @@ namespace fusewire {
 absl::Status DropAttributes(const bedrock::FileDescriptor &device,
                             uint64_t node);
 
+// Has each program that waits for an open file in poll(2), select(2) or
+// epoll(7) ask again what is there (FileSystem::Poll). `kernel_handle` is
+// dcfs::PollRequest's. OK too if none waits, or if the file is closed.
+// `device` is the FUSE device. From any thread.
+//
+// It takes no lock but the connection's spinlock
+// (fs/fuse/poll.c:fuse_notify_poll_wakeup, Linux v7.3.9).
+absl::Status WakePollers(const bedrock::FileDescriptor &device,
+                         uint64_t kernel_handle);
+
 }  // namespace fusewire
 
 #endif  // FUSEWIRE_NOTICES_H_

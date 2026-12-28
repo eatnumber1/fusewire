@@ -1447,6 +1447,7 @@ TEST(DecoderCheckTest, TheRepliesAreTheSizeTheTableGives) {
   absl::btree_map<std::string, size_t> encoded = {
       {"GETATTR", BodySize(EncodeAttr(attr, absl::ZeroDuration()))},
       {"SETATTR", BodySize(EncodeAttr(attr, absl::ZeroDuration()))},
+      {"POLL", BodySize(EncodePoll(0))},
       {"STATX",
        BodySize(EncodeStatx(attr, std::nullopt, absl::ZeroDuration()))},
       {"STATFS", BodySize(EncodeStatfs(stats))},
