@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 """ring_guest_test, loop_guest_test: tests in a guest with each kernel."""
 
+load("@bedrock//test/env:kernel.bzl", "KERNEL_RELEASES")
 load("@bedrock//test/qemu:guest_tables.bzl", "guest_tables")
 load("@fsgauntlet//test/qemu:guest_filesystem.bzl", "guest_filesystem")
 load("@fsgauntlet//test/qemu:qemu_cc_test.bzl", "qemu_cc_test")
@@ -14,6 +15,12 @@ _KERNELS = {
 
 # The kernels of the loop on /dev/fuse, which needs no io_uring.
 _LOOP_KERNELS = _KERNELS | {"6_12": "_6_12"}
+
+# The series of those, as in //fusewire:loop_cases.txt.
+LOOP_SERIES = sorted([
+    ".".join(KERNEL_RELEASES[name].split(".")[:2])
+    for name in _LOOP_KERNELS
+])
 
 # As in //kernel/facts:guests.bzl, but with the mean for the median. Measured
 # here on 4 CPUs without KVM, on both kernels.

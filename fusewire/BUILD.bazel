@@ -5,6 +5,14 @@ load("@bedrock//tools:style_checks.bzl", "style_findings_here")
 load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
 load("//third_party/linux_uapi:system_header.bzl", "system_header")
 
+# What the tests of the loop in //fusewire/guest hold, for a project that names
+# a case. It is not in that package, whose rules come from a dev dependency, so
+# another module cannot load it.
+exports_files(
+    ["loop_cases.txt"],
+    visibility = ["//visibility:public"],
+)
+
 # The sources that dircachefs proves, copied with one break planted for each
 # canary.
 exports_files(

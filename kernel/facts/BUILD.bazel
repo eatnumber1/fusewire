@@ -316,6 +316,11 @@ cc_binary(
     ],
 )
 
+exports_files(
+    ["fact_cases_test.cc"],
+    visibility = ["//fusewire/guest:__pkg__"],
+)
+
 # //kernel:fact_cases.txt, which other projects read, against the tests here.
 cc_test(
     name = "fact_cases_test",
