@@ -206,6 +206,7 @@ cc_library(
     name = "fuse_device",
     srcs = ["fuse_device.cc"],
     hdrs = ["fuse_device.h"],
+    visibility = ["//fusewire/guest:__pkg__"],
     deps = [
         "@absl//absl/status",
         "@absl//absl/status:statusor",
@@ -767,6 +768,32 @@ cc_test(
     ],
 )
 
+# Requests that a server has the kernel send it.
+cc_library(
+    name = "own_requests",
+    srcs = ["own_requests.cc"],
+    hdrs = ["own_requests.h"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":fuse_wire",
+        ":linux_uapi_fuse",
+        ":ring_slot",
+        ":ring_threads",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/base:core_headers",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@absl//absl/synchronization",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls_process",
+        "@bedrock//bedrock:thread",
+        "@ringwork//ringwork:co",
+        "@ringwork//ringwork:inbox",
+    ],
+)
+
 # The threads that serve a connection.
 cc_library(
     name = "ring_server",
@@ -775,6 +802,7 @@ cc_library(
     visibility = ["//visibility:public"],
     deps = [
         ":device_messages",
+        ":own_requests",
         ":ring_slot",
         ":ring_threads",
         "@absl//absl/algorithm:container",

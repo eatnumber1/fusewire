@@ -205,12 +205,21 @@ request or reply, so up to 1 MiB with such buffers.
 
 The kernel does not look for a waiting request when a slot is added, only when
 one is answered. So the thread has the kernel send a request of its own to the
-new slot, with `FUSE_NOTIFY_RETRIEVE` of no bytes (`TakeWaitingRequest`). That
-needs a regular file. Two cases remain where a request waits until another is
-answered:
+new slot, in one of two ways:
 
-- Every request that the queue serves is about a directory.
-- The queue is that of a CPU which the process may not use.
+- `FUSE_NOTIFY_RETRIEVE` of no bytes (`TakeWaitingRequest`). It is the cheap
+  one, and needs a request for a regular file that is still served, and a thread
+  on the CPU of the queue.
+- Otherwise `ustat(2)` with the device number of the mount, which the kernel
+  makes a `FUSE_STATFS` of (`OwnRequests`). The server answers it itself. The
+  call is made by a short process that shares the server's memory, and not by a
+  thread: a server that is killed while it owes itself an answer would never
+  end, and the mount would hang.
+
+A request still waits until another is answered if the queue is that of a CPU
+which the process may not use, if a limit on threads leaves no room for the
+call, or if the process may not use the mount itself (`allow_other`). The first
+two are logged.
 
 **A request stays on one thread.** A coroutine runs only on the thread that its
 request came to, and that thread is fixed to its CPU. A call on the
@@ -581,16 +590,14 @@ the differences that the code shows:
 - **The locks of `KernelHolds`.** Almost every request takes one of the 64 that
   its nodes have. On 4 CPUs a server without any table was at most 5% faster.
   What they cost with many CPUs is not measured.
-- **Directory requests that wait for each other.** The first case of
-  [section 5](#threads-queues-and-slots) has to be closed before a file system
-  has a lookup wait for another request.
 - **A lost interrupt.** The work on dircachefs reports a fault in the kernel by
   which an interrupt can be lost. The program then waits for the whole of its
   request. No test here shows it.
-- **Requests that wait though a slot is free.** The models found a case besides
-  those of section 5: the requests that are served all finish in the moment that
-  a slot is added. [formal/README.md](/formal/README.md#what-the-models-found)
-  has it.
+- **Requests that wait though a slot is free**, for a CPU or a mount that the
+  process may not use, or at a limit on threads
+  ([section 5](#threads-queues-and-slots)).
+- **`ustat(2)` is not in every architecture.** arm64 and riscv lack it, so
+  another call has to take its place there.
 
 ### In the table
 

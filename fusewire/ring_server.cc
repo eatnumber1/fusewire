@@ -2,6 +2,7 @@
 #include "fusewire/ring_server.h"
 
 #include <sched.h>
+#include <sys/types.h>
 
 #include <cerrno>
 #include <cstddef>
@@ -28,6 +29,7 @@
 #include "bedrock/syscalls.h"
 #include "bedrock/thread.h"
 #include "fusewire/device_messages.h"
+#include "fusewire/own_requests.h"
 #include "fusewire/ring_slot.h"
 #include "fusewire/ring_threads.h"
 #include "ringwork/co.h"
@@ -80,11 +82,14 @@ void ReportOnce(absl::FunctionRef<void(const absl::Status &)> on_failure,
 
 class RingServer::Lane {
  public:
-  // `thread` is the number of its thread in `messages`.
-  Lane(RequestServer &server, DeviceMessages &messages, size_t thread)
+  // `thread` is the number of its thread in `messages`, and `mount` is
+  // OwnRequests'.
+  Lane(RequestServer &server, DeviceMessages &messages, size_t thread,
+       dev_t mount)
       : messages_(messages),
         thread_(thread),
-        server_(server, messages, thread) {}
+        in_order_(server, messages, thread),
+        requests_(in_order_, mount) {}
 
   // Makes the ring.
   absl::Status Open(bedrock::BlockingPool &pool) {
@@ -220,7 +225,7 @@ class RingServer::Lane {
   void AddSlot(Queue &queue, const bedrock::FileDescriptor &device,
                size_t payload_size) ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
     queue.slots.push_back(std::make_unique<Served>(*ring_, device, queue.number,
-                                                   payload_size, server_));
+                                                   payload_size, requests_));
     {
       absl::MutexLock lock(mutex_);
       slots_.push_back(&queue.slots.back()->slot);
@@ -230,15 +235,19 @@ class RingServer::Lane {
 
   // Has a free slot of `queue` take a request that found none.
   void TakeWaiting(const Queue &queue, const bedrock::FileDescriptor &device) {
-    // The kernel puts what this asks for on the queue of this CPU.
-    if (sched_getcpu() != queue.number) return;
-    for (const std::unique_ptr<Served> &slot : queue.slots) {
-      if (slot->slot.serving() &&
-          TakeWaitingRequest(device, slot->slot.header().nodeid, taken_++)
-              .ok()) {
-        return;
+    // The cheap way needs a regular file, and the kernel puts what it asks for
+    // on the queue of this CPU.
+    if (sched_getcpu() == queue.number) {
+      for (const std::unique_ptr<Served> &slot : queue.slots) {
+        if (slot->slot.serving() &&
+            TakeWaitingRequest(device, slot->slot.header().nodeid, taken_++)
+                .ok()) {
+          return;
+        }
       }
     }
+    bedrock::LogIfFailed(requests_.Ask(queue.number),
+                         "a slot for a request that waits");
   }
 
   // How the reader of the device ended. OK while it has not.
@@ -259,7 +268,9 @@ class RingServer::Lane {
 
   DeviceMessages &messages_;
   const size_t thread_;
-  AfterForgets server_;
+  AfterForgets in_order_;
+  // The queues are this thread's, so what it asks for comes to it.
+  OwnRequests requests_;
   bedrock::FileDescriptor wake_;
   // What other threads answered.
   co::Inbox inbox_{[this] { Wake(); }};
@@ -322,7 +333,7 @@ void RingServer::CancelAll() {
 }
 
 void RingServer::Run(const RingThread &thread, size_t number) {
-  auto lane = std::make_unique<Lane>(server_, messages_, number);
+  auto lane = std::make_unique<Lane>(server_, messages_, number, mount_);
   if (absl::Status opened = lane->Open(pool_); !opened.ok()) {
     Started(opened);
     return;

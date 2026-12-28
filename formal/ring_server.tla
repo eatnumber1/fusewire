@@ -5,7 +5,8 @@
 (* slots, the ones that a thread adds, the interrupts, and the end of a    *)
 (* connection.  README.md says what is modelled and what is not.           *)
 (*                                                                         *)
-(* The server: fusewire/ring_server.cc, ring_slot.cc, device_messages.cc.  *)
+(* The server: fusewire/ring_server.cc, ring_slot.cc, device_messages.cc   *)
+(* and own_requests.cc.                                                    *)
 (* The kernel: fs/fuse/dev_uring.c and dev.c, Linux v6.18.                 *)
 (* The ring: ringwork/ring.cc.                                             *)
 (*                                                                         *)
@@ -23,7 +24,7 @@ CONSTANTS
                  \* these are, as a lock's is once the unlock is.
   Stuck,         \* The requests that are answered only if they are cancelled.
   Regular,       \* The requests about a regular file, which
-                 \* TakeWaitingRequest needs.
+                 \* TakeWaitingRequest needs.  Else OwnRequests::Ask follows.
   Signalled,     \* The requests whose program may get a signal.
   FirstSlots,    \* kSlotsOfQueue.
   MaxSlots,      \* The most slots that a lane of the model can have.
@@ -32,6 +33,7 @@ CONSTANTS
   MayFail,       \* Whether the kernel may refuse a slot, as with ENOMEM.
   ForgetsFirst,  \* RequestServer::ForgetsFirst.
   OwnCpu,        \* Whether a lane runs on the CPU of its queue.
+  MayUseCpu,     \* Whether the process may run on it, which Ask needs.
   Mistake        \* "none", or a mistake that the model has to find.
 
 ASSUME /\ LaneOf \in [Requests -> Lanes]
@@ -40,7 +42,8 @@ ASSUME /\ LaneOf \in [Requests -> Lanes]
        /\ Regular \subseteq Requests
        /\ Signalled \subseteq Requests
        /\ FirstSlots \in 1..MaxSlots
-       /\ {MayEnd, MayFail, ForgetsFirst, OwnCpu} \subseteq BOOLEAN
+       /\ {MayEnd, MayFail, ForgetsFirst, OwnCpu, MayUseCpu} \subseteq BOOLEAN
+       /\ OwnCpu => MayUseCpu
        /\ Mistake \in {"none", "add no slot", "add without a wake",
                        "take no waiting request", "interrupts first",
                        "cancel once", "free at the end", "keep a failure",
@@ -73,6 +76,8 @@ VARIABLES
   serves,     \* [Slots -> request]: header().
   cancelled,  \* The slots whose coroutine is cancelled.
   added,      \* [Lanes -> BOOLEAN]: Queue::added.
+  asks,       \* [Lanes -> Nat]: the processes of OwnRequests::Ask that have yet
+              \* to call ustat on the lane's CPU.
   interrupts, \* [Lanes -> SUBSET Requests]: Lane::interrupts_.
   cancelAll,  \* [Lanes -> BOOLEAN]: Lane::cancel_all_.
   sawEnd,     \* [Lanes -> BOOLEAN]: RunToEnd's `ended`.
@@ -81,13 +86,15 @@ VARIABLES
               \* "ended".
 
 vars == <<req, signal, phase, queue, ent, entReq, device, sq, cq, wake, pc,
-          slot, serves, cancelled, added, interrupts, cancelAll, sawEnd,
-          reported, reader>>
+          slot, serves, cancelled, added, asks, interrupts, cancelAll,
+          sawEnd, reported, reader>>
 
 Slots == Lanes \X (1..MaxSlots)
 SlotsOf(l) == {s \in Slots : s[1] = l}
 \* The request that TakeWaitingRequest has the kernel send, FUSE_NOTIFY_REPLY.
 Notify == "notify"
+\* The request of a process of OwnRequests::Ask, FUSE_STATFS.
+Own == "own"
 None == "none"
 
 Range(f) == {f[i] : i \in DOMAIN f}
@@ -125,14 +132,15 @@ Init ==
   /\ serves = [s \in Slots |-> None]
   /\ cancelled = {}
   /\ added = [l \in Lanes |-> FALSE]
+  /\ asks = [l \in Lanes |-> 0]
   /\ interrupts = [l \in Lanes |-> {}]
   /\ cancelAll = [l \in Lanes |-> FALSE]
   /\ sawEnd = [l \in Lanes |-> FALSE]
   /\ reported = [l \in Lanes |-> FALSE]
   /\ reader = [l \in Lanes |-> "polls"]
 
-serverVars == <<pc, slot, serves, cancelled, added, interrupts, cancelAll,
-                sawEnd, reported, reader>>
+serverVars == <<pc, slot, serves, cancelled, added, asks, interrupts,
+                cancelAll, sawEnd, reported, reader>>
 ringVars == <<sq, cq, wake>>
 
 -----------------------------------------------------------------------------
@@ -162,6 +170,16 @@ Send(r) ==
         /\ req' = [req EXCEPT ![r] = "done"]
         /\ UNCHANGED <<ent, entReq, queue>>
   /\ UNCHANGED <<signal, phase, device, ringVars, serverVars>>
+
+\* The process of an Ask calls ustat, on the CPU of `l`.  As for Send.
+SendOwn(l) ==
+  /\ asks[l] > 0
+  /\ asks' = [asks EXCEPT ![l] = @ - 1]
+  /\ \/ ~Stopped /\ QueueRequest(l, Own)
+     \/ ~Connected /\ UNCHANGED <<ent, entReq, queue>>
+  /\ UNCHANGED <<req, signal, phase, device, ringVars, pc, slot, serves,
+                 cancelled, added, interrupts, cancelAll, sawEnd, reported,
+                 reader>>
 
 \* Whether the kernel has sent `r` to the server (FR_SENT) and has no reply.
 Sent(r) == \E s \in Slots : ent[s] = "user" /\ entReq[s] = r
@@ -314,8 +332,8 @@ Return(l) ==
   /\ \A s \in SlotsOf(l) : ent[s] # "commit"
   /\ pc' = [pc EXCEPT ![l] = "reap"]
   /\ UNCHANGED <<req, signal, phase, queue, ent, entReq, device, ringVars,
-                 slot, serves, cancelled, added, interrupts, cancelAll, sawEnd,
-                 reported, reader>>
+                 slot, serves, cancelled, added, asks, interrupts, cancelAll,
+                 sawEnd, reported, reader>>
 
 -----------------------------------------------------------------------------
 (* Ring::RunOnce: the lane handles the completions, and so runs coroutines. *)
@@ -352,8 +370,9 @@ Serve(s, r) ==
   /\ UNCHANGED <<sq, cancelled>>
 
 \* RingSlot::Serve has the request that the kernel put into `s`.
+\* OwnRequests::Serve answers one of its own at once, before any forgets.
 Take(l, s, r) ==
-  /\ IF r = Notify
+  /\ IF r \in {Notify, Own}
        THEN /\ Reply(s)
             /\ UNCHANGED <<device, interrupts, wake>>
        ELSE IF ForgetsFirst
@@ -393,8 +412,8 @@ Handle(l) ==
                           IF what = "end" THEN "ended" ELSE "failed"]
             /\ UNCHANGED <<wake, device, sq, serves, cancelled, interrupts,
                            reader>>
-  /\ UNCHANGED <<req, signal, phase, queue, ent, entReq, pc, added, cancelAll,
-                 sawEnd, reported>>
+  /\ UNCHANGED <<req, signal, phase, queue, ent, entReq, pc, added, asks,
+                 cancelAll, sawEnd, reported>>
 
 \* What the coroutine of `s` awaits finishes: the operation is done, or it was
 \* cancelled.  The lane sees that at its next completion.
@@ -421,7 +440,7 @@ HandleInterrupts(l) ==
                     THEN [cancelAll EXCEPT ![l] = FALSE] ELSE cancelAll
   /\ pc' = [pc EXCEPT ![l] = IF cq[l] = <<>> THEN "ended" ELSE "reap"]
   /\ UNCHANGED <<req, signal, phase, queue, ent, entReq, device, ringVars,
-                 slot, serves, added, sawEnd, reported, reader>>
+                 slot, serves, added, asks, sawEnd, reported, reader>>
 
 SeesEnd(l) == \/ \E s \in SlotsOf(l) : slot[s] = "ended"
               \/ reader[l] = "ended"
@@ -446,38 +465,42 @@ CheckEnded(l) ==
                    \/ Mistake = "free at the end" /\ SeesEnd(l)
      IN pc' = [pc EXCEPT ![l] = IF leaves THEN "exited" ELSE "slots"]
   /\ UNCHANGED <<req, signal, queue, ent, entReq, device, sq, cq, slot, serves,
-                 cancelled, added, interrupts, reader>>
+                 cancelled, added, asks, interrupts, reader>>
 
-\* Lane::TakeWaiting: the kernel sends a request of its own to the queue of the
-\* CPU that this runs on.
+\* Lane::TakeWaiting, the cheap way: the kernel sends a request of its own to
+\* the queue of the CPU that this runs on.
 CanTakeWaiting(l) ==
   /\ OwnCpu
-  /\ Mistake # "take no waiting request"
   /\ \E s \in Serving(l) : serves[s] \in Regular /\ entReq[s] = serves[s]
   /\ ~Stopped
-\* As in Send, the end may come between the kernel's two looks.
+\* As in Send, the end may come between the kernel's two looks.  If the cheap
+\* way fails, OwnRequests::Ask starts a process, or fails if that may not run.
+\* That it cannot start one, for a limit on threads, is not modelled.
 TakeWaiting(l) ==
-  \/ CanTakeWaiting(l) /\ QueueRequest(l, Notify)
+  \/ CanTakeWaiting(l) /\ QueueRequest(l, Notify) /\ UNCHANGED asks
   \/ /\ ~CanTakeWaiting(l) \/ ~Connected
+     /\ asks' = IF MayUseCpu THEN [asks EXCEPT ![l] = @ + 1] ELSE asks
      /\ UNCHANGED <<ent, entReq, queue>>
 
 AddFreeSlots(l) ==
   /\ pc[l] = "slots"
   /\ pc' = [pc EXCEPT ![l] = "enter"]
   /\ IF cancelAll[l]
-       THEN UNCHANGED <<slot, sq, added, wake, ent, entReq, queue>>
+       THEN UNCHANGED <<slot, sq, added, asks, wake, ent, entReq, queue>>
      ELSE IF Made(l) = Serving(l) /\ Mistake # "add no slot"
        THEN LET s == <<l, Cardinality(Made(l)) + 1>> IN
             /\ slot' = [slot EXCEPT ![s] = "kernel"]
             /\ sq' = [sq EXCEPT ![l] = Append(@, <<"register", s>>)]
             /\ added' = [added EXCEPT ![l] = TRUE]
             /\ wake' = [wake EXCEPT ![l] = @ \/ Mistake # "add without a wake"]
-            /\ UNCHANGED <<ent, entReq, queue>>
+            /\ UNCHANGED <<asks, ent, entReq, queue>>
      ELSE IF added[l]
        THEN /\ added' = [added EXCEPT ![l] = FALSE]
-            /\ TakeWaiting(l)
+            /\ IF Mistake = "take no waiting request"
+                 THEN UNCHANGED <<asks, ent, entReq, queue>>
+                 ELSE TakeWaiting(l)
             /\ UNCHANGED <<slot, sq, wake>>
-     ELSE UNCHANGED <<slot, sq, added, wake, ent, entReq, queue>>
+     ELSE UNCHANGED <<slot, sq, added, asks, wake, ent, entReq, queue>>
   /\ UNCHANGED <<req, signal, phase, device, cq, serves, cancelled, interrupts,
                  cancelAll, sawEnd, reported, reader>>
 
@@ -492,7 +515,7 @@ Next ==
   \/ AskForEnd \/ Abort
   \/ \E s \in Slots : \/ Teardown(s) \/ TaskWork(s) \/ NextRequest(s)
                       \/ FinishOperation(s)
-  \/ \E l \in Lanes : LaneStep(l) \/ SeeDevice(l)
+  \/ \E l \in Lanes : LaneStep(l) \/ SeeDevice(l) \/ SendOwn(l)
 
 \* The threads run, the kernel goes on with what it has begun, and what a
 \* coroutine awaits finishes if it can.  That what is cancelled finishes is
@@ -506,7 +529,7 @@ Fairness ==
   /\ \A r \in Requests : WF_vars(Send(r))
   /\ \A s \in Slots : /\ WF_vars(Teardown(s)) /\ WF_vars(TaskWork(s))
                       /\ WF_vars(NextRequest(s)) /\ WF_vars(FinishOperation(s))
-  /\ \A l \in Lanes : WF_vars(LaneStep(l))
+  /\ \A l \in Lanes : WF_vars(LaneStep(l)) /\ WF_vars(SendOwn(l))
 
 Spec == Init /\ [][Next]_vars /\ Fairness
 
@@ -517,9 +540,9 @@ TypeOK ==
   /\ req \in [Requests -> {"new", "waiting", "given", "done"}]
   /\ signal \in [Requests -> {"none", "sent", "lost"}]
   /\ phase \in {"connected", "ending", "disconnected", "device", "stopped"}
-  /\ \A l \in Lanes : Range(queue[l]) \subseteq Requests \cup {Notify}
+  /\ \A l \in Lanes : Range(queue[l]) \subseteq Requests \cup {Notify, Own}
   /\ ent \in [Slots -> {"none", "avail", "work", "commit", "user", "released"}]
-  /\ entReq \in [Slots -> Requests \cup {Notify, None}]
+  /\ entReq \in [Slots -> Requests \cup {Notify, Own, None}]
   /\ device \subseteq Requests
   /\ wake \in [Lanes -> BOOLEAN]
   /\ pc \in [Lanes -> {"enter", "reap", "ended", "slots", "exited"}]
@@ -527,6 +550,7 @@ TypeOK ==
   /\ serves \in [Slots -> Requests \cup {Notify, None}]
   /\ cancelled \subseteq Slots
   /\ added \in [Lanes -> BOOLEAN]
+  /\ asks \in [Lanes -> 0..MaxSlots]
   /\ interrupts \in [Lanes -> SUBSET Requests]
   /\ cancelAll \in [Lanes -> BOOLEAN]
   /\ sawEnd \in [Lanes -> BOOLEAN]

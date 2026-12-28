@@ -3,6 +3,8 @@
 
 #include <fcntl.h>
 #include <linux/stat.h>
+#include <sys/sysmacros.h>
+#include <sys/types.h>
 
 #include <cstddef>
 #include <memory>
@@ -45,7 +47,8 @@ absl::StatusOr<absl_nonnull std::unique_ptr<Connection>> Connection::Start(
   auto connection = absl::WrapUnique(new Connection(device, std::move(abort)));
   ASSIGN_OR_RETURN(size_t payload_size, AnswerInit(device, choose));
   ASSIGN_OR_RETURN(std::vector<RingThread> plan, RingThreadsHere());
-  connection->threads_.emplace(device, payload_size, server, pool,
+  dev_t mount = makedev(root.stx_dev_major, root.stx_dev_minor);
+  connection->threads_.emplace(device, mount, payload_size, server, pool,
                                connection->on_failure_);
   RETURN_IF_ERROR(connection->threads_->Start(plan));
   return connection;
