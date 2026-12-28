@@ -47,17 +47,20 @@ class RequestServer {
   // The kernel has dropped `forgets`: it no longer counts these lookups of
   // these nodes. It may say so before the coroutine that replied with the
   // lookup has gone on, so a lookup counts before its reply. Called on one of
-  // the threads, which it must not block: work that waits is left to others.
-  // A FUSE_FORGET that comes as a request is Serve's, and is answered: that is
-  // how the kernel gives up an entry of a FUSE_READDIRPLUS
+  // the threads, which it must not block. A request that ForgetsFirst wants
+  // after these waits until it has ended, so it must not wait for a request.
+  // It is co::Shielded. What it fails with is only logged. A FUSE_FORGET that
+  // comes as a request is Serve's, and is answered: that is how the kernel
+  // gives up an entry of a FUSE_READDIRPLUS
   // (fs/fuse/readdir.c:fuse_force_forget, Linux v6.18).
-  virtual void Forget(std::span<const dcfs::ForgetOne> forgets) = 0;
+  virtual co::Co<absl::Status> Forget(
+      std::span<const dcfs::ForgetOne> forgets) = 0;
 
-  // Whether the request that comes next is to be served after every forget that
-  // the kernel queued before it. They come another way, so it may pass them.
-  // Asked before each request, on its thread. One that is cancelled meanwhile is
+  // Whether the request in `slot` is to be served after every forget that the
+  // kernel queued before it. They come another way, so it may pass them. Asked
+  // on the request's thread before Serve. One that is cancelled meanwhile is
   // served at once.
-  virtual bool ForgetsFirst() const { return false; }
+  virtual bool ForgetsFirst(const RingSlot & /*slot*/) const { return false; }
 };
 
 // Memory that the kernel puts one request at a time into and takes its reply

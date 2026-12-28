@@ -15,8 +15,8 @@ namespace fusewire {
 // The server lets go of a node at the kernel's last forget of it. Another
 // thread may be answering a lookup with it then, or a LOOKUP by file handle may
 // use it (fs/fuse/inode.c:fuse_get_dentry, Linux v6.18). A new node may also
-// get the number of one that a request still uses. The file system does not
-// hear when the kernel is done with a node.
+// get the number of one that a request still uses. The file system
+// hears that the kernel is done with a node only afterwards (HasForgotten).
 template <typename Node>
 // Shared: a reply, the server's table or a request may be the last to use it.
 using NodeRef = std::shared_ptr<Node>;

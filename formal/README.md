@@ -22,7 +22,7 @@ explains TLA+ in five minutes, has the rule that runs TLC.
 | --- | --- |
 | `NodeFound` | A request that names a node finds it: no program gets `ESTALE` for a file that it has |
 | `CountsAgree` | The server's count is the kernel's and what is under way between them. So it keeps no node for ever, and lets go of none too early |
-| `ForgetsServedFirst` | With `ForgetsFirst`, every forget that was queued before a request is served before its method runs |
+| `ForgetsServedFirst` | With `ForgetsFirst`, every forget that was queued before a request is served, and the file system has done what follows it, before its method runs |
 | `EveryRequestAnswered` | A request is answered though others wait for it. This does not hold for a CPU that the process may not use: see below |
 | `InterruptEnds` | An interrupt that the kernel sends cancels its request, which then ends, if what is cancelled finishes |
 | `EndEndsThreads` | Once the connection ends every thread does, so `Connection::Serve` returns. Each request that is served is cancelled, also one that comes after the end. This too needs what is cancelled to finish |

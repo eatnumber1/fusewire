@@ -509,9 +509,9 @@ cc_library(
         ":linux_uapi_fuse",
         ":node_ref",
         "@absl//absl/base:nullability",
-        "@absl//absl/container:flat_hash_map",
         "@absl//absl/synchronization",
         "@bedrock//bedrock:sharded",
+        "@bedrock//bedrock:steady_map",
     ],
 )
 
@@ -580,6 +580,7 @@ cc_library(
         "@absl//absl/status",
         "@absl//absl/status:status_macros",
         "@absl//absl/status:statusor",
+        "@bedrock//bedrock:span_of",
         "@bedrock//bedrock:status",
         "@ringwork//ringwork:co",
     ],
@@ -601,6 +602,7 @@ cc_test(
         "//fusewire/testonly:fake_queue",
         "@absl//absl/base:nullability",
         "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
         "@absl//absl/time",
@@ -610,6 +612,7 @@ cc_test(
         "@googletest//:gtest",
         "@googletest//:gtest_main",
         "@ringwork//ringwork:co",
+        "@ringwork//ringwork:event",
     ],
 )
 
@@ -652,6 +655,7 @@ cc_test(
         ":fuse_wire",
         ":linux_uapi_fuse",
         ":ring_slot",
+        "@absl//absl/base:nullability",
         "@absl//absl/status",
         "@absl//absl/status:status_matchers",
         "@absl//absl/status:statusor",
@@ -663,6 +667,7 @@ cc_test(
         "@googletest//:gtest",
         "@googletest//:gtest_main",
         "@ringwork//ringwork:co",
+        "@ringwork//ringwork:event",
         "@ringwork//ringwork:io",
         "@ringwork//ringwork:turns",
         "@ringwork//ringwork/testonly:fake_io",

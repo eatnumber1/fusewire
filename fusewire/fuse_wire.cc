@@ -1001,6 +1001,11 @@ RequestHeader ToRequestHeader(const fuse_in_header &in) {
 
 }  // namespace
 
+RequestHeader DecodeRingHeader(
+    std::span<const char, kFuseInHeaderSize> header) {
+  return ToRequestHeader(Load<fuse_in_header>(header));
+}
+
 absl::StatusOr<RequestHeader> DecodeRequestHeader(
     std::span<const char> message) {
   ASSIGN_OR_RETURN(fuse_in_header in, ReadInHeader(message));

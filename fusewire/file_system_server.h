@@ -22,11 +22,13 @@
 #include <type_traits>
 #include <utility>
 #include <variant>
+#include <vector>
 
 #include "absl/base/nullability.h"
 #include "absl/status/status.h"
 #include "absl/status/status_macros.h"
 #include "absl/status/statusor.h"
+#include "bedrock/span_of.h"
 #include "bedrock/status.h"
 #include "fusewire/file_system.h"
 #include "fusewire/fuse_wire.h"
@@ -69,12 +71,19 @@ class FileSystemServer final : public RequestServer {
       const dcfs::DecodedRequest &request, std::span<char> reply) {
     return RouteFrom<0>(request.header, request.body, reply);
   }
-  void Forget(std::span<const dcfs::ForgetOne> forgets) override {
-    holds_.Forget(forgets);
+  co::Co<absl::Status> Forget(
+      std::span<const dcfs::ForgetOne> forgets) override {
+    // Those that nobody else uses are destroyed as this ends.
+    std::vector<NodeRef<Node>> gone = holds_.Forget(forgets);
+    if constexpr (HasForgotten<F>) {
+      if (!gone.empty()) co_return co_await file_system_.Forgotten(gone);
+    }
+    co_return absl::OkStatus();
   }
-  bool ForgetsFirst() const override {
+  bool ForgetsFirst(const RingSlot &slot) const override {
     if constexpr (HasForgetsFirst<F>) {
-      return file_system_.ForgetsFirst();
+      return file_system_.ForgetsFirst(
+          dcfs::DecodeRingHeader(HeaderBytes(slot)));
     } else {
       return false;
     }
@@ -82,6 +91,10 @@ class FileSystemServer final : public RequestServer {
 
  private:
   using Holds = KernelHolds<Node, OpenFile>;
+  static auto HeaderBytes(const RingSlot &slot) {
+    return std::bit_cast<std::array<char, sizeof(fuse_in_header)>>(
+        slot.header());
+  }
   // The size of a reply.
   using Size = absl::StatusOr<size_t>;
 
@@ -399,10 +412,7 @@ class FileSystemServer final : public RequestServer {
   [[clang::coro_wrapper]] co::Co<Size> Route(const Header &header,
                                              const dcfs::ForgetRequest &request,
                                              std::span<char>) {
-    dcfs::ForgetOne forget = {.nodeid = header.nodeid,
-                              .nlookup = request.nlookup};
-    holds_.Forget(std::span(&forget, 1));
-    return Just(size_t{0});
+    return ForgetOne({.nodeid = header.nodeid, .nlookup = request.nlookup});
   }
 
   // Has Route take the request, which is one of the kinds from kIndex on.
@@ -430,6 +440,13 @@ class FileSystemServer final : public RequestServer {
   co::Co<Size> Drop(uint64_t handle) {
     absl::Status taken = TakeFile(handle).status();
     if (!taken.ok()) co_return taken;
+    co_return size_t{0};
+  }
+  // Nobody sends the forget again, so it is served though it is cancelled.
+  co::Co<Size> ForgetOne(dcfs::ForgetOne forget) {
+    absl::Status told =
+        co_await co::Shielded(Forget(bedrock::SpanOf(&forget, 1)));
+    bedrock::LogIfFailed(told, "what follows a forget");
     co_return size_t{0};
   }
   // Answers without a method.
@@ -903,8 +920,7 @@ auto FileSystemServer<F>::RouteFrom(const Header &header,
 template <FileSystem F>
 auto FileSystemServer<F>::Serve(RingSlot &slot) -> co::Co<Size> {
   absl::StatusOr<dcfs::DecodedRequest> decoded = dcfs::DecodeRingRequest(
-      std::bit_cast<std::array<char, sizeof(fuse_in_header)>>(slot.header()),
-      slot.op_header(), slot.payload());
+      HeaderBytes(slot), slot.op_header(), slot.payload());
   if (!decoded.ok()) co_return decoded.status();
   co_return co_await RouteFrom<0>(decoded->header, decoded->body,
                                   slot.reply_payload());

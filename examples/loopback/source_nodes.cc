@@ -62,8 +62,8 @@ SourceNodes::SourceNodes(FileDescriptor root, const Identity &identity,
 absl_nullable NodeRef SourceNodes::Find(const Identity &identity) {
   if (identity == root_.identity()) return fusewire::Borrowed(root_);
   absl::MutexLock lock(mutex_);
-  auto known = by_identity_.find(identity);
-  return known == by_identity_.end() ? nullptr : known->second.lock();
+  const std::weak_ptr<SourceNode> *known = by_identity_.Find(identity);
+  return known == nullptr ? nullptr : known->lock();
 }
 
 absl::StatusOr<Entry> SourceNodes::Enter(FileDescriptor fd) {
@@ -109,11 +109,9 @@ absl_nonnull NodeRef SourceNodes::Add(FileDescriptor fd,
 void SourceNodes::Drop(const Identity &identity, FileDescriptor fd) {
   {
     absl::MutexLock lock(mutex_);
-    auto known = by_identity_.find(identity);
+    const std::weak_ptr<SourceNode> *known = by_identity_.Find(identity);
     // Another thread may have made a new node of the object since.
-    if (known != by_identity_.end() && known->second.expired()) {
-      by_identity_.erase(known);
-    }
+    if (known != nullptr && known->expired()) by_identity_.Take(identity);
   }
   closer_.Close(std::move(fd));
 }

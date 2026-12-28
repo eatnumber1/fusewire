@@ -206,7 +206,11 @@ co::Co<absl::StatusOr<bool>> DeviceMessages::ServeOne(Thread &thread,
   while (true) {
     auto lot =
         forgets.first(std::min(forgets.size(), kForgetsInOneGo - served));
-    if (!lot.empty()) server_.Forget(lot);
+    if (!lot.empty()) {
+      // Shielded, as below.
+      absl::Status told = co_await co::Shielded(server_.Forget(lot));
+      bedrock::LogIfFailed(told, "what follows a forget");
+    }
     served += lot.size();
     forgets = forgets.subspan(lot.size());
     if (forgets.empty() && served < kForgetsInOneGo) co_return true;
@@ -296,7 +300,7 @@ DeviceMessages::Read(Thread &thread) {
 // No coroutine, so that a request costs no other than the server's.
 [[clang::coro_wrapper]] co::Co<absl::StatusOr<size_t>> AfterForgets::Serve(
     RingSlot &slot) {
-  if (server_.ForgetsFirst()) return ServeAfter(slot);
+  if (server_.ForgetsFirst(slot)) return ServeAfter(slot);
   return server_.Serve(slot);
 }
 

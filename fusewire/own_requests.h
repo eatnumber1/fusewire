@@ -56,8 +56,9 @@ class OwnRequests final : public RequestServer {
   // Answers a request of our own, and has the server answer any other.
   [[clang::coro_wrapper]] co::Co<absl::StatusOr<size_t>> Serve(
       RingSlot &slot) override ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_);
-  void Forget(std::span<const dcfs::ForgetOne> forgets) override {
-    server_.Forget(forgets);
+  [[clang::coro_wrapper]] co::Co<absl::Status> Forget(
+      std::span<const dcfs::ForgetOne> forgets) override {
+    return server_.Forget(forgets);
   }
 
  private:

@@ -15,7 +15,7 @@
 (* slots may be of one thread or of several: the steps are those between   *)
 (* which another thread can come.                                          *)
 (***************************************************************************)
-EXTENDS Naturals, Sequences, FiniteSets
+EXTENDS Naturals, Sequences, FiniteSets, TLC
 
 CONSTANTS
   Programs,
@@ -30,7 +30,8 @@ ASSUME /\ MaxRequests \in Nat
        /\ Mistake \in {"none", "count after the reply",
                        "do not wait for a reader", "take any entry",
                        "read beside another of the thread",
-                       "drop a forget of the ring", "drop a cancelled request"}
+                       "drop a forget of the ring", "drop a cancelled request",
+                       "do not wait for the file system"}
 
 VARIABLES
   \* The kernel.
@@ -52,6 +53,8 @@ VARIABLES
   \* The server.
   lookups,   \* KernelHolds::HeldNode::lookups, 0 when it is not in the map.
   message,   \* [Readers -> ...]: what each has read and not served, or <<>>.
+             \* Its count is 0 once the lookups are taken back, while the file
+             \* system does what follows (FileSystem's Forgotten).
   thread,    \* [Programs -> Threads]: whose slot serves it.  Never changes.
   begun,     \* [Threads -> BOOLEAN]: Thread::of_request, whether one of the
              \* thread's slots has read a message and is not done with it.
@@ -81,7 +84,10 @@ SumOf(some) ==
 \* The numbers of those that are read and not served.
 Taken == {message[w][1].number : w \in {v \in Readers : message[v] # <<>>}}
 \* Those that DeviceMessages::NextUnderWay knows of.
-Seen(w) == message[w] # <<>> /\ (w \in Programs => begun[thread[w]])
+Seen(w) == /\ message[w] # <<>>
+           /\ w \in Programs => begun[thread[w]]
+           /\ Mistake = "do not wait for the file system"
+                => message[w][1].count > 0
 SeenTaken == {message[w][1].number : w \in {v \in Readers : Seen(v)}}
 Unserved == {forgets[i].number : i \in DOMAIN forgets}
             \cup Taken
@@ -183,14 +189,22 @@ ReadMessage(who) ==
   /\ message' = [message EXCEPT ![who] = <<Head(forgets)>>]
   /\ forgets' = Tail(forgets)
   /\ UNCHANGED <<thread, waits, late>>
-\* With it UnderWay::End.
-ServeMessage(who) ==
+\* The first part of FileSystemServer::Forget.
+TakeBack(who) ==
   /\ message[who] # <<>>
+  /\ message[who][1].count > 0
   /\ lookups' = Forgotten(message[who][1].count)
+  /\ message' = [message EXCEPT ![who][1].count = 0]
+  /\ UNCHANGED <<begun, thread, waits, late, kernelVars, pc, kind, gives, before>>
+\* The rest, which may wait, and with its end UnderWay::End.
+EndMessage(who) ==
+  /\ message[who] # <<>>
+  /\ message[who][1].count = 0
   /\ message' = [message EXCEPT ![who] = <<>>]
   /\ begun' = IF who \in Programs THEN [begun EXCEPT ![thread[who]] = FALSE]
               ELSE begun
-  /\ UNCHANGED <<thread, waits, late, kernelVars, pc, kind, gives, before>>
+  /\ UNCHANGED <<thread, waits, late, kernelVars, pc, kind, gives, before,
+                 lookups>>
 
 ThreadReads(t) ==
   /\ ReadMessage(t)
@@ -295,10 +309,14 @@ Next ==
   \/ \E p \in Programs : \/ \E k \in Kinds : Send(p, k)
                          \/ TakeReply(p) \/ SlotStep(p)
   \/ \E t \in Threads : ThreadReads(t)
-  \/ \E w \in Readers : ServeMessage(w)
+  \/ \E w \in Readers : TakeBack(w) \/ EndMessage(w)
   \/ Evict \/ CountLate
 
 Spec == Init /\ [][Next]_vars
+
+\* Which program or thread is which does not matter, so TLC looks at one of the
+\* states that differ in that alone.
+Alike == Permutations(Programs) \cup Permutations(Threads)
 
 -----------------------------------------------------------------------------
 (* What is to hold.                                                         *)
@@ -332,7 +350,8 @@ UnderWay ==
 CountsAgree == lookups = nlookup + UnderWay
 
 \* What ForgetsFirst promises a file system: when its method runs, every forget
-\* that the kernel queued before the request is served.
+\* that the kernel queued before the request is served, and the file system has
+\* done what follows it.
 ForgetsServedFirst ==
   ForgetsFirst =>
     \A p \in Programs :
