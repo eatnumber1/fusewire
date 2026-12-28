@@ -46,6 +46,7 @@ ring_guest_test(
         "@absl//absl/strings",
         "@absl//absl/synchronization",
         "@bedrock//bedrock:backing_syscalls",
+        "@bedrock//bedrock:blocking_pool",
         "@bedrock//bedrock:span_of",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
@@ -57,7 +58,6 @@ ring_guest_test(
         "@googletest//:gtest_main",
         "@ringwork//ringwork:co",
         "@ringwork//ringwork:event",
-        "@ringwork//ringwork:pool",
     ],
 )
 
@@ -88,6 +88,7 @@ ring_guest_test(
         "@absl//absl/synchronization",
         "@absl//absl/time",
         "@bedrock//bedrock:backing_syscalls",
+        "@bedrock//bedrock:blocking_pool",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
@@ -96,7 +97,6 @@ ring_guest_test(
         "@googletest//:gtest",
         "@googletest//:gtest_main",
         "@ringwork//ringwork:co",
-        "@ringwork//ringwork:pool",
     ],
 )
 

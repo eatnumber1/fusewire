@@ -18,6 +18,7 @@
 #include "absl/status/statusor.h"
 #include "absl/synchronization/mutex.h"
 #include "bedrock/backing_syscalls.h"
+#include "bedrock/blocking_pool.h"
 #include "bedrock/fd.h"
 #include "bedrock/status.h"
 #include "fusewire/connection_end.h"
@@ -26,7 +27,6 @@
 #include "fusewire/init_choice.h"
 #include "fusewire/ring_slot.h"
 #include "fusewire/ring_threads.h"
-#include "ringwork/pool.h"
 
 namespace fusewire {
 
@@ -34,7 +34,7 @@ absl::StatusOr<absl_nonnull std::unique_ptr<Connection>> Connection::Start(
     const bedrock::FileDescriptor &device, const std::string &mountpoint,
     absl::FunctionRef<absl::StatusOr<dcfs::InitChoice>(const dcfs::InitOffer &)>
         choose,
-    RequestServer &server, co::ThreadPool &pool) {
+    RequestServer &server, bedrock::BlockingPool &pool) {
   // AT_STATX_DONT_SYNC sends no request, which nobody would answer yet.
   ASSIGN_OR_RETURN(struct statx root,
                    bedrock::BackingStatx(bedrock::DirFd::Cwd(), mountpoint,

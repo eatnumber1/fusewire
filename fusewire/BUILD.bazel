@@ -636,9 +636,9 @@ cc_library(
         "@absl//absl/status:statusor",
         "@absl//absl/synchronization",
         "@bedrock//bedrock:backing_syscalls",
+        "@bedrock//bedrock:blocking_pool",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
-        "@ringwork//ringwork:pool",
     ],
 )
 
@@ -744,6 +744,7 @@ cc_library(
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
         "@absl//absl/synchronization",
+        "@bedrock//bedrock:blocking_pool",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock:thread",
@@ -774,6 +775,7 @@ cc_test(
         "@absl//absl/status:status_matchers",
         "@absl//absl/status:statusor",
         "@absl//absl/synchronization",
+        "@bedrock//bedrock:blocking_pool",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock:syscalls_process",
@@ -782,7 +784,6 @@ cc_test(
         "@googletest//:gtest_main",
         "@ringwork//ringwork:co",
         "@ringwork//ringwork:event",
-        "@ringwork//ringwork:pool",
     ],
 )
 
