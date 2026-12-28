@@ -8,6 +8,8 @@ style_checks_test(
     allowed = "style_checks_allow.txt",
     approved_macros = "approved_macros.txt",
     findings = [
+        "//bench:style_findings",
+        "//bench/guest:style_findings",
         "//examples:style_findings",
         "//examples/hello:style_findings",
         "//examples/hello/guest:style_findings",
