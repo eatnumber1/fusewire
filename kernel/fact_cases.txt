@@ -2,6 +2,7 @@
 # The cases of //kernel/facts, each run on a kernel of each of these series. A project may
 # name one as the reason for its code; //kernel/facts:fact_cases_test holds the
 # list against the tests, and writes the list that it expects.
+# shrink-only: no
 kernels 6.12 6.18 7.3
 ExpiringFuseHandlesTest.AFilesHandleListsItsDirectory
 ExpiringFuseHandlesTest.ANameThatAWalkLeftIsAskedForAgain

@@ -418,9 +418,9 @@ constexpr auto kCfgTerminators = std::to_array<Line>({
 });
 
 // The options that may differ from GNU C11's, by the flag of Clang's own
-// frontend that says so (OptionsOf): those the kernel's command lines and
-// Clang's driver set, with why no rule of the analysis depends on them. An
-// extension of C is a kind of node, listed or not.
+// frontend that says so: those the kernel's command lines and Clang's driver
+// set, with why no rule of the analysis depends on them. An extension of C is a
+// kind of node, listed or not.
 using OptionLine = std::pair<std::string_view, std::string_view>;
 constexpr auto kLanguageOptions = std::to_array<OptionLine>({
     {"-fno-signed-char", "IsSigned asks the type: Char_S or Char_U"},

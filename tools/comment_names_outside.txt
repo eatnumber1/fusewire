@@ -1,0 +1,54 @@
+# The names of other projects that the comments of our C++ write, for the check
+# comment_names: `NAME<tab>where it comes from`. The check refuses a row that no
+# comment uses. The list grows with the names that comments cite.
+# shrink-only: no
+AddressSanitizer	LLVM compiler-rt, asan
+BuiltinLaunder	Clang, clang/lib/Sema/SemaChecking.cpp
+CallerSyscallFactsTest	dircachefs, test/qemu/guest/kernel_facts_caller_syscall_test.cc
+CapEff	Linux, fs/proc/array.c
+CheckSubElementType	Clang, clang/lib/Sema/SemaInit.cpp
+ChooseInit	dircachefs, dcfs/dir_cache_fs.cc
+ConnectionLives	dircachefs, dcfs/dead_connections.h
+DeadConnectionEvents	dircachefs, dcfs/dir_cache_fs.h
+DropKernelAttrs	dircachefs, dcfs/dir_cache_fs.h
+EndPassthrough	dircachefs, dcfs/dir_cache_fs.h
+ExprWithCleanups	Clang, clang/include/clang/AST/ExprCXX.h
+FileIoOf	dircachefs, dcfs/dir_cache_fs.cc
+FillInEmptyInitializations	Clang, clang/lib/Sema/SemaInit.cpp
+FuseDeviceFactsTest	dircachefs, test/qemu/guest/kernel_facts_test.cc
+FuseDeviceOption	bedrock, bedrock/syscalls.h
+FuseDispatch	dircachefs, dcfs/fuse_dispatch.h
+FuseShutdownFactsTest	dircachefs, test/qemu/guest/kernel_facts_test.cc
+FuseTimeoutFactsTest	dircachefs, test/qemu/guest/kernel_facts_test.cc
+HoldMountPoint	dircachefs, dcfs/main.cc
+HoldStandardNumbers	dircachefs, dcfs/main.cc
+IgnoreAllWarnings	Clang, clang/include/clang/Basic/Diagnostic.h
+IgnoredSignalFactsTest	dircachefs, test/qemu/guest/kernel_facts_start_test.cc
+IgnoredValueConversions	Clang, clang/lib/Sema/SemaExprCXX.cpp
+LastErrorSink	dircachefs, dcfs/main.cc
+LogRequest	dircachefs, dcfs/fuse_dispatch.cc
+MaterializeTemporaryExpr	Clang, clang/include/clang/AST/ExprCXX.h
+MountFuse	dircachefs, dcfs/main.cc
+MountFusectl	bedrock, bedrock/fusectl.h
+OnChanges	dircachefs, dcfs/backing.h
+PassthroughRightsFactsTest	dircachefs, test/qemu/guest/kernel_facts_passthrough_rights_test.cc
+RequireFullPrivileges	dircachefs, dcfs/backing.h
+SemaExprMember	Clang, clang/lib/Sema/SemaExprMember.cpp
+SemaInit	Clang, clang/lib/Sema/SemaInit.cpp
+SetidFactsTest	dircachefs, test/qemu/guest/kernel_facts_test.cc
+SetsNothing	dircachefs, dcfs/backing.h
+ShouldOwnClient	Clang, clang/include/clang/Basic/Diagnostic.h
+StatusFactsTest	dircachefs, test/qemu/guest/kernel_facts_proc_test.cc
+StmtClass	Clang, clang/include/clang/AST/Stmt.h
+TheLongestTimeoutHasNotEndedAtTheNextWalk	dircachefs, test/qemu/guest/kernel_facts_test.cc
+TheServerGetsOnlyThePointerAndReadsTheFlagThere	dircachefs, test/qemu/guest/kernel_facts_test.cc
+ToDoubleSeconds	Abseil, absl/time/time.h
+TraverseInitListExpr	Clang, clang/include/clang/AST/RecursiveASTVisitor.h
+TypeClass	Clang, clang/include/clang/AST/TypeBase.h
+TypeTrait	Clang, clang/include/clang/Basic/TypeTraits.h
+UnaryExprOrTypeTrait	Clang, clang/include/clang/Basic/TypeTraits.h
+VisitDeclSubExpr	Clang, clang/lib/Analysis/CFG.cpp
+VisitDoStmt	Clang, clang/lib/Analysis/CFG.cpp
+VisitForStmt	Clang, clang/lib/Analysis/CFG.cpp
+VisitWhileStmt	Clang, clang/lib/Analysis/CFG.cpp
+WritebackWatch	dircachefs, dcfs/backing.h
