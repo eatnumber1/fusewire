@@ -515,7 +515,25 @@ Val PathRunner::Binary(State &s, const clang::BinaryOperator *absl_nonnull e) {
   if (e->getOpcode() == clang::BO_Comma) {
     return right;
   }
+  if (e->isLogicalOp()) {
+    return Logical(s, e, right);
+  }
   return Computed(s, e, Operation(s, e, left, right), left, right);
+}
+
+// `a || b` or `a && b`, whose `b` came to `right`, or was not run.
+Val PathRunner::Logical(const State &s,
+                        const clang::BinaryOperator *absl_nonnull e,
+                        const Val &right) {
+  const auto *more =
+      llvm::dyn_cast<clang::BinaryOperator>(e->getRHS()->IgnoreParens());
+  if (more != nullptr && more->isLogicalOp()) {
+    return {};  // the CFG leaves `b || c` from its `b`, with no value for it
+  }
+  if (right.kind == Kind::kAny) {
+    return Val::Int(e->getOpcode() == clang::BO_LOr ? 1 : 0);
+  }
+  return s.TruthOf(right, /*negate=*/false);
 }
 
 // The same of one that stores nothing.

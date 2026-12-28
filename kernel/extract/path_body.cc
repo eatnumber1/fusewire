@@ -156,6 +156,10 @@ void Use(const Stmt *absl_nonnull s, PathBody &body) {
     body.arms.insert(either->getTrueExpr()->IgnoreParens());
     body.arms.insert(either->getFalseExpr()->IgnoreParens());
   }
+  if (const auto *both = llvm::dyn_cast<clang::BinaryOperator>(s);
+      both != nullptr && both->isLogicalOp()) {
+    body.arms.insert(both->getRHS()->IgnoreParens());
+  }
 }
 
 }  // namespace
