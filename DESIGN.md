@@ -6,9 +6,8 @@ the kernel's own source.
 
 This document is the whole design: what each part does, why it is so, how it is
 known to be right, and what is missing. It describes the repository as of
-2026-12-28 (`fab61b7`). [README.md](/README.md) says how to build, test and
-submit. A header has the contract of its class, and wins over this document
-where the two differ.
+2026-12-28. [README.md](/README.md) says how to build, test and submit. A header
+has the contract of its class, and wins over this document where the two differ.
 
 ## 1. Purpose
 
@@ -49,21 +48,16 @@ The file system says what its files are, and nothing about the protocol.
 
 ## 2. Where it stands
 
-There are two servers in the repository, on one decoder and encoder.
+The library has one server, `Connection`, which serves over io_uring and reads
+`/dev/fuse` only for what the kernel does not send on a ring. It has a thread
+for each CPU and is tested on Linux 6.18 and 7.3. Only the tests here use it
+yet.
 
-| | The loop | The ring |
-| --- | --- | --- |
-| Entry point | `SessionLoop` | `Connection` |
-| Namespace | `dcfs` | `fusewire` |
-| Transport | `/dev/fuse` alone | io_uring, and `/dev/fuse` for the rest |
-| Threads | One | One for each CPU |
-| A file system is | A `RequestHandler`, which replies itself | A `FileSystem`, whose results are the replies |
-| Kernels tested | 6.12, 6.18, 7.3 | 6.18, 7.3 |
-| Used by | dircachefs, and fsgauntlet's example | Tests here only |
-
-The ring server is the design. The loop is what dircachefs runs on today, and it
-goes when nothing uses it. [Section 11](#11-what-is-missing) says what stands
-before that, and [section 12](#12-the-order-of-the-work) proposes an order.
+An older server, which carried every request over `/dev/fuse`, was removed on
+2026-12-28 ([section 7](#7-the-server-that-was-removed)). dircachefs and
+fsgauntlet's example still use a commit from before that.
+[Section 11](#11-what-is-missing) says what stands before their move, and
+[section 12](#12-the-order-of-the-work) the order of the work.
 
 ## 3. The parts
 
@@ -101,7 +95,7 @@ its `FileSystem`. The code is in three areas:
 
 `fuse_wire` is the one place that reads or writes the structs of
 `<linux/fuse.h>`. It makes no system call and keeps no state, so it can be
-proved, and both servers use it.
+proved.
 
 **Requests.** `DecodeDeviceMessage` takes a message of `/dev/fuse`.
 `DecodeRingRequest` takes the three parts of a request on the ring: the header,
@@ -336,19 +330,17 @@ the reply, since the thread goes on then. Where `/proc` cannot say, the answer
 is the safe one: no more than the caller has. Those reads are ordinary system
 calls, so a coroutine makes them on the pool.
 
-## 7. The loop on `/dev/fuse`
+## 7. The server that was removed
 
-`SessionLoop` reads one message at a time on one thread, and a `RequestHandler`
-answers it through a `FuseRequest`, which sees to it that each request gets one
-reply. While a request is served, the loop looks for its interrupt by reading
-ahead at the points where the handler asks (`Interrupts`). `fuse_mount`,
-`kernel_cache`, `interrupts` and `proc_dir` were made for it, and `Caller` uses
-`proc_dir` as well.
+`SessionLoop` read one message at a time from `/dev/fuse`, on one thread. russ,
+2026-12-28: "let's remove it now and dircachefs can live on an old pin until
+it's ready to switch." `fab61b7` still has it.
 
-It has what dircachefs needs and the ring server does not have: a signal set
-that ends it between two requests, work of the daemon's own between requests,
-more descriptors to wait for, and `Killed`, which says whether a signal ends the
-program that waits.
+It had what dircachefs needs and the ring server does not have: a signal set
+that ended it between two requests, work of the daemon's own between requests,
+more descriptors to wait for, and `Killed`, which said whether a signal ends the
+program that waits. `ProcDir::HasADeadlySignal`, which `Killed` asked, is kept
+for that.
 
 ## 8. What the kernel does
 
@@ -435,8 +427,8 @@ thread sanitizer.
 | --- | --- |
 | [bedrock](https://github.com/eatnumber1/bedrock) | System calls, statuses, threads, the compiler, the lint, the proof rules, the guests and their kernels, the shared rules |
 | [ringwork](https://github.com/eatnumber1/ringwork) | Coroutines, the ring of a thread, the pool, cancellation |
-| [dircachefs](https://github.com/eatnumber1/dircachefs) | Uses the loop, the decoder and the lists of facts. It has to say how it meets each reply rule of the table. Gives fusewire's own build the kernels to analyse and Clang's libraries |
-| [fsgauntlet](https://github.com/eatnumber1/fsgauntlet) | Uses the loop in its example. Gives the rule for a guest test of a file system |
+| [dircachefs](https://github.com/eatnumber1/dircachefs) | Uses the removed loop, from an older commit, the decoder and the lists of facts. It has to say how it meets each reply rule of the table. Gives fusewire's own build the kernels to analyse and Clang's libraries |
+| [fsgauntlet](https://github.com/eatnumber1/fsgauntlet) | Uses the removed loop in its example, from an older commit. Gives the rule for a guest test of a file system |
 | [refold](https://github.com/eatnumber1/refold) | Plans a read-only daemon on fusewire, and lists what it lacks |
 | groundrules | Part of bedrock since 2026-12-28 |
 
@@ -458,7 +450,8 @@ work.
 6.12.122, 6.18.68 and 7.3.9 are analysed and tested. The ring exists from 6.14
 on. 6.18 is the oldest kernel that it is tested on, and becomes the minimum when
 dircachefs moves to the ring (russ's choice, 2026-12-27; dircachefs's row
-F1431). 6.12 stays until then, for the loop.
+F1431). The library no longer supports 6.12. The table and the tests of the
+kernels still cover it.
 
 To add a kernel or move to a later release:
 
@@ -477,8 +470,8 @@ dircachefs will be the first real user. Its move is planned and has not started.
 What the ring server lacks for it is not all known until it is tried. These are
 the differences that the code shows:
 
-- **`Killed`.** The loop can say whether a signal ends the program. The ring
-  server only cancels.
+- **`Killed`.** The removed loop could say whether a signal ends the
+  program. The ring server only cancels.
 - **Forks.** A `fork` while another thread is inside a read of `/dev/fuse` can
   lose the request, because the kernel does not pin the page against the copy
   (dircachefs's row F3117, seen in 7 of 100 runs of a test's own server on
@@ -493,12 +486,11 @@ the differences that the code shows:
 
 ### For any file system but dcfs
 
-- **Names.** `fuse_wire` and the loop are in the namespace `dcfs`, and
+- **Names.** `fuse_wire` and other older parts are in the namespace `dcfs`, and
   `kFuseMountType` is `fuse.dcfs`. The ring server's interface shows `dcfs`
   types to its users.
 - **The mount.** `Connection` takes a mount that the caller made. The library
-  has the data of the `mount(2)` for the loop, and no call that opens, mounts
-  and starts.
+  has the data of the `mount(2)`, and no call that opens, mounts and starts.
 - **Root.** `ConnectionAbort::Open` mounts fusectl for itself, which takes
   `CAP_SYS_ADMIN` in the initial user namespace. dcfs runs as root. refold is to
   run as any user, and cannot use the ring server as it is.
@@ -533,7 +525,7 @@ with whoever derives them.
 ## 12. The order of the work
 
 russ agreed to this order on 2026-12-28. It puts first what the first user
-needs, and last what can go only after that user has moved.
+needs. Step 4 was then done first.
 
 1. Give the ring server a model, close the fork hazard, and let a request about
    a directory be served however many wait. These are easier while nothing
@@ -543,8 +535,8 @@ needs, and last what can go only after that user has moved.
    it shows what is missing before dircachefs meets it. It also gives the ring
    server the tests of xfstests and the others.
 3. Move dircachefs, and measure the lock of `KernelHolds` with it.
-4. Remove the loop and what only it uses, and with it Linux 6.12. Its tests of
-   bedrock's `TerminationFlag` move to bedrock first.
+4. Done on 2026-12-28: remove the loop and what only it used, and with it the
+   library's support of Linux 6.12.
 5. Rename what is left of `dcfs` to `fusewire`, in one change.
 6. Lift what stops refold: a mount type of its own, a server without root, and
    the open flags.

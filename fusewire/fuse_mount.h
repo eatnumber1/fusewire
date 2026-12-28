@@ -14,7 +14,7 @@
 //  - no fusermount3 after EPERM, and no auto_unmount (dcfs is root, and
 //    never unmounts itself);
 //  - no retry as type `fuse` after ENODEV (the kernel has had subtypes since
-//    long before the oldest dcfs runs on, Linux 6.12);
+//    long before 6.12);
 //  - no /etc/mtab or utab entry (`mount -f`): mountinfo is the table;
 //  - no stat of the mount point for the root's type: the mount helper
 //    refused one that is not a directory (HoldMountPoint), so it is S_IFDIR;

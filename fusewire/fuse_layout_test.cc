@@ -150,11 +150,6 @@ void ExpectAgreement(const Header &kernel) {
   for (const std::string &problem : problems) ADD_FAILURE() << problem;
 }
 
-TEST(FuseLayoutTest, Linux612AgreesWithTheVendoredHeader) {
-  ExpectAgreement(
-      ReadHeader("linux-6.12.122", Kernel6_12Facts(), Kernel6_12LateFacts()));
-}
-
 TEST(FuseLayoutTest, Linux618AgreesWithTheVendoredHeader) {
   ExpectAgreement(
       ReadHeader("linux-6.18.68", Kernel6_18Facts(), Kernel6_18LateFacts()));

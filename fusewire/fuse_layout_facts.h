@@ -74,8 +74,6 @@ constexpr Fact ConstantFact(std::string_view name, Value value,
 // adds (empty for the others).
 std::span<const Fact> VendoredFacts();
 std::span<const Fact> VendoredLateFacts();
-std::span<const Fact> Kernel6_12Facts();
-std::span<const Fact> Kernel6_12LateFacts();
 std::span<const Fact> Kernel6_18Facts();
 std::span<const Fact> Kernel6_18LateFacts();
 std::span<const Fact> KernelLatestFacts();
