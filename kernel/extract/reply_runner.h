@@ -85,6 +85,9 @@ const clang::BinaryOperator *absl_nullable AssignmentOf(
 std::string NameStoredIn(const clang::Stmt *absl_nonnull s);
 // Whether `f` stores in `field`.
 bool HasStoreOf(const FuseFunction &f, std::string_view field);
+// The functions of `program` that look at the field `name`.
+absl::btree_set<std::string> LookersAt(const FuseProgram &program,
+                                       std::string_view name);
 // The struct of a reply that `s` says is to be stored somewhere, by its name;
 // empty when it says no such thing.
 std::string_view AskedBy(const clang::Stmt *absl_nonnull s);

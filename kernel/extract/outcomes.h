@@ -67,6 +67,9 @@ class Paths {
   // only that the function did not refuse before it came there.
   std::vector<const clang::Expr *> Deciding(
       const clang::Stmt *absl_nonnull s) const;
+  // The same, with those that say that.
+  std::vector<const clang::Expr *> DecidingAll(
+      const clang::Stmt *absl_nonnull s) const;
 
   // A condition, and whether it holds.
   struct Side {
@@ -140,6 +143,9 @@ class Paths {
                                      std::optional<State> state) const;
   std::optional<Outcome> AfterEdge(const clang::CFGBlock &block,
                                    unsigned edge) const;
+  // The blocks whose conditions decide whether `block` is reached.
+  std::vector<clang::CFGBlock *> Decide(
+      clang::CFGBlock *absl_nonnull block) const;
   bool IsPast(const clang::CFGBlock &block, const clang::CFGBlock &to) const;
 
   const ErrorNames &errors_;

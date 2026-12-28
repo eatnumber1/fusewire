@@ -48,6 +48,11 @@ bool IsInAnothersMacro(const clang::Expr &e, const clang::ASTContext &context);
 // not FUSE's own asks, as WARN_ON's `if`: the kernel has several of those.
 std::string WrittenAs(const clang::Expr &e, const clang::ASTContext &context);
 
+// `e`, a constant, as whoever reads it knows it: by the name of the macro that
+// it is all of, FUSE's own too; else its number, where a macro has it, or as it
+// is written.
+std::string ConstantAs(const clang::Expr &e, const clang::ASTContext &context);
+
 // Adds to `values` each name of a constant that `e` is written with.
 void AddValues(const clang::Expr &e, const clang::ASTContext &context,
                Values &values);

@@ -269,6 +269,34 @@ bool IsInAnothersMacro(const Expr &e, const ASTContext &context) {
          !IsOfFuse(FileAt(at.getBegin(), sm));
 }
 
+std::string ConstantAs(const Expr &e, const ASTContext &context) {
+  const Expr &whole = WithItsParentheses(e, context);
+  const SourceManager &sm = context.getSourceManager();
+  clang::SourceRange at = PastArguments(whole.getSourceRange(), sm);
+  std::string name;
+  while (std::optional<clang::SourceRange> use = UseOfMacro(at, context)) {
+    // One with arguments is no name.
+    if (use->getBegin() == use->getEnd()) {
+      name = clang::Lexer::getSourceText(clang::CharSourceRange::getTokenRange(
+                                             sm.getSpellingLoc(use->getBegin()),
+                                             sm.getSpellingLoc(use->getEnd())),
+                                         sm, context.getLangOpts())
+                 .str();
+    }
+    at = PastArguments(*use, sm);
+  }
+  if (!name.empty()) {
+    return name;
+  }
+  Expr::EvalResult result;
+  bool made =
+      at.getBegin().isMacroID() && at.getEnd().isMacroID() &&
+      sm.getExpansionLoc(at.getBegin()) == sm.getExpansionLoc(at.getEnd()) &&
+      e.EvaluateAsInt(result, context);
+  return made ? absl::StrCat(result.Val.getInt().getExtValue())
+              : SourceText(whole, context);
+}
+
 std::string WrittenAs(const Expr &e, const ASTContext &context) {
   const Expr &whole = WithItsParentheses(e, context);
   std::string written = SourceText(whole, context);

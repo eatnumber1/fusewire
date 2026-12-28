@@ -1044,6 +1044,29 @@ cc_library(
 )
 
 cc_library(
+    name = "init_flags_lib",
+    srcs = ["init_flags.cc"],
+    hdrs = ["init_flags.h"],
+    tags = ["clang_libraries"],
+    visibility = ["//visibility:private"],
+    deps = [
+        ":kinds_lib",
+        ":outcomes_lib",
+        ":path_runner_lib",
+        ":program_lib",
+        ":reply_runner_lib",
+        ":written_lib",
+        "//third_party/clang:analysis",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/base:nullability",
+        "@absl//absl/container:btree",
+        "@absl//absl/container:flat_hash_map",
+        "@absl//absl/container:flat_hash_set",
+        "@absl//absl/strings",
+    ],
+)
+
+cc_library(
     name = "opens_lib",
     srcs = ["opens.cc"],
     hdrs = ["opens.h"],
@@ -1097,6 +1120,24 @@ cc_test(
         ":analysis_lib",
         ":enosys_lib",
         ":opcodes_lib",
+        "//third_party/clang:analysis",
+        "//third_party/clang:tooling",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "init_flags_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["init_flags_test.cc"],
+    tags = ["clang_libraries"],
+    deps = [
+        ":analysis_lib",
+        ":init_flags_lib",
         "//third_party/clang:analysis",
         "//third_party/clang:tooling",
         "@absl//absl/status:statusor",
@@ -1332,6 +1373,7 @@ cc_binary(
         ":inputs_lib",
         ":lookups_lib",
         ":enosys_lib",
+        ":init_flags_lib",
         ":opens_lib",
         ":opcodes_lib",
         ":read_functions_lib",
