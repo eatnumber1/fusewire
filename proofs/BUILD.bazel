@@ -732,6 +732,17 @@ canary(
 )
 
 canary(
+    name = "plant_no_flush_without_its_flag",
+    what = "open-flags",
+    shape_source = "proof_only/harness_computed.cc",
+    plant = {
+        "  if (open.no_flush) out.open_flags |= FOPEN_NOFLUSH;\n": "",
+    },
+    src = "//fusewire:fuse_wire.cc",
+    deps = ["@absl//absl/time"],
+)
+
+canary(
     name = "plant_a_wide_copy_cut_to_32_bits",
     what = "wide",
     shape_source = "proof_only/harness_computed.cc",
