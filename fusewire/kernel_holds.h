@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "absl/base/nullability.h"
+#include "absl/functional/function_ref.h"
 #include "absl/synchronization/mutex.h"
 #include "bedrock/sharded.h"
 #include "bedrock/steady_map.h"
@@ -57,6 +58,22 @@ class KernelHolds {
   // The type that it was last given with, or 0 if the kernel holds none. The
   // root is a directory.
   mode_t TypeOf(uint64_t id) const;
+
+  // How many lookups of it the kernel has, 0 if it holds none. The kernel does
+  // not count those of the root, which has 0 and is always held. Another thread
+  // may add or take back one at any moment.
+  uint64_t LookupsOf(uint64_t id) const;
+
+  // Calls `visit` with the number of each node, the node and its lookups, in no
+  // order and without the root. Those that come or go meanwhile may be left
+  // out. One that goes may also be visited after its last forget, with the
+  // lookups that it had, and its number may be another's by then: only the
+  // object is sure to be there. `visit` may call the methods here. This reads
+  // all of the nodes, and each part of them (nodes_) under its lock, which at
+  // 60,000 in one takes milliseconds.
+  void ForEachNode(
+      absl::FunctionRef<void(uint64_t id, Node &node, uint64_t lookups)> visit)
+      const;
 
   // Keeps `file`, for a reply that is yet to be sent, and gives the number that
   // the kernel is to call it by. No number comes twice.
@@ -137,6 +154,37 @@ mode_t KernelHolds<Node, OpenFile>::TypeOf(uint64_t id) const {
   absl::MutexLock lock(shard.mutex);
   const HeldNode *held = shard.value.Find(id);
   return held == nullptr ? 0 : held->type;
+}
+
+template <typename Node, typename OpenFile>
+uint64_t KernelHolds<Node, OpenFile>::LookupsOf(uint64_t id) const {
+  const auto &shard = nodes_.Of(id);
+  absl::MutexLock lock(shard.mutex);
+  const HeldNode *held = shard.value.Find(id);
+  return held == nullptr ? 0 : held->lookups;
+}
+
+template <typename Node, typename OpenFile>
+void KernelHolds<Node, OpenFile>::ForEachNode(
+    absl::FunctionRef<void(uint64_t id, Node &node, uint64_t lookups)> visit)
+    const {
+  for (size_t part = 0; part < decltype(nodes_)::kShards; ++part) {
+    // Visited after the lock, because `visit` may take it.
+    std::vector<std::pair<uint64_t, HeldNode>> all;
+    {
+      const auto &shard = nodes_.At(part);
+      absl::MutexLock lock(shard.mutex);
+      all.reserve(shard.value.size());
+      shard.value.ForEach([&all](uint64_t id, const HeldNode &held) {
+        all.emplace_back(id, held);
+      });
+    }
+    for (auto &[id, held] : all) {
+      // Let go of after its visit, and not after all of them.
+      HeldNode visited = std::move(held);
+      visit(id, *visited.node, visited.lookups);
+    }
+  }
 }
 
 template <typename Node, typename OpenFile>

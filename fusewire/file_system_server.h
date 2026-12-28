@@ -26,6 +26,7 @@
 
 #include "absl/base/attributes.h"
 #include "absl/base/nullability.h"
+#include "absl/functional/function_ref.h"
 #include "absl/status/status.h"
 #include "absl/status/status_macros.h"
 #include "absl/status/statusor.h"
@@ -97,6 +98,16 @@ class FileSystemServer final : public RequestServer {
     } else {
       return false;
     }
+  }
+
+  // As KernelHolds::LookupsOf and ForEachNode. Any thread may call them, also a
+  // method of the file system, though the walk belongs on no thread that serves
+  // requests: it may be long.
+  uint64_t LookupsOf(uint64_t id) const { return holds_.LookupsOf(id); }
+  void ForEachNode(
+      absl::FunctionRef<void(uint64_t id, Node &node, uint64_t lookups)> visit)
+      const {
+    holds_.ForEachNode(visit);
   }
 
  private:

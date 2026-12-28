@@ -8,9 +8,11 @@
 #include <cstdint>
 #include <memory>
 #include <thread>
+#include <tuple>
 #include <utility>
 #include <vector>
 
+#include "absl/algorithm/container.h"
 #include "absl/container/flat_hash_set.h"
 #include "fusewire/fuse_wire.h"
 #include "fusewire/node_ref.h"
@@ -20,11 +22,13 @@
 namespace fusewire {
 namespace {
 
+using ::testing::Each;
 using ::testing::ElementsAre;
 using ::testing::Eq;
 using ::testing::IsNull;
 using ::testing::Ne;
 using ::testing::NotNull;
+using ::testing::Property;
 
 // chosen: any number but the root's.
 constexpr uint64_t kId = 5;
@@ -108,6 +112,40 @@ TEST_F(KernelHoldsTest, ANodeHasTheTypeThatItWasLastGivenWith) {
   EXPECT_EQ(holds_.TypeOf(kId), S_IFREG);
   holds_.AddLookup(kId, S_IFLNK, MakeNode<Node>());
   EXPECT_EQ(holds_.TypeOf(kId), S_IFLNK);
+}
+
+// No proof tried: crux-llvm does not run absl::Mutex or Abseil's hash tables.
+TEST_F(KernelHoldsTest, AWalkGivesEachNodeWithItsLookups) {
+  // chosen: several in each part.
+  constexpr uint64_t kNodes = 1000;
+  // chosen: so that not all nodes have as many.
+  constexpr uint64_t kMostLookups = 3;
+  std::vector<std::tuple<uint64_t, const Node *, uint64_t>> added;
+  added.reserve(kNodes);
+  std::vector<std::weak_ptr<const Node>> nodes;
+  nodes.reserve(kNodes);
+  for (uint64_t id = kId; id < kId + kNodes; ++id) {
+    NodeRef<Node> node = MakeNode<Node>();
+    uint64_t lookups = (id % kMostLookups) + 1;
+    added.emplace_back(id, node.get(), lookups);
+    nodes.emplace_back(node);
+    for (uint64_t i = 0; i < lookups; ++i) {
+      holds_.AddLookup(id, S_IFREG, node);
+    }
+    EXPECT_THAT(holds_.LookupsOf(id), Eq(lookups));
+  }
+  std::vector<std::tuple<uint64_t, const Node *, uint64_t>> walked;
+  walked.reserve(kNodes);
+  holds_.ForEachNode([&](uint64_t id, Node &node, uint64_t lookups) {
+    walked.emplace_back(id, &node, lookups);
+    // It may change what it walks, and the node stays for its visit.
+    Forget(id, lookups);
+    EXPECT_THAT(holds_.LookupsOf(id), Eq(0));
+    EXPECT_FALSE(nodes.at(id - kId).expired());
+  });
+  EXPECT_THAT(nodes, Each(Property(&std::weak_ptr<const Node>::expired, true)));
+  absl::c_sort(walked);
+  EXPECT_THAT(walked, Eq(added));
 }
 
 TEST_F(KernelHoldsTest, TheRootIsNeverForgotten) {
