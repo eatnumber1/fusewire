@@ -10,13 +10,16 @@ bazel_dep(name = "bedrock")
 bazel_dep(name = "googletest", version = "1.18.0.bcr.1")
 bazel_dep(name = "liburing", version = "2.15")
 bazel_dep(name = "ringwork")
+
+# For bedrock's banned_symbols_test, which names it as this project would.
+bazel_dep(name = "platforms", version = "1.1.0")
 bazel_dep(name = "rules_cc", version = "0.2.25")
 
 # https://github.com/eatnumber1/bedrock. A project that depends on this one has
 # to write this override too: Bazel reads only the root module's.
 git_override(
     module_name = "bedrock",
-    commit = "ec59b4f5ac02d4160356f2bc658dbdf4bdb40811",
+    commit = "ddc8e092cc26d624597336cd70fd0ae368c18ff3",
     remote = "https://github.com/eatnumber1/bedrock.git",
 )
 

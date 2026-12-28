@@ -73,8 +73,8 @@ bool IsShownWithoutCapSysResource(const ProcDir &proc_dir,
 }
 
 // Whether `proc` shows CAP_FSETID for `uid` (CapabilitiesShown), as
-// setattr_should_drop_suidgid's capable(CAP_FSETID) asks for it (fs/attr.c:75
-// (Linux v7.3-rc7)).
+// setattr_should_drop_suidgid's capable(CAP_FSETID) asks for it (fs/attr.c,
+// Linux v7.3-rc7).
 // Pinned: SetidFactsTest.AChangeClearsSetidBitsByTheCallersCapFsetid
 absl::StatusOr<bool> CapFsetidShown(const ProcDir &proc_dir,
                                     const absl::StatusOr<ProcCredentials> &proc,

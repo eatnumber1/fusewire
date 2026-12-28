@@ -295,6 +295,7 @@ cc_library(
 cc_test(
     name = "chown_calls_test",
     size = "small",
+    timeout = "short",
     srcs = ["chown_calls_test.cc"],
     deps = [
         ":chown_calls",
@@ -319,6 +320,7 @@ cc_library(
 cc_test(
     name = "deadly_signal_test",
     size = "small",
+    timeout = "short",
     srcs = ["deadly_signal_test.cc"],
     deps = [
         ":deadly_signal",
