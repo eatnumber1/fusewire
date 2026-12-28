@@ -155,6 +155,9 @@ class PathRunner {
                                     const PathValue &left,
                                     const PathValue &right);
   PathValue Binary(PathState &s, const clang::BinaryOperator *absl_nonnull e);
+  static PathValue Logical(const PathState &s,
+                           const clang::BinaryOperator *absl_nonnull e,
+                           const PathValue &right);
   PathValue Operation(PathState &s, const clang::BinaryOperator *absl_nonnull e,
                       const PathValue &left, const PathValue &right);
   PathValue Assign(PathState &s, const clang::BinaryOperator *absl_nonnull e);
