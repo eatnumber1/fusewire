@@ -523,6 +523,21 @@ TEST(RingTest, WhatIsCopiedStaysAsItIs) {
   });
 }
 
+// v7.3's payload is an iovec.
+TEST(RingTest, ThePayloadOfAnIovecIsWhereItLeads) {
+  std::string types = With(kTypes, "struct fuse_ring_ent {",
+                           "struct iovec { void *iov_base; size_t iov_len; };\n"
+                           "struct fuse_ring_ent {");
+  types = With(types, "void *payload;", "struct iovec payload;");
+  EXPECT_THAT(RowsOf(kRing, types),
+              ElementsAre(absl::StrCat(kDerived, kZeroCopy)));
+  EXPECT_THAT(
+      RowsOf(With(kRing, kEnd,
+                  "  in_header = req->in.h;\n  look(ent->payload.iov_base);\n"),
+             types),
+      ElementsAre(HasSubstr("gives the ring's memory to look")));
+}
+
 TEST(RingTest, PartsWithoutTheHeaderAreRefused) {
   EXPECT_THAT(
       RowsOf(
