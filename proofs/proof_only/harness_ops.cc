@@ -28,15 +28,6 @@ static_assert(!kRow.empty() || kOpcode == FUSE_DESTROY ||
                   kOpcode == FUSE_READLINK || kOpcode == FUSE_STATFS,
               "an opcode with no row");
 
-// The longest message of the run: the header, the row's parts, and a tail that
-// may be ignored.
-constexpr size_t Capacity() {
-  size_t total = kHeader + kTail;
-  for (const RowItem &item : kRow) total += Room(item, NAME_MAX_LEN);
-  return total;
-}
-constexpr size_t kMax = Capacity();
-
 }  // namespace
 }  // namespace dcfs
 
@@ -44,36 +35,34 @@ int main() {
   dcfs::RowShape shape;
   shape.items.reserve(dcfs::kRow.size());
   for (const dcfs::RowItem &item : dcfs::kRow) shape.items.push_back(item);
-  dcfs::Symbolic<dcfs::kMax> symbolic;
+  size_t size = dcfs::AnySize("size");
+  dcfs::AnyBytes bytes(size);
 #ifdef VACUOUS
   dcfs::Assume(false);
 #endif
   bool initialized = (dcfs::CrucibleInt8("state") & 1) != 0;
-  for (size_t n = dcfs::FirstLength(0, dcfs::kMax); n <= dcfs::LastLength();
-       ++n) {
-    std::span<const char> message = symbolic.Message(n);
-    dcfs::AssumeOpcode(message, dcfs::kOpcode);
-    auto decoded = dcfs::Decode(message, dcfs::StateOf(initialized));
-    std::optional<dcfs::RowLayout> layout;
-    if (n >= dcfs::kHeader) {
-      std::span<const char> args = message.subspan(dcfs::kHeader);
-      layout =
-          dcfs::PlaceInRow(shape, std::string_view(args.data(), args.size()));
-    }
-    bool expect = dcfs::ExpectedByHeader(message, dcfs::kOpcode, initialized) &&
-                  layout.has_value();
-    dcfs::Check(decoded.ok() == expect, "verdict");
+  std::span<const char> message = bytes.bytes();
+  dcfs::AssumeOpcode(message, dcfs::kOpcode);
+  auto decoded = dcfs::Decode(message, dcfs::StateOf(initialized));
+  // Where the row places the parts matters only of a message that the header
+  // lets through: any other is to be refused.
+  std::optional<dcfs::RowLayout> layout;
+  if (dcfs::ExpectedByHeader(message, dcfs::kOpcode, initialized)) {
+    std::span<const char> args = message.subspan(dcfs::kHeader);
+    layout =
+        dcfs::PlaceInRow(shape, std::string_view(args.data(), args.size()));
+  }
+  dcfs::Check(decoded.ok() == layout.has_value(), "verdict");
 #ifdef VACUITY_ACCEPT
-    if (decoded.ok()) dcfs::Check(false, "vacuity-accept");
+  if (decoded.ok()) dcfs::Check(false, "vacuity-accept");
 #endif
 #ifdef VACUITY_REFUSE
-    if (!decoded.ok()) dcfs::Check(false, "vacuity-refuse");
+  if (!decoded.ok()) dcfs::Check(false, "vacuity-refuse");
 #endif
-    if (decoded.ok() && layout.has_value()) {
-      dcfs::CheckHeader(decoded->header, message);
-      dcfs::CheckFields<dcfs::kOpcode>(dcfs::Disproof{}, decoded->body,
-                                       message.subspan(dcfs::kHeader), *layout);
-    }
+  if (decoded.ok() && layout.has_value()) {
+    dcfs::CheckHeader(decoded->header, message);
+    dcfs::CheckFields<dcfs::kOpcode>(dcfs::Disproof{}, decoded->body,
+                                     message.subspan(dcfs::kHeader), *layout);
   }
   return 0;
 }

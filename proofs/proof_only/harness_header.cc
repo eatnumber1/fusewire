@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // crux-llvm harness for the refusals the header makes: `len` not the size of
 // the message, a nonzero `total_extlen`, a request before INIT, a second INIT.
-// The message is a whole GETATTR (OPCODE FUSE_GETATTR) or INIT (FUSE_INIT),
-// each as long as the table's row says; with OPCODE_ANY the opcode is symbolic
-// too and the check is one way: an accepted message has the header's
-// `len`, no extension and a state that allows its opcode (the header's checks
-// are made before the opcode is looked at, so they hold for every opcode).
-// `len`, `total_extlen`, the state and every other byte are symbolic.
+// The message is a whole GETATTR (OPCODE FUSE_GETATTR) or INIT (FUSE_INIT), as
+// long as the table's row says or longer, as a later kernel's may be; or, with
+// OTHER_THAN, of any length from the header's on and of any opcode but those,
+// which are the ones that a proof of their own is of (harness_ops.cc, which
+// puts the same checks into its expectation). So the refusals are proved of
+// every opcode there is. `len`, `total_extlen`, the state and every other byte
+// are symbolic.
 #include <linux/fuse.h>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -22,41 +24,36 @@
 namespace dcfs {
 namespace {
 
-#ifdef OPCODE_ANY
-// Short: with the opcode symbolic every decoder is a path.
-constexpr size_t kAnyOpcodeTail = 8;  // bytes after the header
-constexpr size_t kLength = kHeader + kAnyOpcodeTail;
+#ifdef OTHER_THAN
+constexpr size_t kShortest = kHeader;
+constexpr std::array kProvedElsewhere = {OTHER_THAN};
+
+void AssumeOpcodeIsProvedHere(uint32_t opcode) {
+  for (uint32_t other : kProvedElsewhere) Assume(opcode != other);
+}
 #else
-[[maybe_unused]] constexpr uint32_t kOpcode = OPCODE;
-constexpr size_t kLength =
+constexpr size_t kShortest =
     kHeader + (OPCODE == FUSE_INIT ? kFuseInitShape0[0].size
                                    : kFuseGetattrShape0[0].size);
+
+void AssumeOpcodeIsProvedHere(uint32_t opcode) { Assume(opcode == OPCODE); }
 #endif
 
 }  // namespace
 }  // namespace dcfs
 
 int main() {
-  using dcfs::kLength;
-  dcfs::Symbolic<kLength> symbolic;
-  std::span<const char> message = symbolic.Message(kLength);
+  size_t size = dcfs::AnySize("size");
+  dcfs::Assume(size >= dcfs::kShortest);
+  dcfs::AnyBytes bytes(size);
+  std::span<const char> message = bytes.bytes();
   auto header = dcfs::Load<fuse_in_header>(message);
-#ifndef OPCODE_ANY
-  dcfs::Assume(header.opcode == dcfs::kOpcode);
-#elif defined(OPCODE_FROM)
-  // A canary needs one opcode, not every one: from here the decoder serves
-  // none, so the paths after the header's checks are one.
-  dcfs::Assume(header.opcode >= OPCODE_FROM);
-#endif
+  dcfs::AssumeOpcodeIsProvedHere(header.opcode);
   bool initialized = (dcfs::CrucibleInt8("state") & 1) != 0;
   auto decoded = dcfs::Decode(message, dcfs::StateOf(initialized));
   bool state_allows = (header.opcode == FUSE_INIT) != initialized;
   bool header_ok =
-      header.len == kLength && header.total_extlen == 0 && state_allows;
-#ifdef OPCODE_ANY
-  if (decoded.ok()) dcfs::Check(header_ok, "header");
-#else
+      header.len == size && header.total_extlen == 0 && state_allows;
   dcfs::Check(decoded.ok() == header_ok, "header");
-#endif
   return 0;
 }

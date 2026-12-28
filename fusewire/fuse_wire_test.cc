@@ -123,9 +123,9 @@ T DecodeAs(std::string &&message) = delete;
 
 // `message` in a heap block of exactly its size: the decoder reading past the
 // end of the message is then an overflow, which AddressSanitizer reports. The
-// proofs of tools/parser_proof (F3074) hold for every message up to a bound
-// but run on no sanitizer's allocator and on x86-64 only, so this and the next
-// sweep stay: they are what runs the decoder under ASan and on arm64.
+// proofs of tools/parser_proof (F3074) hold for every message but run on no
+// sanitizer's allocator and on x86-64 only, so this and the next sweep stay:
+// they are what runs the decoder under ASan and on arm64.
 std::unique_ptr<char[]> absl_nonnull ExactCopy(const std::string &message) {
   auto block = std::make_unique<char[]>(message.size());
   std::ranges::copy(message, block.get());

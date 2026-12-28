@@ -28,9 +28,6 @@ _FUSE_WIRE_DEPS = [
     "@bedrock//bedrock:status",
 ]
 
-def _defines(name_max):
-    return ["NAME_MAX_LEN=%d" % name_max]
-
 def _harness(name, source, defines, overrides, deps = [], keep = None):
     cc_library(
         name = name + "_lib",
@@ -45,6 +42,7 @@ def _harness(name, source, defines, overrides, deps = [], keep = None):
             "//fusewire:linux_uapi_fuse",
             "@bedrock//bedrock:span_of",
             "//fusewire:decoder_reference_lib",
+            "@absl//absl/base:nullability",
             "@absl//absl/status:statusor",
         ] + deps,
     )
@@ -55,6 +53,8 @@ def _harness(name, source, defines, overrides, deps = [], keep = None):
             "@bedrock//bedrock/proof:stubs",
             "@bedrock//bedrock/proof:heap_stubs",
         ] + overrides,
+        # Its copies go over those of bedrock's stubs.
+        last = [":whole_copy_stubs"],
         only_needed = True,
     )
     crux_module(name + "_module", ":" + name + "_bc", extract = False)
@@ -65,10 +65,9 @@ def proof_shape(
         source,
         opcode = None,
         defines = [],
-        name_max = 8,
         vacuity = True,
         deps = []):
-    """A shape proved: `source` for the opcode, one run, any length it needs.
+    """A shape proved: `source` for the opcode, one run, messages of any length.
 
     `opcode` is the FUSE_ name of the one opcode the shape proves: the harness
     gets it as OPCODE, so the name here and the harness's are one, and the
@@ -78,7 +77,7 @@ def proof_shape(
     answer's header: a success and an error), are
     tests that must find them: a proof with no message on a side is no proof.
     """
-    all_defines = _defines(name_max) + defines
+    all_defines = defines
     if opcode:
         all_defines = all_defines + ["OPCODE=" + opcode]
     _harness(name, source, all_defines, [], deps)
@@ -105,7 +104,6 @@ def canary(
         plant,
         src,
         defines = [],
-        name_max = 8,
         mode = "found",
         what = "",
         deps = []):
@@ -128,7 +126,7 @@ def canary(
     _harness(
         name,
         shape_source,
-        _defines(name_max) + defines,
+        defines,
         [":" + name + "_plant_lib"],
         deps,
         # A run that prints its whole memory for each find keeps the lines the

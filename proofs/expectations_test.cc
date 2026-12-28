@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //
-// The expectations of expectations.h, which the crux-llvm proofs check up to a
-// bound, run natively for each opcode and shape on a message of every byte of
-// every field distinct, and on messages that must be refused with EIO (a byte
-// short or long, a wrong `len`, an extension, the wrong state, a count that
-// overruns, a second NUL), from exact-size heap blocks, so that a sanitizer
-// sees a read past the message. What the proofs' stubs hide (a refusal's text
-// and errno, `memchr`), their bounds (names and payloads over 255 bytes, more
-// than 4 forgets) and the builds they skip (sanitizers, coverage, arm64) are
-// left to this.
+// The expectations of expectations.h, which the crux-llvm proofs check for
+// messages of any length, run natively for each opcode and shape on a message
+// of every byte of every field distinct, and on messages that must be refused
+// with EIO (a byte short or long, a wrong `len`, an extension, the wrong state,
+// a count that overruns, a second NUL), from exact-size heap blocks, so that a
+// sanitizer sees a read past the message. What the proofs' stubs hide (a
+// refusal's text and errno, `memchr`, a copy) and the builds they skip
+// (sanitizers, coverage, arm64) are left to this.
 #include "proofs/expectations.h"
 
 #include <linux/fuse.h>
@@ -23,6 +22,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 
 #include "absl/base/nullability.h"
@@ -105,13 +105,13 @@ struct Run {
   std::span<const char> Message() const { return SpanOf(block.get(), size); }
 };
 
-constexpr size_t kShortName = 6;    // a name's length in a message
-constexpr size_t kLongName = 300;   // over the 255 the proofs bound
-constexpr size_t kFewBytes = 5;     // a payload's length in a message
-constexpr size_t kManyBytes = 300;  // over the 255 the proofs bound
+constexpr size_t kShortName = 6;   // a name's length in a message
+constexpr size_t kLongName = 300;  // over Linux's 255 (NAME_MAX)
+constexpr size_t kFewBytes = 5;    // a payload's length in a message
+constexpr size_t kManyBytes = 300;
 constexpr size_t kFewForgets = 3;
-constexpr size_t kManyForgets = 6;  // over the 4 the proofs bound
-constexpr size_t kLongTail = 9;     // bytes after the last part
+constexpr size_t kManyForgets = 6;
+constexpr size_t kLongTail = 9;  // bytes after the last part
 constexpr uint8_t kAllOnes = 0xff;
 constexpr uint8_t kAllZeros = 0x00;
 
@@ -156,6 +156,23 @@ void ExpectRefusedWithEio(const absl::StatusOr<DecodedRequest> &decoded,
   EXPECT_TRUE(ProducedByDcfs(decoded.status())) << what;
 }
 
+// A failed check is a test failure: the `check` the expectations take.
+class Expectation {
+ public:
+  // `label` must outlive this.
+  explicit Expectation(std::string_view label) : label_(label) {}
+  void operator()(bool condition, std::string_view field) const {
+    EXPECT_TRUE(condition) << label_ << ": " << field;
+  }
+  template <typename Body>
+  void ForEach(size_t count, Body body) const {
+    for (size_t i = 0; i < count; ++i) body(i);
+  }
+
+ private:
+  std::string_view label_;
+};
+
 // `send` of `opcode` against the table's row: accepted exactly when the header
 // lets it through and the row places the arguments; if accepted, every field
 // is what the message holds, else it is refused with EIO.
@@ -175,9 +192,7 @@ void Probe(const Send &send, const std::string &what) {
     return;
   }
   ASSERT_TRUE(decoded.ok()) << label << ": " << decoded.status();
-  auto check = [&label](bool condition, std::string_view field) {
-    EXPECT_TRUE(condition) << label << ": " << field;
-  };
+  Expectation check(label);
   CheckHeaderWith(check, decoded->header, run.Message());
   CheckFields<op>(check, decoded->body, run.Message().subspan(kHeader),
                   *layout);
@@ -268,8 +283,8 @@ void RunOp() {
     has_string = has_string || item.kind == RowItemKind::kString;
     has_payload = has_payload || item.kind == RowItemKind::kPayload;
   }
-  // The shape's own message, and the same with the kinds beyond what the
-  // proofs bound: a name of 300 bytes, a payload of 300 bytes or 6 forgets.
+  // The shape's own message, and the same with a longer name, payload or
+  // array of forgets.
   bool forgets = op == FUSE_BATCH_FORGET;
   size_t few = forgets ? kFewForgets : kFewBytes;
   size_t many = forgets ? kManyForgets : kManyBytes;
