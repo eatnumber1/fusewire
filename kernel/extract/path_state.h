@@ -126,6 +126,8 @@ struct PathState {
   void Put(PathCell cell, int64_t bits, const PathValue &v);
   // Something was stored somewhere in `base`.
   void Lose(int base);
+  // Something was stored in the `bits` bits in `cell`.
+  void Lose(PathCell cell, int64_t bits);
   // What the `bits` bits in `cell` have by Put, or as they were zeroed; kAny
   // where some of them were stored over; nothing where they are as they were.
   std::optional<PathValue> Held(PathCell cell, int64_t bits) const;

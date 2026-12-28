@@ -2,6 +2,7 @@
 #include "kernel/extract/references.h"
 
 #include <algorithm>
+#include <climits>
 #include <cstdint>
 #include <iterator>
 #include <memory>
@@ -116,6 +117,8 @@ class Follower : private PathRunner {
 
   Val Load(State &s, const Val &address,
            const Expr *absl_nonnull lvalue) override;
+  // What `lvalue`, which is in `cell`, has.
+  Val LoadCell(State &s, PathCell cell, const Expr *absl_nonnull lvalue);
   void LoadRecord(const State &s, const Val &address,
                   const Expr *absl_nonnull lvalue);
   void LoadSent(State &s, PathCell cell,
@@ -262,38 +265,58 @@ void Follower::LoadRecord(const State &s, const Val &address,
   }
 }
 
+// Whether `lvalue` is a number in a struct: of one, only whether it is 0 is
+// kept, as there would be too many paths with each number.
+bool IsCounter(const Expr *absl_nonnull lvalue) {
+  return MemberOf(lvalue) != nullptr &&
+         lvalue->getType()->isIntegralOrEnumerationType();
+}
+
+// Whether what is known of some memory has some of the `bits` bits in `cell`.
+bool HasSomeOf(const State &s, PathCell cell, int64_t bits) {
+  return absl::c_any_of(s.CellsOf(cell.first), [&](const auto &one) {
+    return RangeOf(one.first.second, s.widths.at(one.first))
+        .Meets(RangeOf(cell.second, bits));
+  });
+}
+
 Val Follower::Load(State &s, const Val &address,
                    const Expr *absl_nonnull lvalue) {
   if (address.kind == Kind::kStatic) {
     return LoadStatic(address);
   }
-  const clang::MemberExpr *member = MemberOf(lvalue);
-  std::string field = member == nullptr ? "" : NameOfField(FieldOf(member));
-  bool sent = field == code_.sent();
   if (lvalue->getType()->isRecordType()) {
     LoadRecord(s, address, lvalue);
     return {};
   }
-  if (address.kind != Kind::kPointer) {
-    if (sent) {
-      Refuse(
-          absl::StrCat("it loads ", field, " of memory that is not followed"));
-    }
-    return {};
+  if (address.kind == Kind::kPointer) {
+    return LoadCell(s, {address.base, address.n}, lvalue);
   }
-  PathCell cell = {address.base, address.n};
-  if (auto it = s.cells.find(cell); it != s.cells.end()) {
-    return it->second;
+  if (std::string field = NameOfLvalue(lvalue); field == code_.sent()) {
+    Refuse(absl::StrCat("it loads ", field, " of memory that is not followed"));
+  }
+  return {};
+}
+
+Val Follower::LoadCell(State &s, PathCell cell,
+                       const Expr *absl_nonnull lvalue) {
+  std::string field = NameOfLvalue(lvalue);
+  bool sent = field == code_.sent();
+  int64_t width = WidthOf(lvalue, Context());
+  std::optional<Val> held = s.Held(cell, width);
+  if (held.has_value() && s.cells.contains(cell) && held->kind != Kind::kAny) {
+    return *held;
   }
   Base loaded;
-  if (sent) {
+  if (const clang::MemberExpr *member = MemberOf(lvalue);
+      sent && member != nullptr) {
     LoadSent(s, cell, FieldOf(member), loaded);
   }
-  if (const Base &in = s.bases.at(address.base);
-      in.zeroed || (sent && in.empty)) {
+  if ((held.has_value() && held->IsZero()) ||
+      (sent && s.bases.at(cell.first).empty)) {
     return Val::Int(0);
   }
-  bool local = s.IsLocal(address.base);
+  bool local = s.IsLocal(cell.first);
   bool object = code_.IsObject(lvalue->getType());
   if (object && MayHoldAt(s, cell, field)) {
     loaded.from = cell;
@@ -301,8 +324,9 @@ Val Follower::Load(State &s, const Val &address,
   }
   Val v = s.New(std::move(loaded));
   // Of memory, what a list leads to has no end.
-  if (local || object || sent) {
-    s.cells[cell] = v;
+  if (((local && !IsCounter(lvalue)) || object || sent) &&
+      !HasSomeOf(s, cell, width)) {
+    s.Put(cell, width, v);
   }
   return v;
 }
@@ -394,6 +418,30 @@ void Follower::Hold(State &s, PathCell cell, const Val &v,
   }
 }
 
+// Puts `v` where `lvalue` is, at `address`, which is known or is somewhere in
+// what is known.
+void Keep(State &s, const Val &address, const Val &v,
+          const Expr *absl_nonnull lvalue, const clang::ASTContext &context) {
+  if (address.kind == Kind::kWithin) {
+    s.Lose(address.base);
+    s.bases.at(address.base).zeroed = false;
+  } else {
+    PathCell cell = {address.base, address.n};
+    int64_t width = WidthOf(lvalue, context);
+    bool counter = IsCounter(lvalue);
+    std::optional<bool> truth = s.Truth(v);
+    if (lvalue->getType()->isRecordType() || (counter && !truth.has_value())) {
+      s.Lose(cell, width);
+    } else {
+      s.Put(cell, width, counter && truth.value_or(false) ? Val::NonZero() : v);
+    }
+  }
+  // Where memory was not zeroed, what is lost is as what never was known.
+  if (Base &in = s.bases.at(address.base); !in.zeroed) {
+    in.lost.clear();
+  }
+}
+
 void Follower::Store(State &s, const Val &address, Val v,
                      const Expr *absl_nonnull lvalue) {
   std::string name = NameOfLvalue(lvalue);
@@ -417,19 +465,11 @@ void Follower::Store(State &s, const Val &address, Val v,
   if (!s.IsLocal(address.base)) {
     StoreInMemory(s, address, v, name);
   }
-  int64_t size = SizeOf(lvalue->getType(), Context());
-  s.EraseCells([&](const auto &cell) {
-    return cell.first.first == address.base &&
-           (within ||
-            Overlaps(address.n, size, cell.first.second, kPointerSize));
-  });
+  Keep(s, address, v, lvalue, Context());
   if (within || lvalue->getType()->isRecordType()) {
-    s.bases.at(address.base).zeroed = false;
     return;
   }
-  PathCell cell = {address.base, address.n};
-  s.cells[cell] = v;
-  Hold(s, cell, v, name);
+  Hold(s, {address.base, address.n}, v, name);
 }
 
 // Others may have the memory from here on: each field that holds a reference
@@ -720,8 +760,8 @@ void Follower::CheckFile(const VarDecl *absl_nonnull operations) {
     }
     RefuseAs(Alone(f, [&](State &s, const std::vector<Val> &arguments) {
       s.bases.at(arguments[1].base).own = true;
-      s.cells[{arguments[1].base, at}] =
-          s.New({.nonzero = true, .at = 0, .first = 1});
+      s.Put({arguments[1].base, at}, kPointerSize * CHAR_BIT,
+            s.New({.nonzero = true, .at = 0, .first = 1}));
     }));
   }
 }

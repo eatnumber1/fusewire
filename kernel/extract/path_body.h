@@ -57,9 +57,6 @@ int64_t OffsetOf(const clang::FieldDecl *absl_nonnull field);
 // Where `field` is in what a runner knows of its struct: its offset, but that a
 // bit-field has a place of its own beside the others of its byte.
 int64_t PlaceOf(const clang::FieldDecl *absl_nonnull field);
-// Whether to store `size` bytes at `to` changes the pointer or number, of
-// `pointer` bytes at the most, at `place`; both are places.
-bool Overlaps(int64_t to, int64_t size, int64_t place, int64_t pointer);
 // The field `name` of `record`; null when it has none, or there is none.
 const clang::FieldDecl *absl_nullable FieldNamed(
     const clang::RecordDecl *absl_nullable record, std::string_view name);

@@ -240,16 +240,6 @@ int64_t PlaceOf(const clang::FieldDecl *absl_nonnull field) {
   return place;
 }
 
-bool Overlaps(int64_t to, int64_t size, int64_t place, int64_t pointer) {
-  // A bit-field shares its byte with others, and no other store is of less.
-  if (to >= kBitPlaces) {
-    return to == place || (place < kBitPlaces && to % kBitPlaces >= place &&
-                           to % kBitPlaces < place + pointer);
-  }
-  int64_t at = place >= kBitPlaces ? place % kBitPlaces : place;
-  return at < to + size && at + pointer > to;
-}
-
 const clang::FieldDecl *absl_nullable FieldNamed(
     const clang::RecordDecl *absl_nullable record, std::string_view name) {
   if (record == nullptr || record->getDefinition() == nullptr) {
