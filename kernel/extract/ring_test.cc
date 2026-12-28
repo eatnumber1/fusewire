@@ -411,6 +411,25 @@ TEST(RingTest, APartIsAllOfItAndNoMore) {
   });
 }
 
+TEST(RingTest, SomeOfAFieldIsNotTheField) {
+  ExpectRefused({
+      {"in_args->value, in_args->size)",
+       "in_args->value, *(unsigned char *)&in_args->size)",
+       "what is not followed"},
+      {".commit_id = req->in.h.unique",
+       ".commit_id = *(unsigned *)&req->in.h.unique", "what is not followed"},
+      {"arg->value, arg->size)",
+       "(void *)(size_t)*(unsigned *)&arg->value, arg->size)",
+       "what is not followed"},
+      {"(void *)ent->headers + offset",
+       "(void *)(size_t)*(unsigned *)&ent->headers + offset",
+       "to where is not"},
+      {"= req->args;\n  struct fuse_in_arg",
+       "= (void *)(size_t)*(unsigned *)&req->args;\n  struct fuse_in_arg",
+       "it copies"},
+  });
+}
+
 TEST(RingTest, ARecordThatChangedIsNoMoreTheCopy) {
   ExpectRefused({
       {kEnd, "  in_header = req->in.h;\n  in_header.nodeid = 5;\n",
@@ -437,7 +456,7 @@ TEST(RingTest, ANumberHasWhatFitsInItsType) {
         "struct { unsigned bit:1; } s = { 0 }; s.bit |= 2; if (!s.bit)",
         "struct { unsigned bit:1; } s = { 1 }; s.bit++; if (!s.bit)",
         "struct { unsigned bit:1; } s = { 0 }; if (!(s.bit = 2))",
-        "u64 most = -1; if (most)"}) {
+        "u64 most = -1; if (most)", "u64 top = 1ull << 63; if (top)"}) {
     ExpectRefused(
         {{kStart, absl::StrCat("  ", returns, " return 0;\n"), "it copies"}});
   }

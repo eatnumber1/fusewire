@@ -47,9 +47,13 @@ constexpr std::string_view kHeader = "in.h";
 constexpr std::string_view kPages = "pages";
 constexpr std::string_view kBuffer = "buffer";
 
-// The name of what is loaded `at` bytes into what `name` names.
-std::string Loaded(std::string_view name, int64_t at) {
-  return absl::StrCat(name, "[", at, "]");
+// The name of the `bits` bits that are loaded `at` bytes into what `name`
+// names.
+std::string Loaded(std::string_view name, int64_t at, int64_t bits) {
+  return absl::StrCat(name, "[", at, ":", bits, "]");
+}
+std::string Loaded(std::string_view name, const FieldDecl *absl_nonnull field) {
+  return Loaded(name, OffsetOf(field), WidthOf(field));
 }
 
 std::string Argument(int i) { return absl::StrCat("in_args[", i, "]"); }
@@ -77,7 +81,9 @@ struct Layout {
   int64_t argument = 0;  // the size of one of in_args
   int64_t size = 0;      // in one of them
   int64_t value = 0;
-  int64_t unique = 0;      // in the request, as `header`
+  int64_t size_width = 0;  // in bits
+  int64_t value_width = 0;
+  std::string unique;      // the name of the header's, in the request
   bool zero_copy = false;  // whether a request can have it
   int count = 0;           // how many in_args has
   const clang::RecordDecl *absl_nullable ring = nullptr;  // what `headers` is
@@ -112,20 +118,25 @@ std::optional<Layout> LayoutOf(const clang::RecordDecl *absl_nullable request,
   if (size == nullptr || value == nullptr) {
     return std::nullopt;
   }
-  return Layout{.args = Loaded(kRequest, OffsetOf(args)),
-                .headers = Loaded(kEntry, OffsetOf(headers)),
-                .payload = Loaded(kEntry, OffsetOf(payload)),
-                .header = OffsetOf(in) + OffsetOf(header),
-                .header_size = SizeOf(header->getType(), context),
-                .in_args = OffsetOf(in_args),
-                .argument = SizeOf(array->getElementType(), context),
-                .size = OffsetOf(size),
-                .value = OffsetOf(value),
-                .unique = OffsetOf(in) + OffsetOf(header) + OffsetOf(unique),
-                .zero_copy = FieldNamed(RecordOf(args->getType()),
-                                        "zero_copy") != nullptr,
-                .count = static_cast<int>(array->getSize().getZExtValue()),
-                .ring = RecordOf(headers->getType())};
+  return Layout{
+      .args = Loaded(kRequest, args),
+      .headers = Loaded(kEntry, headers),
+      .payload = Loaded(kEntry, payload),
+      .header = OffsetOf(in) + OffsetOf(header),
+      .header_size = SizeOf(header->getType(), context),
+      .in_args = OffsetOf(in_args),
+      .argument = SizeOf(array->getElementType(), context),
+      .size = OffsetOf(size),
+      .value = OffsetOf(value),
+      .size_width = WidthOf(size),
+      .value_width = WidthOf(value),
+      .unique =
+          Loaded(kRequest, OffsetOf(in) + OffsetOf(header) + OffsetOf(unique),
+                 WidthOf(unique)),
+      .zero_copy =
+          FieldNamed(RecordOf(args->getType()), "zero_copy") != nullptr,
+      .count = static_cast<int>(array->getSize().getZExtValue()),
+      .ring = RecordOf(headers->getType())};
 }
 
 // A request, as far as what is copied turns on it.
@@ -291,7 +302,9 @@ Val RingRunner::Load(State &s, const Val &address,
   if (first && shape_.no_first) {
     return Val::Int(0);
   }
-  return s.New({.nonzero = first, .field = Loaded(in.field, address.n)});
+  int64_t width = WidthOf(lvalue, Context());
+  return s.New({.nonzero = first && width == layout_.size_width,
+                .field = Loaded(in.field, address.n, width)});
 }
 
 void RingRunner::Store(State &s, const Val &address, Val v,
@@ -329,8 +342,8 @@ std::string RingRunner::ArgumentAt(const std::string &from,
                                    const std::string &size) const {
   for (int i = 0; i < shape_.arguments; ++i) {
     int64_t at = layout_.in_args + (i * layout_.argument);
-    if (from == Loaded(layout_.args, at + layout_.value) &&
-        size == Loaded(layout_.args, at + layout_.size)) {
+    if (from == Loaded(layout_.args, at + layout_.value, layout_.value_width) &&
+        size == Loaded(layout_.args, at + layout_.size, layout_.size_width)) {
       return Argument(i);
     }
   }
@@ -348,7 +361,7 @@ std::string RingRunner::OfEntry(
   }
   Val said = FieldOfBase(s, at, flags);
   std::string name = NameOfValue(s, FieldOfBase(s, at, id));
-  return name == Loaded(kRequest, layout_.unique) && said.kind == Kind::kInt
+  return name == layout_.unique && said.kind == Kind::kInt
              ? absl::StrCat("commit_id:in.h.unique,flags:", said.n)
              : "";
 }
@@ -469,9 +482,10 @@ RingRunner::Outcomes RingRunner::CopyToPayload(State s, bool pages,
   if (pages) {
     // The last argument's size is how many bytes the pages have.
     std::string last =
-        Loaded(layout_.args, layout_.in_args +
-                                 ((shape_.arguments - 1) * layout_.argument) +
-                                 layout_.size);
+        Loaded(layout_.args,
+               layout_.in_args + ((shape_.arguments - 1) * layout_.argument) +
+                   layout_.size,
+               layout_.size_width);
     what = NameOfValue(s, given[1]) == last ? std::string(kPages) : "";
   } else {
     what = WhatIs(s, given[1], given[2]);
