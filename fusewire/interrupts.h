@@ -34,15 +34,20 @@ class Interrupts {
   Interrupts &operator=(Interrupts &&) = delete;
   virtual ~Interrupts();
 
-  // The FUSE request of unique `unique` begins and ends being served
-  // (fuse_dispatch.cc's Serve). They nest only in the forged-request
+  // The FUSE request of unique `unique`, which thread `caller` sent (0: one
+  // that dcfs cannot see), begins and ends being served (fuse_dispatch.cc's
+  // Serve). They nest only in the forged-request
   // harness, which runs requests inside other requests' syscalls.
-  virtual void Begin(uint64_t /*unique*/) {}
+  virtual void Begin(uint64_t /*unique*/, uint32_t /*caller*/) {}
   virtual void End() {}
 
   // Whether the request being served was interrupted. Only interruption
   // points ask.
   virtual bool Interrupted() { return false; }
+
+  // Whether it was, by a signal that ends the caller's program. False if that
+  // cannot be told.
+  virtual bool Killed() { return false; }
 };
 
 // Never interrupted: what a Context starts with. Stateless.

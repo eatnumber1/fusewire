@@ -11,6 +11,7 @@
 
 #include <linux/fuse.h>
 #include <sys/types.h>
+#include <sys/wait.h>
 
 #include "absl/base/nullability.h"
 #include "absl/status/statusor.h"
@@ -70,6 +71,7 @@
 #include "fusewire/fuse_request.h"
 #include "fusewire/fuse_wire.h"
 #include "fusewire/init_choice.h"
+#include "fusewire/proc_dir.h"
 #include "fusewire/session_loop.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
@@ -101,6 +103,11 @@ struct Script {
   // interrupted, and what it answered.
   SessionLoop *absl_nullable loop = nullptr;
   std::vector<bool> interrupted;
+  // The thread that sends the statfs requests, whether each point asks if a
+  // signal ends its program, and what it found.
+  uint32_t caller = 0;
+  bool asks_whether_killed = false;
+  std::vector<bool> killed;
   // How many of the statfs requests, first first, drain the device.
   int draining_statfs = 1;
   // How many interruption points the first draining statfs has: each
@@ -293,7 +300,7 @@ class FakeStatfs final : public RequestHandler {
     script_.uniques.push_back(script_.slot);
     if (const auto *lookup = std::get_if<LookupRequest>(&request.body)) {
       script_.lookup_names.emplace_back(lookup->name);
-      script_.loop->Begin(request.header.unique);
+      script_.loop->Begin(request.header.unique, request.header.pid);
       script_.interrupted.push_back(script_.loop->Interrupted());
       script_.loop->End();
       script_.lookup_names.emplace_back(lookup->name);
@@ -304,9 +311,13 @@ class FakeStatfs final : public RequestHandler {
       --script_.draining_statfs;
       int points = std::exchange(script_.points_in_first_statfs, 1);
       script_.loop->Begin(script_.point_unique != 0 ? script_.point_unique
-                                                    : request.header.unique);
+                                                    : request.header.unique,
+                          script_.caller);
       for (int i = 0; i < points; ++i) {
         script_.interrupted.push_back(script_.loop->Interrupted());
+        if (script_.asks_whether_killed) {
+          script_.killed.push_back(script_.loop->Killed());
+        }
       }
       script_.loop->End();
       if (std::exchange(script_.term_after_drain, false)) {
@@ -733,7 +744,9 @@ absl::Status RunLoop(Script &script, bool set_callback = true,
   {
     ScriptSink sink(script);
     FakeStatfs statfs(script);
-    SessionLoop loop(source, script.slot, sink, statfs, termination);
+    ASSIGN_OR_RETURN(ProcDir proc, ProcDir::Open());
+    SessionLoop loop(source, script.slot, sink, statfs, termination,
+                     std::move(proc));
     script.loop = &loop;
     if (set_callback) {
       loop.SetOnInit([&script, fails = before.on_init_fails] {
@@ -1331,6 +1344,39 @@ TEST(SessionLoopDrainTest, AForgetReadAheadComesBeforeTheRequestsReadWithIt) {
   EXPECT_THAT(script.uniques, ElementsAre(kInitUnique, kFirst, kSecond));
   EXPECT_THAT(script.events, ElementsAre("init", "write", "on_init", "write",
                                          "forget", "write"));
+}
+
+// A caller whose program a signal ends is told from one that only got a signal.
+// The child stands in for it: stopped, it keeps its SIGTERM pending.
+TEST(SessionLoopDrainTest, ACallerThatASignalEndsIsKilled) {
+  ASSERT_OK_AND_ASSIGN(pid_t child, syscalls::fork());
+  if (child == 0) {
+    LogIfFailed(syscalls::kill(syscalls::getpid(), SIGSTOP),
+                "the child is not stopped");
+    syscalls::_exit(0);
+  }
+  int status = 0;
+  ASSERT_THAT(syscalls::waitpid(child, &status, WUNTRACED), IsOk());
+  auto killed = [](pid_t caller, bool interrupted) {
+    constexpr uint64_t kFirst = kInitUnique + kUniqueStep;
+    Script script;
+    script.caller = static_cast<uint32_t>(caller);
+    script.asks_whether_killed = true;
+    script.requests = {InitRequest(), StatfsRequest(kFirst)};
+    if (interrupted) script.requests.push_back(InterruptMessage(kFirst));
+    script.requests.emplace_back("");
+    EXPECT_THAT(RunLoop(script), IsOk());
+    EXPECT_THAT(script.interrupted, ElementsAre(interrupted));
+    return script.killed == std::vector<bool>{true};
+  };
+  EXPECT_FALSE(killed(child, true));
+  ASSERT_THAT(syscalls::kill(child, SIGTERM), IsOk());
+  EXPECT_TRUE(killed(child, true));
+  EXPECT_FALSE(killed(child, false));
+  EXPECT_FALSE(killed(0, true));
+  ASSERT_THAT(syscalls::kill(child, SIGKILL), IsOk());
+  ASSERT_THAT(syscalls::waitpid(child, &status, 0), IsOk());
+  EXPECT_FALSE(killed(child, true));
 }
 
 // An INTERRUPT naming no request read and not answered cannot come from a

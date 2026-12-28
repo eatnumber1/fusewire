@@ -32,6 +32,7 @@
 #include "bedrock/status.h"
 #include "bedrock/syscalls.h"
 #include "fusewire/chown_calls.h"
+#include "fusewire/deadly_signal.h"
 
 namespace dcfs {
 namespace {
@@ -137,6 +138,11 @@ absl::StatusOr<std::string> ProcDir::ReadMyMountinfo() const {
 absl::StatusOr<ProcCredentials> ProcDir::ReadCredentials(pid_t tid) const {
   ASSIGN_OR_RETURN(std::string status, ReadFile(TaskEntry(tid, "status")));
   return ParseProcStatus(status);
+}
+
+absl::StatusOr<bool> ProcDir::HasADeadlySignal(pid_t tid) const {
+  ASSIGN_OR_RETURN(std::string status, ReadFile(TaskEntry(tid, "status")));
+  return ShowsADeadlySignal(status);
 }
 
 absl::StatusOr<bool> ProcDir::IsKernelThread(pid_t tid) const {

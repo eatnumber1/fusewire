@@ -59,6 +59,7 @@
 #include "fusewire/fuse_wire.h"
 #include "fusewire/interrupts.h"
 #include "fusewire/kernel_cache.h"
+#include "fusewire/proc_dir.h"
 
 namespace dcfs {
 
@@ -119,8 +120,10 @@ class SessionLoop final : public Interrupts, public KernelCache {
   // INIT reply (Init) and ends the session (Destroy). `termination` is the
   // flag the daemon's termination-signal handlers set
   // (bedrock/termination_signals.h), and Run sets it on a signal it reads.
+  // `proc` tells of the callers' signals (Killed): with none opened, nothing.
   SessionLoop(MessageSource &source, uint64_t &unique_out, ReplySink &sink,
-              RequestHandler &handler, TerminationFlag &termination);
+              RequestHandler &handler, TerminationFlag &termination,
+              ProcDir proc = ProcDir());
   ~SessionLoop() override = default;
   SessionLoop(const SessionLoop &) = delete;
   SessionLoop &operator=(const SessionLoop &) = delete;
@@ -199,11 +202,12 @@ class SessionLoop final : public Interrupts, public KernelCache {
   // none.
   void WorkIsLeft() { work_left_ = true; }
 
-  void Begin(uint64_t unique) override;
+  void Begin(uint64_t unique, uint32_t caller) override;
   void End() override;
   // Drains /dev/fuse (see the top of this file), then says whether an
   // INTERRUPT named the request being served.
   bool Interrupted() override;
+  bool Killed() override;
 
   // FUSE_NOTIFY_INVAL_INODE with a negative offset: the attributes only. It
   // takes no lock a request being served holds (fc->killsb shared,
@@ -319,9 +323,14 @@ class SessionLoop final : public Interrupts, public KernelCache {
   // and the ones read ahead (queued_). Whether an INTERRUPT named each.
   // Every message ServeMessage serves leaves it.
   absl::flat_hash_map<uint64_t, bool> unanswered_;
-  // The uniques of the requests being served, innermost last (one at a time
-  // in the blocking loop; Begin and End pair like a stack).
-  std::vector<uint64_t> serving_;
+  // The requests being served, innermost last (one at a time in the blocking
+  // loop; Begin and End pair like a stack).
+  struct Served {
+    uint64_t unique;
+    uint32_t caller;
+  };
+  std::vector<Served> serving_;
+  ProcDir proc_;
   // The buffers the loop's reads fill: ReadBufferSize's bytes each
   // (fusewire/init_choice.h), so every request the kernel may send after
   // the INIT reply fits (AnswerInit refuses a choice they cannot hold).

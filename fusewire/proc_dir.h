@@ -48,6 +48,11 @@ class ProcDir final {
   // has exited.
   absl::StatusOr<bool> IsKernelThread(pid_t tid) const;
 
+  // Whether a signal that ends the program of thread `tid` waits for it
+  // (ShowsADeadlySignal of <tid>/task/<tid>/status). An error if the thread has
+  // exited.
+  absl::StatusOr<bool> HasADeadlySignal(pid_t tid) const;
+
   // Whether thread `tid`, which waits for the reply to a request, waits in a
   // chown of nobody new (IsAChownOfNobodyNew of <tid>/task/<tid>/syscall). It
   // may not have gone to sleep yet: then this waits until it has. False of a
