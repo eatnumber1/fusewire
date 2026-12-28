@@ -50,6 +50,9 @@ typedef unsigned long u64;
 #define assert_that(c) do { if (!(c)) fail(); } while (0)
 _Noreturn void fail(void);
 void look(void *p);
+struct lim { unsigned deepest; };
+struct box { struct lim more[2]; struct lim lim; };
+struct box *spare(void);
 void *alloc(unsigned size);
 _Bool capable(int what);
 struct fuse_init_in { u32 major; u32 flags; u32 flags2; };
@@ -64,6 +67,7 @@ struct fuse_conn {
   unsigned is_virtiofs:1; unsigned old:1; unsigned deep:1; unsigned dirty:1; unsigned max_write; unsigned max_pages;
   unsigned limit; unsigned timeout; unsigned least; int initialized; void *ring;
   struct super_block *sb;
+  struct box box; union { struct { unsigned low; }; unsigned high; };
 };
 struct fuse_init_args { struct fuse_init_in in; struct fuse_init_out out; };
 struct param { unsigned pages; _Bool ring; };
@@ -266,6 +270,12 @@ TEST(InitFlagsTest, AStoreByAssembly) {
   EXPECT_EQ(RowsOf(code), RowsOf(Code()));
 }
 
+TEST(InitFlagsTest, ALoopThatCounts) {
+  EXPECT_EQ(RowsWith("fc->ring = alloc(16);",
+                     "for (int i = 0; i < 3; i++) look(fc);"),
+            RowsOf(Code()));
+}
+
 TEST(InitFlagsTest, WhatIsNotKnownIsRefused) {
   struct Case {
     std::string_view from;
@@ -314,6 +324,18 @@ TEST(InitFlagsTest, WhatIsNotKnownIsRefused) {
            {.from = "fc->least = seconds * HZ;",
             .to = "fc->least++;",
             .why = "fuse_conn.least: it stores what is not known"},
+           {.from = "fc->ring = alloc(16);",
+            .to = "for (;;) look(fc);",
+            .why = "it has a loop that no path leaves"},
+           {.from = "fc->ring = alloc(16);",
+            .to = "fc->box.lim.deepest = arg->minor; fc->box = *spare();",
+            .why = "it stores a whole struct: fc->box"},
+           {.from = "fc->ring = alloc(16);",
+            .to = "fc->low = arg->minor; fc->high = 1;",
+            .why = "it stores in a union: "},
+           {.from = "fc->least = seconds * HZ;",
+            .to = "look(&fc->least); if (fc->least) fc->deep = 1;",
+            .why = "it gives `fuse_conn.least` to look"},
            {.from = "limit_it(&max_user);",
             .to = "max_user = 9;",
             .why = "it changes `max_user`, which it asks too"},

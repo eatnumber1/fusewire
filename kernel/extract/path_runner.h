@@ -12,6 +12,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "absl/base/nullability.h"
@@ -136,6 +137,8 @@ class PathRunner {
   int steps_ = 0;
 
  private:
+  std::vector<std::pair<PathState, const clang::CFGBlock *>> After(
+      PathState s, const clang::CFGBlock &block, const PathBody &body);
   std::vector<PathState> RunBlock(PathState s, const clang::CFGBlock &block,
                                   const PathBody &body);
   std::vector<PathState> StepOne(PathState s,
