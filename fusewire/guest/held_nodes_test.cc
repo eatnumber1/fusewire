@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // The nodes and open files that a FileSystemServer keeps, against what each
-// kernel counts: it is the kernel that forgets and releases them here.
+// kernel counts: it is the kernel that forgets and releases them here. The
+// locks too that it has the file system keep.
 #include <fcntl.h>
 #include <linux/fuse.h>
 #include <linux/stat.h>
@@ -10,7 +11,10 @@
 #include <cerrno>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
+#include <future>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -33,6 +37,7 @@
 #include "bedrock/syscalls.h"
 #include "bedrock/testonly/assert_ok_and_assign.h"
 #include "bedrock/testonly/files.h"
+#include "bedrock/thread.h"
 #include "fusewire/connection.h"
 #include "fusewire/file_system.h"
 #include "fusewire/file_system_server.h"
@@ -44,6 +49,7 @@
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "ringwork/co.h"
+#include "ringwork/event.h"
 #include "test/qemu/guest/exported_handle.h"
 
 namespace fusewire {
@@ -204,8 +210,64 @@ class OneDirectory final {
     }
     co_return absl::OkStatus();
   }
+  // Keeps one lock at a time, of any file and range.
+  co::Co<absl::StatusOr<std::optional<dcfs::FileLock>>> Getlk(
+      const Header &, OpenFile &, const dcfs::GetlkRequest &request)
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    co_return LockAgainst(request.owner);
+  }
+  co::Co<absl::Status> Setlk(const Header &, OpenFile &,
+                             const dcfs::SetlkRequest &request)
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    if (request.lock.type == F_UNLCK) {
+      Unlock(request.owner);
+      co_return absl::OkStatus();
+    }
+    while (HeldEvent unlocked = TryLock(request)) {
+      if (!request.wait) co_return bedrock::ErrnoToStatus(EAGAIN, "locked");
+      absl::Status waited = co_await unlocked->Wait();
+      if (!waited.ok()) co_return waited;
+    }
+    co_return absl::OkStatus();
+  }
+  void WaitUntilALockIsWaitedFor() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    absl::MutexLock lock(mutex_);
+    mutex_.Await(absl::Condition(&lock_waited_for_));
+  }
 
  private:
+  // The event that one lock ends. Owned by the lock and by each request that
+  // waits for its end: such a request may still wait when the next lock is
+  // taken, and no one of them is always the last.
+  using HeldEvent = std::shared_ptr<co::Event>;
+
+  std::optional<dcfs::FileLock> LockAgainst(uint64_t owner)
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    absl::MutexLock lock(mutex_);
+    if (!locked_ || lock_owner_ == owner) return std::nullopt;
+    return lock_;
+  }
+  // Takes the lock, or gives what happens when the one in its way ends.
+  absl_nullable HeldEvent TryLock(const dcfs::SetlkRequest &request)
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    absl::MutexLock lock(mutex_);
+    if (locked_ && lock_owner_ != request.owner) {
+      lock_waited_for_ = request.wait;
+      return unlocked_;
+    }
+    // Owned as HeldEvent says.
+    if (!locked_) unlocked_ = std::make_shared<co::Event>();
+    locked_ = true;
+    lock_ = request.lock;
+    lock_owner_ = request.owner;
+    return nullptr;
+  }
+  void Unlock(uint64_t owner) ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    absl::MutexLock lock(mutex_);
+    if (!locked_ || lock_owner_ != owner) return;
+    locked_ = false;
+    unlocked_->Set();
+  }
   // The attributes of the root and of what New made.
   struct stat Attributes(uint64_t id) ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
     absl::MutexLock lock(mutex_);
@@ -265,14 +327,21 @@ class OneDirectory final {
   uint64_t last_id_ ABSL_GUARDED_BY(mutex_) = FUSE_ROOT_ID;
   absl::flat_hash_map<uint64_t, mode_t> types_ ABSL_GUARDED_BY(mutex_);
   absl::btree_map<std::string, uint64_t> names_ ABSL_GUARDED_BY(mutex_);
+  bool locked_ ABSL_GUARDED_BY(mutex_) = false;
+  dcfs::FileLock lock_ ABSL_GUARDED_BY(mutex_);
+  uint64_t lock_owner_ ABSL_GUARDED_BY(mutex_) = 0;
+  absl_nullable HeldEvent unlocked_ ABSL_GUARDED_BY(mutex_);
+  bool lock_waited_for_ ABSL_GUARDED_BY(mutex_) = false;
 };
 
-// Every read of a directory then asks for nodes too.
-absl::StatusOr<dcfs::InitChoice> GrantReaddirplusAndExport(
+// Every read of a directory then asks for nodes too, and the kernel keeps no
+// lock.
+absl::StatusOr<dcfs::InitChoice> GrantReaddirplusExportAndLocks(
     const dcfs::InitOffer &offer) {
   dcfs::InitGrants grants(offer);
   grants.Grant(dcfs::InitFlag::kDoReaddirplus);
   grants.Grant(dcfs::InitFlag::kExportSupport);
+  grants.Grant(dcfs::InitFlag::kPosixLocks);
   return dcfs::InitChoice{.grants = grants, .limits = {}};
 }
 
@@ -292,7 +361,7 @@ class HeldNodesTest : public ::testing::Test {
     ASSERT_OK_AND_ASSIGN(stop_, bedrock::syscalls::eventfd(0));
     ASSERT_OK_AND_ASSIGN(
         connection_,
-        Connection::Start(device_, mountpoint_, &GrantReaddirplusAndExport,
+        Connection::Start(device_, mountpoint_, &GrantReaddirplusExportAndLocks,
                           server_, *pool_));
   }
   void TearDown() override {
@@ -403,6 +472,53 @@ TEST_F(HeldNodesTest, AProgramGetsTheTimeAFileWasMade) {
                 absl::Nanoseconds(found.stx_btime.tv_nsec),
             kBirth);
   EXPECT_EQ(found.stx_mode, S_IFREG | S_IRWXU);
+}
+
+// No proof: tried //proofs, which has what a lock's request and answer say, but
+// not when the kernel asks and what it tells the program. The locks are those
+// of open files, so that one process has two owners.
+TEST_F(HeldNodesTest, TheFileSystemKeepsTheLocksOfAFile) {
+  files_.Put("file", S_IFREG);
+  ASSERT_OK_AND_ASSIGN(bedrock::FileDescriptor first,
+                       bedrock::syscalls::open(Path("file"), O_RDWR));
+  ASSERT_OK_AND_ASSIGN(bedrock::FileDescriptor second,
+                       bedrock::syscalls::open(Path("file"), O_RDWR));
+  constexpr off_t kStart = 5;
+  constexpr off_t kLength = 7;
+  struct flock lock = {.l_type = F_WRLCK,
+                       .l_whence = SEEK_SET,
+                       .l_start = kStart,
+                       .l_len = kLength,
+                       .l_pid = 0};
+  ASSERT_THAT(bedrock::syscalls::fcntl<F_OFD_SETLK>(first, lock), IsOk());
+  EXPECT_EQ(bedrock::StatusToErrno(
+                bedrock::syscalls::fcntl<F_OFD_SETLK>(second, lock)),
+            EAGAIN);
+  // As a process, which is told of another's.
+  ASSERT_OK_AND_ASSIGN(struct flock held,
+                       bedrock::syscalls::fcntl<F_GETLK>(second, lock));
+  EXPECT_EQ(held.l_type, F_WRLCK);
+  EXPECT_EQ(held.l_start, kStart);
+  EXPECT_EQ(held.l_len, kLength);
+  // The kernel, if it kept the lock itself, would say -1, and the wait below
+  // would not end.
+  ASSERT_EQ(held.l_pid, bedrock::syscalls::getpid());
+
+  // One that waits gets it when the first ends.
+  std::promise<absl::Status> taken;
+  ASSERT_OK_AND_ASSIGN(
+      bedrock::Thread program,
+      bedrock::Thread::Start({.name = "program"}, [&second, &lock, &taken] {
+        taken.set_value(bedrock::syscalls::fcntl<F_OFD_SETLKW>(second, lock));
+      }));
+  files_.WaitUntilALockIsWaitedFor();
+  struct flock unlock = lock;
+  unlock.l_type = F_UNLCK;
+  EXPECT_THAT(bedrock::syscalls::fcntl<F_OFD_SETLK>(first, unlock), IsOk());
+  EXPECT_THAT(taken.get_future().get(), IsOk());
+  EXPECT_EQ(bedrock::StatusToErrno(
+                bedrock::syscalls::fcntl<F_OFD_SETLK>(first, lock)),
+            EAGAIN);
 }
 
 }  // namespace
