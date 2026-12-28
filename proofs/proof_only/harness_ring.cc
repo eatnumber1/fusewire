@@ -15,6 +15,7 @@
 #include <optional>
 #include <span>
 #include <string_view>
+#include <utility>
 
 #include "bedrock/span_of.h"
 #include "fusewire/decoder_reference.h"
@@ -46,16 +47,6 @@ constexpr bool HasALaterStruct(std::span<const RowItem> row) {
 }
 static_assert(!HasALaterStruct(kRow), "a struct that is no opcode header");
 
-// The most the payload takes: the row's other parts, and a tail.
-constexpr size_t PayloadCapacity(std::span<const RowItem> row) {
-  size_t total = kTail;
-  for (const RowItem &item : row) {
-    if (item.kind != RowItemKind::kStruct) total += Room(item, NAME_MAX_LEN);
-  }
-  return total;
-}
-constexpr size_t kMaxPayload = PayloadCapacity(kRow);
-
 // Whether `len` is that of a request of `row` whose payload has `payload`
 // bytes. Where nothing follows the row's struct, a later kernel may send a
 // longer one, whose end is ignored, up to all of `op_in`.
@@ -74,27 +65,31 @@ int main() {
   shape.items.reserve(dcfs::kRow.size());
   for (const dcfs::RowItem &item : dcfs::kRow) shape.items.push_back(item);
   // The opcode header and the payload one after the other, as the device has
-  // them; the payload is at the end, so that a read past it leaves the buffer.
-  dcfs::Symbolic<dcfs::kOpHeader + dcfs::kMaxPayload> symbolic;
-  dcfs::Symbolic<dcfs::kHeader> header_bytes;
-  dcfs::Symbolic<dcfs::kOpIn> op_in;
-  size_t size = dcfs::FirstLength(0, dcfs::kMaxPayload);
-  std::span<const char> args = symbolic.Message(dcfs::kOpHeader + size);
+  // them; the payload ends where the allocation does, so that a read past it
+  // leaves it.
+  size_t size = dcfs::AnySize("size");
+  dcfs::Assume(std::in_range<ptrdiff_t>(dcfs::kOpHeader + size));
+  dcfs::AnyBytes args_bytes(dcfs::kOpHeader + size);
+  dcfs::AnyBytes header_bytes(dcfs::kHeader);
+  dcfs::AnyBytes op_in(dcfs::kOpIn);
+  std::span<const char> args = args_bytes.bytes();
   std::span<const char> payload = args.subspan(dcfs::kOpHeader);
-  std::ranges::copy(args.first(dcfs::kOpHeader), op_in.bytes.begin());
-  std::span<const char> header = header_bytes.Message(dcfs::kHeader);
+  std::ranges::copy(args.first(dcfs::kOpHeader), op_in.writable().begin());
+  std::span<const char> header = header_bytes.bytes();
   dcfs::AssumeOpcode(header, dcfs::kOpcode);
 
   auto in = dcfs::Load<fuse_in_header>(header);
   bool right_length = dcfs::IsLengthOf(dcfs::kRow, size, in.len);
-  std::optional<dcfs::RowLayout> layout =
-      dcfs::PlaceInRow(shape, std::string_view(args.data(), args.size()));
-  bool expect = dcfs::kOpcode != FUSE_INIT && in.total_extlen == 0 &&
-                right_length && layout.has_value();
+  // Where the row places the parts matters only of a request that the rest lets
+  // through: any other is to be refused.
+  std::optional<dcfs::RowLayout> layout;
+  if (dcfs::kOpcode != FUSE_INIT && in.total_extlen == 0 && right_length) {
+    layout =
+        dcfs::PlaceInRow(shape, std::string_view(args.data(), args.size()));
+  }
 
-  auto decoded = dcfs::DecodeRingRequest(
-      header, std::span<const char>(op_in.bytes), payload);
-  dcfs::Check(decoded.ok() == expect, "verdict");
+  auto decoded = dcfs::DecodeRingRequest(header, op_in.bytes(), payload);
+  dcfs::Check(decoded.ok() == layout.has_value(), "verdict");
 #ifdef VACUITY_ACCEPT
   if (decoded.ok()) dcfs::Check(false, "vacuity-accept");
 #endif

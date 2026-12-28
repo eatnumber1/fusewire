@@ -199,7 +199,7 @@ WireBytes<kFuseInvalInodeSize> EncodeInvalInode(uint64_t nodeid, int64_t offset,
 // fuse_add_direntry_plus write them (lib/fuse_lowlevel.c, libfuse 3.18.2).
 class DirentWriter {
  public:
-  explicit DirentWriter(std::span<char> buffer) : buffer_(buffer) {}
+  explicit DirentWriter(std::span<char> buffer) : rest_(buffer) {}
 
   // The bytes an entry named by `name_size` bytes takes, padding included.
   static constexpr size_t Size(size_t name_size) {
@@ -234,7 +234,8 @@ class DirentWriter {
     return (size + sizeof(uint64_t) - 1) & ~(sizeof(uint64_t) - 1);
   }
 
-  std::span<char> buffer_;
+  // The buffer behind the entries written so far, and their bytes.
+  std::span<char> rest_;
   size_t used_ = 0;
 };
 

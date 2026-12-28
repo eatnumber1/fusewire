@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // What the crux-llvm harnesses share.
-// Every harness: for one symbolic n, a message of n bytes at the end of a
-// buffer of symbolic bytes (so that a read past its end leaves the buffer and
-// the tool says so), the header's opcode assumed and nothing else of it; the
+// Every harness of the decoder: a message of any length and any bytes, the
+// header's opcode assumed and nothing else of it. No induction is needed for
+// that: neither the decoder nor the expectation has a loop over a name or data
+// (each is a view into the message, whose end memchr or a count of the request
+// says), so a run follows the same few paths whatever the length is. The
 // decoder's verdict and decoded request are checked against the harness's
 // expectation, which includes the header's `len`, `total_extlen` and the
 // session's state.
@@ -11,13 +13,15 @@
 
 #include <linux/fuse.h>
 
-#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <new>
 #include <source_location>
 #include <span>
 #include <string_view>
+#include <utility>
 
+#include "absl/base/nullability.h"
 #include "absl/status/statusor.h"
 #include "bedrock/proof/crucible.h"
 #include "bedrock/span_of.h"
@@ -46,46 +50,43 @@ struct Disproof {
   void operator()(bool condition, std::string_view what) const {
     Check(condition, what);
   }
-};
-
-// The length one run covers: one symbolic length from `lo` to `hi`.
-inline size_t g_symbolic_length = 0;
-inline size_t FirstLength(size_t lo, size_t hi) {
-  g_symbolic_length = static_cast<size_t>(CrucibleInt64("n"));
-  Assume(g_symbolic_length >= lo && g_symbolic_length <= hi);
-  return g_symbolic_length;
-}
-inline size_t LastLength() { return g_symbolic_length; }
-
-// A buffer of symbolic bytes, as big as the longest message of the run; a
-// message of n bytes is its last n.
-template <size_t kSize>
-struct Symbolic {
-  std::array<char, kSize> bytes;
-  Symbolic() { CrucibleHavocMemory(bytes.data(), kSize); }
-  std::span<const char> Message(size_t n) const {
-    return std::span<const char>(bytes).last(n);
+  // `body` of one index below `count`, which is any of them: what is proved of
+  // it is proved of each, without a loop that would have to end.
+  template <typename Body>
+  void ForEach(size_t count, Body body) const {
+    if (count == 0) return;
+    auto i = static_cast<size_t>(CrucibleInt64("i"));
+    Assume(i < count);
+    body(i);
   }
 };
 
-inline constexpr size_t kTail = 8;  // bytes a struct row may be followed by
-
-// The most a part of a row takes: a struct as it is, a name of `name_max`
-// bytes and its NUL, or a payload of that many items (bytes, or
-// BATCH_FORGET's 16-byte forgets).
-constexpr size_t Room(const RowItem &item, size_t name_max) {
-  switch (item.kind) {
-    case RowItemKind::kStruct:
-      return item.size;
-    case RowItemKind::kString:
-      return name_max + 1;
-    case RowItemKind::kPayload:
-    case RowItemKind::kExtension:
-    case RowItemKind::kUnsaid:
-      return name_max * item.size;
-  }
-  return 0;
+// Any size that memory can have: no object is larger (PTRDIFF_MAX), and no
+// proof takes a smaller bound for what it proves of every size.
+inline size_t AnySize(std::string_view what) {
+  auto size = static_cast<size_t>(CrucibleInt64(what.data()));
+  Assume(std::in_range<ptrdiff_t>(size));
+  return size;
 }
+
+// `size` bytes, each of any value, in an allocation of exactly that size: the
+// tool finds a read before their start or past their end. The size may be a
+// symbol, so one run is of every size.
+class AnyBytes {
+ public:
+  explicit AnyBytes(size_t size)
+      : bytes_(SpanOf(static_cast<char *absl_nonnull>(::operator new(size)),
+                      size)) {
+    CrucibleHavocMemory(bytes_.data(), bytes_.size());
+  }
+  // Never freed: a run is one main(), and the tool does not look for leaks.
+
+  std::span<const char> bytes() const { return bytes_; }
+  std::span<char> writable() { return bytes_; }
+
+ private:
+  std::span<char> bytes_;
+};
 
 // The opcode of the message's header, assumed; the rest of it is the
 // expectation's (ExpectedByHeader).
