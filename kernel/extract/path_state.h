@@ -1,0 +1,142 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+//
+// What is known at one point of one path through a function and those that
+// called it, for who follows the references that a count counts
+// (references.h): abstract values, and the memory they are in.
+#ifndef KERNEL_EXTRACT_PATH_STATE_H_
+#define KERNEL_EXTRACT_PATH_STATE_H_
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "absl/base/nullability.h"
+#include "absl/container/btree_map.h"
+#include "absl/container/btree_set.h"
+#include "clang/AST/Decl.h"
+#include "clang/AST/Expr.h"
+#include "clang/AST/Stmt.h"
+
+namespace dcfs {
+
+// An abstract value, or the address of an lvalue.
+struct PathValue {
+  enum class Kind : uint8_t {
+    kAny,
+    kInt,      // `n`
+    kNonZero,  // some number but 0
+    kError,    // ERR_PTR of one
+    kPointer,  // `n` bytes past the start of `base`, or a number not known
+    kWithin,   // somewhere in `base`
+    kTruth,    // whether what `n` past `base` is is not 0, or is, by `negated`
+    kStatic    // `n` bytes into `decl`, a function or a variable at file scope
+  };
+  Kind kind = Kind::kAny;
+  int64_t n = 0;
+  int base = -1;
+  bool negated = false;
+  const clang::ValueDecl *absl_nullable decl = nullptr;
+
+  static PathValue Int(int64_t n) { return {.kind = Kind::kInt, .n = n}; }
+  static PathValue NonZero() { return {.kind = Kind::kNonZero}; }
+  static PathValue At(int base, int64_t n) {
+    return {.kind = Kind::kPointer, .n = n, .base = base};
+  }
+  bool IsZero() const { return kind == Kind::kInt && n == 0; }
+};
+
+// A base (PathState::bases), and how far into it.
+using PathCell = std::pair<int, int64_t>;
+
+// What is known of what a pointer or a number that is not known is, or of a
+// local variable.
+struct PathBase {
+  const clang::VarDecl *absl_nullable var = nullptr;  // the local variable
+  bool nonzero = false;
+  bool zeroed = false;     // where no cell says so, it is 0
+  bool allocated = false;  // by a call on this path
+  // Of an object with the count, which is `at` bytes past the base:
+  std::optional<int64_t> at = std::nullopt;
+  int first = 0;         // whether this path has the reference it was made with
+  int taken = 0;         // the references this path took, and has
+  bool counted = false;  // its count was set
+  bool filled = false;   // a request was made of what it sends
+  bool empty = false;    // it has nothing to send
+  bool ended = false;    // its count did, on this path
+  bool dropped = false;  // the reference it was made with was, on this path
+  bool in_file = false;  // it was stored in a file's private_data
+  bool own = false;      // nobody else stores in this memory
+  int sent_by = -1;      // of what such an object sends, that object
+  // Where in memory that others have it was loaded from, and the field.
+  std::optional<PathCell> from = std::nullopt;
+  std::string field = {};
+};
+
+struct PathFrame {
+  absl::btree_map<const clang::Stmt *, PathValue> values = {};
+  absl::btree_map<const clang::VarDecl *, int> locals = {};
+  PathValue returned = {};
+};
+
+// A pointer to an object with the count, stored in a field that holds a
+// reference, whose reference is yet to be found; or, of a reference that was
+// dropped, the memory that is yet to be freed.
+struct PathDebt {
+  PathCell cell;
+  int object = -1;
+  std::string field = {};
+};
+
+struct PathState {
+  absl::btree_map<int, PathBase> bases = {};
+  absl::btree_map<PathCell, PathValue> cells = {};
+  std::vector<PathFrame> frames = {};
+  std::vector<PathDebt> stored = {};  // to find a reference for
+  std::vector<PathDebt> unfreed = {};
+  int next = 0;
+  bool gave = false;    // a reference is left with who called
+  bool closed = false;  // an object of a file's was dropped
+
+  int NewBase(PathBase b = {});
+  PathValue New(PathBase b = {});
+  bool IsLocal(int base) const { return bases.at(base).var != nullptr; }
+  bool IsShared(int base) const {
+    return !IsLocal(base) && !bases.at(base).own;
+  }
+
+  // The cells of `base`, in the order of where they are.
+  std::vector<std::pair<PathCell, PathValue>> CellsOf(int base) const;
+  // The bases of the variables of functions that `v` leads to.
+  absl::btree_set<int> LocalsFrom(const PathValue &v) const;
+  // Forgets the cells that are `so`.
+  template <typename Predicate>
+  void EraseCells(Predicate so) {
+    absl::erase_if(cells, so);
+  }
+  // Forgets what memory that others may have holds.
+  void DropShared();
+
+  // The value of `e` in the function that runs.
+  PathValue Get(const clang::Expr *absl_nonnull e) const;
+  // Where `var`, one of its variables, is.
+  int LocalOf(const clang::VarDecl *absl_nonnull var);
+
+  // Whether `v` is not 0; nothing when that is not known.
+  std::optional<bool> Truth(const PathValue &v) const;
+  // `v` as 0 or 1, or its opposite.
+  PathValue TruthOf(PathValue v, bool negate) const;
+  // Learns that `v` is not 0, or is; whether that may be.
+  bool Learn(const PathValue &v, bool nonzero);
+
+  // Gives each base another name, in the order they are reached, and drops
+  // those that are not: two states that differ in names alone are one.
+  void Rename();
+  // The state as one string, once it is renamed.
+  std::string Key() const;
+};
+
+}  // namespace dcfs
+
+#endif  // KERNEL_EXTRACT_PATH_STATE_H_

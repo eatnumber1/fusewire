@@ -80,8 +80,8 @@ TEST(TableTest, AFileIsTheHeaderOfTheOldOneAndTheSortedRowsOfItsKind) {
 // An opcode some send of which is not a derived row (a refusal naming it, a
 // hand-built request) is listed once, in numeric order; a refusal or a
 // hand-built request that names no opcode could be any, and is counted, as is a
-// row of an object that was sent before a request was made of it, unless a
-// person read that it never is.
+// row of an object that was sent before a request was made of it, unless it
+// is shown that it never is.
 // Derived rows, consumers and the compat row say nothing of completeness.
 TEST(TableTest, TheIncompleteOpcodesAreThoseOfEverySendNotDerived) {
   std::vector<std::string> rows = {
