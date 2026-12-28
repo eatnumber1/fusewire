@@ -107,6 +107,24 @@ import %workspace%/buildbuddy.bazelrc
 
 try-import %workspace%/user.bazelrc
 
+# `bazel coverage //...` measures the code of fusewire/, with clang's own counters
+# (source-based coverage), by the tests on the host and in guests.
+coverage --combined_report=lcov
+coverage --instrumentation_filter=^//fusewire[/:]
+# Without these two Bazel takes the counters for gcov's and finds none.
+coverage --experimental_use_llvm_covmap
+coverage --experimental_generate_llvm_lcov
+# A count that two threads raise at once is lost without it, and llvm-cov then
+# shows a branch as a negative number.
+coverage --copt=-fprofile-update=atomic
+# A guest writes its counts as it runs, into the file itself, for which the
+# counters have to be where the program can move them.
+coverage --copt=-mllvm
+coverage --copt=-runtime-counter-relocation
+# The filter says what is reported, not what has counters. The programs of the
+# guest have them, because the runtime of a program with none reports an error.
+coverage --per_file_copt=external/.*,-external/[^/]*/(test/qemu|tools/base)/.*@-fno-profile-instr-generate,-fno-coverage-mapping
+
 # The address and undefined-behaviour sanitizers in one build.
 build:sanitize --strip=never
 build:sanitize --copt=-fsanitize=address,undefined
