@@ -1,5 +1,10 @@
 # Write a file system with fusewire
 
+> **The interface is about to change.** A file system will satisfy a C++ concept
+> instead of deriving from `fusewire::FileSystem` and overriding its virtual
+> methods. This page shows what works today, and will be rewritten with that
+> change.
+
 This tutorial writes a file system with one file in it, `greeting`, and mounts
 it. The class takes about 150 lines. You need C++ and Bazel, but no knowledge of
 FUSE.
