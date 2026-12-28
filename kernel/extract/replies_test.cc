@@ -17,6 +17,7 @@
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_split.h"
+#include "absl/strings/substitute.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/Frontend/ASTUnit.h"
 #include "gmock/gmock.h"
@@ -657,6 +658,31 @@ TEST(RepliesTest, ANumberOfAnIoctlIsTheDaemons) {
   EXPECT_THAT(
       RowsOf(absl::StrCat("\n# 1 \"fs/fuse/dev.c\"\n", kIoctl)),
       IsOkAndHolds(ElementsAre(HasSubstr("f reply#1 if `fd == 2` | then"))));
+}
+
+// inode.c's fuse_iget keeps the generation in the VFS's inode, and
+// fuse_get_dentry refuses another one. An object of any other struct of the
+// kernel's own is made for a call.
+TEST(RepliesTest, WhatIsKeptInAnObjectOfTheVfsIsFollowed) {
+  for (std::string_view object : {"inode", "dentry", "super_block"}) {
+    EXPECT_THAT(
+        RowsIn(absl::Substitute(
+                   "\n# 1 \"include/linux/fs.h\"\n"
+                   "struct $0 { unsigned kept; }; extern struct $0 *at;\n"
+                   "# 1 \"fs/fuse/inode.c\"\n"
+                   "int next(void) { return at->kept != 3 ? -5 : 0; }",
+                   object),
+               "at->kept = o->nodeid;"),
+        IsOkAndHolds(Contains(HasSubstr(":next reply#1 if `at->kept != 3`"))))
+        << object;
+  }
+  EXPECT_THAT(RowsIn("\n# 1 \"include/linux/fs.h\"\n"
+                     "struct kiocb { unsigned kept; };"
+                     " extern struct kiocb *at;\n"
+                     "# 1 \"fs/fuse/inode.c\"\n"
+                     "int next(void) { return at->kept != 3 ? -5 : 0; }",
+                     "at->kept = o->nodeid;"),
+              IsOkAndHolds(IsEmpty()));
 }
 
 // What is not followed, each a way for a rule to have no row (design: "The

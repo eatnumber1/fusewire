@@ -162,6 +162,7 @@ ReadFunctions WhatIsRead() {
   return {{"copy_to_user", {.does = Does::kOut, .bytes = 1}},
           {"copy_from_user", {.does = Does::kIn}},
           {"iov_iter_get_pages2", {.does = Does::kPages}},
+          {"import_fixed", {.does = Does::kNothing}},
           {"add_to_pipe", {.does = Does::kOut, .bytes = 1}},
           {"copy_folio_to_iter", {.does = Does::kOut, .bytes = 0}},
           {"fuse_copy_do", {.does = Does::kCopier, .bytes = 1}},
@@ -597,6 +598,15 @@ void import(unsigned long base);
 static void import_payload(struct fuse_ring_ent *ent) {
   import((unsigned long)ent->headers);
 }
+// A number that no function that stores is given is no copy.
+void import_fixed(unsigned long base);
+static unsigned long offset(struct fuse_ring_ent *ent, unsigned long start) {
+  import_fixed((unsigned long)ent->headers);
+  return (unsigned long)ent->headers - start;
+}
+static unsigned long past(struct fuse_ring_ent *ent, unsigned long start) {
+  return (unsigned long)ent->headers + start;
+}
 static void cancel(struct io_uring_cmd *cmd) {
   struct fuse_ring_ent *ent = ent_of(cmd->n);
   if (ent) copy_to_user(ent->headers, "", 1);
@@ -626,6 +636,9 @@ long fuse_do_ioctl(void *folio, struct iov_iter *ii) {
   expected.push_back(
       Row("send_in_task",
           "1 out: to the ring, as `copy_header(ent, &ent->req->in.h)`"));
+  expected.push_back(Row("past",
+                         "1 out: to the ring, not modelled: a user pointer is "
+                         "made something else"));
   expected.push_back(Row("import_payload",
                          "1 out: to the ring, not modelled: a user pointer is "
                          "made something else"));

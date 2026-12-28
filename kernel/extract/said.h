@@ -37,9 +37,10 @@ absl::StatusOr<absl::flat_hash_set<std::string>> SaidRecords(
 // Which values of fs/fuse are made of what the daemon wrote: a field of a
 // record it writes, wherever that is; the locals, the parameters and the
 // results that are given such a value, or a pointer to one; and the fields of
-// fs/fuse's own structs that are, or that are set only where a condition on
-// such a value says so (`fc->no_open = 1` after an ENOSYS), which is how the
-// kernel keeps what an answer said for the next request.
+// fs/fuse's own structs, or of the VFS's inode, dentry and super_block, that
+// are; and those of its own that are set only where a condition on such a
+// value says so (`fc->no_open = 1` after an ENOSYS), which is how the kernel
+// keeps what an answer said for the next request.
 class Said {
  public:
   Said(const FuseProgram &program, absl::flat_hash_set<std::string> records);

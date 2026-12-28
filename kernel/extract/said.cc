@@ -193,6 +193,14 @@ bool SaysItRan(const Stmt *absl_nonnull s, const ASTContext &context) {
                                assign->getRHS()->isEvaluatable(context));
 }
 
+// Whether `field` is of an object that the VFS keeps between requests, which
+// has what fs/fuse stores in it: other code changes it too, as an unlink does
+// the inode's i_nlink, so what is there may be the daemon's.
+bool IsOfTheVfs(const clang::FieldDecl *absl_nonnull field) {
+  std::string_view owner = OwnerOf(field);
+  return owner == "inode" || owner == "super_block" || owner == "dentry";
+}
+
 }  // namespace
 
 Said::Said(const FuseProgram &program, absl::flat_hash_set<std::string> records)
@@ -419,22 +427,23 @@ bool Said::IsOfOneRequest(const clang::RecordDecl *absl_nonnull record) const {
   return false;
 }
 
-// Notes the fields of fs/fuse's own that `s` stores what the daemon wrote in,
-// or anything where a condition on that says so.
+// Notes the fields of fs/fuse's own, or of the VFS's, that `s` stores what the
+// daemon wrote in, and those of its own where it stores anything because a
+// condition on that says so.
 bool Said::Keep(const Stmt *absl_nonnull s, const FuseFunction &f) {
   const auto *assign = llvm::dyn_cast<clang::BinaryOperator>(s);
   bool grew = false;
   for (const clang::FieldDecl *field : StoredBy(s)) {
     std::string name = NameOfField(field);
+    bool own = absl::StartsWith(program_.FileOf(field), "fs/fuse/");
     if (records_.contains(std::string(OwnerOf(field))) ||
-        kept_.contains(name) ||
-        !absl::StartsWith(program_.FileOf(field), "fs/fuse/") ||
+        kept_.contains(name) || (!own && !IsOfTheVfs(field)) ||
         absl::EndsWith(program_.FileOf(field), "/fuse_trace.h")) {
       continue;
     }
     bool says = assign != nullptr && MayCarry(field->getType()) &&
                 Look(assign->getRHS(), f, /*for_flow=*/true);
-    if (says || (SaysItRan(s, f.decl->getASTContext()) &&
+    if (says || (own && SaysItRan(s, f.decl->getASTContext()) &&
                  !IsOfOneRequest(field->getParent()) && IsUnder(s, f))) {
       kept_.insert(std::move(name));
       grew = true;
