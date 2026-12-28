@@ -354,7 +354,6 @@ generic/520 require loopback_scratch to be valid block disk
 generic/525 filesystem does not support huge file size
 generic/526 require loopback_scratch to be valid block disk
 generic/527 require loopback_scratch to be valid block disk
-generic/528 inode creation time not supported by this filesystem
 generic/530 fuse does not support shutdown
 generic/534 require loopback_scratch to be valid block disk
 generic/535 require loopback_scratch to be valid block disk
