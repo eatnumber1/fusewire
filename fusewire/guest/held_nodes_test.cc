@@ -3,6 +3,7 @@
 // kernel counts: it is the kernel that forgets and releases them here.
 #include <fcntl.h>
 #include <linux/fuse.h>
+#include <linux/stat.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <sys/types.h>
@@ -26,6 +27,7 @@
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
 #include "absl/synchronization/mutex.h"
+#include "absl/time/time.h"
 #include "bedrock/backing_syscalls.h"
 #include "bedrock/fd.h"
 #include "bedrock/status.h"
@@ -103,6 +105,9 @@ struct CountedFile final : OpenFile {
 // A name in the root whose attributes no kernel takes.
 constexpr std::string_view kBadName = "bad";
 
+// When each file here was made.
+constexpr absl::Time kBirth = absl::FromUnixNanos(1'700'000'000'000'000'001);
+
 absl::Status NotServed() {
   return bedrock::ErrnoToStatus(EOPNOTSUPP, "not served here");
 }
@@ -156,6 +161,13 @@ class OneDirectory final : public FileSystem {
       const dcfs::GetattrRequest &) override
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
     co_return AttrReply{.attr = Attributes(header.nodeid), .timeout = {}};
+  }
+  co::Co<absl::StatusOr<StatxReply>> Statx(const Header &header, Node &,
+                                           OpenFile *absl_nullable,
+                                           const dcfs::StatxRequest &) override
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    co_return StatxReply{
+        .attr = Attributes(header.nodeid), .birth_time = kBirth, .timeout = {}};
   }
   co::Co<absl::StatusOr<Opened>> Open(const Header &, Node &,
                                       const dcfs::OpenRequest &) override {
@@ -475,6 +487,19 @@ TEST_F(HeldNodesTest, AHandleOfAForgottenNodeOpensIt) {
       bedrock::BackingOpenByHandleAt(mount, handle.get(), O_PATH));
   EXPECT_THAT(files_.nodes.Now(), Eq(1));
   EXPECT_EQ(StatErrno(file), 0);
+}
+
+TEST_F(HeldNodesTest, AProgramGetsTheTimeAFileWasMade) {
+  files_.Put("file", S_IFREG);
+  ASSERT_OK_AND_ASSIGN(
+      struct statx found,
+      bedrock::BackingStatx(bedrock::DirFd::Cwd(), Path("file"), 0,
+                            STATX_BASIC_STATS | STATX_BTIME));
+  EXPECT_NE(found.stx_mask & STATX_BTIME, 0u);
+  EXPECT_EQ(absl::FromUnixSeconds(found.stx_btime.tv_sec) +
+                absl::Nanoseconds(found.stx_btime.tv_nsec),
+            kBirth);
+  EXPECT_EQ(found.stx_mode, S_IFREG | S_IRWXU);
 }
 
 }  // namespace

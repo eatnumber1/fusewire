@@ -1506,6 +1506,8 @@ TEST(DecoderCheckTest, TheRepliesAreTheSizeTheTableGives) {
   absl::btree_map<std::string, size_t> encoded = {
       {"GETATTR", BodySize(EncodeAttr(attr, absl::ZeroDuration()))},
       {"SETATTR", BodySize(EncodeAttr(attr, absl::ZeroDuration()))},
+      {"STATX",
+       BodySize(EncodeStatx(attr, std::nullopt, absl::ZeroDuration()))},
       {"STATFS", BodySize(EncodeStatfs(stats))},
       {"LSEEK", BodySize(EncodeLseek(0))},
       {"COPY_FILE_RANGE", BodySize(EncodeCopied(CopyWidth::kNarrow, 0))},
