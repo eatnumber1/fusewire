@@ -71,6 +71,7 @@ struct Opened {
   bool no_flush = false;
   bool direct_io = false;
   bool parallel_direct_writes = false;
+  bool keep_listing = false;
 };
 
 // A file that is new, and open.

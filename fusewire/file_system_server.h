@@ -763,7 +763,8 @@ absl::StatusOr<dcfs::OpenReply> FileSystemServer<F>::Hold(
                          .backing_id = open.backing_id,
                          .no_flush = open.no_flush,
                          .direct_io = open.direct_io,
-                         .parallel_direct_writes = open.parallel_direct_writes};
+                         .parallel_direct_writes = open.parallel_direct_writes,
+                         .keep_listing = open.keep_listing};
 }
 
 template <FileSystem F>

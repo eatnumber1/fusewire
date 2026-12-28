@@ -592,8 +592,9 @@ the differences that the code shows:
 - **Root.** `ConnectionAbort::Open` mounts fusectl for itself, which takes
   `CAP_SYS_ADMIN` in the initial user namespace. dcfs runs as root. refold is to
   run as any user, and cannot use the ring server as it is.
-- **Open flags.** The reply to an open carries passthrough, "no flush" and
-  direct I/O, and not `FOPEN_KEEP_CACHE`, which refold wants.
+- **Open flags.** The reply to an open carries passthrough, "no flush", direct
+  I/O and a directory's kept listing. It does not carry `FOPEN_KEEP_CACHE` for a
+  file, which refold wants.
 
 ### In the ring server
 

@@ -913,6 +913,19 @@ canary(
 )
 
 canary(
+    name = "plant_a_kept_listing_that_an_open_drops",
+    src = "//fusewire:fuse_wire.cc",
+    plant = {
+        "out.open_flags |= FOPEN_CACHE_DIR | FOPEN_KEEP_CACHE;": (
+            "out.open_flags |= FOPEN_CACHE_DIR;"
+        ),
+    },
+    shape_source = "proof_only/harness_open.cc",
+    what = "open-flags",
+    deps = ["@absl//absl/time"],
+)
+
+canary(
     name = "plant_a_wide_copy_cut_to_32_bits",
     src = "//fusewire:fuse_wire.cc",
     plant = {

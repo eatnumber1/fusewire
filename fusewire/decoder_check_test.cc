@@ -1354,6 +1354,7 @@ std::vector<uint32_t> OpenFlagsOfEveryReply() {
   each_with([](OpenReply &open) { open.no_flush = true; });
   each_with([](OpenReply &open) { open.direct_io = true; });
   each_with([](OpenReply &open) { open.parallel_direct_writes = true; });
+  each_with([](OpenReply &open) { open.keep_listing = true; });
   std::vector<uint32_t> flags;
   flags.reserve(replies.size());
   for (const OpenReply &open : replies) {
@@ -1365,12 +1366,14 @@ std::vector<uint32_t> OpenFlagsOfEveryReply() {
 // An object that is sent as it was made, or with an OPEN's reply in it: what is
 // then the opcode is no op fusewire serves, so whatever follows no handler
 // runs. But FOPEN_DIRECT_IO is FUSE_LOOKUP, FOPEN_NOFLUSH is FUSE_SETLK, and
-// both are FUSE_SETLKW. These may be served where the table derives that the
-// object is not sent with a reply in it.
+// both are FUSE_SETLKW; and a kept listing is FUSE_UNLINK, and with each of
+// these FUSE_RMDIR, FUSE_BATCH_FORGET and FUSE_FALLOCATE. These may be served
+// where the table derives that the object is not sent with a reply in it.
 TEST(DecoderCheckTest, AnObjectSentUnfilledIsNoOpFusewireServes) {
   std::vector<uint32_t> in_reply = OpenFlagsOfEveryReply();
-  absl::btree_set<uint32_t> may_be_served = {FUSE_LOOKUP, FUSE_SETLK,
-                                             FUSE_SETLKW};
+  absl::btree_set<uint32_t> may_be_served = {
+      FUSE_LOOKUP, FUSE_SETLK,        FUSE_SETLKW,   FUSE_UNLINK,
+      FUSE_RMDIR,  FUSE_BATCH_FORGET, FUSE_FALLOCATE};
   absl::btree_set<std::string> kernels;
   Table table = LoadTable();
   for (const UnfilledRow &row : table.unfilled) {
