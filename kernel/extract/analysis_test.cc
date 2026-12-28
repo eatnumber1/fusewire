@@ -7,7 +7,6 @@
 #include "kernel/extract/analysis.h"
 
 #include <iterator>
-#include <memory>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -21,10 +20,8 @@
 #include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_replace.h"
-#include "clang/AST/ASTContext.h"
 #include "clang/Analysis/CFG.h"
 #include "clang/Basic/AttrKinds.h"
-#include "clang/Frontend/ASTUnit.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "kernel/extract/analysis_fixture.h"
@@ -1770,7 +1767,7 @@ long cleanup(void) {
 TEST(AnalysisTest, JumpsTheCfgDoesNotModelRefuseTheFunction) {
   std::vector<std::string> rows = AllOf(
       {NotListedRows("resumed", "save_context", "attribute returns_twice"),
-       NotListedRows("computed", "&&send", "statement AddrLabelExpr"),
+       NotListedRows("computed", "goto *target", "statement IndirectGotoStmt"),
        Escaped("asmgoto", NotListed("asm goto(\"\" :::: out)",
                                     "CFG terminator GCCAsmStmt"))});
   EXPECT_THAT(RowsOf(R"(
@@ -3069,26 +3066,6 @@ long loopvar(struct fuse_mount *fm, const unsigned *sizes) {
                         "-", "opaque"),
           Refused("loopvar#1", absl::StrCat("in_args[0].size: ", why), op),
           Refused("loopvar#1", absl::StrCat("in_args[1].size: ", why), op)));
-}
-
-// The rows of `files`, each parsed with `arguments` and no prelude, for the
-// kernel `k` with `root` stripped from the file names.
-absl::StatusOr<std::vector<std::string>> RowsOfUnits(
-    const std::vector<SourceFile> &files,
-    const std::vector<std::string> &arguments, std::string_view root,
-    const SliceOptions &options) {
-  std::vector<std::unique_ptr<clang::ASTUnit>> units;
-  std::vector<clang::ASTContext *> contexts;
-  for (const SourceFile &file : files) {
-    absl::StatusOr<std::unique_ptr<clang::ASTUnit>> unit =
-        ParseUnit(file.code, arguments, file.name);
-    if (!unit.ok()) {
-      return unit.status();
-    }
-    contexts.push_back(&(*unit)->getASTContext());
-    units.push_back(*std::move(unit));
-  }
-  return KernelRows("k", contexts, root, options);
 }
 
 // The root given is stripped from each file name with the `/` after it; a
@@ -4991,6 +4968,12 @@ asm(".pushsection .static_call.text, \"ax\"\n.align 4\n"
     ".byte 0xe9; .long traced - (. + 4)\n.byte 0x0f, 0xb9, 0xcc\n"
     ".type __SCT__fixture, @function\n"
     ".size __SCT__fixture, . - __SCT__fixture\n.popsection\n");
+asm(".section \".export_symbol\",\"a\" ; __export_symbol_sender: ; "
+    ".asciz \"GPL\" ; .asciz \"\" ; .balign 8 ; "
+    ".quad __fuse_simple_request ; .previous");
+asm(".section \".export_symbol\",\"a\" ; __export_symbol_sender_32: ; "
+    ".asciz \"GPL\" ; .asciz \"\" ; .balign 4 ; "
+    ".long __fuse_simple_request ; .previous");
 )";
 TEST(AnalysisTest, AssemblyThatIsDataIsNoRow) {
   EXPECT_THAT(RowsOf(kData), IsEmpty());

@@ -231,14 +231,16 @@ const clang::FieldDecl *absl_nonnull CountOf(const clang::ASTContext &unit) {
 
 // What is followed in a file.c of `file` and an outer unit of `iomap`.
 References Follow(std::string_view file, std::string_view iomap = kIomap,
-                  std::string_view types = kTypes, int max_steps = kMaxSteps) {
+                  std::string_view types = kTypes, int max_steps = kMaxSteps,
+                  std::string_view target = "x86_64-linux-gnu") {
   std::vector<std::unique_ptr<clang::ASTUnit>> units;
   std::vector<clang::ASTContext *> contexts;
   for (const auto &[text, name] :
        {std::pair(file, std::string("/src/fs/fuse/file.c")),
         std::pair(iomap, std::string("/src/fs/iomap/buffered-io.c"))}) {
     absl::StatusOr<std::unique_ptr<clang::ASTUnit>> unit =
-        ParseUnit(absl::StrCat(types, text), {"-std=gnu11"}, name);
+        ParseUnit(absl::StrCat(types, text),
+                  {"-std=gnu11", absl::StrCat("--target=", target)}, name);
     if (!unit.ok()) {
       return {.refused = {unit.status().ToString()}};
     }
@@ -288,6 +290,13 @@ TEST(ReferencesTest, TheFileIsFilledBeforeItsCountEnds) {
   References shown = Follow(kFile);
   EXPECT_THAT(shown.refused, IsEmpty());
   EXPECT_THAT(shown.held_in, ElementsAre("fuse_io_args.ff"));
+}
+
+// No proof: the input is the kernel's C code. None tried.
+TEST(ReferencesTest, APointerMayHave32Bits) {
+  EXPECT_THAT(
+      Follow(kFile, kIomap, kTypes, kMaxSteps, "mips-linux-gnu").refused,
+      IsEmpty());
 }
 
 TEST(ReferencesTest, TheFirstReferenceIsDroppedOnceTheFileIsFilled) {

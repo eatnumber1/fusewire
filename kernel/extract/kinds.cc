@@ -34,6 +34,7 @@
 #include "clang/Basic/Diagnostic.h"
 #include "clang/Basic/DiagnosticIDs.h"
 #include "clang/Basic/DiagnosticOptions.h"
+#include "clang/Basic/SourceLocation.h"
 #include "clang/Basic/SourceManager.h"
 #include "clang/Basic/TargetInfo.h"
 #include "clang/Basic/TypeTraits.h"
@@ -99,6 +100,8 @@ constexpr auto kStatements = std::to_array<Line>({
     {Stmt::ContinueStmtClass, "the CFG's edges"},
     {Stmt::BreakStmtClass, "the CFG's edges"},
     {Stmt::LabelStmtClass, "the CFG's edges"},
+    {Stmt::AddrLabelExprClass,
+     "a number: only a computed goto, which is not listed, goes there"},
     {Stmt::ReturnStmtClass, "the CFG's edges, ConsumesHarmlessly"},
     {Stmt::DeclStmtClass, "Transfer, one variable each in the CFG"},
     {Stmt::AttributedStmtClass,
@@ -374,7 +377,12 @@ constexpr auto kBuiltinFunctions = std::to_array<Line>({
     {ID::BI__builtin_clz, kEmitsEach},
     {ID::BI__builtin_clzl, kEmitsEach},
     {ID::BI__builtin_clzll, kEmitsEach},
+    {ID::BI__builtin_ctz, kEmitsEach},
     {ID::BI__builtin_ctzl, kEmitsEach},
+    {ID::BI__builtin_ctzll, kEmitsEach},
+    {ID::BI__builtin_ffs, kEmitsEach},
+    {ID::BI__builtin_ffsl, kEmitsEach},
+    {ID::BI__builtin_ffsll, kEmitsEach},
     {ID::BI__builtin_add_overflow, kEmitsEach},
     {ID::BI__builtin_sub_overflow, kEmitsEach},
     {ID::BI__builtin_mul_overflow, kEmitsEach},
@@ -431,6 +439,9 @@ constexpr auto kLanguageOptions = std::to_array<OptionLine>({
     {"-fwrapv-pointer", "no pointer's value is derived"},
     {"-fstrict-flex-arrays", "FieldUse takes the bound declared"},
     {"-ftrivial-auto-var-init", "InitialFields: no initialiser is Top"},
+    {"-stack-protector", "how a stack frame is guarded"},
+    {"-mbranch-target-enforce", "how a jump is guarded"},
+    {"-msign-return-address", "how a return is guarded"},
     {"-fno-builtin-wcslen", "a call of it is one of a function with no body"},
     {"-fmacro-prefix-map", "the preprocessor's __FILE__"},
     {"-ffile-reproducible", "the preprocessor's __FILE__"},
@@ -689,6 +700,22 @@ std::string SourceText(const Stmt &s, const clang::ASTContext &context) {
           .str();
   return absl::StrJoin(
       absl::StrSplit(text, absl::ByAnyChar(" \t\n"), absl::SkipEmpty()), " ");
+}
+
+std::string MacroAround(const Stmt &s, const clang::ASTContext &context) {
+  if (!s.getBeginLoc().isMacroID()) {
+    return "";
+  }
+  const clang::SourceManager &sm = context.getSourceManager();
+  return clang::Lexer::getSourceText(clang::CharSourceRange::getTokenRange(
+                                         sm.getExpansionLoc(s.getBeginLoc())),
+                                     sm, context.getLangOpts())
+      .str();
+}
+
+bool IsOfGetUser(const Stmt &s, const clang::ASTContext &context) {
+  std::string name = MacroAround(s, context);
+  return name == "get_user" || name == "__get_user";
 }
 
 const ListedKinds &EngineKinds() {

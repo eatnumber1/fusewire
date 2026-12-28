@@ -989,6 +989,67 @@ TEST(HeapTest, AnObjectWithMemoryAfterItIsFollowed) {
                       "bytes[len == arg1.fuse_notify_retrieve_in.size]")));
 }
 
+// The min of v7.4 (include/linux/minmax.h), of two of the type `type`.
+std::string MinOf(std::string_view type, std::string_view one,
+                  std::string_view other, std::string_view compare = "<") {
+  return absl::Substitute(
+      "({ $0 ux = ($1); $0 uy = ($2); ux $3 uy ? ux : uy; })", type, one, other,
+      compare);
+}
+
+// Where a size_t holds no more than an unsigned int, as on MIPS, the count of
+// the arrays must be known to be small: here as u64s. fuse_retrieve's is a
+// quotient, and then the lesser of itself and another.
+// No proof: what the analysis makes of C has no model to prove against. None
+// tried.
+TEST(HeapTest, ASizeOfACountThatIsKnownToBeSmallIsTheObjects) {
+  std::string code = RetrieveSource();
+  std::vector<std::string> derived;
+  std::vector<std::string> refused;
+  auto add = [&](std::string_view function, const std::string &counted,
+                 bool is_small) {
+    std::string sized =
+        absl::StrCat("u64 n;\n  ", counted, "\n  args_size += n * 12;");
+    absl::StrAppend(&code, RetrieveFunction(function, {.sized = sized}));
+    if (is_small) {
+      derived.push_back(
+          RetrieveRow(function,
+                      "40[sizeof(ra->inarg)];"
+                      "bytes[len == arg0.fuse_notify_retrieve_in.size]"));
+    } else {
+      refused.push_back(Refused(
+          absl::StrCat(function, "#1"),
+          "`fuse_simple_background(fm, args, 0xcc0)` sends `args`, which is "
+          "not a local struct fuse_args or a parameter"));
+    }
+  };
+  constexpr std::string_view kPages = "n = (wide + 4095) / 4096; ";
+  add("a_quotient", std::string(kPages), true);
+  add("shifted_right", "n = (wide + 4095) >> 12;", true);
+  add("the_lesser",
+      absl::StrCat(kPages, "n = ", MinOf("u64", "n", "wide"), ";"), true);
+  add("of_a_smaller",
+      absl::StrCat("n = ", MinOf("u64", "wide", "num_pages"), ";"), true);
+  add("any", "n = wide;", false);
+  add("shifted_left", "n = wide << 12;", false);
+  add("shifted_by_any", "n = wide >> num_pages;", false);
+  add("of_no_constant", "n = wide / num_pages;", false);
+  add("of_two_that_are_large",
+      absl::StrCat(kPages, "n = ", MinOf("u64", "wide", "wide + 1"), ";"),
+      false);
+  add("the_greater",
+      absl::StrCat(kPages, "n = ", MinOf("u64", "n", "wide", ">"), ";"), false);
+  add("of_signed_ones",
+      absl::StrCat("n = ", MinOf("long", "sign", "num_pages"), ";"), false);
+  add("signed_at_last", "n = (int)((unsigned)wide / 1);", false);
+  add("then_grown", absl::StrCat(kPages, "n += wide;"), false);
+  add("changed_by_its_address", absl::StrCat(kPages, "find_folio((u64)&n);"),
+      false);
+  add("a_parameter", "n = 0; args_size += wide * 12;", false);
+  derived.insert(derived.end(), refused.begin(), refused.end());
+  EXPECT_THAT(HeapRows(code), UnorderedElementsAreArray(derived));
+}
+
 // The size is a sum that starts as the object's and only grows: not one that
 // may wrap, that starts smaller, or that is given or loses anything (O22).
 TEST(HeapTest, ASizeThatMayBeLessThanTheObjectsIsNoObject) {

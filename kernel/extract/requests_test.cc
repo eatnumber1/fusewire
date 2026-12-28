@@ -8,6 +8,7 @@
 #include <string_view>
 #include <vector>
 
+#include "absl/status/status_matchers.h"
 #include "absl/strings/str_cat.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
@@ -78,6 +79,20 @@ static bool same(const void *a, const void *b) { return a == b; }
 bool compared(struct fuse_req *req) { return same(req, kept); }
 )"),
               IsEmpty());
+}
+
+// No proof: the input is the kernel's C code. None tried.
+TEST(RequestsTest, AnErrorIsTheSameWhereAPointerHas32Bits) {
+  std::string code = absl::StrCat(kPrelude, kRequests, R"(
+long funnel(void) {
+  struct fuse_req *req = get_req();
+  if (IS_ERR(req)) return PTR_ERR(req);
+  return 0;
+})");
+  EXPECT_THAT(RowsOfUnits({{.name = "fs/fuse/fixture.c", .code = code}},
+                          {"-std=gnu11", "--target=mips-linux-gnu"}, "",
+                          KernelStages()),
+              absl_testing::IsOkAndHolds(IsEmpty()));
 }
 
 TEST(RequestsTest, AConversionWhereItMayBeARequestIsARow) {
