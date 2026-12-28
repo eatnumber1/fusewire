@@ -1,0 +1,121 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# A file system that serves an existing directory: the example of one on
+# fusewire, for the suites of fsgauntlet and for benchmarks. testonly: no
+# package ships it. Its tests are in //examples/loopback/guest, whose rules come
+# from a dev dependency, so another module cannot load that package.
+load("@bedrock//tools:style_checks.bzl", "style_findings_here")
+load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
+
+package(default_testonly = 1)
+
+# What each suite of fsgauntlet finds on this file system.
+exports_files(
+    [
+        "pjdfstest.failures",
+        "sibylfs.rejected",
+        "xfstests.excluded",
+        "xfstests.expected_failures",
+        "xfstests.not_run",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+cc_library(
+    name = "source_handles",
+    srcs = ["source_handles.cc"],
+    hdrs = ["source_handles.h"],
+    visibility = ["//examples/loopback/guest:__pkg__"],
+    deps = [
+        "@absl//absl/algorithm:container",
+        "@absl//absl/container:fixed_array",
+        "@absl//absl/status:status_macros",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:ret_check",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+    ],
+)
+
+# The FileSystem, and what it needs.
+cc_library(
+    name = "file_system",
+    srcs = [
+        "closer.cc",
+        "loopback.cc",
+        "source_calls.cc",
+        "source_calls.h",
+        "source_nodes.cc",
+    ],
+    hdrs = [
+        "closer.h",
+        "loopback.h",
+        "source_nodes.h",
+    ],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":source_handles",
+        "//fusewire:file_system",
+        "//fusewire:fuse_wire",
+        "//fusewire:init_choice",
+        "//fusewire:kernel_holds",
+        "@absl//absl/base:core_headers",
+        "@absl//absl/base:nullability",
+        "@absl//absl/cleanup",
+        "@absl//absl/container:fixed_array",
+        "@absl//absl/container:flat_hash_map",
+        "@absl//absl/memory",
+        "@absl//absl/status",
+        "@absl//absl/status:status_macros",
+        "@absl//absl/status:statusor",
+        "@absl//absl/synchronization",
+        "@absl//absl/time",
+        "@bedrock//bedrock:dirents",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock:thread",
+        "@ringwork//ringwork:co",
+        "@ringwork//ringwork:inbox",
+        "@ringwork//ringwork:syscalls",
+    ],
+)
+
+cc_binary(
+    name = "loopback",
+    srcs = [
+        "main.cc",
+        "mount_request.cc",
+        "mount_request.h",
+        "serve.cc",
+        "serve.h",
+    ],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":file_system",
+        ":source_handles",
+        "//fusewire:connection",
+        "//fusewire:file_system",
+        "//fusewire:fuse_mount",
+        "//fusewire:fuse_wire",
+        "//fusewire:kernel_ring",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/base:nullability",
+        "@absl//absl/cleanup",
+        "@absl//absl/status",
+        "@absl//absl/status:status_macros",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@absl//absl/strings:str_format",
+        "@bedrock//bedrock:fork_split",
+        "@bedrock//bedrock:proc_file",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock:syscalls_process",
+        "@ringwork//ringwork:pool",
+    ],
+)
+
+# Last: it takes the targets declared above it.
+style_findings_here()
