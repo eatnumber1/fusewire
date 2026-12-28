@@ -131,6 +131,20 @@ Without them everything is built on your machine. `--config=local` does that for
 one command where the default is remote. CI builds on BuildBuddy when the
 repository has the secret `BUILDBUDDY_API_KEY`, and on its runner when not.
 
+## The rules
+
+`AGENTS.md` has the rules of this project. It is generated: a shared rule is
+changed in [groundrules](https://github.com/eatnumber1/groundrules), and what is
+fusewire's own in `docs/rules/_agents.md`. To take newer rules, move the pin of
+groundrules in `MODULE.bazel`. After either change:
+
+```sh
+bazel build //docs/rules:agents
+install -m 644 bazel-bin/docs/rules/agents.md AGENTS.md
+```
+
+`//docs/rules:agents_current_test` fails until that is done.
+
 ## Submitting a change
 
 Changes reach `main` through [Mergify](https://docs.mergify.com/merge-queue/)'s
