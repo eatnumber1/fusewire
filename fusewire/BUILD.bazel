@@ -327,6 +327,21 @@ cc_test(
     ],
 )
 
+# What a file system may tell the kernel of its own accord.
+cc_library(
+    name = "notices",
+    srcs = ["notices.cc"],
+    hdrs = ["notices.h"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":fuse_device",
+        ":fuse_wire",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@absl//absl/status",
+    ],
+)
+
 # Who sent a request: its caller's credentials, from the header and /proc.
 cc_library(
     name = "caller",

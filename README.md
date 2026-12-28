@@ -73,6 +73,7 @@ namespace `fusewire`, and nothing outside can use it yet:
 | `kernel_ring` | Whether the kernel has FUSE over io_uring and it is turned on |
 | `device_messages` | The forgets and interrupts, which come through `/dev/fuse` even when a ring gets the requests |
 | `file_system` | A file system as a class of coroutines, one for each request, whose results are the replies |
+| `notices` | What a file system may tell the kernel of its own accord, such as to ask for attributes again |
 | `connection_end` | Ends a connection that a ring serves, on a signal |
 | `ring_server` | The threads that serve a connection, one for each CPU, each with a ring |
 | `ring_threads` | Which threads a server has, one for each CPU, and which queues of the kernel each serves |
