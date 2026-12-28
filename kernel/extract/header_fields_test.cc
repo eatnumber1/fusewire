@@ -11,7 +11,10 @@
 #include <utility>
 #include <vector>
 
+#include "absl/algorithm/container.h"
 #include "absl/status/statusor.h"
+#include "absl/strings/match.h"
+#include "absl/strings/str_cat.h"
 #include "absl/strings/str_replace.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/Frontend/ASTUnit.h"
@@ -189,6 +192,37 @@ TEST(HeaderFieldsTest, AnotherUseOfAHeaderIsRefused) {
                 Contains(AllOf(HasSubstr("to_req header not derived: "),
                                HasSubstr(why))))
         << is;
+  }
+}
+
+// v7.2's ring gives the header to a function of its own, which copies from it.
+// No proof: the input is the kernel's C code. None tried.
+TEST(HeaderFieldsTest, AFunctionMayCopyFromTheHeaderItIsGiven) {
+  using Body = std::pair<std::string_view, bool>;
+  for (const auto &[body, copies] : std::initializer_list<Body>{
+           {"return copy_to_user(to, from, n);", true},
+           {"if (n > 1) return put(to, (from), n / 2);"
+            " return copy_to_user(to, (const char *) from, n);",
+            true},
+           {"return n;", true},
+           {"look((void *) from); return copy_to_user(to, from, n);", false},
+           {"const void *own = from; return copy_to_user(to, own, n);", false},
+           {"return copy_to_user((void *) from, to, n);", false},
+       }) {
+    std::vector<std::string> rows = RowsOf(absl::StrReplaceAll(
+        kDev,
+        {{"void to_req(", absl::StrCat("int put(void *to, const void *from, "
+                                       "unsigned long n)\n{\n",
+                                       body, "\n}\nvoid to_req(")},
+         {"  req->args = args;",
+          "put(args, &req->in.h, sizeof(req->in.h));"}}));
+    EXPECT_EQ(absl::c_none_of(rows,
+                              [](std::string_view row) {
+                                return absl::StrContains(
+                                    row, "to_req header not derived: ");
+                              }),
+              copies)
+        << body;
   }
 }
 

@@ -146,6 +146,15 @@ TEST(ReadFunctionsTest, AKernelMayHaveNoSuchFunction) {
   }
 }
 
+// No proof: what is asked is which text of a kernel stands for a rule, and the
+// kernel's texts are the input. None tried.
+TEST(ReadFunctionsTest, ARuleHasAFunctionInEachKernel) {
+  constexpr std::string_view kNone =
+      "read no-copy | rule | a.c:other? a.c:another? | it is not copied\n";
+  EXPECT_THAT(Read(kNone),
+              StatusIs(absl::StatusCode::kNotFound, HasSubstr("no-copy")));
+}
+
 TEST(ReadFunctionsTest, ALineOfNoFormIsAnError) {
   for (std::string_view line :
        {"read copy | out 1 | a.c:copy", "read copy | out | a.c:copy | x",
