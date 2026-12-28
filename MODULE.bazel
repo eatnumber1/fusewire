@@ -38,12 +38,13 @@ git_override(
     remote = "https://github.com/eatnumber1/dircachefs.git",
 )
 
-# The guests that //kernel/facts runs its tests in. fsgauntlet's own example
-# depends on fusewire, but nothing that a guest test takes does.
+# The guests that //kernel/facts runs its tests in, and the suites that run on
+# //examples/loopback. fsgauntlet itself runs them on the fusewire that it pins,
+# but nothing that is taken from it depends on that.
 bazel_dep(name = "fsgauntlet", dev_dependency = True)
 git_override(
     module_name = "fsgauntlet",
-    commit = "75e566b55f5b07e4cdb3db9d911cb54d2863f0f2",
+    commit = "e5ea0a67fb65cb5c897b9c5a6cb668af1d4f2742",
     remote = "https://github.com/eatnumber1/fsgauntlet.git",
 )
 
