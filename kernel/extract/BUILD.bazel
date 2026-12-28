@@ -737,6 +737,7 @@ cc_test(
         ":header_fields_lib",
         "//third_party/clang:analysis",
         "//third_party/clang:tooling",
+        "@absl//absl/algorithm:container",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
         "@googletest//:gtest",

@@ -43,7 +43,10 @@ Taken for granted:
 - a request that the kernel asks memory for without fail (__GFP_NOFAIL) has it;
 - a function that is given a request by a list, or by `send_req`, is one of
   those that set FR_SENT, when the daemon is given it;
-- what puts a request in `processing` names that list where it does;
+- what puts a request in `processing` names that list where it does. The ring
+  puts it there before it sets FR_SENT, so that a request is there does not say
+  that it was sent. But who finds one there does so for an answer, and what is
+  answered was given to the daemon;
 - FR_SENT is taken from a request only to send it again (FUSE_NOTIFY_RESEND).
   Where who calls asks for the bit, and not who holds the queue's lock, that may
   be between the two: the daemon may then read the INTERRUPT of a request it was
