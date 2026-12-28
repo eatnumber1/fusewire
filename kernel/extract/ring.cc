@@ -74,7 +74,7 @@ const FieldDecl *absl_nullable FieldNamed(
 struct Layout {
   std::string args;     // the name of the request's `args`
   std::string headers;  // that of the entry's
-  std::string payload;  // the same
+  std::string payload;  // that of the pointer to the entry's payload
   int64_t header = 0;   // in the request
   int64_t header_size = 0;
   int64_t in_args = 0;   // in `args`
@@ -88,6 +88,16 @@ struct Layout {
   int count = 0;           // how many in_args has
   const clang::RecordDecl *absl_nullable ring = nullptr;  // what `headers` is
 };
+
+// What a load of the pointer to the entry's payload is called: `payload`, or
+// the start of it where that is an iovec.
+std::string NameOfPayload(const FieldDecl *absl_nonnull payload) {
+  const FieldDecl *start = FieldNamed(RecordOf(payload->getType()), "iov_base");
+  return payload->getType()->isRecordType() && start != nullptr
+             ? Loaded(kEntry, OffsetOf(payload) + OffsetOf(start),
+                      WidthOf(start))
+             : Loaded(kEntry, payload);
+}
 
 // Nothing where a struct is not as it was known.
 std::optional<Layout> LayoutOf(const clang::RecordDecl *absl_nullable request,
@@ -121,7 +131,7 @@ std::optional<Layout> LayoutOf(const clang::RecordDecl *absl_nullable request,
   return Layout{
       .args = Loaded(kRequest, args),
       .headers = Loaded(kEntry, headers),
-      .payload = Loaded(kEntry, payload),
+      .payload = NameOfPayload(payload),
       .header = OffsetOf(in) + OffsetOf(header),
       .header_size = SizeOf(header->getType(), context),
       .in_args = OffsetOf(in_args),
