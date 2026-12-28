@@ -2,16 +2,27 @@
 # Clang's libraries, which dircachefs builds from LLVM's source. Only fusewire's
 # own build has them (MODULE.bazel): nothing that another project uses may
 # depend on these.
-alias(
+load("@bedrock//tools:exported_headers.bzl", "exported_headers")
+
+# What a source includes by the name of Clang or of LLVM. Those of dircachefs
+# have no headers of their own.
+_HEADERS = [
+    "include/clang/",
+    "include/llvm/",
+]
+
+exported_headers(
     name = "analysis",
-    actual = "@dircachefs//third_party/llvm:clang_analysis",
+    dep = "@dircachefs//third_party/llvm:clang_analysis",
+    headers = _HEADERS,
     tags = ["clang_libraries"],
     visibility = ["//kernel:__subpackages__"],
 )
 
-alias(
+exported_headers(
     name = "tooling",
-    actual = "@dircachefs//third_party/llvm:clang_tooling",
+    dep = "@dircachefs//third_party/llvm:clang_tooling",
+    headers = _HEADERS,
     tags = ["clang_libraries"],
     visibility = ["//kernel:__subpackages__"],
 )
