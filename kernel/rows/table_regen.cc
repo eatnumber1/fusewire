@@ -27,9 +27,8 @@ namespace {
 absl::Status Rewrite(const std::string &path,
                      const std::vector<std::string> &texts, RowKind kind) {
   ASSIGN_OR_RETURN(std::string old, ReadFileToString(path));
-  Rebuilt rebuilt = Rebuild(old, texts, kind);
-  absl::PrintF("%s", rebuilt.report);
-  return WriteStringToFile(path, rebuilt.file);
+  ASSIGN_OR_RETURN(std::string file, BuildFile(old, texts, kind));
+  return WriteStringToFile(path, file);
 }
 
 absl::Status Regenerate(const std::vector<std::string> &rows_files) {

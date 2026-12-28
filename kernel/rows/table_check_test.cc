@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //
 // The table the kernels' own fs/fuse source gives, byte for byte against the
-// checked-in files. The rows of the three kernels are the action outputs of
+// checked-in files. The rows of the kernels are the action outputs of
 // //kernel/extract:rows_*; the product build never depends on them.
 #include <string>
 #include <string_view>
@@ -39,9 +39,11 @@ void CheckFile(std::string_view variable, RowKind kind) {
   absl::StatusOr<std::string> expected =
       ReadFileToString(RequiredVariable(variable));
   ASSERT_THAT(expected, absl_testing::IsOk());
-  std::string actual = BuildFile(*expected, ReadAll("ROWS"), kind);
-  EXPECT_TRUE(actual == *expected)
-      << TableMismatch(*expected, actual, kRegenerate);
+  absl::StatusOr<std::string> actual =
+      BuildFile(*expected, ReadAll("ROWS"), kind);
+  ASSERT_THAT(actual, absl_testing::IsOk());
+  EXPECT_TRUE(*actual == *expected)
+      << TableMismatch(*expected, *actual, kRegenerate);
 }
 
 struct CheckedInFile {
@@ -70,8 +72,10 @@ INSTANTIATE_TEST_SUITE_P(
 // holds only if LLVM's asserts were on in the run that made each kernel's
 // rows: the tool says so in the stats it writes (extract_main.cc).
 TEST(FuseTableTest, EveryKernelsRowsWereMadeWithLlvmAssertionsOn) {
-  int checked = 0;
-  for (const std::string &text : ReadAll("STATS")) {
+  std::vector<std::string> stats = ReadAll("STATS");
+  EXPECT_EQ(stats.size(), ReadAll("ROWS").size());
+  EXPECT_THAT(stats, testing::Not(testing::IsEmpty()));
+  for (const std::string &text : stats) {
     EXPECT_TRUE(absl::StartsWith(text, "assertions: on\n"))
         << "the rows were not made by a tool with LLVM's asserts on. The tool "
            "of the rows genrules is //kernel/extract:fuse_extract_asserted "
@@ -79,9 +83,7 @@ TEST(FuseTableTest, EveryKernelsRowsWereMadeWithLlvmAssertionsOn) {
            "-DNDEBUG, in the exec configuration in every build mode; a "
            "genrule that runs the tool built another way, or a stats file made "
            "by hand, does not count.";
-    ++checked;
   }
-  EXPECT_EQ(checked, 3) << "the stats of the three kernels";
 }
 
 }  // namespace

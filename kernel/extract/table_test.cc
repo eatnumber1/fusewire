@@ -55,13 +55,22 @@ TEST(TableTest, AFileIsTheHeaderOfTheOldOneAndTheSortedRowsOfItsKind) {
   std::vector<std::string> rows = {
       "7.3.9 b.c:g asks `x`\n7.3.9 a.c:f#1 derived | y\n",
       "6.12.122 a.c:f#1 derived | y\n6.12.122 c.c:h asks `z`\n"};
-  EXPECT_EQ(BuildFile("# the table\n# grammar\n6.12.122 old row\n", rows,
-                      RowKind::kTable),
-            "# the table\n# grammar\n6.12.122 a.c:f#1 derived | y\n"
-            "7.3.9 a.c:f#1 derived | y\n");
-  EXPECT_EQ(BuildFile("# conditions\n", rows, RowKind::kCondition),
-            "# conditions\n6.12.122 c.c:h asks `z`\n"
-            "7.3.9 b.c:g asks `x`\n");
+  EXPECT_THAT(BuildFile("# the table\n# grammar\n6.12.122 old row\n", rows,
+                        RowKind::kTable),
+              IsOkAndHolds("# the table\n# grammar\nreleases 6.12.122\n"
+                           "releases 7.3.9\n6.12.122- a.c:f#1 derived | y\n"));
+  EXPECT_THAT(BuildFile("# conditions\n", rows, RowKind::kCondition),
+              IsOkAndHolds("# conditions\nreleases 6.12.122\n"
+                           "releases 7.3.9\n7.3.9- b.c:g asks `x`\n"
+                           "6.12.122 c.c:h asks `z`\n"));
+}
+
+TEST(TableTest, TheRowsOfAKernelAreAllOfOneRelease) {
+  for (const std::string &text : {"", "7.3.9 a\n6.12.122 a\n", "7.x a\n"}) {
+    EXPECT_THAT(BuildFile("", std::vector<std::string>{text}, RowKind::kTable),
+                StatusIs(absl::StatusCode::kInvalidArgument))
+        << text;
+  }
 }
 
 TEST(TableTest, ATableThatDerivesAllIsRight) {
