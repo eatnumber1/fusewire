@@ -205,6 +205,7 @@ OPS = [
     "FUSE_SETATTR",
     "FUSE_READLINK",
     "FUSE_STATFS",
+    "FUSE_SYNCFS",
     "FUSE_ACCESS",
     "FUSE_LOOKUP",
     "FUSE_UNLINK",

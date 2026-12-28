@@ -194,6 +194,14 @@ absl::StatusOr<struct statvfs> StatFileSystem(const SourceNode &node) {
   return syscalls::fstatvfs(node.fd());
 }
 
+absl::Status SyncFileSystem(const SourceNode &node) {
+  // syncfs(2) takes no O_PATH descriptor.
+  ASSIGN_OR_RETURN(FileDescriptor directory,
+                   syscalls::open(ProcFdPath(node.fd()),
+                                  O_RDONLY | O_DIRECTORY | O_CLOEXEC));
+  return syscalls::syncfs(directory);
+}
+
 // An O_PATH descriptor takes no f*xattr(2) either: by its /proc link, as in
 // ChangeAttributes.
 absl::StatusOr<std::string> GetXattr(const SourceNode &node,

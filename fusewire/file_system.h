@@ -176,6 +176,14 @@ class FileSystem {
                                       const dcfs::AccessRequest &request) = 0;
   virtual co::Co<absl::StatusOr<struct statvfs>> Statfs(
       const Header &header, Node &node, const dcfs::StatfsRequest &request) = 0;
+  // Makes durable all that was written to the mount, whose root `node` is: a
+  // syncfs(2) of it or a sync(2). The kernel calls it only if it granted
+  // dcfs::InitFlag::kHasSyncfs, and after the WRITEs of its dirty pages were
+  // answered (fs/fuse/inode.c:fuse_sync_fs_writes, Linux v7.3.9). It holds the
+  // mount's s_umount until the reply (fs/sync.c), so this must not wait for the
+  // end of the mount.
+  virtual co::Co<absl::Status> Syncfs(const Header &header, Node &node,
+                                      const dcfs::SyncfsRequest &request) = 0;
 
   // Extended attributes. The first two give the whole value or list, whatever
   // size the program asked for: it gets that, or ERANGE, or only the size.
