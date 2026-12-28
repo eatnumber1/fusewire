@@ -34,6 +34,13 @@ struct AttrReply {
   absl::Duration timeout;
 };
 
+// The same, and when the file was made, if that is known.
+struct StatxReply {
+  struct stat attr = {};
+  std::optional<absl::Time> birth_time;
+  absl::Duration timeout;
+};
+
 // What a name leads to. The kernel holds the node from the reply on until its
 // last FORGET, and so does the server.
 struct Entry {
@@ -155,6 +162,10 @@ class FileSystem {
   virtual co::Co<absl::StatusOr<AttrReply>> Getattr(
       const Header &header, Node &node, OpenFile *absl_nullable file,
       const dcfs::GetattrRequest &request) = 0;
+  // In the place of Getattr when the program asks for the birth time.
+  virtual co::Co<absl::StatusOr<StatxReply>> Statx(
+      const Header &header, Node &node, OpenFile *absl_nullable file,
+      const dcfs::StatxRequest &request) = 0;
   virtual co::Co<absl::StatusOr<AttrReply>> Setattr(
       const Header &header, Node &node, OpenFile *absl_nullable file,
       const dcfs::SetattrRequest &request) = 0;
@@ -165,6 +176,14 @@ class FileSystem {
                                       const dcfs::AccessRequest &request) = 0;
   virtual co::Co<absl::StatusOr<struct statvfs>> Statfs(
       const Header &header, Node &node, const dcfs::StatfsRequest &request) = 0;
+  // Makes durable all that was written to the mount, whose root `node` is: a
+  // syncfs(2) of it or a sync(2). The kernel calls it only if it granted
+  // dcfs::InitFlag::kHasSyncfs, and after the WRITEs of its dirty pages were
+  // answered (fs/fuse/inode.c:fuse_sync_fs_writes, Linux v7.3.9). It holds the
+  // mount's s_umount until the reply (fs/sync.c), so this must not wait for the
+  // end of the mount.
+  virtual co::Co<absl::Status> Syncfs(const Header &header, Node &node,
+                                      const dcfs::SyncfsRequest &request) = 0;
 
   // Extended attributes. The first two give the whole value or list, whatever
   // size the program asked for: it gets that, or ERANGE, or only the size.

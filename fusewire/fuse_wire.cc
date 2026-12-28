@@ -2,8 +2,10 @@
 #include "fusewire/fuse_wire.h"
 
 #include <linux/fuse.h>
+#include <linux/stat.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
+#include <sys/sysmacros.h>
 
 #include <algorithm>
 #include <array>
@@ -11,6 +13,7 @@
 #include <cerrno>
 #include <cstddef>
 #include <cstdint>
+#include <ctime>
 #include <limits>
 #include <optional>
 #include <span>
@@ -46,6 +49,7 @@ static_assert(sizeof(fuse_in_header) == kFuseInHeaderSize);
 static_assert(sizeof(fuse_out_header) == kFuseOutHeaderSize);
 static_assert(sizeof(fuse_entry_out) == kFuseEntryOutSize);
 static_assert(sizeof(fuse_attr_out) == kFuseAttrOutSize);
+static_assert(sizeof(fuse_statx_out) == kFuseStatxOutSize);
 static_assert(sizeof(fuse_open_out) == kFuseOpenOutSize);
 static_assert(sizeof(fuse_write_out) == kFuseEightByteOutSize);
 static_assert(sizeof(fuse_copy_file_range_out) == kFuseEightByteOutSize);
@@ -87,6 +91,10 @@ static_assert(static_cast<uint64_t>(InitFlag::kPassthrough) ==
               FUSE_PASSTHROUGH);
 static_assert(static_cast<uint64_t>(InitFlag::kOverIoUring) ==
               FUSE_OVER_IO_URING);
+// The pinned header is older than the flag.
+#ifdef FUSE_HAS_SYNCFS
+static_assert(static_cast<uint64_t>(InitFlag::kHasSyncfs) == FUSE_HAS_SYNCFS);
+#endif
 
 // fuse_init_in's flags2 and fuse_init_out's are the upper half of the
 // 64-bit flags (FUSE_INIT_EXT's comment in the header).
@@ -139,6 +147,13 @@ fuse_attr ToFuseAttr(const struct stat &st) {
   attr.mtimensec = static_cast<uint32_t>(st.st_mtim.tv_nsec);
   attr.ctimensec = static_cast<uint32_t>(st.st_ctim.tv_nsec);
   return attr;
+}
+
+fuse_sx_time ToSxTime(const struct timespec &time) {
+  fuse_sx_time out = {};
+  out.tv_sec = time.tv_sec;
+  out.tv_nsec = static_cast<uint32_t>(time.tv_nsec);
+  return out;
 }
 
 fuse_entry_out ToEntryOut(const EntryReply &entry) {
@@ -484,10 +499,20 @@ absl::StatusOr<RequestBody> DecodeBody(ArgReader &reader, uint32_t opcode) {
       if ((in.getattr_flags & FUSE_GETATTR_FH) != 0) request.fh = in.fh;
       return RequestBody(request);
     }
+    case FUSE_STATX: {
+      ASSIGN_OR_RETURN(auto in, reader.LastStruct<fuse_statx_in>());
+      StatxRequest request = {
+          .fh = std::nullopt, .flags = in.sx_flags, .mask = in.sx_mask};
+      if ((in.getattr_flags & FUSE_GETATTR_FH) != 0) request.fh = in.fh;
+      return RequestBody(request);
+    }
     case FUSE_SETATTR:
       return DecodeSetattr(reader);
     case FUSE_READLINK:
       return RequestBody(ReadlinkRequest{});
+    case FUSE_SYNCFS:
+      RETURN_IF_ERROR(reader.LastStruct<fuse_syncfs_in>().status());
+      return RequestBody(SyncfsRequest{});
     case FUSE_STATFS:
       return RequestBody(StatfsRequest{});
     case FUSE_ACCESS: {
@@ -701,6 +726,35 @@ WireBytes<kFuseAttrOutSize> EncodeAttr(const struct stat &attr,
   out.attr_valid_nsec = valid.nanoseconds;
   out.attr = ToFuseAttr(attr);
   return Bytes<kFuseAttrOutSize>(out);
+}
+
+WireBytes<kFuseStatxOutSize> EncodeStatx(const struct stat &attr,
+                                         std::optional<absl::Time> birth_time,
+                                         absl::Duration attr_timeout) {
+  fuse_statx_out out = {};
+  WireTimeout valid = ToWireTimeout(attr_timeout);
+  out.attr_valid = valid.seconds;
+  out.attr_valid_nsec = valid.nanoseconds;
+  fuse_statx &stat = out.stat;
+  stat.mask = STATX_BASIC_STATS;
+  stat.blksize = static_cast<uint32_t>(attr.st_blksize);
+  stat.nlink = static_cast<uint32_t>(attr.st_nlink);
+  stat.uid = attr.st_uid;
+  stat.gid = attr.st_gid;
+  stat.mode = static_cast<uint16_t>(attr.st_mode);
+  stat.ino = attr.st_ino;
+  stat.size = static_cast<uint64_t>(attr.st_size);
+  stat.blocks = static_cast<uint64_t>(attr.st_blocks);
+  stat.atime = ToSxTime(attr.st_atim);
+  stat.ctime = ToSxTime(attr.st_ctim);
+  stat.mtime = ToSxTime(attr.st_mtim);
+  stat.rdev_major = gnu_dev_major(attr.st_rdev);
+  stat.rdev_minor = gnu_dev_minor(attr.st_rdev);
+  if (birth_time.has_value()) {
+    stat.mask |= STATX_BTIME;
+    stat.btime = ToSxTime(absl::ToTimespec(*birth_time));
+  }
+  return Bytes<kFuseStatxOutSize>(out);
 }
 
 WireBytes<kFuseOpenOutSize> EncodeOpen(const OpenReply &open) {

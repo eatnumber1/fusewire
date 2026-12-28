@@ -888,6 +888,14 @@ class RawFuse {
         s.Send(h.unique, EncodeCopied(r.width, r.length));
       }
     }
+    // The kernel asks GETATTR instead.
+    void operator()(const StatxRequest &) {
+      s.Fail(h.unique, ReplyError::Of<ENOSYS>());
+    }
+    // The kernel asks no more.
+    void operator()(const SyncfsRequest &) {
+      s.Fail(h.unique, ReplyError::Of<ENOSYS>());
+    }
     void operator()(const UnsupportedRequest &) {
       s.Fail(h.unique, ReplyError::Of<ENOSYS>());
     }

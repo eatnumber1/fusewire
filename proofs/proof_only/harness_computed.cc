@@ -7,6 +7,7 @@
 // whole in either width. Of the three times mtime alone is proved. Which values
 // are possible, each check assumes.
 #include <linux/fuse.h>
+#include <linux/stat.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <sys/sysmacros.h>
@@ -46,11 +47,12 @@ uint32_t NewEncodeDev(uint32_t major, uint32_t minor) {
          ((minor & ~kLowMinor) << kHighMinorBy);
 }
 
+// The kernel's own ranges: 12 and 20 bits (MINORBITS), and u32 for nlink and
+// blksize (include/linux/stat.h:struct kstat).
+constexpr uint32_t kLargestMajor = 0xfff;
+constexpr uint32_t kLargestMinor = 0xfffff;  // MINORBITS
+
 void CheckAttr() {
-  // The kernel's own ranges: 12 and 20 bits (MINORBITS), and u32 for nlink and
-  // blksize (include/linux/stat.h:struct kstat).
-  constexpr uint32_t kLargestMajor = 0xfff;
-  constexpr uint32_t kLargestMinor = 0xfffff;  // MINORBITS
   auto major = static_cast<uint32_t>(Any("major", kLargestMajor));
   auto minor = static_cast<uint32_t>(Any("minor", kLargestMinor));
   struct stat st = {};
@@ -69,6 +71,31 @@ void CheckAttr() {
   Check(out.attr.mtime == std::bit_cast<uint64_t>(st.st_mtim.tv_sec),
         "seconds");
   Check(out.attr_valid == 0 && out.attr_valid_nsec == 0, "no-timeout");
+}
+
+// The birth time is said exactly if it is known, the device number is the
+// kernel's own two halves, and no 32-bit field loses a value.
+void CheckStatx() {
+  auto major = static_cast<uint32_t>(Any("statx_major", kLargestMajor));
+  auto minor = static_cast<uint32_t>(Any("statx_minor", kLargestMinor));
+  struct stat st = {};
+  st.st_rdev = makedev(major, minor);
+  st.st_nlink = Any("statx_nlink", kAny32);
+  st.st_blksize = static_cast<blksize_t>(Any("statx_blksize", kAny32));
+  // Asked of the variable and not of the optional: see CheckOpen.
+  uint32_t mask = STATX_BASIC_STATS;
+  std::optional<absl::Time> birth_time;
+  if ((CrucibleInt8("has_birth_time") & 1) != 0) {
+    mask |= STATX_BTIME;
+    birth_time = absl::UnixEpoch();
+  }
+  auto out =
+      Load<fuse_statx_out>(EncodeStatx(st, birth_time, absl::ZeroDuration()));
+  Check(out.stat.mask == mask, "statx-mask");
+  Check(out.stat.rdev_major == major && out.stat.rdev_minor == minor,
+        "statx-rdev");
+  Check(out.stat.nlink == st.st_nlink, "statx-nlink");
+  Check(std::cmp_equal(out.stat.blksize, st.st_blksize), "statx-blksize");
 }
 
 // Of a finite one, none negative. (An infinite one, and a negative, are a
@@ -133,6 +160,7 @@ void CheckCopied() {
 
 int main() {
   dcfs::CheckAttr();
+  dcfs::CheckStatx();
   dcfs::CheckTimeout();
   dcfs::CheckOpen();
   dcfs::CheckStatfs();

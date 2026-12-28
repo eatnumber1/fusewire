@@ -57,6 +57,11 @@ absl::StatusOr<size_t> Encode(const AttrReply &reply, const auto &,
                               std::span<char> out) {
   return Put(dcfs::EncodeAttr(reply.attr, reply.timeout), out);
 }
+absl::StatusOr<size_t> Encode(const StatxReply &reply, const auto &,
+                              std::span<char> out) {
+  return Put(dcfs::EncodeStatx(reply.attr, reply.birth_time, reply.timeout),
+             out);
+}
 absl::StatusOr<size_t> Encode(const struct statvfs &stats, const auto &,
                               std::span<char> out) {
   return Put(dcfs::EncodeStatfs(stats), out);
@@ -619,6 +624,9 @@ const Handler &HandlerOf(const dcfs::RequestBody &body) {
                      [](const dcfs::GetattrRequest &) -> const Handler & {
                        return kWith<&FileSystem::Getattr>;
                      },
+                     [](const dcfs::StatxRequest &) -> const Handler & {
+                       return kWith<&FileSystem::Statx>;
+                     },
                      [](const dcfs::SetattrRequest &) -> const Handler & {
                        return kWith<&FileSystem::Setattr>;
                      },
@@ -627,6 +635,9 @@ const Handler &HandlerOf(const dcfs::RequestBody &body) {
                      },
                      [](const dcfs::AccessRequest &) -> const Handler & {
                        return kWith<&FileSystem::Access>;
+                     },
+                     [](const dcfs::SyncfsRequest &) -> const Handler & {
+                       return kWith<&FileSystem::Syncfs>;
                      },
                      [](const dcfs::StatfsRequest &) -> const Handler & {
                        return kWith<&FileSystem::Statfs>;
