@@ -43,6 +43,10 @@ class SlotServer {
   // co::Shielded. Linux v6.18 says nothing of a signal from before the request
   // is sent, so a program may still wait for the whole of it.
   virtual co::Co<absl::StatusOr<size_t>> Serve(RingSlot &slot) = 0;
+
+  // A coroutine of Serve has ended, and its reply is not sent yet. On its
+  // thread, which this must not block.
+  virtual void Served() {}
 };
 
 // What answers all requests of a connection, also those that come beside the

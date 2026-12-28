@@ -47,6 +47,7 @@ namespace {
 using ::absl_testing::IsOk;
 using ::absl_testing::IsOkAndHolds;
 using ::testing::ElementsAre;
+using ::testing::Le;
 using ::testing::UnorderedElementsAreArray;
 
 constexpr size_t kPayloadSize = 8192;
@@ -227,6 +228,59 @@ TEST_F(RingServerTest, AQueueGetsASlotWhenAllOfItsOwnServe) {
   server.WaitFor(queues * (kSlotsOfQueue + kAdded));
   ASSERT_THAT(bedrock::syscalls::dup2(file_, device), IsOk());
   server.GoOn();
+  threads.reset();
+}
+
+// Answers each request at once, and records the slot that got it.
+class SlotRecorder final : public RequestServer {
+ public:
+  co::Co<absl::StatusOr<size_t>> Serve(RingSlot &slot) override
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    Record(slot);
+    co_return size_t{0};
+  }
+  co::Co<absl::Status> Forget(std::span<const dcfs::ForgetOne>) override {
+    co_return absl::OkStatus();
+  }
+
+  // Waits for `count` requests, and returns how many slots got them.
+  size_t WaitFor(size_t count) ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    absl::MutexLock lock(mutex_);
+    auto enough = [&]() ABSL_SHARED_LOCKS_REQUIRED(mutex_) {
+      return count_ >= count;
+    };
+    mutex_.Await(absl::Condition(&enough));
+    return slots_.size();
+  }
+
+ private:
+  void Record(const RingSlot &slot) ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    absl::MutexLock lock(mutex_);
+    ++count_;
+    slots_.insert(&slot);
+  }
+
+  absl::Mutex mutex_;
+  size_t count_ ABSL_GUARDED_BY(mutex_) = 0;
+  absl::btree_set<const RingSlot *> slots_ ABSL_GUARDED_BY(mutex_);
+};
+
+// No proof tried: crux-llvm runs no coroutine and no kernel.
+TEST_F(RingServerTest, AQueueWithAFreeSlotGetsNoOther) {
+  ASSERT_OK_AND_ASSIGN(bedrock::FileDescriptor device,
+                       bedrock::syscalls::open("/dev/null", O_RDWR));
+  size_t queues = 0;
+  for (const RingThread &thread : plan_) queues += thread.queues.size();
+  SlotRecorder server;
+  std::optional<RingServer> threads(std::in_place, device, kNoMount,
+                                    kPayloadSize, server, *pool_,
+                                    [](const absl::Status &) {});
+  ASSERT_THAT(threads->Start(plan_), IsOk());
+  // chosen: each slot gets a few requests, one after the other.
+  constexpr size_t kRequestsOfSlot = 10;
+  EXPECT_THAT(server.WaitFor(queues * kSlotsOfQueue * kRequestsOfSlot),
+              Le(queues * kSlotsOfQueue));
+  ASSERT_THAT(bedrock::syscalls::dup2(file_, device), IsOk());
   threads.reset();
 }
 
