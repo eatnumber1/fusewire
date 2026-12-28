@@ -5,7 +5,8 @@ The first unpacks and configures the kernel, which takes most of the time, and
 keeps what the analysis reads. The second is the analysis, so a change of the
 extractor runs that alone."""
 
-load("@dircachefs//third_party/linux:linux.bzl", "linux_prepared_tree_run")
+load("@bedrock//third_party/linux:linux.bzl", "linux_prepared_tree_run")
+load("@bedrock//third_party/linux:releases.bzl", "linux_release")
 
 # fs/fuse, and the files that user_memory_read.txt and reply_rules_read.txt name
 # functions of. One that a kernel lacks is not in its bundle, and the analysis
@@ -34,26 +35,29 @@ WANTED = [
 # one that is not derived, and the row says who is missing.
 _CALLERS = ["mm/page-writeback.c", "fs/iomap/buffered-io.c"]
 
-def kernel_bundle(name, tarball, config):
+def kernel_bundle(name, release):
     """What the analysis reads of a kernel (//kernel/extract:gather.h).
 
     Args:
       name: the target; the bundle is `NAME.bundle`.
-      tarball: label of the kernel's release.
-      config: label of its .config.
+      release: one of the RELEASES of @bedrock//third_party/linux:releases.bzl.
     """
+    source = linux_release(release)
     linux_prepared_tree_run(
         name = name,
         testonly = True,
-        outs = [name + ".bundle"],
-        cmd = " ".join([
-            '"$$exec_root/$(location //kernel/extract:bundle)"',
-            '"$$src" "$$work/build" "$$work/compile.log"',
-        ] + WANTED + ['>"$$exec_root/$@"']),
+        out = name + ".bundle",
+        command = [
+            "{root}/$(execpath //kernel/extract:bundle)",
+            "{src}",
+            "{work}/build",
+            "{work}/compile.log",
+        ] + WANTED,
         compile_files = ["fs/fuse/"] +
                         [c.removesuffix(".c") + ".o" for c in _CALLERS],
-        config = config,
-        tarball = tarball,
+        config = source.config,
+        release_patch = source.patch,
+        tarball = source.tarball,
         tools = ["//kernel/extract:bundle"],
     )
 
