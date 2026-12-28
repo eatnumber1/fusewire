@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Mergify's merge queue, as in dircachefs (README.md, "Submitting a change"). A
 # pull request enters it when somebody with write access puts the label `submit`
-# on it, or comments `@mergifyio queue`, and is submitted once the check of
+# on it, or comments `@mergifyio queue`, and is submitted once the checks of
 # .github/workflows/ci.yml passed on what main will hold. Mergify reads this file
 # from main, so a pull request can't change the rules it is submitted by.
 #
@@ -43,6 +43,7 @@ queue_rules:
       - base = main
       - -draft
       - -from-fork
+      - check-success = coverage
       - check-success = test
     # What has to pass where the queue tested the pull request, before it is
     # submitted. It equals queue_conditions: two different lists are a two-step
@@ -51,4 +52,5 @@ queue_rules:
       - base = main
       - -draft
       - -from-fork
+      - check-success = coverage
       - check-success = test
