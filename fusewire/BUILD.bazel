@@ -498,11 +498,10 @@ cc_library(
     deps = [
         ":fuse_wire",
         ":linux_uapi_fuse",
-        "@absl//absl/base:core_headers",
         "@absl//absl/base:nullability",
         "@absl//absl/container:flat_hash_map",
         "@absl//absl/synchronization",
-        "@ringwork//ringwork:inbox",
+        "@bedrock//bedrock:sharded",
     ],
 )
 
@@ -516,6 +515,7 @@ cc_test(
         ":kernel_holds",
         ":linux_uapi_fuse",
         "@absl//absl/base:nullability",
+        "@absl//absl/container:flat_hash_set",
         "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],

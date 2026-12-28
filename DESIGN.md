@@ -309,7 +309,7 @@ waits. These locks are shared by threads:
 | `DeviceMessages` | The read of `/dev/fuse`, until its message is served | Those of `RingServer` and `KernelHolds` |
 | `RingServer` | The list of threads | That of a thread's `Lane` |
 | `Lane` | Interrupts for one thread | None |
-| `KernelHolds` | The nodes and open files of the connection | None |
+| `KernelHolds`, one for each of 64 parts | The nodes and open files of the connection | None |
 | `Connection` | The first failure | None |
 
 A node may be destroyed on the thread that reads the forgets, while that thread
@@ -515,8 +515,9 @@ the differences that the code shows:
 
 ### In the ring server
 
-- **The lock of `KernelHolds`** is one for the whole connection, and almost
-  every request takes it. What it costs with many CPUs is not measured.
+- **The locks of `KernelHolds`.** Almost every request takes one of the 64 that
+  its nodes have. On 4 CPUs a server without any table was at most 5% faster.
+  What they cost with many CPUs is not measured.
 - **Directory requests that wait for each other.** The first case of
   [section 5](#threads-queues-and-slots) has to be closed before a file system
   has a lookup wait for another request.

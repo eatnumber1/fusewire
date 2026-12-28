@@ -4,12 +4,15 @@
 #include <linux/fuse.h>
 #include <sys/stat.h>
 
+#include <array>
 #include <cstdint>
 #include <memory>
+#include <thread>
 #include <utility>
 #include <vector>
 
 #include "absl/base/nullability.h"
+#include "absl/container/flat_hash_set.h"
 #include "fusewire/fuse_wire.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
@@ -17,8 +20,10 @@
 namespace fusewire {
 namespace {
 
+using ::testing::Eq;
 using ::testing::IsNull;
 using ::testing::Ne;
+using ::testing::NotNull;
 
 // chosen: any number but the root's.
 constexpr uint64_t kId = 5;
@@ -122,6 +127,42 @@ TEST_F(KernelHoldsTest, NoTwoOpenFilesHaveOneNumber) {
   uint64_t first = holds_.AddOpenFile(std::make_unique<OpenFile>());
   holds_.TakeOpenFile(first);
   EXPECT_THAT(holds_.AddOpenFile(std::make_unique<OpenFile>()), Ne(first));
+}
+
+// They lose something, or crash, where a part has no lock. That each part is
+// used only under its lock is proved as this compiles (ABSL_GUARDED_BY). The
+// numbers of files that threads open at once are left to a test: crux-llvm runs
+// one thread.
+TEST_F(KernelHoldsTest, ThreadsUseItAtOnce) {
+  // chosen: enough that they meet in most of the parts.
+  constexpr uint64_t kThreads = 4;
+  constexpr uint64_t kEach = 1000;
+  std::array<std::vector<uint64_t>, kThreads> handles;
+  std::vector<std::thread> threads;
+  threads.reserve(kThreads);
+  for (uint64_t thread = 0; thread < kThreads; ++thread) {
+    threads.emplace_back([this, thread, &mine = handles.at(thread)] {
+      mine.reserve(kEach);
+      for (uint64_t i = 0; i < kEach; ++i) {
+        uint64_t id = kId + (i * kThreads) + thread;
+        holds_.AddLookup(id, S_IFREG, std::make_shared<Node>());
+        mine.push_back(holds_.AddOpenFile(std::make_unique<OpenFile>()));
+        EXPECT_THAT(holds_.FindNode(id), NotNull());
+        Forget(id, 1);
+        EXPECT_THAT(holds_.FindNode(id), IsNull());
+      }
+    });
+  }
+  for (std::thread &thread : threads) thread.join();
+
+  absl::flat_hash_set<uint64_t> all;
+  for (const std::vector<uint64_t> &some : handles) {
+    for (uint64_t handle : some) {
+      all.insert(handle);
+      EXPECT_THAT(holds_.TakeOpenFile(handle), NotNull());
+    }
+  }
+  EXPECT_THAT(all.size(), Eq(kThreads * kEach));
 }
 
 }  // namespace
