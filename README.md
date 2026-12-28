@@ -52,10 +52,17 @@ that the tool must find. `//proofs:shapes_test` fails when a request that
 fusewire decodes has neither a proof nor a reason in
 [unproved.txt](proofs/unproved.txt).
 
-The analysed kernels and Clang's libraries come from dircachefs, the guests and
-their kernels from bedrock, and the rule that tests a file system in a guest
-from fsgauntlet. Only fusewire's own build depends on dircachefs and fsgauntlet.
-A project that uses fusewire gets neither.
+## Models
+
+[formal/](formal/README.md) has models in TLA+ of the ring server's concurrency:
+the order of lookups, replies and forgets, the slots that a thread adds, the
+interrupts, and the end of a connection. A change of a step that a model has
+changes the model too.
+
+The analysed kernels, Clang's libraries and the rule that checks a model come
+from dircachefs, the guests and their kernels from bedrock, and the rule that
+tests a file system in a guest from fsgauntlet. Only fusewire's own build
+depends on dircachefs and fsgauntlet. A project that uses fusewire gets neither.
 
 The code is still in the C++ namespace `dcfs`, and `fuse_mount` still names the
 file system type `fuse.dcfs`. A comment that names a file of `docs/`, `dcfs/` or
