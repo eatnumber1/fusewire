@@ -45,6 +45,7 @@
 #include "fusewire/fuse_wire.h"
 #include "fusewire/init_choice.h"
 #include "fusewire/kernel_ring.h"
+#include "fusewire/notices.h"
 #include "fusewire/ring_server.h"
 #include "fusewire/ring_slot.h"
 #include "fusewire/ring_threads.h"
@@ -65,21 +66,25 @@ using ::testing::Each;
 using ::testing::Eq;
 using ::testing::IsEmpty;
 using ::testing::Not;
+using ::testing::SizeIs;
 
 // The files of the mount, by node. A stat of the second one waits until its
-// request is cancelled.
+// request is cancelled. The kernel keeps the name and attributes of the third.
 constexpr uint64_t kFile = 2;
 constexpr uint64_t kStuck = 3;
+constexpr uint64_t kKept = 4;
 constexpr std::string_view kFileName = "file";
 constexpr std::string_view kStuckName = "stuck";
+constexpr std::string_view kKeptName = "kept";
+// chosen: longer than the test, in seconds.
+constexpr uint64_t kKeptFor = 3600;
 // What the names start with whose lookup waits so. There is no such file.
 constexpr std::string_view kStuckLookup = "lookup";
 // A name whose lookup blocks its ring thread, which a server must not do.
 constexpr std::string_view kBlockName = "block";
 
-// Answers a stat of the two files, whose names and attributes the kernel may
-// not keep.
-class TwoFiles final : public RequestServer {
+// Answers a stat of the files. The kernel may keep nothing of the first two.
+class ThreeFiles final : public RequestServer {
  public:
   co::Co<absl::StatusOr<size_t>> Serve(RingSlot &slot) override
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
@@ -92,11 +97,12 @@ class TwoFiles final : public RequestServer {
         co_return (co_await never_.Wait());
       }
       if (name == kBlockName) BlockThread();
-      if (name != kFileName && name != kStuckName) {
-        co_return bedrock::ErrnoToStatus(ENOENT, name);
-      }
+      uint64_t node = NodeOf(name);
+      if (node == 0) co_return bedrock::ErrnoToStatus(ENOENT, name);
       fuse_entry_out entry = {};
-      entry.nodeid = name == kFileName ? kFile : kStuck;
+      entry.nodeid = node;
+      entry.entry_valid = node == kKept ? kKeptFor : 0;
+      entry.attr_valid = entry.entry_valid;
       entry.attr.ino = entry.nodeid;
       entry.attr.mode = S_IFREG;
       CountLookup();
@@ -112,6 +118,7 @@ class TwoFiles final : public RequestServer {
       if (!waited.ok()) co_return waited;
     }
     fuse_attr_out attr = {};
+    attr.attr_valid = node == kKept ? kKeptFor : 0;
     attr.attr.ino = node;
     attr.attr.mode = node == FUSE_ROOT_ID ? S_IFDIR : S_IFREG;
     bedrock::Store(slot.reply_payload(), attr);
@@ -169,6 +176,12 @@ class TwoFiles final : public RequestServer {
   }
 
  private:
+  // The file of that name, or 0.
+  static uint64_t NodeOf(std::string_view name) {
+    if (name == kFileName) return kFile;
+    if (name == kStuckName) return kStuck;
+    return name == kKeptName ? kKept : 0;
+  }
   void Record(const fuse_in_header &header)
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
     absl::MutexLock lock(mutex_);
@@ -348,7 +361,7 @@ class RingConnectionTest : public ::testing::Test {
   std::string mountpoint_;
   bedrock::FileDescriptor device_;
   bedrock::FileDescriptor stop_;
-  TwoFiles files_;
+  ThreeFiles files_;
   absl_nullable std::unique_ptr<co::ThreadPool> pool_;
   std::vector<RingThread> plan_;
   absl_nullable std::unique_ptr<Connection> connection_;
@@ -420,6 +433,24 @@ TEST_F(RingConnectionTest, ARequestIsServedHoweverManyOfItsCpuWait) {
   for (const std::unique_ptr<StatProgram> &each : waiting) {
     EXPECT_EQ(each->Errno(), ECONNABORTED);
   }
+}
+
+TEST_F(RingConnectionTest, DroppedAttributesAreAskedForAgain) {
+  std::string path = absl::StrCat(mountpoint_, "/", kKeptName);
+  EXPECT_EQ(StatErrno(path), 0);
+  files_.TakeCpus();
+  EXPECT_EQ(StatErrno(path), 0);
+  EXPECT_THAT(files_.TakeCpus(), IsEmpty());
+
+  EXPECT_THAT(DropAttributes(device_, kKept), IsOk());
+  EXPECT_EQ(StatErrno(path), 0);
+  EXPECT_THAT(files_.TakeCpus(), SizeIs(1));
+
+  // The kernel never looked this one up.
+  EXPECT_THAT(DropAttributes(device_, kFile), IsOk());
+  bedrock::FileDescriptor none;
+  EXPECT_THAT(bedrock::GetErrnoFromStatus(DropAttributes(none, kKept)),
+              IsOkAndHolds(EBADF));
 }
 
 TEST_F(RingConnectionTest, EachLookupIsForgotten) {

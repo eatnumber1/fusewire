@@ -24,6 +24,7 @@ ring_guest_test(
         "//fusewire:init_choice",
         "//fusewire:kernel_ring",
         "//fusewire:linux_uapi_fuse",
+        "//fusewire:notices",
         "//fusewire:ring_server",
         "//fusewire:ring_slot",
         "//fusewire:ring_threads",
