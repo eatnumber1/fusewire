@@ -1099,6 +1099,25 @@ TEST(SessionLoopDrainTest, AFailedPollAtADrainEndsOnlyTheDrain) {
               ElementsAre(::testing::StartsWith("WARNING checkpoint: ")));
 }
 
+// Once a request is known to be interrupted, asking again reads nothing: the
+// kernel has no more to say of it, and what it has of others can wait there.
+TEST(SessionLoopDrainTest, AnInterruptedRequestReadsNoMoreAhead) {
+  Script script;
+  constexpr uint64_t kFirst = kInitUnique + kUniqueStep;
+  constexpr uint64_t kSecond = kFirst + kUniqueStep;
+  constexpr uint64_t kThird = kSecond + kUniqueStep;
+  // The first point reads the INTERRUPT and the second request.
+  script.points_in_first_statfs = 2;
+  script.requests = {InitRequest(), StatfsRequest(kFirst),
+                     InterruptMessage(kFirst), StatfsRequest(kSecond),
+                     StatfsRequest(kThird)};
+  EXPECT_THAT(RunLoop(script), IsOk());
+  EXPECT_THAT(script.interrupted, ElementsAre(true, true));
+  EXPECT_THAT(script.uniques,
+              ElementsAre(kInitUnique, kFirst, kSecond, kThird));
+  EXPECT_THAT(script.unread_after, ElementsAre(1, 1, 0));
+}
+
 // Between two requests, in the daemon's own work, none is interrupted, and
 // asking reads no request ahead of its turn.
 TEST(SessionLoopDrainTest, OutsideARequestNothingIsInterruptedOrRead) {
