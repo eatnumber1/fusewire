@@ -1021,6 +1021,29 @@ cc_library(
 )
 
 cc_library(
+    name = "enosys_lib",
+    srcs = ["enosys.cc"],
+    hdrs = ["enosys.h"],
+    tags = ["clang_libraries"],
+    visibility = ["//visibility:private"],
+    deps = [
+        ":askers_lib",
+        ":opcodes_lib",
+        ":outcomes_lib",
+        ":path_runner_lib",
+        ":program_lib",
+        ":reply_runner_lib",
+        ":written_lib",
+        "//third_party/clang:analysis",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/base:nullability",
+        "@absl//absl/container:btree",
+        "@absl//absl/container:flat_hash_set",
+        "@absl//absl/strings",
+    ],
+)
+
+cc_library(
     name = "opens_lib",
     srcs = ["opens.cc"],
     hdrs = ["opens.h"],
@@ -1054,6 +1077,25 @@ cc_test(
     deps = [
         ":analysis_lib",
         ":lookups_lib",
+        ":opcodes_lib",
+        "//third_party/clang:analysis",
+        "//third_party/clang:tooling",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "enosys_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["enosys_test.cc"],
+    tags = ["clang_libraries"],
+    deps = [
+        ":analysis_lib",
+        ":enosys_lib",
         ":opcodes_lib",
         "//third_party/clang:analysis",
         "//third_party/clang:tooling",
@@ -1289,6 +1331,7 @@ cc_binary(
         ":header_fields_lib",
         ":inputs_lib",
         ":lookups_lib",
+        ":enosys_lib",
         ":opens_lib",
         ":opcodes_lib",
         ":read_functions_lib",

@@ -796,6 +796,9 @@ ReplyRunner::Outcomes ReplyRunner::Send(State s, const CallExpr *absl_nonnull e,
     return One(std::move(s), returned);
   }
   Sent(s, *request);
+  if (std::optional<Outcomes> answers = Answered(s, *request, given)) {
+    return *std::move(answers);
+  }
   absl::btree_map<int, std::string> structs = StructsOf(s, *request);
   Val varies = request->Held(s, "out_argvar");
   GiveOthers(s, given);

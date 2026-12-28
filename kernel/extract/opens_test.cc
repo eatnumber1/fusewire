@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //
-// Which nodes in replies the kernel counts as looked up (opens.h), of a small
-// dir.c with the shapes of the kernels' own, and of one change of it at a time.
+// Which open files the kernel releases (opens.h), of a small file.c with the
+// shapes of the kernels' own, and of one change of it at a time.
 // No proof: what the analysis makes of C has no model to prove against. None
 // tried.
 #include "kernel/extract/opens.h"

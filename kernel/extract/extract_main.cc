@@ -40,6 +40,7 @@
 #include "kernel/extract/copies.h"
 #include "kernel/extract/copy_whole.h"
 #include "kernel/extract/counts.h"
+#include "kernel/extract/enosys.h"
 #include "kernel/extract/gather.h"
 #include "kernel/extract/header_fields.h"
 #include "kernel/extract/inputs.h"
@@ -320,6 +321,8 @@ absl::StatusOr<std::vector<std::string>> Run(const Flags &flags) {
       dcfs::LookupRows(flags.kernel, contexts, kRoot, rows, declared);
   std::vector<std::string> opens =
       dcfs::OpenRows(flags.kernel, contexts, kRoot, rows, declared);
+  std::vector<std::string> enosys =
+      dcfs::EnosysRows(flags.kernel, contexts, kRoot, rows, declared);
   std::vector<std::string> headers =
       dcfs::HeaderRows(flags.kernel, contexts, kRoot);
   headers.insert(headers.end(), copies.begin(), copies.end());
@@ -329,7 +332,7 @@ absl::StatusOr<std::vector<std::string>> Run(const Flags &flags) {
         dcfs::RingRows(flags.kernel, contexts, kRoot), std::move(whole.rows),
         dcfs::ReadRequestRows(flags.kernel, contexts, kRoot),
         std::move(by_hand), std::move(headers), std::move(replies),
-        std::move(lookups), std::move(opens)}) {
+        std::move(lookups), std::move(opens), std::move(enosys)}) {
     rows.insert(rows.end(), more.begin(), more.end());
   }
   rows = dcfs::WithAnswers(flags.kernel, contexts, kRoot, std::move(rows));
