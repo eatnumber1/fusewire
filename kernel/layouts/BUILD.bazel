@@ -1,0 +1,82 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# The structs of the FUSE protocol have one layout on every architecture, so a
+# server needs no code for its own there.
+load("@bedrock//tools:run_program.bzl", "run_program")
+load("@bedrock//tools:style_checks.bzl", "style_findings_here")
+load("@rules_cc//cc:defs.bzl", "cc_test")
+
+package(default_testonly = 1)
+
+HEADERS = {
+    "6_18": "//third_party/linux_uapi:fuse_h_6_18",
+    "latest": "//third_party/linux_uapi:fuse_h_latest",
+    "planted": "planted.h",
+    "vendored": "//third_party/linux_uapi:fuse_h",
+}
+
+# One target of each word size, for an array whose length depends on it.
+TARGETS = [
+    "i386",
+    "x86_64",
+]
+
+# The layout of each struct of a header, as Clang prints it. As C++, because
+# only then does it list a struct that nothing uses. The header needs only
+# <stdint.h>, which is Clang's own.
+[run_program(
+    name = "%s_%s" % (header, target),
+    srcs = [label],
+    outs = ["%s_%s.txt" % (header, target)],
+    arguments = [
+        "$(execpath %s_%s.txt)" % (header, target),
+        "0",
+        "$(execpath @llvm_release//:bin/clang)",
+        "--target=%s-linux-gnu" % target,
+        "-ffreestanding",
+        "-nostdlibinc",
+        "-Werror",
+        "-fsyntax-only",
+        "-Xclang",
+        "-fdump-record-layouts-complete",
+        "-xc++",
+        "$(execpath %s)" % label,
+    ],
+    program = "@bedrock//tools/capture",
+    tools = [
+        "@llvm_release//:bin/clang",
+        "@llvm_release//:clang",
+        "@llvm_release//:include",
+    ],
+) for header, label in HEADERS.items() for target in TARGETS]
+
+cc_test(
+    name = "layouts_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["layouts_test.cc"],
+    data = HEADERS.values() + [
+        "%s_%s.txt" % (header, target)
+        for header in HEADERS
+        for target in TARGETS
+    ],
+    env = {
+        "HEADERS": " ".join([
+            "%s=$(rootpath %s)=" % (header, label) +
+            "$(rootpath %s_i386.txt)=$(rootpath %s_x86_64.txt)" % (header, header)
+            for header, label in HEADERS.items()
+        ]),
+    },
+    deps = [
+        "//fusewire/testonly:test_environment",
+        "@absl//absl/container:btree",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
+# Last: it takes the targets declared above it.
+style_findings_here()
