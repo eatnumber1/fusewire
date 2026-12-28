@@ -102,7 +102,8 @@ echo 1 >/sys/module/fuse/parameters/enable_uring
 bazel run //examples/loopback -- /srv/source /mnt
 ```
 
-The package `guest` in each has its tests, in guests with Linux 6.18 and 7.3.
+The package `guest` in each has its tests, in guests with Linux 6.14 to 6.18 and
+7.3; `//examples/loopback`'s start at 6.17.
 `//examples/loopback/suites` runs the suites of
 [fsgauntlet](https://github.com/eatnumber1/fsgauntlet) on the loopback:
 pjdfstest, LTP's lock tests, SibylFS, Connectathon's lock test and pynfs.

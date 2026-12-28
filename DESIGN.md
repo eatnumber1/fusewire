@@ -470,11 +470,25 @@ work.
 Each stable release since 6.14, the first with the ring, is analysed (russ,
 2026-12-28: "let's generate one for every single kernel since"). 6.12.122,
 6.18.68 and 7.3.9 are tested in guests, and the ring also on the last release of
-6.14, 6.15, 6.16 and 6.17. 6.18 becomes the minimum when dircachefs moves to the
-ring (russ's choice, 2026-12-27; dircachefs's row F1431), or 6.14 if the tables
-of 6.14 to 6.17 show that they can be supported (russ, 2026-12-28). The library
-no longer supports 6.12, and the table has no rows of it. The tests of the
-kernels still cover it.
+6.14, 6.15, 6.16 and 6.17.
+
+The minimum is 6.14 (russ, 2026-12-28: "If they can be supported, lower the
+minimum to 6.14"). The checks of the decoder, of the ring's splitting and of the
+replies go over the table of every release, and the ring server's tests pass on
+the last release of each series. The library no longer supports 6.12, and the
+table has no rows of it. The tests of the kernels still cover it.
+
+6.14, 6.14.1 and 6.14.2 lack a fix that 6.14.3 has
+(`fs/fuse/dev_uring.c:fuse_uring_remove_pending_req`): they take the waiting
+request of a killed program off its queue under another lock than the queue's.
+No test here runs on them.
+
+6.14 to 6.16 have a flaw of their own, seen on their last releases on
+2026-12-28. When a privileged program opens a made-up handle of a directory that
+the server does not serve, the kernel answers as it should, but warns "VFS: Busy
+inodes after unmount" at the unmount. So the guest tests of
+`//examples/loopback`, which have that case, start at 6.17. Why it happens is
+not known.
 
 To add a kernel or move to a later release:
 
