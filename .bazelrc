@@ -107,9 +107,17 @@ build --@bedrock//checks:exceptions=//:source_checks.txt
 # The builds of other projects, which make headers with a configure script.
 build --@bedrock//checks:host_programs_allowed=@@gawk+//:config_h
 build --@bedrock//checks:host_programs_allowed=@@liburing+//:generate_headers
-# An image that fsgauntlet makes with a genrule: the shell only starts the
-# program that does it.
+# What fsgauntlet makes with a genrule: images and files, where the shell only
+# starts the program that does the work, and the builds of other projects.
+build --@bedrock//checks:host_programs_allowed=//examples/loopback/suites:rootfs_pynfs
+build --@bedrock//checks:host_programs_allowed=@@fsgauntlet+//test/qemu:xfstests_rootfs
 build --@bedrock//checks:host_programs_allowed=@@fsgauntlet+//third_party/debian:rootfs_cthon04
+build --@bedrock//checks:host_programs_allowed=@@fsgauntlet+//third_party/xfstests:dev_files
+build --@bedrock//checks:host_programs_allowed=@@fsgauntlet++http_archive+liburing//:generate_headers
+build --@bedrock//checks:host_programs_allowed=@@fsgauntlet++http_archive+ltp//:configure_run
+build --@bedrock//checks:host_programs_allowed=@@fsgauntlet++http_archive+pjdfstest//:config_h
+build --@bedrock//checks:host_programs_allowed=@@fsgauntlet++http_archive+xfsprogs//:staged_headers
+build --@bedrock//checks:host_programs_allowed=@@fsgauntlet++http_archive+xfstests//:config_h
 # What dircachefs makes for //kernel, whose build of the kernel's headers runs
 # in the machine's shell: Debian's packages, their trees, the kernels'
 # configurations, and headers of LLVM's own build. The rows are made in that

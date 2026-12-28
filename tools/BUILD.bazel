@@ -13,6 +13,7 @@ style_checks_test(
         "//examples/hello/guest:style_findings",
         "//examples/loopback:style_findings",
         "//examples/loopback/guest:style_findings",
+        "//examples/loopback/suites:style_findings",
         "//fusewire:style_findings",
         "//fusewire/guest:style_findings",
         "//fusewire/proof:style_findings",
