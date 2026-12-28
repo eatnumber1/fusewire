@@ -1363,6 +1363,13 @@ class Engine {
                                    const FunctionDecl *absl_nonnull f);
   bool GrownFrom(const Expr *absl_nonnull e, int64_t size,
                  const FunctionDecl *absl_nonnull f);
+  uint64_t MostGiven(const Expr *absl_nonnull e,
+                     const VarDecl *absl_nonnull var,
+                     const FunctionDecl *absl_nonnull f);
+  uint64_t MostHeld(const Expr *absl_nonnull e,
+                    const FunctionDecl *absl_nonnull f);
+  uint64_t MostOf(const Expr *absl_nonnull e,
+                  const FunctionDecl *absl_nonnull f);
   const VarDecl *absl_nonnull SubjectOf(const Key &key);
   bool ReturnsMade(const Stmt *absl_nullable parent,
                    const FunctionDecl *absl_nonnull f);
@@ -2469,7 +2476,7 @@ bool Engine::AllocatesZeros(const Expr *absl_nonnull e, clang::QualType object,
 
 // The most an unsigned integer of `type` holds; UINT64_MAX for any other type,
 // which a conversion to an unsigned one may make of a negative value.
-uint64_t MostOf(clang::QualType type, const ASTContext &context) {
+uint64_t MostOfType(clang::QualType type, const ASTContext &context) {
   constexpr unsigned kBits = std::numeric_limits<uint64_t>::digits;
   bool narrower = type->isUnsignedIntegerOrEnumerationType() &&
                   context.getIntWidth(type) < kBits;
@@ -2484,29 +2491,144 @@ uint64_t MostOfOperand(const Expr *absl_nonnull e, const ASTContext &context) {
   if (n && *n >= 0) {
     return static_cast<uint64_t>(*n);
   }
-  uint64_t most = MostOf(e->getType(), context);
+  uint64_t most = MostOfType(e->getType(), context);
   const auto *cast = llvm::dyn_cast<clang::CastExpr>(e->IgnoreParens());
   while (cast != nullptr && cast->getCastKind() == clang::CK_IntegralCast &&
          cast->getType()->isUnsignedIntegerOrEnumerationType()) {
     const Expr *from = cast->getSubExpr()->IgnoreParens();
-    most = std::min(most, MostOf(from->getType(), context));
+    most = std::min(most, MostOfType(from->getType(), context));
     cast = llvm::dyn_cast<clang::CastExpr>(from);
   }
   return most;
 }
 
+// The variable that `e` loads, past implicit conversions; null for none.
+const VarDecl *absl_nullable Loaded(const Expr *absl_nonnull e) {
+  const auto *ref =
+      llvm::dyn_cast<clang::DeclRefExpr>(e->IgnoreParenImpCasts());
+  return ref == nullptr ? nullptr : llvm::dyn_cast<VarDecl>(ref->getDecl());
+}
+
+// ValueOfBlock, but only past conversions to unsigned types, which give no more
+// than they are given.
+std::pair<const Expr *, const clang::CompoundStmt *> UnsignedValueOfBlock(
+    const Expr *absl_nonnull e) {
+  const clang::CompoundStmt *body = nullptr;
+  const Expr *at = e->IgnoreParens();
+  for (;;) {
+    const auto *cast = llvm::dyn_cast<clang::CastExpr>(at);
+    const auto *block = llvm::dyn_cast<clang::StmtExpr>(at);
+    const Expr *next = nullptr;
+    if (cast != nullptr && cast->getType()->isUnsignedIntegerType()) {
+      next = cast->getSubExpr();
+    } else if (block != nullptr) {
+      body = block->getSubStmt();
+      next = llvm::dyn_cast_or_null<Expr>(body->body_back());
+    }
+    if (next == nullptr) {
+      return {at, body};
+    }
+    at = next->IgnoreParens();
+  }
+}
+
+// The two variables that `value` is the lesser of: `a < b ? a : b`, which ends
+// the `block` that declares both, new, initialized and unsigned. Empty for
+// anything else.
+std::vector<const VarDecl *> LesserOf(
+    const Expr *absl_nonnull value,
+    const clang::CompoundStmt *absl_nullable block) {
+  const clang::CompoundStmt *body = block;
+  const auto *choice = llvm::dyn_cast<clang::ConditionalOperator>(value);
+  const auto *less = choice == nullptr
+                         ? nullptr
+                         : llvm::dyn_cast<clang::BinaryOperator>(
+                               choice->getCond()->IgnoreParenImpCasts());
+  if (body == nullptr || less == nullptr || less->getOpcode() != clang::BO_LT) {
+    return {};
+  }
+  std::vector<const VarDecl *> two;
+  for (auto [compared, chosen] :
+       {std::pair(less->getLHS(), choice->getTrueExpr()),
+        std::pair(less->getRHS(), choice->getFalseExpr())}) {
+    const VarDecl *var = Loaded(compared);
+    if (var == nullptr || Loaded(chosen) != var || !var->hasLocalStorage() ||
+        !var->hasInit() || !var->getType()->isUnsignedIntegerType() ||
+        !Declares(body, var)) {
+      return {};
+    }
+    two.push_back(var);
+  }
+  return two;
+}
+
+// The same of what a statement gives `var`: a quotient, or what is shifted
+// right, is no more than its type holds, divided; and the lesser of two (min,
+// include/linux/minmax.h) no more than either, which is nothing new where one
+// is `var` itself.
+uint64_t Engine::MostGiven(const Expr *absl_nonnull e,
+                           const VarDecl *absl_nonnull var,
+                           const FunctionDecl *absl_nonnull f) {
+  const ASTContext &context = f->getASTContext();
+  uint64_t most = MostOfOperand(e, context);
+  if (e->isGLValue()) {  // used otherwise than by its name (StoresTo)
+    return std::numeric_limits<uint64_t>::max();
+  }
+  auto [value, block] = UnsignedValueOfBlock(e);
+  const auto *quotient = llvm::dyn_cast<clang::BinaryOperator>(value);
+  if (quotient != nullptr && quotient->getType()->isUnsignedIntegerType()) {
+    std::optional<int64_t> by = Int(quotient->getRHS(), context);
+    uint64_t whole = MostOfType(quotient->getType(), context);
+    if (by && *by > 0 && quotient->getOpcode() == clang::BO_Div) {
+      return std::min(most, whole / static_cast<uint64_t>(*by));
+    }
+    constexpr int64_t kLastBit = std::numeric_limits<uint64_t>::digits - 1;
+    if (by && *by >= 0 && quotient->getOpcode() == clang::BO_Shr) {
+      return std::min(most, whole >> std::min(*by, kLastBit));
+    }
+    return most;
+  }
+  for (const VarDecl *lesser : LesserOf(value, block)) {
+    if (StoresTo(lesser, f).size() != 1) {  // more than its initializer
+      continue;
+    }
+    most = std::min(most, Loaded(lesser->getInit()) == var
+                              ? 0
+                              : MostOfOperand(lesser->getInit(), context));
+  }
+  return most;
+}
+
+// The same of an operand that may load a local, which holds no more than the
+// most that any statement gives it.
+uint64_t Engine::MostHeld(const Expr *absl_nonnull e,
+                          const FunctionDecl *absl_nonnull f) {
+  const ASTContext &context = f->getASTContext();
+  uint64_t most = MostOfOperand(e, context);
+  const VarDecl *var = PlainInteger(e, f);
+  if (var == nullptr || llvm::isa<clang::ParmVarDecl>(var) ||
+      !var->getType()->isUnsignedIntegerType()) {
+    return most;
+  }
+  uint64_t held = 0;
+  for (const Expr *given : StoresTo(var, f)) {
+    held = std::max(held, MostGiven(given, var, f));
+  }
+  return std::min(most, held);
+}
+
 // The same of `e` that may be a product, which is no more than its operands'
 // where that does not wrap.
-uint64_t MostOf(const Expr *absl_nonnull e, const ASTContext &context) {
+uint64_t Engine::MostOf(const Expr *absl_nonnull e,
+                        const FunctionDecl *absl_nonnull f) {
   const auto *product =
       llvm::dyn_cast<clang::BinaryOperator>(e->IgnoreParens());
-  uint64_t most = MostOfOperand(e, context);
+  uint64_t most = MostHeld(e, f);
   uint64_t both = 0;
   if (product == nullptr || product->getOpcode() != clang::BO_Mul ||
       !product->getType()->isUnsignedIntegerType() ||
-      __builtin_mul_overflow(MostOfOperand(product->getLHS(), context),
-                             MostOfOperand(product->getRHS(), context),
-                             &both)) {
+      __builtin_mul_overflow(MostHeld(product->getLHS(), f),
+                             MostHeld(product->getRHS(), f), &both)) {
     return most;
   }
   return std::min(most, both);
@@ -2539,12 +2661,11 @@ bool Engine::GrownFrom(const Expr *absl_nonnull e, int64_t size,
     const clang::BinaryOperator *assign = Assignment(parent);
     if (assign == nullptr || assign->getOpcode() != clang::BO_AddAssign ||
         !once.contains(assign) ||
-        __builtin_add_overflow(total, MostOf(assign->getRHS(), context),
-                               &total)) {
+        __builtin_add_overflow(total, MostOf(assign->getRHS(), f), &total)) {
       return false;
     }
   }
-  return total <= MostOf(var->getType(), context);
+  return total <= MostOfType(var->getType(), context);
 }
 
 // The size `e` gives, when it is a constant, or a variable that never changes
@@ -7063,13 +7184,13 @@ bool IsErrorTest(const FunctionDecl *absl_nonnull f) {
           clang::BuiltinType::ULong)) {
     return false;
   }
-  constexpr uint64_t kMaxErrno = 4095;  // include/linux/err.h, MAX_ERRNO
+  constexpr int kMaxErrno = 4095;  // include/linux/err.h, MAX_ERRNO
   const auto *ref = llvm::dyn_cast<clang::DeclRefExpr>(
       compared->getLHS()->IgnoreParenCasts());
   Expr::EvalResult first;
   return ref != nullptr && ref->getDecl() == f->getParamDecl(0) &&
          compared->getRHS()->EvaluateAsInt(first, f->getASTContext()) &&
-         first.Val.getInt().getZExtValue() == -kMaxErrno;
+         (-first.Val.getInt()).getZExtValue() == kMaxErrno;
 }
 
 // Whether `branch` is `if (IS_ERR(VAR))`, of `var`.
@@ -9671,17 +9792,22 @@ void Engine::RowsOfFunction(const std::string &where,
 
 // Whether `code`, assembly outside every function, is the entry EXPORT_SYMBOL
 // writes (include/linux/export.h, ___EXPORT_SYMBOL at v6.12, v6.18 and v7.3):
-// data in a section of its own, statement by statement, and nothing more.
+// data in a section of its own, statement by statement, and nothing more. The
+// address is as wide as the architecture's.
 bool ExportsASymbol(std::string_view code) {
+  constexpr std::string_view kAddress = ".quad ";
+  constexpr std::string_view kNarrowAddress = ".long ";
   constexpr auto kStatements = std::to_array<std::string_view>(
       {R"(.section ".export_symbol","a")", "__export_symbol_", ".asciz ",
-       ".asci", ".balign ", ".quad ", ".previous"});
+       ".asci", ".balign ", kAddress, ".previous"});
   std::vector<std::string_view> statements =
       absl::StrSplit(code, absl::ByAnyChar(";\n"));
   return absl::c_equal(statements, kStatements,
-                       [](std::string_view statement, std::string_view start) {
-                         return absl::StartsWith(
-                             absl::StripAsciiWhitespace(statement), start);
+                       [&](std::string_view statement, std::string_view start) {
+                         statement = absl::StripAsciiWhitespace(statement);
+                         return absl::StartsWith(statement, start) ||
+                                (start == kAddress &&
+                                 absl::StartsWith(statement, kNarrowAddress));
                        });
 }
 

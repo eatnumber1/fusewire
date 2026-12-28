@@ -24,6 +24,7 @@
 #include "clang/AST/Type.h"
 #include "kernel/extract/outcomes.h"
 #include "kernel/extract/program.h"
+#include "kernel/extract/written.h"
 
 namespace dcfs {
 
@@ -43,7 +44,8 @@ absl::StatusOr<absl::flat_hash_set<std::string>> SaidRecords(
 // keeps what an answer said for the next request.
 class Said {
  public:
-  Said(const FuseProgram &program, absl::flat_hash_set<std::string> records);
+  Said(const FuseProgram &program, absl::flat_hash_set<std::string> records,
+       ErrorNames errors);
 
   // Whether `e`, of `f`, is made of what the daemon wrote.
   bool Has(const clang::Expr *absl_nonnull e, const FuseFunction &f) const {
@@ -101,6 +103,7 @@ class Said {
 
   const FuseProgram &program_;
   absl::flat_hash_set<std::string> records_;
+  ErrorNames errors_;
   absl::flat_hash_set<const clang::VarDecl *> variables_;
   absl::flat_hash_set<const FuseFunction *> results_;
   // Those that return an error that is, as a pointer (ERR_PTR).

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #include "kernel/extract/answers.h"
 
-#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -23,12 +22,12 @@
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_join.h"
 #include "absl/strings/str_split.h"
-#include "absl/strings/strip.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/Decl.h"
 #include "clang/AST/Expr.h"
 #include "clang/AST/OperationKinds.h"
 #include "clang/AST/Stmt.h"
+#include "kernel/extract/bit_ops.h"
 #include "kernel/extract/path_body.h"
 #include "kernel/extract/path_runner.h"
 #include "kernel/extract/path_state.h"
@@ -80,32 +79,6 @@ constexpr std::string_view kReplies = "says of the answer of";
 std::string FieldAt(const Expr *absl_nonnull e) {
   const Expr *addressed = AddressedBy(e->IgnoreParenCasts());
   return addressed == nullptr ? "" : NameOfLvalue(addressed);
-}
-
-// A function that changes or asks one bit.
-struct BitOp {
-  std::string bit = {};  // the enumerator's name
-  int64_t number = 0;    // its value
-  bool asks = false;
-  std::optional<bool> to = std::nullopt;  // what it is from then on
-};
-
-// What `name` does, whatever the header that it is of puts before and after it;
-// nothing when that is not known.
-std::optional<BitOp> BitOpOf(std::string_view name) {
-  for (std::string_view before : {"generic", "const", "arch"}) {
-    absl::ConsumePrefix(&name, before);
-  }
-  name.remove_prefix(std::min(name.find_first_not_of('_'), name.size()));
-  for (std::string_view after : {"_acquire", "_lock", "_unlock"}) {
-    absl::ConsumeSuffix(&name, after);
-  }
-  if (name == "set_bit") return BitOp{.to = true};
-  if (name == "clear_bit") return BitOp{.to = false};
-  if (name == "test_bit") return BitOp{.asks = true};
-  if (name == "test_and_set_bit") return BitOp{.asks = true, .to = true};
-  if (name == "test_and_clear_bit") return BitOp{.asks = true, .to = false};
-  return std::nullopt;
 }
 
 // What `call` does to a request's flags, when it is a function of a bit that is

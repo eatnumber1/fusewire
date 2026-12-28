@@ -49,8 +49,6 @@ using Kind = PathValue::Kind;
 // More references than this are not told apart: one that is forgotten is never
 // dropped.
 constexpr int kMaxTaken = 3;
-// No pointer is longer: a store of fewer bytes changes the one it is in.
-constexpr int64_t kPointerSize = 8;
 
 // Changes what `s` has of one object that a path has no more of.
 void End(Base &object) {
@@ -753,14 +751,19 @@ void Follower::CheckFile(const VarDecl *absl_nonnull operations) {
     if (entry.field != "release" || !IsHeld(f)) {
       continue;
     }
-    int64_t at = 0;
+    const clang::FieldDecl *data = nullptr;
     for (const clang::FieldDecl *field :
          RecordOf(f->getParamDecl(1)->getType())->getDefinition()->fields()) {
-      at = field->getName() == "private_data" ? OffsetOf(field) : at;
+      data = field->getName() == "private_data" ? field : data;
+    }
+    if (data == nullptr) {
+      Refuse("a file has no private_data");
+      continue;
     }
     RefuseAs(Alone(f, [&](State &s, const std::vector<Val> &arguments) {
       s.bases.at(arguments[1].base).own = true;
-      s.Put({arguments[1].base, at}, kPointerSize * CHAR_BIT,
+      s.Put({arguments[1].base, OffsetOf(data)},
+            SizeOf(data->getType(), f->getASTContext()) * CHAR_BIT,
             s.New({.nonzero = true, .at = 0, .first = 1}));
     }));
   }

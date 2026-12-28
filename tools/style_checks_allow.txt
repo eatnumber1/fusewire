@@ -50,5 +50,4 @@ kernel/observed/observed.cc|Kernel|status_without_builder|2
 kernel/observed/observed.cc|Key|status_without_builder|3
 kernel/observed/observed.cc|NoEnd|status_without_builder|1
 kernel/observed/observed.cc|RegeneratedTable|status_without_builder|3
-kernel/rows/table_regen.cc|Regenerate|status_without_builder|1
 kernel/rows/table_regen.cc|main|pointer_without_nullability|1

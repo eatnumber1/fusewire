@@ -189,15 +189,21 @@ absl::StatusOr<std::string> MergeTables(std::span<const ReleaseTable> tables) {
 absl::StatusOr<std::vector<ReleaseTable>> SplitTables(std::string_view file) {
   std::vector<Release> releases;
   std::vector<std::vector<std::string>> rows;  // of each of `releases`
+  bool has_rows = false;
   for (std::string_view line : absl::StrSplit(file, '\n', absl::SkipEmpty())) {
     if (line.starts_with('#')) {
       continue;
     }
     if (absl::ConsumePrefix(&line, kReleasesLine)) {
+      if (has_rows) {  // a row's `A-` would not be each release after A
+        return InvalidArgumentErrorBuilder()
+               << "a `releases` line after a row: " << line;
+      }
       RETURN_IF_ERROR(AddReleases(line, releases));
       rows.resize(releases.size());
       continue;
     }
+    has_rows = true;
     std::pair<std::string_view, std::string_view> parts =
         absl::StrSplit(line, absl::MaxSplits(' ', 1));
     ASSIGN_OR_RETURN(std::vector<size_t> places,

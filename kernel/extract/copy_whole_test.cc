@@ -30,6 +30,7 @@ using ::testing::Contains;
 using ::testing::ElementsAre;
 using ::testing::HasSubstr;
 using ::testing::IsEmpty;
+using ::testing::Not;
 
 constexpr std::string_view kTypes = R"(
 typedef unsigned long size_t;
@@ -634,6 +635,22 @@ TEST(CopyWholeTest, WhatIsBesideTheCopyDoesNotMatter) {
                     .rows,
                 Contains(kOneRow))
         << beside;
+  }
+}
+
+// Each architecture's bitops.h names what asks a bit in its own way.
+// No proof: the input is the kernel's C code. None tried.
+TEST(CopyWholeTest, ABitMayBeAskedByAnotherName) {
+  for (std::string_view name :
+       {"test_bit", "const_test_bit", "generic_test_bit", "arch_test_bit",
+        "generic_test_bit_acquire"}) {
+    std::vector<std::pair<std::string_view, std::string>> renamed = {
+        {"_test_bit(", absl::StrCat(name, "(")}};
+    EXPECT_THAT(Found(absl::StrReplaceAll(kCopies, renamed),
+                      absl::StrReplaceAll(kTypes, renamed))
+                    .rows,
+                Not(Contains(HasSubstr("not derived"))))
+        << name;
   }
 }
 
