@@ -2,14 +2,13 @@
 # Mergify's merge queue, as in dircachefs (README.md, "Submitting a change"). A
 # pull request enters it when somebody with write access puts the label `submit`
 # on it (the comment `@mergifyio queue` needs the label too), and is submitted
-# once the checks of .github/workflows/ci.yml passed on what main will hold.
+# once the check `//:presubmit` (buildbuddy.yaml) passed on what main will hold.
 # Mergify reads this file from main, so a pull request can't change the rules it
 # is submitted by.
 #
 # This is a trial for the other repositories (russ, 2026-12-28): a pull request
-# enters without waiting for its own checks, and submitted.yml ends them. So one
-# that was reviewed early is tested once, in the queue. Mergify calls this a
-# two-step CI (docs.mergify.com/merge-queue/two-step).
+# enters without waiting for its own check. Mergify calls this a two-step CI
+# (docs.mergify.com/merge-queue/two-step).
 #
 # Pull requests that wait together are tested together, in a batch. If a batch
 # fails, Mergify splits it to find the pull request at fault.
@@ -38,19 +37,18 @@ queue_rules:
     # within 30 seconds of the first (batch_max_wait_time's default).
     batch_size: 4
     # Without this, Mergify derives a limit from the last runs and drops a pull
-    # request whose checks take longer, waits for a runner included. The jobs
-    # end their own hangs (timeout-minutes in ci.yml); this only ends a wait for a
-    # check that never comes.
+    # request whose checks take longer, waits for a runner included. The check
+    # ends its own hangs (buildbuddy.yaml); this only ends a wait for a check that
+    # never comes.
     checks_timeout: 6 h
-    # By default (`queue`) what the ruleset of main requires, the check `test`, is
-    # also asked for before a pull request may enter.
+    # By default (`queue`) the check that the ruleset of main requires is also
+    # asked for before a pull request may enter.
     branch_protection_injection_mode: merge
     # No fork: the queue tests a pull request on a branch of this repository,
     # where the fork's code could read the secret BUILDBUDDY_API_KEY.
     #
-    # A pull request whose own checks failed stays out, or leaves: it would fail
-    # its batch too. `check-failure` also holds a cancelled check, which is what
-    # submitted.yml leaves, so that one is let in.
+    # A pull request whose own check failed stays out, or leaves: it would fail
+    # its batch too.
     queue_conditions:
       - base = main
       - -draft
@@ -59,17 +57,11 @@ queue_rules:
       # out. Checks belong to a commit: a branch that is pushed back to an older
       # one has that one's `take-off`, and is out once the new job ends.
       - label = submit
-      - or:
-          - -check-failure = coverage
-          - check-cancelled = coverage
-      - or:
-          - -check-failure = test
-          - check-cancelled = test
+      - -check-failure = //:presubmit
     # What has to pass where the queue tested the pull request, before it is
-    # submitted. Never take a check out here: nothing else asks for `coverage`.
+    # submitted.
     merge_conditions:
       - base = main
       - -draft
       - -from-fork
-      - check-success = coverage
-      - check-success = test
+      - check-success = //:presubmit
