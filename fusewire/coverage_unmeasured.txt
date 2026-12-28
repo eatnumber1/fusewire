@@ -1,5 +1,0 @@
-fusewire/fuse_request.cc
-fusewire/interrupts.cc
-fusewire/kernel_cache.cc
-fusewire/proc_dir.cc
-fusewire/session_loop.cc
