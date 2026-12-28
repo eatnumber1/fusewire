@@ -8,9 +8,11 @@
 // alone would lose it. Environment: TABLE (kernel/extract/table.txt).
 #include <linux/fuse.h>
 
+#include <array>
 #include <cstddef>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "absl/container/btree_map.h"
@@ -31,6 +33,7 @@ constexpr std::string_view kNoRing = "6.12.";
 constexpr int kFewestRows = 50;
 // The kernels of the table that have a ring: 6.18 and 7.3.
 constexpr int kRings = 2;
+constexpr int kKernels = 3;
 
 // Whether the kernel puts the first argument of `in`, a row's arguments, whole
 // into `op_in`: `-` is no argument, `N[text]` is a struct of N bytes.
@@ -82,6 +85,31 @@ TEST(RingSplitTest, EachPartIsWhereTheDecoderReadsIt) {
         << row;
   }
   EXPECT_EQ(rings, kRings);
+}
+
+// What the ring's rows and those of /dev/fuse say is copied is copied whole.
+TEST(RingSplitTest, EachCopyIsOfAllThatItIsToldTo) {
+  absl::StatusOr<std::string> table =
+      bedrock::ReadFileToString(dcfs::RequiredVariable("TABLE"));
+  ASSERT_TRUE(table.ok()) << table.status();
+  // What copies some bytes, those of a page and those of a request's pages; the
+  // last two are of pages in 6.12, and of folios since.
+  constexpr auto kCopiers =
+      std::to_array<std::pair<std::string_view, std::string_view>>(
+          {{"fuse_copy_one | ", "fuse_copy_one | "},
+           {"fuse_copy_folio | ", "fuse_copy_page | "},
+           {"fuse_copy_folios | ", "fuse_copy_pages | "}});
+  for (const auto &[name, other] : kCopiers) {
+    int kernels = 0;
+    for (std::string_view row : absl::StrSplit(*table, '\n')) {
+      if (!absl::StartsWith(row, "#") &&
+          absl::StrContains(row, " whole fs/fuse/dev.c:") &&
+          (absl::StrContains(row, name) || absl::StrContains(row, other))) {
+        ++kernels;
+      }
+    }
+    EXPECT_EQ(kernels, kKernels) << name;
+  }
 }
 
 TEST(RingSplitTest, EveryFirstArgumentIsAStructThatFitsOpIn) {

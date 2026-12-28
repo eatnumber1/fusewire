@@ -16,8 +16,8 @@
 //   into the ring's headers or, once some is there, the payload: each of these
 //   is refused;
 // - fuse_copy_one, fuse_copy_pages and fuse_copy_folios copy what they are
-//   given to the payload, one after the other, or fail, as was read
-//   (user_memory_read.txt).
+//   given to the payload, one after the other, or fail, as the `whole` rows
+//   have it (copy_whole.h).
 //
 // Which bytes the registered buffer has is not derived.
 #ifndef KERNEL_EXTRACT_RING_H_

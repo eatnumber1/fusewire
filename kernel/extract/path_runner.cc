@@ -17,6 +17,7 @@
 #include "absl/base/nullability.h"
 #include "absl/container/btree_map.h"
 #include "absl/container/flat_hash_set.h"
+#include "absl/functional/function_ref.h"
 #include "absl/strings/str_cat.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/Decl.h"
@@ -176,6 +177,10 @@ Val Compare(const State &s, const Val &a, const Val &b, bool equal) {
   if (a.kind == Kind::kInt && b.kind == Kind::kInt) {
     return Val::Int((a.n == b.n) == equal ? 1 : 0);
   }
+  if (a.kind == Kind::kPointer && b.kind == Kind::kPointer &&
+      a.base == b.base && a.n == b.n) {
+    return Val::Int(equal ? 1 : 0);
+  }
   if (a.IsZero() || b.IsZero()) {
     return s.TruthOf(a.IsZero() ? b : a, /*negate=*/equal);
   }
@@ -193,6 +198,25 @@ Val Fitted(const Val &v, const clang::FieldDecl *absl_nonnull field) {
 Val Fitted(const Val &v, const Expr *absl_nonnull lvalue) {
   const clang::MemberExpr *member = MemberOf(lvalue);
   return member == nullptr ? v : Fitted(v, FieldOf(member));
+}
+
+// `v`, of `type`, which a loop may add to each time. One more than a number
+// that is not known is not known: such a loop would have no end.
+Val Settled(const Val &v, clang::QualType type) {
+  bool known = type->isPointerType()
+                   ? v.n <= kMostPassed
+                   : v.kind == Kind::kInt && v.n <= kMostCounted;
+  return known ? v : Val{};
+}
+
+// Whether `e` adds or takes numbers, or a number of bytes of a pointer.
+bool IsOfOnes(const clang::BinaryOperator *absl_nonnull e,
+              const clang::ASTContext &context) {
+  clang::QualType left = e->getLHS()->getType();
+  bool adds = e->isAdditiveOp() || e->getOpcode() == clang::BO_AddAssign ||
+              e->getOpcode() == clang::BO_SubAssign;
+  return adds && (!left->isPointerType() ||
+                  SizeOf(left->getPointeeType(), context) == 1);
 }
 
 // Whether something can be added to `v`.
@@ -213,9 +237,15 @@ Val Order(const State &s, const clang::BinaryOperator *absl_nonnull e,
     return Val::Int(so ? 1 : 0);
   }
   // Of what is never below 0.
-  bool above = e->getOpcode() == clang::BO_GT && right.IsZero() &&
-               e->getLHS()->getType()->isUnsignedIntegerType();
-  return above ? s.TruthOf(left, /*negate=*/false) : Val{};
+  if (!e->getLHS()->getType()->isUnsignedIntegerType()) {
+    return {};
+  }
+  if (e->getOpcode() == clang::BO_GT && right.IsZero()) {
+    return s.TruthOf(left, /*negate=*/false);
+  }
+  return e->getOpcode() == clang::BO_LT && left.IsZero()
+             ? s.TruthOf(right, /*negate=*/false)
+             : Val{};
 }
 
 // Forgets the variables of the function that runs whose value is of no more
@@ -290,7 +320,8 @@ const clang::CFGBlock *absl_nullable CaseOf(const clang::CFGBlock &block,
 
 // Where `s` goes from the end of `block`.
 std::vector<std::pair<State, const clang::CFGBlock *>> Leave(
-    State s, const clang::CFGBlock &block, const clang::ASTContext &context) {
+    State s, const clang::CFGBlock &block, const clang::ASTContext &context,
+    absl::FunctionRef<void(State &, const Val &, bool)> learned) {
   std::vector<std::pair<State, const clang::CFGBlock *>> to;
   Val v;
   if (const Expr *condition = ExprIn(block.getLastCondition())) {
@@ -314,6 +345,9 @@ std::vector<std::pair<State, const clang::CFGBlock *>> Leave(
     State taken = s;
     if (next.getReachableBlock() != nullptr &&
         (!either || taken.Learn(v, first))) {
+      if (either) {
+        learned(taken, v, first);
+      }
       to.emplace_back(std::move(taken), next.getReachableBlock());
     }
     first = false;
@@ -380,12 +414,7 @@ Val PathRunner::Step(State &s, const clang::UnaryOperator *absl_nonnull e,
     after =
         InType(Sum(before, Val::Int(e->isIncrementOp() ? 1 : -1), e->getType()),
                e->getType(), Context());
-    // One more than a number that is not known is not known: a loop that adds
-    // to it would have no end.
-    bool known = e->getType()->isPointerType()
-                     ? after.n <= kMostPassed
-                     : after.kind == Kind::kInt && after.n <= kMostCounted;
-    after = known ? Fitted(after, e->getSubExpr()) : Val{};
+    after = Fitted(Settled(after, e->getType()), e->getSubExpr());
   }
   Store(s, address, after, e->getSubExpr());
   return e->isPrefix() ? after : before;
@@ -418,14 +447,21 @@ Val PathRunner::AssignMore(State &s,
                            const clang::BinaryOperator *absl_nonnull e,
                            const Val &address, const Val &more) {
   Val after;
-  if (counts_ && e->getOpcode() == clang::BO_OrAssign &&
-      more.kind == Kind::kInt) {
+  if (counts_) {
     Val before = Load(s, address, e->getLHS());
-    if (before.kind == Kind::kInt) {
+    clang::BinaryOperatorKind op =
+        clang::BinaryOperator::getOpForCompoundAssignment(e->getOpcode());
+    if (op == clang::BO_Or && before.kind == Kind::kInt &&
+        more.kind == Kind::kInt) {
+      after = Val::Int(before.n | more.n);
+    } else if (IsOfOnes(e, Context())) {
+      Val by = more;
+      by.n = Plus(0, more.n, op == clang::BO_Add ? 1 : -1);
       after =
-          Fitted(InType(Val::Int(before.n | more.n), e->getType(), Context()),
-                 e->getLHS());
+          Added(s, op, before, more)
+              .value_or(Settled(Sum(before, by, e->getType()), e->getType()));
     }
+    after = Fitted(InType(after, e->getType(), Context()), e->getLHS());
   }
   Store(s, address, after, e->getLHS());
   return after;
@@ -443,6 +479,25 @@ Val PathRunner::Past(const clang::BinaryOperator *absl_nonnull e, Val left,
   return left;
 }
 
+// `left + right`, or less; nothing where neither is followed.
+std::optional<Val> PathRunner::Additive(
+    State &s, const clang::BinaryOperator *absl_nonnull e, const Val &left,
+    const Val &right) {
+  if (IsOfOnes(e, Context())) {
+    if (std::optional<Val> sum = Added(s, e->getOpcode(), left, right)) {
+      return sum;
+    }
+  }
+  if (left.kind == Kind::kPointer && e->getLHS()->getType()->isPointerType()) {
+    return Past(e, left, right);
+  }
+  if (!counts_ || right.kind != Kind::kInt) {
+    return std::nullopt;
+  }
+  Val by = Val::Int(Plus(0, right.n, e->getOpcode() == clang::BO_Add ? 1 : -1));
+  return Sum(left, by, e->getType());
+}
+
 Val PathRunner::Binary(State &s, const clang::BinaryOperator *absl_nonnull e) {
   if (e->getOpcode() == clang::BO_Assign) {
     return Assign(s, e);
@@ -458,17 +513,13 @@ Val PathRunner::Binary(State &s, const clang::BinaryOperator *absl_nonnull e) {
   if (e->isEqualityOp()) {
     return Compare(s, left, right, e->getOpcode() == clang::BO_EQ);
   }
-  if (e->isAdditiveOp() && left.kind == Kind::kPointer &&
-      e->getLHS()->getType()->isPointerType()) {
-    return Past(e, left, right);
+  if (e->isAdditiveOp()) {
+    if (std::optional<Val> sum = Additive(s, e, left, right)) {
+      return *sum;
+    }
   }
   if (counts_ && e->isRelationalOp()) {
-    return Order(s, e, left, right);
-  }
-  if (counts_ && e->isAdditiveOp() && right.kind == Kind::kInt) {
-    Val by =
-        Val::Int(Plus(0, right.n, e->getOpcode() == clang::BO_Add ? 1 : -1));
-    return Sum(left, by, e->getType());
+    return Ordered(s, e, left, right).value_or(Order(s, e, left, right));
   }
   if (std::optional<int64_t> n = ConstantOf(e, Context())) {
     return Val::Int(*n);
@@ -747,6 +798,9 @@ PathRunner::Outcomes PathRunner::Run(const FunctionDecl *absl_nonnull f,
   absl::flat_hash_set<std::string> seen;
   std::vector<std::pair<State, const clang::CFGBlock *>> work;
   work.emplace_back(std::move(s), &code.cfg->getEntry());
+  auto learned = [&](State &taken, const Val &v, bool nonzero) {
+    Learned(taken, v, nonzero);
+  };
   while (!work.empty() && !Refused()) {
     auto [state, block] = std::move(work.back());
     work.pop_back();
@@ -762,7 +816,7 @@ PathRunner::Outcomes PathRunner::Run(const FunctionDecl *absl_nonnull f,
       continue;
     }
     for (State &one : RunBlock(std::move(state), *block, code)) {
-      absl::c_move(Leave(std::move(one), *block, Context()),
+      absl::c_move(Leave(std::move(one), *block, Context(), learned),
                    std::back_inserter(work));
     }
   }

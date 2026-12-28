@@ -59,18 +59,6 @@ std::string Loaded(std::string_view name, const FieldDecl *absl_nonnull field) {
 
 std::string Argument(int i) { return absl::StrCat("in_args[", i, "]"); }
 
-const FieldDecl *absl_nullable FieldNamed(
-    const clang::RecordDecl *absl_nullable record, std::string_view name) {
-  if (record == nullptr || record->getDefinition() == nullptr) {
-    return nullptr;
-  }
-  auto fields = record->getDefinition()->fields();
-  auto it = absl::c_find_if(fields, [&](const FieldDecl *absl_nonnull f) {
-    return std::string_view(f->getName()) == name;
-  });
-  return it == fields.end() ? nullptr : *it;
-}
-
 // Where in the structs of one kernel what a request has is.
 struct Layout {
   std::string args;     // the name of the request's `args`

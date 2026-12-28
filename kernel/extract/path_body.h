@@ -11,6 +11,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 
 #include "absl/base/nullability.h"
 #include "absl/container/flat_hash_map.h"
@@ -53,13 +54,16 @@ std::optional<int64_t> ConstantOf(const clang::Expr *absl_nonnull e,
 // 1 for a type that has no size.
 int64_t SizeOf(clang::QualType type, const clang::ASTContext &context);
 int64_t OffsetOf(const clang::FieldDecl *absl_nonnull field);
-// STRUCT.FIELD
 // Where `field` is in what a runner knows of its struct: its offset, but that a
 // bit-field has a place of its own beside the others of its byte.
 int64_t PlaceOf(const clang::FieldDecl *absl_nonnull field);
 // Whether to store `size` bytes at `to` changes the pointer or number, of
 // `pointer` bytes at the most, at `place`; both are places.
 bool Overlaps(int64_t to, int64_t size, int64_t place, int64_t pointer);
+// The field `name` of `record`; null when it has none, or there is none.
+const clang::FieldDecl *absl_nullable FieldNamed(
+    const clang::RecordDecl *absl_nullable record, std::string_view name);
+// STRUCT.FIELD
 std::string NameOfField(const clang::FieldDecl *absl_nonnull field);
 // The same of the field that `lvalue` is; empty when it is none.
 std::string NameOfLvalue(const clang::Expr *absl_nonnull lvalue);
