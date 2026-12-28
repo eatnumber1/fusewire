@@ -1,0 +1,79 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# Tests of the decoder that are proofs as well: gtest runs a body on a grid of
+# values, which counts for the coverage of fusewire/, and crux-llvm for every
+# value. A package apart, because all that the proofs build is testonly.
+load("@bedrock//bedrock/proof:proved_test.bzl", "planted", "proof")
+load("@bedrock//tools:style_checks.bzl", "style_findings_here")
+load("@rules_cc//cc:defs.bzl", "cc_test")
+
+package(default_testonly = True)
+
+cc_test(
+    name = "header_refusal_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["header_refusal_test.cc"],
+    deps = [
+        ":header_refusal_named",
+        "//fusewire:fuse_wire",
+        "//fusewire:linux_uapi_fuse",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock/proof:proved_test",
+        "@bedrock//bedrock/proof:proved_test_native",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
+# A plant for each of the three texts.
+proof(
+    name = "header_refusal",
+    last = ["//proofs:kept_text_stubs"],
+    plants = [
+        planted(
+            name = "an_extension_said_to_be_an_init",
+            src = "//fusewire:fuse_wire.cc",
+            check = "Says(decoded, kExtension)",
+            library = "//fusewire:fuse_wire",
+            new = '"a second INIT"',
+            old = '"an extension, which dcfs never grants"',
+        ),
+        planted(
+            name = "a_second_init_said_to_be_early",
+            src = "//fusewire:fuse_wire.cc",
+            check = "Says(decoded, kSecondInit)",
+            library = "//fusewire:fuse_wire",
+            new = '"a request before INIT"',
+            old = '"a second INIT"',
+        ),
+        planted(
+            name = "an_early_request_said_to_be_an_init",
+            src = "//fusewire:fuse_wire.cc",
+            check = "Says(decoded, kBeforeInit)",
+            library = "//fusewire:fuse_wire",
+            new = '"a second INIT"',
+            old = '"a request before INIT"',
+        ),
+    ],
+    sometimes = [
+        "extended",
+        "second",
+        "early",
+    ],
+    source = "header_refusal_test.cc",
+    # As the other proofs of the decoder: merged, the dispatch of the request's
+    # variant cannot be resolved.
+    strategy = "split-dfs",
+    test = "HeaderRefusalProof.SaysWhatIsWrong",
+    deps = [
+        "//fusewire:fuse_wire",
+        "//fusewire:linux_uapi_fuse",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@googletest//:gtest",
+    ],
+)
+
+# Last: it takes the targets declared above it.
+style_findings_here()

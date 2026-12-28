@@ -333,6 +333,14 @@ absl::StatusOr<RequestBody> DecodeInit(ArgReader &reader) {
                                            .flags = flags}});
 }
 
+// A ForgetOne is laid out as the wire's struct, so an array of the one is an
+// array of the other.
+static_assert(std::is_trivially_copyable_v<ForgetOne>);
+static_assert(sizeof(ForgetOne) == sizeof(fuse_forget_one));
+static_assert(offsetof(ForgetOne, nodeid) == offsetof(fuse_forget_one, nodeid));
+static_assert(offsetof(ForgetOne, nlookup) ==
+              offsetof(fuse_forget_one, nlookup));
+
 absl::StatusOr<RequestBody> DecodeBatchForget(ArgReader &reader,
                                               uint32_t opcode) {
   ASSIGN_OR_RETURN(auto in, reader.Struct<fuse_batch_forget_in>());
@@ -343,12 +351,12 @@ absl::StatusOr<RequestBody> DecodeBatchForget(ArgReader &reader,
                                   array.size(), " bytes"));
   }
   BatchForgetRequest batch;
-  batch.forgets.reserve(in.count);
-  for (size_t i = 0; i < in.count; ++i) {
-    auto one =
-        Load<fuse_forget_one>(array.subspan(i * sizeof(fuse_forget_one)));
-    batch.forgets.push_back({.nodeid = one.nodeid, .nlookup = one.nlookup});
-  }
+  batch.forgets.resize(in.count);
+  // In one copy, not in a loop over the forgets: the proof then holds for any
+  // number of them (//proofs).
+  absl::c_copy(array, SpanOf(reinterpret_cast<char *>(batch.forgets.data()),
+                             array.size())
+                          .begin());
   return RequestBody(std::move(batch));
 }
 
@@ -777,8 +785,8 @@ WireBytes<kFuseInvalInodeSize> EncodeInvalInode(uint64_t nodeid, int64_t offset,
 bool DirentWriter::Add(std::string_view name, uint64_t ino, mode_t mode,
                        uint64_t next_offset) {
   size_t size = Size(name.size());
-  if (size > buffer_.size() - used_) return false;
-  std::span<char> out = buffer_.subspan(used_, size);
+  if (size > rest_.size()) return false;
+  std::span<char> out = rest_.first(size);
   fuse_dirent dirent = {};
   dirent.ino = ino;
   dirent.off = next_offset;
@@ -790,6 +798,7 @@ bool DirentWriter::Add(std::string_view name, uint64_t ino, mode_t mode,
   Store(out.last(sizeof(uint64_t)), uint64_t{0});
   StoreWire(out, dirent);
   absl::c_copy(name, out.subspan(kDirentHeaderSize).begin());
+  rest_ = rest_.subspan(size);
   used_ += size;
   return true;
 }
@@ -797,12 +806,12 @@ bool DirentWriter::Add(std::string_view name, uint64_t ino, mode_t mode,
 bool DirentWriter::AddPlus(std::string_view name, const EntryReply &entry,
                            uint64_t next_offset) {
   size_t size = PlusSize(name.size());
-  if (size > buffer_.size() - used_) return false;
-  StoreWire(buffer_.subspan(used_), ToEntryOut(entry));
+  if (size > rest_.size()) return false;
+  StoreWire(rest_, ToEntryOut(entry));
   // The fuse_dirent after the entry, written by Add into exactly its room.
-  DirentWriter dirent(
-      buffer_.subspan(used_ + kFuseEntryOutSize, size - kFuseEntryOutSize));
+  DirentWriter dirent(rest_.first(size).subspan(kFuseEntryOutSize));
   dirent.Add(name, entry.attr.st_ino, entry.attr.st_mode, next_offset);
+  rest_ = rest_.subspan(size);
   used_ += size;
   return true;
 }

@@ -1,12 +1,13 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Proofs that the request decoder (fusewire/fuse_wire.cc) accepts and refuses as
-# the table of the kernel's source says, for every message up to a length, every
+# the table of the kernel's source says, for every message of any length, every
 # byte symbolic, by crux-llvm on its bitcode. One proof test per request shape,
 # green only on "Valid" with every goal proved; one canary per planted break,
 # green only if the tool finds it; shapes_test: no served opcode without a proof
 # or a reason (unproved.txt). They run on Linux x86-64.
 load("@bazel_skylib//rules:run_binary.bzl", "run_binary")
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
+load("@bedrock//bedrock/proof:bitcode.bzl", "NOT_BUILT_NATIVELY")
 load("@bedrock//tools:style_checks.bzl", "style_findings_here")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
 load(":proofs.bzl", "canary", "proof_shape")
@@ -23,6 +24,7 @@ cc_library(
         "//fusewire:fuse_wire",
         "//fusewire:linux_uapi_fuse",
         "@absl//absl/base:nullability",
+        "@bedrock//bedrock:span_of",
     ],
 )
 
@@ -168,60 +170,82 @@ cc_library(
     deps = ["//fusewire:decoder_reference_lib"],
 )
 
-# The opcodes harness_ops.cc proves, each with the longest name or payload
-# (the others have none): for BATCH_FORGET, the most forgets.
+# What the tool takes for a copy whose length is a symbol (proofs.bzl). It is
+# linked into the bitcode of a proof only.
+cc_library(
+    name = "whole_copy_stubs",
+    srcs = ["proof_only/whole_copy_stubs.cc"],
+    tags = NOT_BUILT_NATIVELY,
+    deps = ["@absl//absl/base:nullability"],
+)
+
+# What the proof of //fusewire/proof:header_refusal has for StrCat. It is here
+# because no test runs it, and those of fusewire/ measure each file there.
+cc_library(
+    name = "kept_text_stubs",
+    srcs = ["proof_only/kept_text_stubs.cc"],
+    tags = NOT_BUILT_NATIVELY,
+    visibility = ["//fusewire/proof:__pkg__"],
+    deps = [
+        "//fusewire:fuse_wire",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+    ],
+)
+
+# The opcodes harness_ops.cc proves.
 OPS = [
-    ("FUSE_INIT", 8),
-    ("FUSE_DESTROY", 8),
-    ("FUSE_FORGET", 8),
-    ("FUSE_INTERRUPT", 8),
-    ("FUSE_GETATTR", 8),
-    ("FUSE_SETATTR", 8),
-    ("FUSE_READLINK", 8),
-    ("FUSE_STATFS", 8),
-    ("FUSE_ACCESS", 8),
-    ("FUSE_LOOKUP", 255),
-    ("FUSE_UNLINK", 255),
-    ("FUSE_RMDIR", 255),
-    ("FUSE_REMOVEXATTR", 255),
-    ("FUSE_SYMLINK", 255),
-    ("FUSE_MKNOD", 255),
-    ("FUSE_MKDIR", 255),
-    ("FUSE_RENAME", 255),
-    ("FUSE_RENAME2", 255),
-    ("FUSE_LINK", 255),
-    ("FUSE_CREATE", 255),
-    ("FUSE_TMPFILE", 255),
-    ("FUSE_OPEN", 8),
-    ("FUSE_OPENDIR", 8),
-    ("FUSE_READ", 8),
-    ("FUSE_READDIR", 8),
-    ("FUSE_READDIRPLUS", 8),
-    ("FUSE_RELEASE", 8),
-    ("FUSE_RELEASEDIR", 8),
-    ("FUSE_FSYNC", 8),
-    ("FUSE_FSYNCDIR", 8),
-    ("FUSE_FLUSH", 8),
-    ("FUSE_WRITE", 255),
-    ("FUSE_IOCTL", 255),
-    ("FUSE_FALLOCATE", 8),
-    ("FUSE_LSEEK", 8),
-    ("FUSE_COPY_FILE_RANGE", 8),
-    ("FUSE_COPY_FILE_RANGE_64", 8),
-    ("FUSE_GETXATTR", 255),
-    ("FUSE_LISTXATTR", 8),
-    ("FUSE_SETXATTR", 255),
-    ("FUSE_BATCH_FORGET", 4),
+    "FUSE_INIT",
+    "FUSE_DESTROY",
+    "FUSE_FORGET",
+    "FUSE_INTERRUPT",
+    "FUSE_GETATTR",
+    "FUSE_SETATTR",
+    "FUSE_READLINK",
+    "FUSE_STATFS",
+    "FUSE_ACCESS",
+    "FUSE_LOOKUP",
+    "FUSE_UNLINK",
+    "FUSE_RMDIR",
+    "FUSE_REMOVEXATTR",
+    "FUSE_SYMLINK",
+    "FUSE_MKNOD",
+    "FUSE_MKDIR",
+    "FUSE_RENAME",
+    "FUSE_RENAME2",
+    "FUSE_LINK",
+    "FUSE_CREATE",
+    "FUSE_TMPFILE",
+    "FUSE_OPEN",
+    "FUSE_OPENDIR",
+    "FUSE_READ",
+    "FUSE_READDIR",
+    "FUSE_READDIRPLUS",
+    "FUSE_RELEASE",
+    "FUSE_RELEASEDIR",
+    "FUSE_FSYNC",
+    "FUSE_FSYNCDIR",
+    "FUSE_FLUSH",
+    "FUSE_WRITE",
+    "FUSE_IOCTL",
+    "FUSE_FALLOCATE",
+    "FUSE_LSEEK",
+    "FUSE_COPY_FILE_RANGE",
+    "FUSE_COPY_FILE_RANGE_64",
+    "FUSE_GETXATTR",
+    "FUSE_LISTXATTR",
+    "FUSE_SETXATTR",
+    "FUSE_BATCH_FORGET",
 ]
 
 [
     proof_shape(
         name = opcode.removeprefix("FUSE_").lower(),
-        name_max = name_max,
         opcode = opcode,
         source = "proof_only/harness_ops.cc",
     )
-    for (opcode, name_max) in OPS
+    for opcode in OPS
 ]
 
 # The same requests as the ring delivers them (DecodeRingRequest), in three
@@ -231,18 +255,17 @@ OPS = [
     proof_shape(
         name = "ring_" + opcode.removeprefix("FUSE_").lower(),
         defines = ["OPCODE=" + opcode],
-        name_max = name_max,
         source = "proof_only/harness_ring.cc",
         vacuity = opcode != "FUSE_INIT",
     )
-    for (opcode, name_max) in OPS
+    for opcode in OPS
 ]
 
 # The refusals of the header, which are made before the opcode is looked at:
 # `len`, `total_extlen`, a request before INIT and a second INIT; for a
-# GETATTR, an INIT, and (one way: accepted means the header was right) any
-# opcode. The proofs of the opcodes put the same checks into their
-# expectation, and these show them on whole requests. The shapes with an
+# GETATTR, an INIT, and every opcode without a proof of its own. The proofs of
+# the opcodes put the same checks into their expectation, and the first two show
+# them on whole requests. The shapes with an
 # extension, which row_shapes.h counts and leaves out, are requests with
 # `total_extlen` not 0.
 proof_shape(
@@ -260,8 +283,8 @@ proof_shape(
 )
 
 proof_shape(
-    name = "header_any_opcode",
-    defines = ["OPCODE_ANY=1"],
+    name = "header_other_opcodes",
+    defines = ["OTHER_THAN=" + ",".join(OPS)],
     source = "proof_only/harness_header.cc",
     vacuity = False,
 )
@@ -289,8 +312,8 @@ REPLY_PROOFS = {
     for name, (source, dep) in REPLY_PROOFS.items()
 ]
 
-# The answer to READDIR and to READDIRPLUS, with names of up to 8 bytes: every
-# length of the padding, and none.
+# The answer to READDIR and to READDIRPLUS: an entry with a name of any length,
+# in a buffer of any size, after any number of entries.
 [
     proof_shape(
         name = name,
@@ -313,7 +336,7 @@ write_file(
 write_file(
     name = "proved",
     out = "proved.txt",
-    content = [op for (op, _) in OPS] + [""],
+    content = OPS + [""],
 )
 
 cc_test(
@@ -408,13 +431,12 @@ canary(
 )
 
 canary(
-    name = "plant_a_refusal_at_a_name_of_200",
+    name = "plant_a_refusal_at_a_long_name",
     src = "//fusewire:fuse_wire.cc",
     defines = ["OPCODE=FUSE_LOOKUP"],
-    name_max = 255,
     plant = {
         "    return rest.substr(0, nul);": (
-            "    if (nul == 200) return Malformed(opcode_, \"plant\");\n" +
+            "    if (nul == 70000) return Malformed(opcode_, \"plant\");\n" +
             "    return rest.substr(0, nul);"
         ),
     },
@@ -467,7 +489,6 @@ canary(
     name = "plant_a_wrong_accept",
     src = "//fusewire:fuse_wire.cc",
     defines = ["OPCODE=FUSE_LOOKUP"],
-    name_max = 255,
     plant = {
         "    if (!rest_.empty()) {": (
             "    if (!rest_.empty() && opcode_ == 0xFFFFFFFF) {"
@@ -481,7 +502,6 @@ canary(
     name = "plant_a_read_past_the_end",
     src = "//fusewire:fuse_wire.cc",
     defines = ["OPCODE=FUSE_LOOKUP"],
-    name_max = 255,
     plant = {
         "std::string_view rest(rest_.data(), rest_.size());": (
             "std::string_view rest(rest_.data(), rest_.size() + 1);"
@@ -525,26 +545,26 @@ canary(
 )
 
 canary(
-    name = "plant_batch_fields_swapped",
+    name = "plant_the_fields_of_a_late_forget_swapped",
     src = "//fusewire:fuse_wire.cc",
     defines = ["OPCODE=FUSE_BATCH_FORGET"],
-    name_max = 4,
     plant = {
-        "{.nodeid = one.nodeid, .nlookup = one.nlookup}": (
-            "{.nodeid = one.nlookup, .nlookup = one.nodeid}"
+        "  return RequestBody(std::move(batch));\n": (
+            "  if (batch.forgets.size() > 70000) {\n" +
+            "    std::swap(batch.forgets[70000].nodeid,\n" +
+            "              batch.forgets[70000].nlookup);\n" +
+            "  }\n" +
+            "  return RequestBody(std::move(batch));\n"
         ),
     },
     shape_source = "proof_only/harness_ops.cc",
-    what = "nodeid",
+    what = "forgets",
 )
 
 canary(
-    name = "plant_no_check_of_total_extlen_for_any_opcode",
+    name = "plant_no_check_of_total_extlen_for_other_opcodes",
     src = "//fusewire:fuse_wire.cc",
-    defines = [
-        "OPCODE_ANY=1",
-        "OPCODE_FROM=4096",
-    ],
+    defines = ["OTHER_THAN=" + ",".join(OPS)],
     plant = {
         "ReadInHeader(message));\n  if (in.total_extlen != 0) {": (
             "ReadInHeader(message));\n" +
@@ -666,32 +686,83 @@ canary(
 canary(
     name = "plant_an_entry_that_does_not_fit",
     src = "//fusewire:fuse_wire.cc",
-    # By the bytes of the name's padding.
     plant = {
-        "  size_t size = Size(name.size());\n  if (size > buffer_.size() - used_)": (
+        "  size_t size = Size(name.size());\n  if (size > rest_.size())": (
             "  size_t size = Size(name.size());\n" +
-            "  if (size > buffer_.size() - used_ && used_ == 0)"
+            "  if (size > rest_.size() && used_ == 0)"
         ),
     },
     shape_source = "proof_only/harness_dirents.cc",
-    what = "second-fits",
+    what = "fits",
 )
 
 canary(
     name = "plant_a_plus_entry_that_does_not_fit",
     src = "//fusewire:fuse_wire.cc",
     defines = ["PLUS=1"],
-    # The tool looks for a find on each length's path, which takes it long.
-    name_max = 1,
     plant = {
-        "  size_t size = PlusSize(name.size());\n  if (size > buffer_.size() - used_)": (
+        "  size_t size = PlusSize(name.size());\n  if (size > rest_.size())": (
             "  size_t size = PlusSize(name.size());\n" +
-            "  if (size > buffer_.size() - used_ && used_ == 0)"
+            "  if (size > rest_.size() && used_ == 0)"
         ),
     },
     shape_source = "proof_only/harness_dirents.cc",
-    what = "second-fits",
+    what = "fits",
     deps = ["@absl//absl/time"],
+)
+
+canary(
+    name = "plant_a_long_name_cut_short",
+    src = "//fusewire:fuse_wire.cc",
+    plant = {
+        "absl::c_copy(name, ": "absl::c_copy(name.substr(0, 70000), ",
+    },
+    shape_source = "proof_only/harness_dirents.cc",
+    what = "name-and-padding",
+)
+
+# After many entries alone.
+canary(
+    name = "plant_a_late_entry_refused",
+    src = "//fusewire:fuse_wire.cc",
+    plant = {
+        "  size_t size = Size(name.size());\n  if (size > rest_.size())": (
+            "  size_t size = Size(name.size());\n" +
+            "  if (size > rest_.size() || used_ > 70000)"
+        ),
+    },
+    shape_source = "proof_only/harness_dirents.cc",
+    what = "fits",
+)
+
+canary(
+    name = "plant_the_next_entry_over_this_one",
+    src = "//fusewire:fuse_wire.cc",
+    plant = {
+        "  absl::c_copy(name, out.subspan(kDirentHeaderSize).begin());\n" +
+        "  rest_ = rest_.subspan(size);\n": (
+            "  absl::c_copy(name, out.subspan(kDirentHeaderSize).begin());\n" +
+            "  rest_ = rest_.subspan(size - sizeof(uint64_t));\n"
+        ),
+    },
+    shape_source = "proof_only/harness_dirents.cc",
+    what = "rest",
+)
+
+# The checks have no word for this: the tool has, because no memory is there.
+canary(
+    name = "plant_a_byte_written_behind_the_entry",
+    src = "//fusewire:fuse_wire.cc",
+    plant = {
+        "  absl::c_copy(name, out.subspan(kDirentHeaderSize).begin());\n" +
+        "  rest_ = rest_.subspan(size);\n": (
+            "  absl::c_copy(name, out.subspan(kDirentHeaderSize).begin());\n" +
+            "  rest_ = rest_.subspan(size);\n" +
+            "  if (!rest_.empty()) rest_.front() = out.front();\n"
+        ),
+    },
+    shape_source = "proof_only/harness_dirents.cc",
+    what = "memory-store",
 )
 
 canary(

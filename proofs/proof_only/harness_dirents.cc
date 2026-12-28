@@ -1,18 +1,17 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-// crux-llvm harness for the answer to READDIR, and with PLUS to READDIRPLUS: an
-// entry appended by DirentWriter to a buffer of any size up to what two entries
-// take, first or after another. Its name has up to NAME_MAX_LEN bytes: every
-// length of the padding, and none. (With names of up to 255 bytes, their length
-// a formula and a check for each byte, crux did not finish in its 900 s.) An
-// entry is appended exactly where it fits;
-// what is appended is a record as fs/fuse/readdir.c:parse_dirfile and
-// parse_dirplusfile step over it (Linux v6.12, v6.18 and v7.3-rc7), the name
-// whole and what pads it zero; and no byte after the last record is touched.
-// What is trusted, main() says.
+// crux-llvm harness for the answer to READDIR, and with PLUS to READDIRPLUS: a
+// name of any length is appended exactly where it fits, as the record that
+// fs/fuse/readdir.c:parse_dirfile and parse_dirplusfile step over (Linux v6.12,
+// v6.18 and v7.3-rc7), and no other byte of the buffer is touched.
+//
+// By induction over the entries: the writer keeps only the rest of the buffer
+// and the number of bytes before it. The proof starts from any such state and
+// ends in the state behind the entry, so it holds of the next entry too. A new
+// writer is in the state of no entries. What is trusted, main() says.
 #include <linux/fuse.h>
 #include <sys/stat.h>
 
-#include <array>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <ctime>
@@ -42,25 +41,11 @@ constexpr size_t kBeforeDirent = sizeof(fuse_entry_out);
 constexpr size_t kBeforeDirent = 0;
 #endif
 constexpr size_t kBeforeName = kBeforeDirent + FUSE_NAME_OFFSET;
-constexpr size_t kLongestRecord = FUSE_DIRENT_ALIGN(kBeforeName + NAME_MAX_LEN);
-constexpr size_t kBuffer = 2 * kLongestRecord;
-// Of the entry before it: one byte, so that its record is mostly padding.
-constexpr size_t kFirstLength = 1;
 
-// Any value from 0 to `most`.
-size_t AnySize(std::string_view what, size_t most) {
-  auto size = static_cast<size_t>(CrucibleInt64(what.data()));
-  Assume(size <= most);
-  return size;
-}
-
-// Any length up to `most`, each on a path of the proof of its own, on which it
-// is a number: the tool would take long over a record whose length is a
-// formula.
-size_t EachLength(size_t most) {
-  size_t length = 0;
-  while (length < most && (CrucibleInt8("longer") & 1) != 0) ++length;
-  return length;
+// Any length of a name that a record can say: fuse_dirent::namelen has 32 bits.
+// (A kernel takes far shorter names alone, FUSE_NAME_MAX.)
+size_t AnyNameLength() {
+  return static_cast<uint32_t>(CrucibleInt64("length"));
 }
 
 #ifdef PLUS
@@ -72,9 +57,10 @@ uint32_t Any32(std::string_view what) {
 constexpr size_t kLargestNanoseconds = 999'999'999;
 
 timespec AnyTime() {
+  size_t nanoseconds = AnySize("nanoseconds");
+  Assume(nanoseconds <= kLargestNanoseconds);
   return {.tv_sec = CrucibleInt64("seconds"),
-          .tv_nsec = static_cast<int64_t>(
-              AnySize("nanoseconds", kLargestNanoseconds))};
+          .tv_nsec = static_cast<int64_t>(nanoseconds)};
 }
 
 // All that the wire has of an object's attributes, each of any value its field
@@ -132,8 +118,8 @@ void CheckAttributes(const fuse_attr &attr, const struct stat &want) {
 #endif
 
 struct Entry {
-  size_t length = 0;
-  Symbolic<NAME_MAX_LEN> bytes;
+  size_t length = AnyNameLength();
+  AnyBytes bytes = AnyBytes(length);
   uint64_t next = static_cast<uint64_t>(CrucibleInt64("next"));
 #ifdef PLUS
   uint64_t nodeid = static_cast<uint64_t>(CrucibleInt64("nodeid"));
@@ -146,7 +132,7 @@ struct Entry {
   mode_t mode = static_cast<mode_t>(CrucibleInt64("mode"));
 #endif
 
-  std::string_view name() const { return {bytes.bytes.data(), length}; }
+  std::string_view name() const { return {bytes.bytes().data(), length}; }
   size_t record() const { return FUSE_DIRENT_ALIGN(kBeforeName + length); }
 
   bool AppendTo(DirentWriter &writer) const {
@@ -178,63 +164,67 @@ struct Entry {
     Check(dirent.off == next, "off");
     Check(dirent.namelen == length, "namelen");
     Check(dirent.type == ((mode >> kTypeShift) & kTypes), "type");
-    std::span<const char> after = record.subspan(kBeforeName);
-    bool whole = true;
-    for (size_t i = 0; i < after.size(); ++i) {
-      whole &= after[i] == (i < length ? name()[i] : '\0');
-    }
-    Check(whole, "name-and-padding");
+    // Any one byte behind the header, and so each.
+    size_t i = AnySize("i");
+    if (i >= record.size() - kBeforeName) return;
+    Check(record[kBeforeName + i] == (i < length ? name()[i] : '\0'),
+          "name-and-padding");
   }
+};
+
+// What a DirentWriter is made of. (The compiler checks the size of it, by
+// bit_cast; main() and the proof, that each member is where it is here.)
+struct WriterState {
+  std::span<char> rest;  // the buffer behind the entries before
+  size_t used;           // their bytes
 };
 
 }  // namespace
 }  // namespace dcfs
 
 int main() {
-  using dcfs::kBuffer;
   // Trusted, not proved: that the names are the backing's (none empty, with a
   // slash or a NUL in it), and that FuseRequest sends the first size() bytes.
-  dcfs::Entry first{
-      .length = dcfs::kFirstLength,
-      .bytes = {},
-#ifdef PLUS
-      .attributes = {},  // for the tool's time
-#endif
-  };
-  dcfs::Entry second{.length = dcfs::EachLength(NAME_MAX_LEN), .bytes = {}};
-  dcfs::Symbolic<kBuffer> buffer;
-  std::array<char, kBuffer> before = buffer.bytes;
-  size_t room = dcfs::AnySize("room", kBuffer);
-  std::span<char> out = std::span<char>(buffer.bytes).first(room);
-  dcfs::DirentWriter writer(out);
+  size_t room = dcfs::AnySize("room");
+  size_t used = dcfs::AnySize("used");
+  dcfs::Entry entry;
+  bool fits = entry.record() <= room;
+  size_t size = fits ? entry.record() : 0;
 
-  bool wants_first = (dcfs::CrucibleInt8("wants_first") & 1) != 0;
-  bool has_first = wants_first && first.AppendTo(writer);
-  dcfs::Check(has_first == (wants_first && first.record() <= room),
-              "first-fits");
-  size_t used = has_first ? first.record() : 0;
-  dcfs::Check(writer.size() == used, "first-size");
-  bool has_second = second.AppendTo(writer);
-  dcfs::Check(has_second == (second.record() <= room - used), "second-fits");
+  // There is memory for the entry alone: the tool finds a read or write of any
+  // other byte of the buffer. (It is there also if the buffer has no room for
+  // it, which the checks then find, and not the tool as an error of memory.)
+  dcfs::AnyBytes record(entry.record());
+  size_t any = dcfs::AnySize("any");
+  dcfs::Assume(any < entry.record());
+  char before = record.bytes()[any];
+  std::span<char> rest = dcfs::SpanOf(record.writable().data(), room);
+  auto fresh = std::bit_cast<dcfs::WriterState>(dcfs::DirentWriter(rest));
+  dcfs::Check(fresh.rest.data() == rest.data(), "first-rest");
+  dcfs::Check(fresh.rest.size() == room, "first-room");
+  dcfs::Check(fresh.used == 0, "first-size");
 
-  if (has_first) first.CheckRecord(out.first(first.record()));
-  if (has_second) second.CheckRecord(out.subspan(used, second.record()));
-  used += has_second ? second.record() : 0;
-  dcfs::Check(writer.size() == used, "size");
-  bool untouched = true;
-  for (size_t i = used; i < kBuffer; ++i) {
-    untouched &= buffer.bytes[i] == before[i];
+  auto writer = std::bit_cast<dcfs::DirentWriter>(
+      dcfs::WriterState{.rest = rest, .used = used});
+  dcfs::Check(writer.size() == used, "used");
+  bool added = entry.AppendTo(writer);
+  dcfs::Check(added == fits, "fits");
+  dcfs::Check(writer.size() == used + size, "size");
+  // Where the next entry goes, and the room for it.
+  auto after = std::bit_cast<dcfs::WriterState>(writer);
+  dcfs::Check(after.rest.data() == rest.subspan(size).data(), "rest");
+  dcfs::Check(after.rest.size() == room - size, "room");
+  if (added) {
+    entry.CheckRecord(record.bytes());
+  } else {
+    // Any one byte, and so each.
+    dcfs::Check(record.bytes()[any] == before, "untouched");
   }
-  dcfs::Check(untouched, "beyond-the-last");
-  // The longest name after another entry: a find on one path, since the tool
-  // takes long over each.
-  [[maybe_unused]] bool longest_second =
-      has_first && second.length == NAME_MAX_LEN;
 #ifdef VACUITY_ACCEPT
-  dcfs::Check(!longest_second || !has_second, "vacuity-accept");
+  dcfs::Check(!added, "vacuity-accept");
 #endif
 #ifdef VACUITY_REFUSE
-  dcfs::Check(!longest_second || has_second, "vacuity-refuse");
+  dcfs::Check(added, "vacuity-refuse");
 #endif
   return 0;
 }

@@ -403,7 +403,7 @@ The source says what a kernel can send. Tests in guests say what it does:
 | --- | --- | --- |
 | The table is what the kernels' source says | `table_check_test`, and refusals in place of guesses | What the table's header takes for granted |
 | The table misses no shape that was seen | `observed_check_test` | Requests that the scenario makes, over `/dev/fuse` |
-| The decoder accepts and refuses as the table says | A proof for each of 41 opcodes, for the device and for the ring | Names and data up to 255 bytes, 4 forgets in a batch |
+| The decoder accepts and refuses as the table says | A proof for each of 41 opcodes, for the device and for the ring | Messages of any length. What `memchr`, `memcpy` and `operator new` do is taken for granted |
 | No opcode is served without a proof | `shapes_test`; [unproved.txt](/proofs/unproved.txt) is empty | |
 | Reply headers, INIT and directory entries are what the kernels take | Proofs of the encoders | A field that is only copied is a unit test's |
 | The proofs can fail | A planted mistake that the tool must find, for each kind | The kinds that were thought of |

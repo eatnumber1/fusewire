@@ -46,11 +46,12 @@ writes the table again.
 ## Proofs
 
 `//proofs` has the proofs, by crux-llvm, that the decoder accepts and refuses a
-request exactly as the table says, for every message up to a length, and that
+request exactly as the table says, for every message of any length, and that
 the encoders write what each kernel takes. For each there are planted mistakes
 that the tool must find. `//proofs:shapes_test` fails when a request that
 fusewire decodes has neither a proof nor a reason in
-[unproved.txt](proofs/unproved.txt).
+[unproved.txt](proofs/unproved.txt). `//fusewire/proof` has tests that are proofs
+as well.
 
 ## Models
 

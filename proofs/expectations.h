@@ -424,12 +424,20 @@ void CheckOp(Checker check, OpTag<FUSE_BATCH_FORGET>, const RequestBody &body,
       forgets.size() == At<fuse_batch_forget_in>(args, layout[0].offset).count,
       "count");
   check(forgets.size() * sizeof(fuse_forget_one) == layout[1].size, "count");
-  for (size_t i = 0; i < forgets.size(); ++i) {
-    const auto &[nodeid, nlookup] = forgets[i];
-    size_t at = layout[1].offset + (i * sizeof(fuse_forget_one));
-    check(nodeid == At<uint64_t>(args, at), "nodeid");
-    check(nlookup == At<uint64_t>(args, at + sizeof(uint64_t)), "nlookup");
-  }
+  // Each byte of the array where the wire has it, and so each field: a
+  // ForgetOne is laid out as the wire's struct. (By bytes, not by fields, for
+  // the tool: it is slow to see that a field of the i-th is 16 * i bytes in.)
+  static_assert(sizeof(ForgetOne) == sizeof(fuse_forget_one));
+  static_assert(offsetof(ForgetOne, nodeid) ==
+                offsetof(fuse_forget_one, nodeid));
+  static_assert(offsetof(ForgetOne, nlookup) ==
+                offsetof(fuse_forget_one, nlookup));
+  std::span<const char> bytes =
+      SpanOf(reinterpret_cast<const char *>(forgets.data()),
+             forgets.size() * sizeof(ForgetOne));
+  check.ForEach(bytes.size(), [&](size_t i) {
+    check(bytes[i] == args[layout[1].offset + i], "forgets");
+  });
 }
 
 template <typename Checker>
