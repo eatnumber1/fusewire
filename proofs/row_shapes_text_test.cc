@@ -3,6 +3,7 @@
 #include "proofs/row_shapes_text.h"
 
 #include <string>
+#include <string_view>
 
 #include "absl/status/status.h"
 #include "absl/status/status_matchers.h"
@@ -42,14 +43,17 @@ TEST(RowShapesTextTest, ARowTheParserRefusesIsAnError) {
 }
 
 TEST(RowShapesTextTest, ADerivedRowWithNoOpOrNoInIsAnError) {
-  EXPECT_THAT(RowShapesHeader("6.12.122 f.c:f#1 derived | via=x | "
-                              "in=16[x] | out=-\n"),
-              StatusIs(absl::StatusCode::kInvalidArgument,
-                       HasSubstr("no op= or no in=")));
-  EXPECT_THAT(RowShapesHeader("6.12.122 f.c:f#1 derived | via=x | "
-                              "op=3[FUSE_GETATTR] | out=-\n"),
-              StatusIs(absl::StatusCode::kInvalidArgument,
-                       HasSubstr("no op= or no in=")));
+  for (std::string_view row :
+       {"6.12.122 f.c:f#1 derived | via=x | in=16[x] | out=-\n",
+        "6.12.122 f.c:f#1 derived | via=x | op=3[FUSE_GETATTR] | out=-\n",
+        // An op without its brackets is no op.
+        "6.12.122 f.c:f#1 derived | via=x | op=3[FUSE_X | in=16[x] | out=-\n",
+        "6.12.122 f.c:f#1 derived | via=x | op=3 | in=16[x] | out=-\n"}) {
+    EXPECT_THAT(RowShapesHeader(row),
+                StatusIs(absl::StatusCode::kInvalidArgument,
+                         HasSubstr("no op= or no in=")))
+        << row;
+  }
 }
 
 TEST(RowShapesTextTest, ARowThatNamesNoOpcodeIsNoShapeOfAnOp) {
@@ -98,18 +102,6 @@ TEST(RowShapesTextTest, EveryKindOfItemIsGivenAndAShapeOnceIsCountedOnce) {
   EXPECT_THAT(*header, HasSubstr("RowItemKind::kPayload"));
   EXPECT_THAT(*header, HasSubstr("kFuseCopyFileRange64ExtensionShapes = 1"));
   EXPECT_THAT(*header, HasSubstr("kFuseCopyFileRange64Shapes = 1"));
-}
-
-TEST(RowShapesTextTest, AnOpWithoutItsBracketsIsNoOp) {
-  EXPECT_THAT(
-      RowShapesHeader("6.12.122 f.c:f#1 derived | via=x | op=3[FUSE_X | "
-                      "in=16[x] | out=-\n"),
-      StatusIs(absl::StatusCode::kInvalidArgument,
-               HasSubstr("no op= or no in=")));
-  EXPECT_THAT(RowShapesHeader("6.12.122 f.c:f#1 derived | via=x | op=3 | "
-                              "in=16[x] | out=-\n"),
-              StatusIs(absl::StatusCode::kInvalidArgument,
-                       HasSubstr("no op= or no in=")));
 }
 
 }  // namespace

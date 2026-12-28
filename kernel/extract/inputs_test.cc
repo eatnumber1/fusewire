@@ -2,12 +2,14 @@
 #include "kernel/extract/inputs.h"
 
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "absl/status/status.h"
 #include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
+#include "bedrock/testonly/case_name.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 
@@ -80,15 +82,29 @@ TEST(CompileArgumentsTest, TwoCommandsForOneFileAreRefused) {
               StatusIs(absl::StatusCode::kFailedPrecondition));
 }
 
-TEST(CompileArgumentsTest, ALineThatIsNotTheClangCompilerIsNotACommand) {
-  EXPECT_THAT(CompileArguments("gcc -c -o a /s/fs/fuse/x.c\n", "fs/fuse/x.c"),
+struct MissingCommand {
+  std::string_view name;
+  std::string_view log;
+  std::string_view source;
+};
+
+class CompileArgumentsMissingTest
+    : public testing::TestWithParam<MissingCommand> {};
+
+// NOLINTNEXTLINE(misc-override-with-different-visibility): gtest macro code
+TEST_P(CompileArgumentsMissingTest, IsNotFound) {
+  EXPECT_THAT(CompileArguments(GetParam().log, GetParam().source),
               StatusIs(absl::StatusCode::kNotFound));
 }
 
-TEST(CompileArgumentsTest, AFileWithNoCommandIsNotFound) {
-  EXPECT_THAT(CompileArguments(kLog, "fs/fuse/dir.c"),
-              StatusIs(absl::StatusCode::kNotFound));
-}
+// NOLINTNEXTLINE(modernize-type-traits): gtest macro expansion.
+INSTANTIATE_TEST_SUITE_P(
+    Cases, CompileArgumentsMissingTest,
+    testing::Values(
+        MissingCommand{"ALineThatIsNotTheClangCompilerIsNotACommand",
+                       "gcc -c -o a /s/fs/fuse/x.c\n", "fs/fuse/x.c"},
+        MissingCommand{"AFileWithNoCommandIsNotFound", kLog, "fs/fuse/dir.c"}),
+    bedrock::CaseName());
 
 constexpr char kNotBuilt[] = " | not built in this config";
 

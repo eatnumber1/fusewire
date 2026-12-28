@@ -15,6 +15,7 @@
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_format.h"
 #include "absl/strings/str_split.h"
+#include "bedrock/testonly/case_name.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "kernel/extract/table.h"
@@ -93,11 +94,25 @@ TEST(OpCompareTest, ALabelThatIsNotAVersionIsOrderedAsText) {
                           "none | renamed: none"));
 }
 
-TEST(OpCompareTest, NoOpRowsGiveNoRow) {
-  EXPECT_THAT(OpCompareRows(std::vector<std::string>{
-                  "7.3.9 a.c:f consumer not modelled\n"}),
+class OpCompareNoOpRowTest
+    : public testing::TestWithParam<bedrock::NamedInput<std::string>> {};
+
+// NOLINTNEXTLINE(misc-override-with-different-visibility): gtest macro code
+TEST_P(OpCompareNoOpRowTest, GivesNoRow) {
+  EXPECT_THAT(OpCompareRows(std::vector<std::string>{GetParam().input}),
               ElementsAre());
 }
+
+// NOLINTNEXTLINE(modernize-type-traits): gtest macro expansion.
+INSTANTIATE_TEST_SUITE_P(
+    Cases, OpCompareNoOpRowTest,
+    testing::Values(
+        bedrock::NamedInput<std::string>{"NoOpRowsGiveNoRow",
+                                         "7.3.9 a.c:f consumer not modelled\n"},
+        // A row whose value is not a number is no op row.
+        bedrock::NamedInput<std::string>{"ARowWhoseValueIsNotANumberIsNoOpRow",
+                                         "7.3.9 op x FUSE_A | derived=0\n"}),
+    bedrock::CaseName());
 
 // The compare rows are the table's, made by BuildFile from the kernels' rows.
 TEST(OpCompareTest, ATableHasTheCompareRowsAndRefusalsDoNot) {
@@ -299,13 +314,6 @@ TEST(OpCompareTest, OfSeveralOldKernelsOfTheMajorMinorTheNewestIsTheBase) {
                 "op changes, 6.12.130 (checked in) to 6.12.125 "
                 "(regenerated):\n",
                 kNone, "kernels dropped from the table: 6.12.122 6.12.130\n"));
-}
-
-// A row whose value is not a number is no op row.
-TEST(OpCompareTest, ARowWhoseValueIsNotANumberIsNoOpRow) {
-  EXPECT_THAT(OpCompareRows(
-                  std::vector<std::string>{"7.3.9 op x FUSE_A | derived=0\n"}),
-              ElementsAre());
 }
 
 TEST(OpCompareTest, AKernelRemovedIsNamedAsDropped) {
