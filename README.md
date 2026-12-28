@@ -48,7 +48,7 @@ a small tree that keeps every message it reads.
 ## What the kernel does
 
 `//kernel` has what the kernel's own FUSE client sends and accepts, read from
-its source, for Linux 6.12.122, 6.18.68 and 7.3.9.
+its source, for each stable release of Linux since 6.14.
 
 | Package | What it has |
 | --- | --- |

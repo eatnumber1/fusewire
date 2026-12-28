@@ -118,16 +118,7 @@ build --@bedrock//checks:host_programs_allowed=@@fsgauntlet++http_archive+ltp//:
 build --@bedrock//checks:host_programs_allowed=@@fsgauntlet++http_archive+pjdfstest//:config_h
 build --@bedrock//checks:host_programs_allowed=@@fsgauntlet++http_archive+xfsprogs//:staged_headers
 build --@bedrock//checks:host_programs_allowed=@@fsgauntlet++http_archive+xfstests//:config_h
-# What dircachefs makes for //kernel, whose build of the kernel's headers runs
-# in the machine's shell: Debian's packages, their trees, the kernels'
-# configurations, and headers of LLVM's own build. The rows are made in that
-# build.
-build --@bedrock//checks:host_programs_allowed=//kernel/rows:tree_6_12
-build --@bedrock//checks:host_programs_allowed=//kernel/rows:tree_6_18
-build --@bedrock//checks:host_programs_allowed=//kernel/rows:tree_7_3
-build --@bedrock//checks:host_programs_allowed=@@dircachefs++pinned+*
-build --@bedrock//checks:host_programs_allowed=@@dircachefs+//third_party/debian
-build --@bedrock//checks:host_programs_allowed=@@dircachefs+//third_party/linux
+# Headers of LLVM's own build, which dircachefs makes in the machine's shell.
 build --@bedrock//checks:host_programs_allowed=@@dircachefs++llvm_configure+llvm-project//clang:builtin_headers_gen
 build --@bedrock//checks:host_programs_allowed=@@dircachefs++llvm_configure+llvm-project//llvm:instrumentor_variables_gen
 
