@@ -269,7 +269,7 @@ class LengthRunner : private PathRunner {
   void Assembly(State &s, const std::vector<Val> &given) override {
     s.Give(given);
   }
-  void Cleanup(State & /*s*/) override {}
+  void Cleanup(State & /*s*/, const clang::VarDecl & /*var*/) override {}
   std::optional<Val> Added(State &s, clang::BinaryOperatorKind op,
                            const Val &left, const Val &right) override;
   Val Narrowed(State &s, const Val &v) override {

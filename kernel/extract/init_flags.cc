@@ -480,7 +480,7 @@ class InitRunner : public PathRunner {
   }
   void AssemblyOf(State &s, const clang::AsmStmt &assembly,
                   const std::vector<Val> &given) override;
-  void Cleanup(State & /*s*/) override {}
+  void Cleanup(State & /*s*/, const clang::VarDecl & /*var*/) override {}
   Val Computed(State &s, const BinaryOperator *absl_nonnull e, const Val &v,
                const Val &left, const Val &right) override;
   Val Changed(State &s, const BinaryOperator *absl_nonnull e, const Val &v,

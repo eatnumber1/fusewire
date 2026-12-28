@@ -291,7 +291,7 @@ class CopyRunner : private PathRunner {
   void Assembly(State & /*s*/, const std::vector<Val> & /*given*/) override {
     Refuse("it has assembly, which is not followed");
   }
-  void Cleanup(State & /*s*/) override {
+  void Cleanup(State & /*s*/, const clang::VarDecl & /*var*/) override {
     Refuse("it has a cleanup, which is not followed");
   }
   std::optional<Val> Added(State &s, clang::BinaryOperatorKind op,

@@ -204,13 +204,20 @@ class ReplyRunner : public PathRunner {
   // Whether the request that is sent now is followed: then it is refused where
   // it is not known.
   virtual bool MustKnowRequest() const { return true; }
+  // Whether `f`, which sends a request by a call of another that does, is run
+  // rather than taken for the call that sends it.
+  virtual bool RunsSender(const FuseFunction & /*f*/) const { return false; }
+  // `call` sends a request that is not known, where that is not refused.
+  virtual void SentUnknown(State & /*s*/,
+                           const clang::CallExpr *absl_nonnull /*call*/) {}
   // `request` is sent.
   virtual void Sent(State & /*s*/, const ReplyRequest & /*request*/) {}
-  // The answers of `request`, sent by a call that is given `given`, where who
+  // The answers of `request`, sent by `call`, which is given `given`, where who
   // runs it does not follow what is in a reply.
-  virtual std::optional<Outcomes> Answered(State & /*s*/,
-                                           const ReplyRequest & /*request*/,
-                                           const std::vector<Val> & /*given*/) {
+  virtual std::optional<Outcomes> Answered(
+      State & /*s*/, const ReplyRequest & /*request*/,
+      const clang::CallExpr *absl_nonnull /*call*/,
+      const std::vector<Val> & /*given*/) {
     return std::nullopt;
   }
   // The ends of `call`, of `name`, which is given `given`.
@@ -252,7 +259,9 @@ class ReplyRunner : public PathRunner {
   void Assembly(State &s, const std::vector<Val> &given) override {
     GiveOthers(s, given);
   }
-  void Cleanup(State &s) override { GiveOthers(s, {}); }
+  void Cleanup(State &s, const clang::VarDecl & /*var*/) override {
+    GiveOthers(s, {});
+  }
   void Assigning(State &s, const clang::BinaryOperator *absl_nonnull e,
                  const Val &v) override;
   Val Narrowed(State &s, const Val &v) override;

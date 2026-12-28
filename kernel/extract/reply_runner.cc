@@ -811,13 +811,15 @@ ReplyRunner::Outcomes ReplyRunner::Send(State s, const CallExpr *absl_nonnull e,
   if (!request.has_value()) {
     if (MustKnowRequest()) {
       Refuse("it sends what is not known");
+    } else {
+      SentUnknown(s, e);
     }
     GiveOthers(s, given);
     Val returned = s.New();
     return One(std::move(s), returned);
   }
   Sent(s, *request);
-  if (std::optional<Outcomes> answers = Answered(s, *request, given)) {
+  if (std::optional<Outcomes> answers = Answered(s, *request, e, given)) {
     return *std::move(answers);
   }
   absl::btree_map<int, std::string> structs = StructsOf(s, *request);
@@ -870,7 +872,8 @@ ReplyRunner::Outcomes ReplyRunner::Call(State s,
                     [&](const Expr *absl_nonnull one) { return s.Get(one); });
   const clang::FunctionDecl *callee = e->getDirectCallee();
   std::string name(callee == nullptr ? "" : NameOf(callee));
-  if (known_.Sends(name)) {
+  const FuseFunction *ours = known_.program().Ours(callee);
+  if (known_.Sends(name) && (ours == nullptr || !RunsSender(*ours))) {
     return Send(std::move(s), e, given);
   }
   if (std::optional<Outcomes> ends = Named(s, name, e, given)) {
@@ -879,7 +882,6 @@ ReplyRunner::Outcomes ReplyRunner::Call(State s,
   if (std::optional<Val> v = Common(s, name, given)) {
     return One(std::move(s), *v);
   }
-  const FuseFunction *ours = known_.program().Ours(callee);
   if (ours != nullptr) {
     return CallOurs(std::move(s), e, *ours, given);
   }
