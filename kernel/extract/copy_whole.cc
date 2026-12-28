@@ -512,6 +512,9 @@ void CopyRunner::StoreInState(State &s, int64_t n, const Val &v,
 // is not.
 std::string CopyRunner::WhyNoStore(const State &s, const Val &address,
                                    const Expr *absl_nonnull lvalue) const {
+  if (address.kind == Kind::kStatic) {
+    return "it stores where others find it what may lead to the bytes";
+  }
   if (address.kind != Kind::kPointer && address.kind != Kind::kWithin) {
     return "it stores where that is not known";
   }
@@ -535,7 +538,7 @@ std::string CopyRunner::WhyNoStore(const State &s, const Val &address,
 
 void CopyRunner::Store(State &s, const Val &address, Val v,
                        const Expr *absl_nonnull lvalue) {
-  if (address.kind == Kind::kStatic) {
+  if (address.kind == Kind::kStatic && v.kind == Kind::kInt) {
     s.DropShared();
     return;
   }
