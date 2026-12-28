@@ -46,6 +46,10 @@ const clang::FieldDecl *absl_nonnull FieldOf(
 // The name of the record a field belongs to, past those with no name.
 std::string_view OwnerOf(const clang::FieldDecl *absl_nonnull field);
 
+// The variable that `e` names, and nothing else; null for anything else.
+const clang::VarDecl *absl_nullable NamedVariable(
+    const clang::Expr *absl_nonnull e);
+
 // What `s` calls by its name; null when it does not.
 const clang::FunctionDecl *absl_nullable CalleeOf(
     const clang::Stmt *absl_nonnull s);
