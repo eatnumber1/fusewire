@@ -115,11 +115,13 @@ an opcode's struct is the last part and is longer than expected, a later kernel
 has added to it, and the known prefix is read. Before a name or data the same
 growth is refused, because the two cannot be told apart.
 
-**Opcodes that are not served.** Locks, `BMAP`, `POLL`, `STATX`, `SYNCFS` and
-unknown opcodes decode to `UnsupportedRequest`, which is answered `ENOSYS`. The
-kernel then stops asking for that operation. For this reason an `ENOSYS` from a
-file system's own method becomes `EOPNOTSUPP` (`ReplyError`): otherwise one
-failure would turn the operation off for the life of the mount.
+**Opcodes that are not served.** Locks, `BMAP`, `POLL` and unknown opcodes
+decode to `UnsupportedRequest`, which is answered `ENOSYS`. The kernel then
+stops asking for that operation. For this reason an `ENOSYS` from a file
+system's own method becomes `EOPNOTSUPP` (`ReplyError`): otherwise one failure
+would turn the operation off for the life of the mount. `SYNCFS` comes only to a
+file system that grants `kHasSyncfs`, which Linux 7.4 honours for a server of
+`/dev/fuse`.
 
 **Replies.** Each kind has an encoder that returns an array of the exact size.
 `DirentWriter` fills a buffer with directory entries and stops at the first that
@@ -504,7 +506,6 @@ the differences that the code shows:
   run as any user, and cannot use the ring server as it is.
 - **Open flags.** The reply to an open carries passthrough and "no flush", and
   not `FOPEN_KEEP_CACHE`, which refold wants.
-- **`STATX`** is not served, so no file has a birth time.
 
 ### In the ring server
 
