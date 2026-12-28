@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-// //kernel:fact_cases.txt lists the cases of this package and their kernels.
+// The list FACT_CASES, which other projects read, has each case of the tests
+// SOURCES and the kernels that they run on: //kernel:fact_cases.txt, and
+// //fusewire:loop_cases.txt.
 #include <string>
 #include <string_view>
 #include <vector>
@@ -51,6 +53,7 @@ std::vector<std::string> CasesOf(std::string_view text) {
 }
 
 TEST(FactCasesTest, TheListHasEachCaseAndTheKernels) {
+  std::string list = RequiredVariable("FACT_CASES");
   absl::btree_set<std::string> cases;
   std::vector<std::string> sources =
       absl::StrSplit(RequiredVariable("SOURCES"), ' ');
@@ -67,12 +70,12 @@ TEST(FactCasesTest, TheListHasEachCaseAndTheKernels) {
                                       "\n", absl::StrJoin(cases, "\n"), "\n");
 
   std::vector<std::string> listed =
-      absl::StrSplit(Contents(RequiredVariable("FACT_CASES")), '\n');
+      absl::StrSplit(Contents(list), '\n');
   std::erase_if(listed, [](const std::string &line) {
     return absl::StartsWith(line, "#");
   });
   EXPECT_EQ(absl::StrJoin(listed, "\n"), expected)
-      << "fix: put these lines under the comment of kernel/fact_cases.txt:\n"
+      << "fix: put these lines under the comment of " << list << ":\n"
       << expected;
 }
 
