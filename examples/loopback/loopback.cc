@@ -461,6 +461,18 @@ co::Co<absl::Status> Loopback::Release(
   co_return absl::OkStatus();
 }
 
+co::Co<absl::StatusOr<std::optional<dcfs::FileLock>>> Loopback::Getlk(
+    const Header & /*header*/, fusewire::OpenFile & /*file*/,
+    const dcfs::GetlkRequest & /*request*/) {
+  co_return bedrock::ErrnoToStatus(EOPNOTSUPP, "GETLK");
+}
+
+co::Co<absl::Status> Loopback::Setlk(const Header & /*header*/,
+                                     fusewire::OpenFile & /*file*/,
+                                     const dcfs::SetlkRequest & /*request*/) {
+  co_return bedrock::ErrnoToStatus(EOPNOTSUPP, "SETLK");
+}
+
 co::Co<absl::StatusOr<uint32_t>> Loopback::Poll(
     const Header & /*header*/, fusewire::OpenFile & /*file*/,
     const dcfs::PollRequest & /*request*/) {

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #include "fusewire/fuse_wire.h"
 
+#include <fcntl.h>
 #include <linux/fuse.h>
 #include <linux/stat.h>
 #include <sys/stat.h>
@@ -29,6 +30,7 @@
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
 #include "absl/time/time.h"
+#include "absl/types/optional_ref.h"
 #include "bedrock/span_of.h"
 #include "bedrock/status.h"
 
@@ -50,6 +52,7 @@ static_assert(sizeof(fuse_out_header) == kFuseOutHeaderSize);
 static_assert(sizeof(fuse_entry_out) == kFuseEntryOutSize);
 static_assert(sizeof(fuse_attr_out) == kFuseAttrOutSize);
 static_assert(sizeof(fuse_statx_out) == kFuseStatxOutSize);
+static_assert(sizeof(fuse_lk_out) == kFuseLkOutSize);
 static_assert(sizeof(fuse_open_out) == kFuseOpenOutSize);
 static_assert(sizeof(fuse_write_out) == kFuseEightByteOutSize);
 static_assert(sizeof(fuse_copy_file_range_out) == kFuseEightByteOutSize);
@@ -70,6 +73,8 @@ static_assert(FUSE_DIRENT_ALIGN(FUSE_NAME_OFFSET_DIRENTPLUS) ==
 static_assert(FUSE_DIRENT_ALIGN(FUSE_NAME_OFFSET + 1) == DirentWriter::Size(1));
 
 static_assert(static_cast<uint64_t>(InitFlag::kAsyncRead) == FUSE_ASYNC_READ);
+static_assert(static_cast<uint64_t>(InitFlag::kPosixLocks) == FUSE_POSIX_LOCKS);
+static_assert(static_cast<uint64_t>(InitFlag::kFlockLocks) == FUSE_FLOCK_LOCKS);
 static_assert(static_cast<uint64_t>(InitFlag::kExportSupport) ==
               FUSE_EXPORT_SUPPORT);
 static_assert(static_cast<uint64_t>(InitFlag::kBigWrites) == FUSE_BIG_WRITES);
@@ -188,6 +193,11 @@ fuse_open_out ToOpenOut(const OpenReply &open) {
 uint32_t DirentType(mode_t mode) { return (mode & S_IFMT) >> kDirentTypeShift; }
 
 // ---- Decoding ----
+
+FileLock ToFileLock(const fuse_file_lock &lock) {
+  return {
+      .start = lock.start, .end = lock.end, .type = lock.type, .pid = lock.pid};
+}
 
 // A refusal of a message from the kernel (the header's comment).
 absl::Status Malformed(uint32_t opcode, std::string_view what) {
@@ -513,6 +523,21 @@ absl::StatusOr<RequestBody> DecodeBody(ArgReader &reader, uint32_t opcode) {
       return DecodeSetattr(reader);
     case FUSE_READLINK:
       return RequestBody(ReadlinkRequest{});
+    case FUSE_GETLK: {
+      ASSIGN_OR_RETURN(auto in, reader.LastStruct<fuse_lk_in>());
+      return RequestBody(GetlkRequest{
+          .fh = in.fh, .owner = in.owner, .lock = ToFileLock(in.lk)});
+    }
+    case FUSE_SETLK:
+    case FUSE_SETLKW: {
+      ASSIGN_OR_RETURN(auto in, reader.LastStruct<fuse_lk_in>());
+      return RequestBody(
+          SetlkRequest{.fh = in.fh,
+                       .owner = in.owner,
+                       .lock = ToFileLock(in.lk),
+                       .flock = (in.lk_flags & FUSE_LK_FLOCK) != 0,
+                       .wait = opcode == FUSE_SETLKW});
+    }
     case FUSE_POLL: {
       ASSIGN_OR_RETURN(auto in, reader.LastStruct<fuse_poll_in>());
       return RequestBody(
@@ -766,6 +791,18 @@ WireBytes<kFuseStatxOutSize> EncodeStatx(const struct stat &attr,
     stat.btime = ToSxTime(absl::ToTimespec(*birth_time));
   }
   return Bytes<kFuseStatxOutSize>(out);
+}
+
+WireBytes<kFuseLkOutSize> EncodeLock(absl::optional_ref<const FileLock> lock) {
+  fuse_lk_out out = {};
+  out.lk.type = F_UNLCK;
+  if (lock.has_value()) {
+    out.lk.start = lock->start;
+    out.lk.end = lock->end;
+    out.lk.type = lock->type;
+    out.lk.pid = lock->pid;
+  }
+  return Bytes<kFuseLkOutSize>(out);
 }
 
 WireBytes<kFuseOpenOutSize> EncodeOpen(const OpenReply &open) {

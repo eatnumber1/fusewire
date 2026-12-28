@@ -26,13 +26,12 @@
 // refused, the replies' sizes, and the lists below.
 
 // REQUESTS THAT ARE NONE. RELEASE's object is in the memory an OPEN's reply was
-// put in, and whoever drops the last reference to the file sends it: that the
-// release filled it first is the kernel's counting, which the table does not
-// take for granted. Its rows `opcode=0` and
-// `opcode=any[fuse_open_out.open_flags]` are of the object as it was made or
-// with that reply in it. The opcode is then 0 or what fusewire's own OPEN reply
-// says there, and the decoder must answer each of those with ENOSYS, whatever
-// follows (AnObjectSentUnfilledIsNoOpFusewireServes).
+// put in, and whoever drops the last reference to the file sends it. Its rows
+// `opcode=0` and `opcode=any[fuse_open_out.open_flags]` are of the object as it
+// was made or with that reply in it. The opcode is then 0 or what fusewire's
+// own OPEN reply says there. The decoder must answer 0 with ENOSYS, whatever
+// follows, and the reply's too, but for FUSE_SETLK where the row says that the
+// object is never sent like that (AnObjectSentUnfilledIsNoOpFusewireServes).
 
 // COUNTED ITEMS IN A REPLY (GETXATTR, LISTXATTR, READ, READDIR, READDIRPLUS)
 // are the most the reply may hold: the size decoded is that field, and that a
@@ -183,11 +182,16 @@ struct Op {
   std::vector<DerivedRow> rows;
 };
 
+// A row of an object sent before a request was made of it.
+struct UnfilledRow {
+  std::string kernel;
+  std::string opcode;   // `0[never stored]` or `any[STRUCT.FIELD]`
+  bool unsent = false;  // the table derives that it is always filled by then
+};
+
 struct Table {
   absl::btree_map<std::string, Op> ops;  // by name, without `FUSE_`
-  // Of each row of an object that was sent before a request was made of it, its
-  // kernel and what its opcode is: `0[never stored]`, `any[STRUCT.FIELD]`.
-  std::vector<std::pair<std::string, std::string>> unfilled;
+  std::vector<UnfilledRow> unfilled;
   absl::btree_map<std::string, uint32_t> largest_compat;  // by kernel
   absl::btree_set<std::string> kernels;                   // of the op rows
 };
@@ -440,7 +444,10 @@ Table ReadTable(std::string_view text) {
     } else if (kind == LineKind::kDerived) {
       derived.push_back(ShapeRow(fields, words[0], line));
     } else if (kind == LineKind::kUnfilled) {
-      table.unfilled.emplace_back(words[0], FieldOf(fields, "opcode="));
+      table.unfilled.push_back(
+          {.kernel = std::string(words[0]),
+           .opcode = std::string(FieldOf(fields, "opcode=")),
+           .unsent = !FieldOf(fields, "unsent=").empty()});
     }
   }
   for (auto &[name, row] : derived) {
@@ -1318,7 +1325,8 @@ TEST(DecoderCheckTest, TheRepliesWhoseSizeIsNotCheckedAreTheseAlone) {
 
 // An object that is sent as it was made, or with an OPEN's reply in it: what is
 // then the opcode is no op fusewire serves, so whatever follows no handler
-// runs.
+// runs. But FOPEN_NOFLUSH is FUSE_SETLK, which may be served where the table
+// derives that the object is not sent with a reply in it.
 TEST(DecoderCheckTest, AnObjectSentUnfilledIsNoOpFusewireServes) {
   std::vector<uint32_t> in_reply;
   for (const OpenReply &reply :
@@ -1332,14 +1340,15 @@ TEST(DecoderCheckTest, AnObjectSentUnfilledIsNoOpFusewireServes) {
   }
   absl::btree_set<std::string> kernels;
   Table table = LoadTable();
-  for (const auto &[kernel, opcode] : table.unfilled) {
-    kernels.insert(kernel);
+  for (const UnfilledRow &row : table.unfilled) {
+    kernels.insert(row.kernel);
     std::vector<uint32_t> opcodes = {0};
-    if (opcode != "0[never stored]") {
-      ASSERT_EQ(opcode, "any[fuse_open_out.open_flags]") << kernel;
+    if (row.opcode != "0[never stored]") {
+      ASSERT_EQ(row.opcode, "any[fuse_open_out.open_flags]") << row.kernel;
       opcodes = in_reply;
     }
     for (uint32_t value : opcodes) {
+      if (row.unsent && value == FUSE_SETLK) continue;
       EXPECT_FALSE(Serves(value)) << value;
     }
   }
@@ -1448,6 +1457,7 @@ TEST(DecoderCheckTest, TheRepliesAreTheSizeTheTableGives) {
       {"GETATTR", BodySize(EncodeAttr(attr, absl::ZeroDuration()))},
       {"SETATTR", BodySize(EncodeAttr(attr, absl::ZeroDuration()))},
       {"POLL", BodySize(EncodePoll(0))},
+      {"GETLK", BodySize(EncodeLock(std::nullopt))},
       {"STATX",
        BodySize(EncodeStatx(attr, std::nullopt, absl::ZeroDuration()))},
       {"STATFS", BodySize(EncodeStatfs(stats))},

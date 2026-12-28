@@ -239,6 +239,22 @@ class FileSystem {
       const Header &header, absl_nonnull std::unique_ptr<OpenFile> file,
       const dcfs::ReleaseRequest &request) = 0;
 
+  // Locks, which come here only with dcfs::InitFlag::kPosixLocks or
+  // kFlockLocks. Getlk gives the lock that dcfs::GetlkRequest asks for, or
+  // none. A Setlk may wait for as long as another has the lock, but for the
+  // exception at kSlotsOfQueue (ring_server.h). A signal cancels it as
+  // RequestServer::Serve says, and it must not hold the lock then.
+  //
+  // The kernel ends no lock when a program closes the file or dies. Flush ends
+  // the fcntl(2) locks of its `lock_owner`: such a file has no
+  // Opened::no_flush. Release ends all that were taken through its open file,
+  // of any owner (fs/locks.c:locks_remove_file finds none, Linux v7.3.9).
+  virtual co::Co<absl::StatusOr<std::optional<dcfs::FileLock>>> Getlk(
+      const Header &header, OpenFile &file,
+      const dcfs::GetlkRequest &request) = 0;
+  virtual co::Co<absl::Status> Setlk(const Header &header, OpenFile &file,
+                                     const dcfs::SetlkRequest &request) = 0;
+
   // Whether Poll is served. If not, the kernel asks once and never again, and
   // every file is ready at all times, as one on a disk is.
   virtual bool Polls() const = 0;

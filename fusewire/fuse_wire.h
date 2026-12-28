@@ -27,6 +27,7 @@
 
 #include "absl/status/statusor.h"
 #include "absl/time/time.h"
+#include "absl/types/optional_ref.h"
 
 namespace dcfs {
 
@@ -46,6 +47,7 @@ inline constexpr size_t kFuseOutHeaderSize = 16;  // fuse_out_header
 inline constexpr size_t kFuseEntryOutSize = 128;  // fuse_entry_out
 inline constexpr size_t kFuseAttrOutSize = 104;   // fuse_attr_out
 inline constexpr size_t kFuseStatxOutSize = 288;  // fuse_statx_out
+inline constexpr size_t kFuseLkOutSize = 24;      // fuse_lk_out
 inline constexpr size_t kFuseOpenOutSize = 16;    // fuse_open_out
 // CREATE's and TMPFILE's reply: fuse_entry_out, then fuse_open_out.
 inline constexpr size_t kFuseCreateOutSize =
@@ -153,6 +155,20 @@ WireBytes<kFuseAttrOutSize> EncodeAttr(const struct stat &attr,
 WireBytes<kFuseStatxOutSize> EncodeStatx(const struct stat &attr,
                                          std::optional<absl::Time> birth_time,
                                          absl::Duration attr_timeout);
+
+// A lock, or for a SETLK the end of one, on the bytes from `start` to `end`:
+// both are of it, and `end` is the largest off_t for one without an end.
+struct FileLock {
+  uint64_t start = 0;
+  uint64_t end = 0;
+  // F_RDLCK, F_WRLCK or F_UNLCK (GetlkRequest has what it says there).
+  uint32_t type = 0;
+  // The process that takes or has it, in the PID namespace of the mount. 0 in a
+  // GETLK, in a SETLK that ends one, and for a process of no PID there.
+  uint32_t pid = 0;
+};
+// GETLK's reply: a lock that keeps the program's off, or none.
+WireBytes<kFuseLkOutSize> EncodeLock(absl::optional_ref<const FileLock> lock);
 
 // OPEN's and OPENDIR's reply, and half of CREATE's. dcfs sets none of
 // libfuse's other open flags (direct_io, keep_cache and the rest are never
@@ -263,9 +279,16 @@ class DirentWriter {
 // (flags2 as the upper 32), checked in fuse_wire.cc.
 enum class InitFlag : uint64_t {
   kAsyncRead = uint64_t{1} << 0,
+  // The server keeps the locks of fcntl(2), those of open file descriptions
+  // too. Without it the kernel keeps them, for the programs of this machine
+  // alone. With it a file of the mount that is exported over NFSv3 cannot be
+  // locked: ENOLCK (fs/fuse/file.c:fuse_setlk, Linux v7.3.9).
+  kPosixLocks = uint64_t{1} << 1,
   kExportSupport = uint64_t{1} << 4,
   kBigWrites = uint64_t{1} << 5,
   kDontMask = uint64_t{1} << 6,
+  // The same for the locks of flock(2).
+  kFlockLocks = uint64_t{1} << 10,
   kAutoInvalData = uint64_t{1} << 12,
   kDoReaddirplus = uint64_t{1} << 13,
   kReaddirplusAuto = uint64_t{1} << 14,
@@ -512,6 +535,29 @@ struct FsyncdirRequest {
 // syncfs(2) or sync(2) of the whole mount, of which the header has the root
 // (InitFlag::kHasSyncfs).
 struct SyncfsRequest {};
+// fcntl(2)'s F_GETLK and F_OFD_GETLK: what keeps `lock` from being taken. With
+// F_UNLCK, which only the latter may ask, it is the other way round: which lock
+// of this same `owner` is in that range (fs/locks.c:posix_test_locks_conflict,
+// Linux v7.3.9).
+struct GetlkRequest {
+  uint64_t fh = 0;
+  // Stands for what the lock belongs to: a process, or an open file
+  // description. Two locks of one owner never keep each other off.
+  uint64_t owner = 0;
+  FileLock lock;
+};
+// Takes a lock or ends one. The file's own locks are apart from those of
+// flock(2), which have an `owner` of their kind and are of the whole file.
+struct SetlkRequest {
+  uint64_t fh = 0;
+  uint64_t owner = 0;
+  FileLock lock;
+  // Of flock(2) and not of fcntl(2) (FUSE_LK_FLOCK).
+  bool flock = false;
+  // Whether the program waits for the lock (FUSE_SETLKW). If not, one that
+  // cannot be taken now is EAGAIN.
+  bool wait = false;
+};
 // poll(2), select(2) or epoll(7) of an open file: which events are there.
 struct PollRequest {
   uint64_t fh = 0;
@@ -597,7 +643,7 @@ struct CopyFileRangeRequest {
   uint64_t flags = 0;
   CopyWidth width = CopyWidth::kNarrow;
 };
-// An opcode dcfs answers ENOSYS (the note's section 1.2: locks, BMAP,
+// An opcode dcfs answers ENOSYS (the note's section 1.2: BMAP,
 // the DAX mappings, NOTIFY_REPLY), or one this protocol does not know. The
 // header's opcode says which.
 struct UnsupportedRequest {};
@@ -612,8 +658,8 @@ using RequestBody = std::variant<
     SetxattrRequest, GetxattrRequest, ListxattrRequest, RemovexattrRequest,
     FlushRequest, AccessRequest, CreateRequest, TmpfileRequest,
     InterruptRequest, FuseIoctlRequest, FallocateRequest, LseekRequest,
-    CopyFileRangeRequest, StatxRequest, SyncfsRequest, PollRequest,
-    UnsupportedRequest>;
+    CopyFileRangeRequest, StatxRequest, SyncfsRequest, GetlkRequest,
+    SetlkRequest, PollRequest, UnsupportedRequest>;
 
 struct DecodedRequest {
   RequestHeader header;
