@@ -58,30 +58,6 @@ bool DefinesMacro(std::string_view line, std::string_view name) {
           !absl::ascii_isalnum(static_cast<unsigned char>(line[0])));
 }
 
-// Whether `line` is the first of the table `name`'s definition.
-bool DefinesTable(std::string_view line, std::string_view name) {
-  if (!absl::ConsumeSuffix(&line, "{")) {
-    return false;
-  }
-  line = absl::StripTrailingAsciiWhitespace(line);
-  if (!absl::ConsumeSuffix(&line, "=")) {
-    return false;
-  }
-  line = absl::StripTrailingAsciiWhitespace(line);
-  absl::ConsumeSuffix(&line, "[]");
-  return absl::EndsWith(line, absl::StrCat(" ", name));
-}
-
-// The table whose definition starts `lines`; empty when it has no end.
-std::string TableAt(std::span<const std::string_view> lines) {
-  for (size_t i = 1; i < lines.size(); ++i) {
-    if (absl::StartsWith(lines[i], "}")) {
-      return absl::StrJoin(lines.first(i + 1), "\n");
-    }
-  }
-  return "";
-}
-
 // The macro whose definition starts `lines`: that and what continues it.
 std::string MacroAt(std::span<const std::string_view> lines) {
   size_t size = 1;
@@ -125,8 +101,7 @@ absl::StatusOr<ReadFunction> ParseDoes(std::string_view line,
       {"copier", ReadFunction::Does::kCopier},
       {"inside", ReadFunction::Does::kInside},
       {"amount", ReadFunction::Does::kAmount},
-      {"rule", ReadFunction::Does::kRule},
-      {"counted", ReadFunction::Does::kCounted}};
+      {"rule", ReadFunction::Does::kRule}};
   ReadFunction read;
   auto kind = kinds.find(words[0]);
   bool counted = words[0] == "out" || words[0] == "copier";
@@ -182,15 +157,14 @@ using FileReader =
 absl::StatusOr<std::string> DigestOf(const std::vector<std::string> &sources,
                                      FileReader file) {
   std::string text;
-  for (std::string_view one : sources) {
-    Source source = ParseSource(one);
-    std::pair<std::string, std::string> where =
-        absl::StrSplit(source.where, ':');
+  for (std::string_view source : sources) {
+    bool optional = absl::ConsumeSuffix(&source, "?");
+    std::pair<std::string, std::string> where = absl::StrSplit(source, ':');
     absl::StatusOr<std::string> code = file(where.first);
     std::string definition =
         code.ok() ? DefinitionsOf(*code, where.second) : "";
-    if (definition.empty() && !source.optional) {
-      return NotFoundErrorBuilder() << "the kernel has no " << source.where;
+    if (definition.empty() && !optional) {
+      return NotFoundErrorBuilder() << "the kernel has no " << source;
     }
     absl::StrAppend(&text, definition, "\n");
   }
@@ -199,14 +173,6 @@ absl::StatusOr<std::string> DigestOf(const std::vector<std::string> &sources,
 
 }  // namespace
 
-Source ParseSource(std::string_view source) {
-  Source parsed;
-  parsed.settled = absl::ConsumeSuffix(&source, "=");
-  parsed.optional = absl::ConsumeSuffix(&source, "?");
-  parsed.where = std::string(source);
-  return parsed;
-}
-
 std::string DefinitionsOf(std::string_view source, std::string_view name) {
   std::vector<std::string_view> lines = absl::StrSplit(source, '\n');
   std::string text;
@@ -214,8 +180,6 @@ std::string DefinitionsOf(std::string_view source, std::string_view name) {
     std::span<const std::string_view> rest = std::span(lines).subspan(i);
     if (DefinesMacro(lines[i], name)) {
       absl::StrAppend(&text, MacroAt(rest), "\n");
-    } else if (StartsCode(lines[i]) && DefinesTable(lines[i], name)) {
-      absl::StrAppend(&text, TableAt(rest), "\n");
     } else if (StartsCode(lines[i]) && Names(lines[i], name)) {
       absl::StrAppend(&text, FunctionAt(rest), "\n");
     }
@@ -247,9 +211,8 @@ absl::StatusOr<ReadFunctions> ReadIn(
   if (!unread.empty()) {
     return FailedPreconditionErrorBuilder()
            << "functions that nobody has read as they are; read each as its "
-           << "`read` line says (user_memory_read.txt, reply_rules_read.txt, "
-           << "counts_read.txt), mend that line if it does something else, "
-              "then write\n"
+           << "`read` line says (user_memory_read.txt, reply_rules_read.txt), "
+           << "mend that line if it does something else, then write\n"
            << absl::StrJoin(unread, "\n");
   }
   // One that the kernel has no such function of is given by no caller.

@@ -41,8 +41,8 @@ inline constexpr std::string_view kHandBuiltRow =
 // `opcode=any[STRUCT.FIELD]`, the bytes of that field.
 inline constexpr std::string_view kUnfilledRow = " | opcode=";
 
-// What ends such a row, before the name of the function that sends it, when a
-// person read that the object is always filled by then (counts.h).
+// What ends such a row, before the name of the function that sends it, when the
+// object is always filled by then (counts.h).
 inline constexpr std::string_view kUnsent = " | unsent=";
 
 // The `op=N[TEXT]` field of a row.

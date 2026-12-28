@@ -11,15 +11,18 @@ load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_test")
 # of dircachefs's guests), from the tree configured with the guest's own
 # .config. The action fails if `make olddefconfig` changes that .config, so the
 # tree is the one the guest kernel is built from. `make fs/fuse/` builds what
-# the config builds into the kernel and logs each compile command. The last
+# the config builds into the kernel and logs each compile command. The fifth
 # item is the kernel's funnel member that waits for the reply before it
 # returns (analysis.h, SliceOptions::synchronous; read from dev.c, where it
 # calls __fuse_request_send, which sleeps in request_wait_answer until the
-# request is finished): a name, so the tool fails if the kernel lacks it.
+# request is finished): a name, so the tool fails if the kernel lacks it. Then
+# the source outside fs/fuse that calls its functions back in a round of
+# write-back, which has a reference to a file (//kernel/extract:references.h):
+# without the right one that is not derived, and the row says who is missing.
 KERNELS = [
-    ("6_12", "6.12.122", "linux_6_12_tarball", "qemu_6_12_config", "__fuse_simple_request"),
-    ("6_18", "6.18.68", "linux_6_18_tarball", "qemu_6_18_config", "__fuse_simple_request"),
-    ("7_3", "7.3.9", "linux_latest_tarball", "qemu_latest_config", "fuse_chan_send"),
+    ("6_12", "6.12.122", "linux_6_12_tarball", "qemu_6_12_config", "__fuse_simple_request", "mm/page-writeback.c"),
+    ("6_18", "6.18.68", "linux_6_18_tarball", "qemu_6_18_config", "__fuse_simple_request", "fs/iomap/buffered-io.c"),
+    ("7_3", "7.3.9", "linux_latest_tarball", "qemu_latest_config", "fuse_chan_send", "fs/iomap/buffered-io.c"),
 ]
 
 [
@@ -33,20 +36,19 @@ KERNELS = [
             '--excluded="$$exec_root/$(location //kernel/extract:excluded_%s.txt)" ' % short +
             '--read="$$exec_root/$(location //kernel/extract:user_memory_read.txt)" ' +
             '--rules="$$exec_root/$(location //kernel/extract:reply_rules_read.txt)" ' +
-            '--counts="$$exec_root/$(location //kernel/extract:counts_read.txt)" ' +
+            "--callers=%s " % callers +
             '--compile-log="$$work/compile.log" ' +
             '>"$$exec_root/$(location rows_%s.txt)" ' % short +
             '2>"$$exec_root/$(location rows_%s.stats)" || {\n' % short +
             '  cat "$$exec_root/$(location rows_%s.stats)" >&2; exit 1; }' % short
         ),
-        compile_files = ["fs/fuse/"],
+        compile_files = ["fs/fuse/", callers.removesuffix(".c") + ".o"],
         config = "@dircachefs//third_party/linux:" + config,
         outs = [
             "rows_%s.txt" % short,
             "rows_%s.stats" % short,
         ],
         srcs = [
-            "//kernel/extract:counts_read.txt",
             "//kernel/extract:excluded_%s.txt" % short,
             "//kernel/extract:reply_rules_read.txt",
             "//kernel/extract:user_memory_read.txt",
@@ -58,12 +60,12 @@ KERNELS = [
         # whatever the target; with the asserts of LLVM on in every build mode.
         tools = ["//kernel/extract:fuse_extract_asserted"],
     )
-    for short, label, tarball, config, synchronous in KERNELS
+    for short, label, tarball, config, synchronous, callers in KERNELS
 ]
 
-ROWS = [":rows_%s.txt" % short for short, _, _, _, _ in KERNELS]
+ROWS = [":rows_%s.txt" % short for short, _, _, _, _, _ in KERNELS]
 
-STATS = [":rows_%s.stats" % short for short, _, _, _, _ in KERNELS]
+STATS = [":rows_%s.stats" % short for short, _, _, _, _, _ in KERNELS]
 
 # Rewrites table.txt and refusals.txt from the kernels' rows.
 cc_binary(
