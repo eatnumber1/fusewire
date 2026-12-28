@@ -98,7 +98,8 @@ TEST(RingSplitTest, EachCopyIsOfAllThatItIsToldTo) {
       std::to_array<std::pair<std::string_view, std::string_view>>(
           {{"fuse_copy_one | ", "fuse_copy_one | "},
            {"fuse_copy_folio | ", "fuse_copy_page | "},
-           {"fuse_copy_folios | ", "fuse_copy_pages | "}});
+           {"fuse_copy_folios | ", "fuse_copy_pages | "},
+           {"fuse_copy_args | ", "fuse_copy_args | "}});
   for (const auto &[name, other] : kCopiers) {
     int kernels = 0;
     for (std::string_view row : absl::StrSplit(*table, '\n')) {
@@ -110,6 +111,25 @@ TEST(RingSplitTest, EachCopyIsOfAllThatItIsToldTo) {
     }
     EXPECT_EQ(kernels, kKernels) << name;
   }
+}
+
+// A read of /dev/fuse gives all of a request, as decode.h takes it: the header,
+// and each argument right after the one before.
+TEST(RingSplitTest, AReadGivesAllOfARequest) {
+  absl::StatusOr<std::string> table =
+      bedrock::ReadFileToString(dcfs::RequiredVariable("TABLE"));
+  ASSERT_TRUE(table.ok()) << table.status();
+  int kernels = 0;
+  for (std::string_view row : absl::StrSplit(*table, '\n')) {
+    if (!absl::StartsWith(row, "#") &&
+        absl::EndsWith(row,
+                       " read fs/fuse/dev.c:fuse_dev_do_read | in.h | in_args, "
+                       "in order, the last by pages with in_pages | returns "
+                       "in.h.len, or fails")) {
+      ++kernels;
+    }
+  }
+  EXPECT_EQ(kernels, kKernels);
 }
 
 TEST(RingSplitTest, EveryFirstArgumentIsAStructThatFitsOpIn) {

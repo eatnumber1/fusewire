@@ -6,9 +6,11 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include "absl/base/nullability.h"
 #include "absl/container/btree_map.h"
+#include "absl/container/flat_hash_set.h"
 #include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/strip.h"
@@ -134,6 +136,23 @@ const FuseFunction *absl_nullable FuseProgram::Ours(
   }
   auto it = extern_.find(f->getName().str());
   return it == extern_.end() ? nullptr : it->second;
+}
+
+absl::flat_hash_set<const FuseFunction *> FuseProgram::LedToBy(
+    const FuseFunction &f) const {
+  absl::flat_hash_set<const FuseFunction *> led = {&f};
+  std::vector<const FuseFunction *> work = {&f};
+  while (!work.empty()) {
+    const FuseFunction &one = *work.back();
+    work.pop_back();
+    for (const clang::Stmt *s : one.stmts) {
+      const FuseFunction *ours = Ours(CalleeOf(s));
+      if (ours != nullptr && led.insert(ours).second) {
+        work.push_back(ours);
+      }
+    }
+  }
+  return led;
 }
 
 }  // namespace dcfs

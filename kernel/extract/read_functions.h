@@ -26,7 +26,6 @@ struct ReadFunction {
     kNothing,  // none of these
     kCopier,   // of fs/fuse: copies between a copy state and argument `bytes`
     kInside,   // of fs/fuse: uses a copy state's pages, and copies nothing else
-    kAmount,   // of fs/fuse: how much of a request it copies was read
     kRule      // holds what the daemon wrote to `words`
   };
   Does does = Does::kNothing;
@@ -48,8 +47,8 @@ std::string DefinitionsOf(std::string_view source, std::string_view name);
 // The functions of `list` that `kernel` has, with what each does. `list` has a
 // line for each function,
 //   read NAME | DOES | FILE:FUNC FILE:FUNC | what it does, in words
-// where DOES is `out N`, `in`, `pages`, `nothing`, `copier N`, `inside`,
-// `amount` or `rule`, whose NAME is the rule's, and a line for each kernel,
+// where DOES is `out N`, `in`, `pages`, `nothing`, `copier N`, `inside`
+// or `rule`, whose NAME is the rule's, and a line for each kernel,
 // `KERNEL NAME DIGEST`, or `KERNEL NAME absent`. `file` gives the text of a
 // file of the kernel's tree; `FILE:FUNC?` may be in none. Fails, with the line
 // to write once it is read, for each function whose text has another digest

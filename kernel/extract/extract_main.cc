@@ -40,6 +40,7 @@
 #include "kernel/extract/inputs.h"
 #include "kernel/extract/opcodes.h"
 #include "kernel/extract/read_functions.h"
+#include "kernel/extract/read_request.h"
 #include "kernel/extract/replies.h"
 #include "kernel/extract/ring.h"
 #include "kernel/extract/survey.h"
@@ -239,8 +240,9 @@ absl::StatusOr<std::vector<std::string>> Run(const Flags &flags) {
        {dcfs::ConsumerRows(flags.kernel, contexts, flags.root, Modelled()),
         dcfs::CompatRows(flags.kernel, contexts, flags.root, kCompatStage),
         dcfs::RingRows(flags.kernel, contexts, flags.root),
-        std::move(whole.rows), std::move(by_hand), std::move(copies),
-        std::move(replies)}) {
+        std::move(whole.rows),
+        dcfs::ReadRequestRows(flags.kernel, contexts, flags.root),
+        std::move(by_hand), std::move(copies), std::move(replies)}) {
     rows.insert(rows.end(), more.begin(), more.end());
   }
   // The incomplete row and the opcode rows are both made from the rows so

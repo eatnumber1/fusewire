@@ -186,8 +186,11 @@ absl_nonnull std::unique_ptr<PathBody> PathBodyOf(
 
 const Expr *absl_nullable LastOf(const clang::StmtExpr *absl_nonnull e) {
   const clang::CompoundStmt *block = e->getSubStmt();
-  return block->body_empty() ? nullptr
-                             : llvm::dyn_cast<Expr>(block->body_back());
+  // It may have a label.
+  const auto *last = block->body_empty()
+                         ? nullptr
+                         : llvm::dyn_cast<clang::ValueStmt>(block->body_back());
+  return last == nullptr ? nullptr : last->getExprStmt();
 }
 
 const clang::MemberExpr *absl_nullable MemberOf(const Expr *absl_nonnull e) {

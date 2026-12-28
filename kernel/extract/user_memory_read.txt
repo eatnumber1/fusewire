@@ -1,15 +1,14 @@
 # The kernel's functions that fs/fuse gives user memory, or what leads to it (an
 # iov_iter, a pipe, a command of io_uring), where /dev/fuse's operations reach
-# it, and those of dev.c that use a copy state's pages, or say how much of a
-# request is copied, which the rows do not: what each does with it,
+# it, and those of dev.c that use a copy state's pages: what each does with it,
 # as a person read it (read_functions.h has the grammar and what is checked).
 # kernel/extract derives it of those whose body it sees and that only read a
 # field (`iov_iter_count`), and of those of dev.c that copy a number of bytes
-# (copy_whole.h); these are the rest. Each line of a kernel is the
-# digest of the text read, all of `FILE:FUNC` in the `read` line's third field
-# (`?`: that kernel may have no such function). When one has another, the rows'
-# genrule fails with the line to write: read the text first, in that kernel's
-# tree, and mend the `read` line if it does something else.
+# (copy_whole.h) or a request (read_request.h); these are the rest. Each line of
+# a kernel is the digest of the text read, all of `FILE:FUNC` in the `read`
+# line's third field (`?`: that kernel may have no such function). When one has
+# another, the rows' genrule fails with the line to write: read the text first,
+# in that kernel's tree, and mend the `read` line if it does something else.
 #
 # Not a list of what is let by: it grows when fs/fuse calls something new.
 # shrink-only: no
@@ -33,8 +32,6 @@ read io_buffer_register_bvec | out 1 | io_uring/rsrc.c:io_buffer_register_bvec? 
 read io_buffer_unregister | nothing | io_uring/rsrc.c:io_buffer_unregister? | takes those back
 read io_uring_cmd_import_fixed | nothing | io_uring/uring_cmd.c:io_uring_cmd_import_fixed? io_uring/rsrc.c:io_import_reg_buf? | makes an iov_iter of a buffer the daemon registered
 
-read fuse_dev_do_read | amount | fs/fuse/dev.c:fuse_dev_do_read | copies the whole header, then in_numargs of in_args, the last by pages with in_pages, or fails
-read fuse_copy_args | amount | fs/fuse/dev.c:fuse_copy_args | copies each argument's `size` bytes, or fails
 read fuse_copy_init | inside | fs/fuse/dev.c:fuse_copy_init | clears the state and sets its way and its iterator
 read fuse_copy_finish | inside | fs/fuse/dev.c:fuse_copy_finish | lets go of the page the state has
 read fuse_copy_fill | inside | fs/fuse/dev.c:fuse_copy_fill | takes the next page: of the iterator, of the pipe, or, to read by splice, a new one, whose length the pipe is told by what was copied
@@ -46,11 +43,9 @@ read fuse_dev_splice_write | inside | fs/fuse/dev.c:fuse_dev_splice_write | take
 6.12.122 add_to_pipe 2bfe2822d5658483909e803fedacd72f8afd5dfee0bfbe359c889b66f3235b2a
 6.12.122 copy_from_user b3d2926f16e946cf5239ad0a7109e1f06f16940d2ab1f6305516dec332e33ec8
 6.12.122 copy_to_user e4b684d16139d1a8656b960a7d6d6e3b09d5e08f72c116b53af8a8246214ed13
-6.12.122 fuse_copy_args f3642e95401bf08dc27e89bd884ed0316e9860bf5e28a13a38e83ebc2f5739c1
 6.12.122 fuse_copy_fill de3181d11b218d2ced4d8e48adce5826a6025303ef4ed67852adf76479b3b2a1
 6.12.122 fuse_copy_finish c4cbba6c6ebf0c753cb6aa1f8dd06c6fee4d662acf9ed5147d32aa2ac6e62e79
 6.12.122 fuse_copy_init c0a1d50cecfd184152aa2df6dca26b7583c8214391efc77e7b76ae48dbd34d48
-6.12.122 fuse_dev_do_read a57af63988eac16ed4fbd31e5c61067f4d20f4dcfced2822a400e036f921a2fe
 6.12.122 fuse_dev_splice_read 6bb0054a6d558d2f2e81b5debab55c0126815656052057b2e0284c91c06aefc5
 6.12.122 fuse_dev_splice_write 15197b1d7bd2108b9358047d1d080c6d7c8c45e5a3a25f4685ec6ecd8967fc5b
 6.12.122 fuse_try_move_folio absent
@@ -73,11 +68,9 @@ read fuse_dev_splice_write | inside | fs/fuse/dev.c:fuse_dev_splice_write | take
 6.18.68 add_to_pipe dc859c6af57cbe5947ae10df68a6d835f41dc22ead81ef8243510d4274edad39
 6.18.68 copy_from_user b3d2926f16e946cf5239ad0a7109e1f06f16940d2ab1f6305516dec332e33ec8
 6.18.68 copy_to_user e4b684d16139d1a8656b960a7d6d6e3b09d5e08f72c116b53af8a8246214ed13
-6.18.68 fuse_copy_args e2d72a09267010d3f624907bb103165cefaaa268321d61a813cce904a2e34488
 6.18.68 fuse_copy_fill dea1f853c1046231d34b1c107aefab9f052c95729414bda41eaf3450fa96e0d9
 6.18.68 fuse_copy_finish 30c141de8ac897258d6c534ed8b872937ad4eec3277c2e9bac380a7a2812307d
 6.18.68 fuse_copy_init b2650d1724bbd87524fd3717a8db0a536f7999de10ee4da664c988ca36fcd7fd
-6.18.68 fuse_dev_do_read a57af63988eac16ed4fbd31e5c61067f4d20f4dcfced2822a400e036f921a2fe
 6.18.68 fuse_dev_splice_read 5c3464fa4d3bdb903ed53f99726bf1bab5715ee382a6952376cfb5d7a34caebe
 6.18.68 fuse_dev_splice_write 3baa3e092e4ec0f4371c5f3a3e00b4cd682b3588551e47bcee493635295f9eaa
 6.18.68 fuse_try_move_folio 3761f16258e4a48a5784021868cf5258cc63f1908464c969d85a59af597df08c
@@ -100,11 +93,9 @@ read fuse_dev_splice_write | inside | fs/fuse/dev.c:fuse_dev_splice_write | take
 7.3.9 add_to_pipe dc859c6af57cbe5947ae10df68a6d835f41dc22ead81ef8243510d4274edad39
 7.3.9 copy_from_user 6b3467abd725c226ab0beec58607316e4451447445a8cc8cd2639c3cc05893e3
 7.3.9 copy_to_user cc42beb2384dc91e489e1ff1dc34c394d1644240c7c8af0f1e821bb1e8d9fd72
-7.3.9 fuse_copy_args effd9c851f70f42db08f643729c36af3879d9ec5981a9516df2ae302e8cd2393
 7.3.9 fuse_copy_fill dea1f853c1046231d34b1c107aefab9f052c95729414bda41eaf3450fa96e0d9
 7.3.9 fuse_copy_finish 30c141de8ac897258d6c534ed8b872937ad4eec3277c2e9bac380a7a2812307d
 7.3.9 fuse_copy_init b2650d1724bbd87524fd3717a8db0a536f7999de10ee4da664c988ca36fcd7fd
-7.3.9 fuse_dev_do_read 94485cf12fda81cfee9885c27450d70ee4fcca98678500e1ff78749885cb03d0
 7.3.9 fuse_dev_splice_read 3b9af591593288c48ea1dd960361aadceedcdf3f4156d34f7259f4e9988bfc61
 7.3.9 fuse_dev_splice_write afabd4d08d444318bb27ebe346361887118c6d64f3029bfeded1d403ddf79900
 7.3.9 fuse_try_move_folio 3761f16258e4a48a5784021868cf5258cc63f1908464c969d85a59af597df08c
