@@ -95,12 +95,14 @@ ring_guest_test(
         "@bedrock//bedrock:blocking_pool",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock:thread",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:files",
         "@fsgauntlet//test/qemu:exported_handle",
         "@googletest//:gtest",
         "@googletest//:gtest_main",
         "@ringwork//ringwork:co",
+        "@ringwork//ringwork:event",
     ],
 )
 
