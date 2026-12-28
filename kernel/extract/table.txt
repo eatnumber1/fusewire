@@ -215,7 +215,8 @@
 # what NAME is in the `reply` rows and in reply_conditions.txt: a constant that
 # each architecture may define for itself, the number of an error, a flag of an
 # open or the size of a page, which those rows write by its name and not as
-# `which is`. NUMBER is x86-64's, as all of the table is.
+# `which is`. NUMBER is x86-64's, as all of the table is; architectures.txt has
+# what another architecture has of its own.
 # `rule`: one that a person read in those functions (reply_rules_read.txt), as
 # what decides it is not in the code of fs/fuse that is built. The conditions
 # that are not shown to refuse anything are in reply_conditions.txt.

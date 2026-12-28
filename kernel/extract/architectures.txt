@@ -1,0 +1,112 @@
+# What the table (table.txt, reply_conditions.txt) would have for another
+# architecture than x86-64, of the oldest release and the newest: a line with
+# the release and the architecture, then `- ROW` for each row that only x86-64
+# has, and `+ ROW` for each that only the other has. Nothing follows the line of
+# an architecture that has the rows of x86-64.
+#
+# The rows of a reply write what each architecture may define for itself by its
+# name, so that they are alike, and a `value` row says what the name is there
+# (written.h): the numbers of the errors, those of the flags of an open, and the
+# size of a page are what a server must have from its own architecture's
+# headers. Besides them, 32 bits have no ioctl of a program of another word
+# size, whose layout x86-64 and arm64 allow, and a smaller largest file.
+# mips is 32-bit and big-endian. In BUG_ON it has no `if`: it traps by an
+# instruction that compares. Its size_t is as wide as the fields that it is
+# put in, so a guard on one says what the field holds.
+#
+# Regenerate it with `bazel run //kernel/rows:table_regen`; table_check_test
+# fails when it is not what the kernels give, byte for byte.
+#
+# What the kernels say, not a list of what is let by.
+# shrink-only: no
+6.14 arm64
+6.14 mips
+- 6.14 fs/fuse/dir.c:__fuse_release_nowrite asks `BUG_ON(fi->writectr != FUSE_NOWRITE)`
+- 6.14 fs/fuse/dir.c:fuse_set_nowrite asks `BUG_ON(fi->writectr < 0)`
+- 6.14 fs/fuse/ioctl.c:fuse_copy_ioctl_iovec reply#4 if `is_compat && (ptr_to_compat(dst[i].iov_base) != fiov[i].base || (compat_size_t) dst[i].iov_len != fiov[i].len)` where `i < count`, not `fc->minor < 16` | then returns -EIO | else returns -EIO or 0 | for=FUSE_IOCTL
+- 6.14 fs/fuse/ioctl.c:fuse_copy_ioctl_iovec_old asks `i < count`
+- 6.14 fs/fuse/ioctl.c:fuse_copy_ioctl_iovec_old reply#1 if `count * sizeof(struct compat_iovec) == transferred` | then returns -EINVAL or 0 | else returns -EIO or 0 | for=FUSE_IOCTL
++ 6.14 fs/fuse/ioctl.c:fuse_copy_ioctl_iovec_old reply#1 if `count * sizeof(struct iovec) != transferred` | then returns -EIO | else returns 0 | for=FUSE_IOCTL
+- 6.14 fs/fuse/ioctl.c:fuse_copy_ioctl_iovec_old reply#2 if `!is_compat` where `count * sizeof(struct compat_iovec) == transferred` | then returns -EINVAL | else returns 0 | for=FUSE_IOCTL
+- 6.14 fs/fuse/ioctl.c:fuse_copy_ioctl_iovec_old reply#3 if `count * sizeof(struct iovec) != transferred` where not `count * sizeof(struct compat_iovec) == transferred` | then returns -EIO | else returns 0 | for=FUSE_IOCTL
++ 6.14 fs/fuse/ioctl.c:fuse_do_ioctl#1 derived | via=fuse_send_ioctl | op=39[FUSE_IOCTL] | in=32[sizeof(inarg)];bytes[len == arg0.fuse_ioctl_in.in_size] | out=16[sizeof(*outarg)];any[out_size] | flags=in_pages:1,out_pages:1,out_argvar:1,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=arg0.fuse_ioctl_in.in_size && opaque
+- 6.14 fs/fuse/ioctl.c:fuse_do_ioctl#1 derived | via=fuse_send_ioctl | op=39[FUSE_IOCTL] | in=32[sizeof(inarg)];bytes[len == arg0.fuse_ioctl_in.in_size] | out=16[sizeof(*outarg)];any[out_size] | flags=in_pages:1,out_pages:1,out_argvar:1,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=opaque
++ 6.14 fs/fuse/xattr.c:fuse_getxattr#1 derived | via=fuse_simple_request | op=22[FUSE_GETXATTR] | in=8[sizeof(inarg)];cstr[name] | out=bytes[len == arg0.fuse_getxattr_in.size] | flags=in_pages:0,out_pages:0,out_argvar:1,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=arg0.fuse_getxattr_in.size && opaque
+- 6.14 fs/fuse/xattr.c:fuse_getxattr#1 derived | via=fuse_simple_request | op=22[FUSE_GETXATTR] | in=8[sizeof(inarg)];cstr[name] | out=bytes[len == arg0.fuse_getxattr_in.size] | flags=in_pages:0,out_pages:0,out_argvar:1,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=opaque
++ 6.14 fs/fuse/xattr.c:fuse_listxattr#1 derived | via=fuse_simple_request | op=23[FUSE_LISTXATTR] | in=8[sizeof(inarg)] | out=bytes[len == arg0.fuse_getxattr_in.size] | flags=in_pages:0,out_pages:0,out_argvar:1,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=arg0.fuse_getxattr_in.size && opaque
+- 6.14 fs/fuse/xattr.c:fuse_listxattr#1 derived | via=fuse_simple_request | op=23[FUSE_LISTXATTR] | in=8[sizeof(inarg)] | out=bytes[len == arg0.fuse_getxattr_in.size] | flags=in_pages:0,out_pages:0,out_argvar:1,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=opaque
+- 6.14 value ECONNABORTED | 103
++ 6.14 value ECONNABORTED | 130
+- 6.14 value ECONNREFUSED | 111
++ 6.14 value ECONNREFUSED | 146
+- 6.14 value ELOOP | 40
++ 6.14 value ELOOP | 90
+- 6.14 value ENAMETOOLONG | 36
++ 6.14 value ENAMETOOLONG | 78
+- 6.14 value ENOSYS | 38
++ 6.14 value ENOSYS | 89
+- 6.14 value ENOTCONN | 107
++ 6.14 value ENOTCONN | 134
+- 6.14 value ENOTEMPTY | 39
++ 6.14 value ENOTEMPTY | 93
++ 6.14 value EOPNOTSUPP | 122
+- 6.14 value EOPNOTSUPP | 95
+- 6.14 value EOVERFLOW | 75
++ 6.14 value EOVERFLOW | 79
+- 6.14 value ESTALE | 116
++ 6.14 value ESTALE | 151
++ 6.14 value O_EXCL | 1024
+- 6.14 value O_EXCL | 128
++ 6.14 value PAGE_MASK | -16384
+- 6.14 value PAGE_MASK | 18446744073709547520
+- 6.14 value PAGE_SHIFT | 12
++ 6.14 value PAGE_SHIFT | 14
++ 6.14 value PAGE_SIZE | 16384
+- 6.14 value PAGE_SIZE | 4096
+7.4 arm64
+7.4 mips
+- 7.4 fs/fuse/dir.c:__fuse_release_nowrite asks `BUG_ON(fi->writectr != FUSE_NOWRITE)`
+- 7.4 fs/fuse/dir.c:fuse_set_nowrite asks `BUG_ON(fi->writectr < 0)`
+- 7.4 fs/fuse/ioctl.c:fuse_copy_ioctl_iovec reply#4 if `is_compat && (ptr_to_compat(dst[i].iov_base) != fiov[i].base || (compat_size_t) dst[i].iov_len != fiov[i].len)` where `i < count`, not `fc->minor < 16` | then returns -EIO | else returns -EIO or 0 | for=FUSE_IOCTL
+- 7.4 fs/fuse/ioctl.c:fuse_copy_ioctl_iovec_old asks `i < count`
+- 7.4 fs/fuse/ioctl.c:fuse_copy_ioctl_iovec_old reply#1 if `count * sizeof(struct compat_iovec) == transferred` | then returns -EINVAL or 0 | else returns -EIO or 0 | for=FUSE_IOCTL
++ 7.4 fs/fuse/ioctl.c:fuse_copy_ioctl_iovec_old reply#1 if `count * sizeof(struct iovec) != transferred` | then returns -EIO | else returns 0 | for=FUSE_IOCTL
+- 7.4 fs/fuse/ioctl.c:fuse_copy_ioctl_iovec_old reply#2 if `!is_compat` where `count * sizeof(struct compat_iovec) == transferred` | then returns -EINVAL | else returns 0 | for=FUSE_IOCTL
+- 7.4 fs/fuse/ioctl.c:fuse_copy_ioctl_iovec_old reply#3 if `count * sizeof(struct iovec) != transferred` where not `count * sizeof(struct compat_iovec) == transferred` | then returns -EIO | else returns 0 | for=FUSE_IOCTL
++ 7.4 fs/fuse/ioctl.c:fuse_do_ioctl#1 derived | via=fuse_send_ioctl | op=39[FUSE_IOCTL] | in=32[sizeof(inarg)];bytes[len == arg0.fuse_ioctl_in.in_size] | out=16[sizeof(*outarg)];any[out_size] | flags=in_pages:1,out_pages:1,out_argvar:1,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=arg0.fuse_ioctl_in.in_size && opaque
+- 7.4 fs/fuse/ioctl.c:fuse_do_ioctl#1 derived | via=fuse_send_ioctl | op=39[FUSE_IOCTL] | in=32[sizeof(inarg)];bytes[len == arg0.fuse_ioctl_in.in_size] | out=16[sizeof(*outarg)];any[out_size] | flags=in_pages:1,out_pages:1,out_argvar:1,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=opaque
++ 7.4 fs/fuse/notify.c:fuse_notify_retrieve reply#2 if `outarg.offset >= MAX_LFS_FILESIZE` | then returns -EINVAL | else goes on | for=FUSE_NOTIFY_REPLY, FUSE_NOTIFY_RETRIEVE
+- 7.4 fs/fuse/notify.c:fuse_notify_retrieve reply#2 if `outarg.offset >= MAX_LFS_FILESIZE`, which is `outarg.offset >= ((loff_t)((long long)(~0ULL >> 1)))` | then returns -EINVAL | else goes on | for=FUSE_NOTIFY_REPLY, FUSE_NOTIFY_RETRIEVE
++ 7.4 fs/fuse/notify.c:fuse_notify_store reply#3 if `outarg.offset >= MAX_LFS_FILESIZE` | then returns -EINVAL | else goes on | for=FUSE_NOTIFY_STORE
+- 7.4 fs/fuse/notify.c:fuse_notify_store reply#3 if `outarg.offset >= MAX_LFS_FILESIZE`, which is `outarg.offset >= ((loff_t)((long long)(~0ULL >> 1)))` | then returns -EINVAL | else goes on | for=FUSE_NOTIFY_STORE
++ 7.4 fs/fuse/xattr.c:fuse_getxattr#1 derived | via=fuse_simple_request | op=22[FUSE_GETXATTR] | in=8[sizeof(inarg)];cstr[name] | out=bytes[len == arg0.fuse_getxattr_in.size] | flags=in_pages:0,out_pages:0,out_argvar:1,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=arg0.fuse_getxattr_in.size && opaque
+- 7.4 fs/fuse/xattr.c:fuse_getxattr#1 derived | via=fuse_simple_request | op=22[FUSE_GETXATTR] | in=8[sizeof(inarg)];cstr[name] | out=bytes[len == arg0.fuse_getxattr_in.size] | flags=in_pages:0,out_pages:0,out_argvar:1,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=opaque
++ 7.4 fs/fuse/xattr.c:fuse_listxattr#1 derived | via=fuse_simple_request | op=23[FUSE_LISTXATTR] | in=8[sizeof(inarg)] | out=bytes[len == arg0.fuse_getxattr_in.size] | flags=in_pages:0,out_pages:0,out_argvar:1,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=arg0.fuse_getxattr_in.size && opaque
+- 7.4 fs/fuse/xattr.c:fuse_listxattr#1 derived | via=fuse_simple_request | op=23[FUSE_LISTXATTR] | in=8[sizeof(inarg)] | out=bytes[len == arg0.fuse_getxattr_in.size] | flags=in_pages:0,out_pages:0,out_argvar:1,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=opaque
+- 7.4 value ECONNABORTED | 103
++ 7.4 value ECONNABORTED | 130
+- 7.4 value ECONNREFUSED | 111
++ 7.4 value ECONNREFUSED | 146
+- 7.4 value ELOOP | 40
++ 7.4 value ELOOP | 90
+- 7.4 value ENAMETOOLONG | 36
++ 7.4 value ENAMETOOLONG | 78
+- 7.4 value ENOBUFS | 105
++ 7.4 value ENOBUFS | 132
+- 7.4 value ENOSYS | 38
++ 7.4 value ENOSYS | 89
+- 7.4 value ENOTCONN | 107
++ 7.4 value ENOTCONN | 134
+- 7.4 value ENOTEMPTY | 39
++ 7.4 value ENOTEMPTY | 93
++ 7.4 value EOPNOTSUPP | 122
+- 7.4 value EOPNOTSUPP | 95
+- 7.4 value ESTALE | 116
++ 7.4 value ESTALE | 151
++ 7.4 value MAX_LFS_FILESIZE | 70368744161280
++ 7.4 value O_EXCL | 1024
+- 7.4 value O_EXCL | 128
+- 7.4 value PAGE_SHIFT | 12
++ 7.4 value PAGE_SHIFT | 14
++ 7.4 value PAGE_SIZE | 16384
+- 7.4 value PAGE_SIZE | 4096

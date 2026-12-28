@@ -3,6 +3,7 @@
 // The table the kernels' own fs/fuse source gives, byte for byte against the
 // checked-in files. The rows of the kernels are the action outputs of
 // //kernel/extract:rows_*; the product build never depends on them.
+#include <cstddef>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -67,6 +68,30 @@ INSTANTIATE_TEST_SUITE_P(
                     CheckedInFile{"TheCheckedInConditionsAreWhatTheKernelsGive",
                                   "CONDITIONS", RowKind::kCondition}),
     bedrock::CaseName());
+
+// What another architecture has its own of, in the oldest release and the
+// newest, is what the file says, and no more.
+// No proof: it is asked of the kernels' own source. None tried.
+TEST(FuseTableTest, WhatEachArchitectureHasOfItsOwnIsWhatTheKernelsGive) {
+  std::vector<std::string> names =
+      absl::StrSplit(RequiredVariable("ARCHITECTURES"), ',');
+  std::vector<std::string> rows = ReadAll("ARCHITECTURE_ROWS");
+  std::vector<std::string> x86_64 = ReadAll("X86_64_ROWS");
+  ASSERT_EQ(rows.size(), names.size());
+  ASSERT_EQ(x86_64.size(), names.size());
+  std::vector<ArchitectureRows> architectures;
+  architectures.reserve(names.size());
+  for (size_t i = 0; i < names.size(); ++i) {
+    architectures.push_back(
+        {.name = names[i], .rows = rows[i], .x86_64 = x86_64[i]});
+  }
+  absl::StatusOr<std::string> expected =
+      ReadFileToString(RequiredVariable("DIFFERENCES"));
+  ASSERT_THAT(expected, absl_testing::IsOk());
+  std::string actual = ArchitecturesFile(*expected, architectures);
+  EXPECT_TRUE(actual == *expected)
+      << TableMismatch(*expected, actual, kRegenerate);
+}
 
 // The table's claim that an engine invariant a kernel breaks fails the build
 // holds only if LLVM's asserts were on in the run that made each kernel's
