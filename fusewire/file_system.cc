@@ -3,7 +3,6 @@
 
 #include <asm-generic/errno.h>
 #include <linux/fuse.h>
-#include <linux/limits.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <sys/types.h>
@@ -371,16 +370,24 @@ absl::StatusOr<std::span<char>> Room(uint32_t size, std::span<char> out) {
 bool Add(KernelHolds &, const DirEntry &entry, dcfs::DirentWriter &writer) {
   return writer.Add(entry.name, entry.ino, entry.mode, entry.next_offset);
 }
+// Whether the reply ends with this entry, since a kernel that refuses its name
+// links and forgets nothing from there on (Linux 6.14,
+// fs/fuse/readdir.c:parse_dirplusfile). The entry goes without its node.
+bool IsLast(const DirEntry &) { return false; }
+bool IsLast(const DirEntryPlus &entry) {
+  return entry.name.size() > dcfs::kLongestNameEverywhere;
+}
 // The kernel counts a lookup of each entry that it gets, or sends a forget for
 // it, but for these two and one without a node
 // (fs/fuse/readdir.c:fuse_direntplus_link, Linux v6.18).
 bool Add(KernelHolds &holds, const DirEntryPlus &entry,
          dcfs::DirentWriter &writer) {
-  if (!writer.AddPlus(entry.name, WireEntry(entry.entry), entry.next_offset)) {
-    return false;
-  }
+  dcfs::EntryReply reply = WireEntry(entry.entry);
+  if (IsLast(entry)) reply.nodeid = 0;
+  if (!writer.AddPlus(entry.name, reply, entry.next_offset)) return false;
   std::shared_ptr<Node> node = entry.entry.node;
-  if (node != nullptr && entry.name != "." && entry.name != "..") {
+  if (reply.nodeid != 0 && node != nullptr && entry.name != "." &&
+      entry.name != "..") {
     holds.AddLookup(entry.entry.id, TypeOf(entry.entry), std::move(node));
   }
   return true;
@@ -390,9 +397,7 @@ bool Add(KernelHolds &holds, const DirEntryPlus &entry,
 // (fs/fuse/readdir.c:parse_dirplusfile, Linux v6.18).
 absl::Status Check(const DirEntry &) { return absl::OkStatus(); }
 absl::Status Check(const DirEntryPlus &entry) {
-  // fs/fuse/fuse_i.h:FUSE_NAME_MAX, Linux v6.18.
-  constexpr size_t kLongestName = PATH_MAX - 1;
-  if (entry.name.empty() || entry.name.size() > kLongestName ||
+  if (entry.name.empty() || entry.name.size() > dcfs::kLongestName ||
       absl::StrContains(entry.name, '/')) {
     return bedrock::ErrnoToStatus(EIO, "an entry with an invalid name");
   }
@@ -401,6 +406,24 @@ absl::Status Check(const DirEntryPlus &entry) {
     return bedrock::ErrnoToStatus(EIO, "an entry with only half of a node");
   }
   return absl::OkStatus();
+}
+
+// Whether the reply goes on behind `entry`, which it now has unless there is no
+// room for it. An error if the reply would be empty.
+template <typename EntryType>
+absl::StatusOr<bool> Append(KernelHolds &holds, const EntryType &entry,
+                            dcfs::DirentWriter &writer) {
+  if (absl::Status usable = Check(entry); !usable.ok()) {
+    // What is written is counted, so it is the reply.
+    if (writer.size() != 0) return false;
+    return usable;
+  }
+  if (Add(holds, entry, writer)) return !IsLast(entry);
+  // An empty reply would say that the directory has ended.
+  if (writer.size() == 0) {
+    return bedrock::ErrnoToStatus(EINVAL, "no room for one entry");
+  }
+  return false;
 }
 
 // Answers a request with one method of the file system.
@@ -542,17 +565,9 @@ class With<kMethod> final : public Handler {
     co::Generator<EntryType> entries =
         (file_system.*kMethod)(decoded.header, *file, request);
     while (const EntryType *entry = co_await entries.Next()) {
-      if (absl::Status usable = Check(*entry); !usable.ok()) {
-        // What is written is counted, so it is the reply.
-        if (writer.size() != 0) co_return writer.size();
-        co_return usable;
-      }
-      if (Add(holds, *entry, writer)) continue;
-      // An empty reply would say that the directory has ended.
-      if (writer.size() == 0) {
-        co_return bedrock::ErrnoToStatus(EINVAL, "no room for one entry");
-      }
-      co_return writer.size();
+      absl::StatusOr<bool> goes_on = Append(holds, *entry, writer);
+      if (!goes_on.ok()) co_return goes_on.status();
+      if (!*goes_on) co_return writer.size();
     }
     if (writer.size() == 0 && !entries.status().ok()) {
       co_return Failure(entries.status());

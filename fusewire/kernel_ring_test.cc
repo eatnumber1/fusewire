@@ -46,6 +46,7 @@ TEST(RequireKernelRingTest, SaysThatTheKernelHasNoSwitch) {
   EXPECT_THAT(RequireKernelRing(path),
               StatusIs(absl::StatusCode::kFailedPrecondition,
                        AllOf(HasSubstr("no FUSE over io_uring"),
+                             HasSubstr("Linux 6.14 or later"),
                              HasSubstr("CONFIG_FUSE_IO_URING"))));
 }
 

@@ -18,7 +18,7 @@ absl::Status RequireKernelRing(std::string_view path) {
   if (absl::IsNotFound(state.status())) {
     return bedrock::FailedPreconditionErrorBuilder()
            << "this kernel has no FUSE over io_uring, for there is no " << path
-           << ": it needs Linux 6.18 or later with CONFIG_FUSE_IO_URING";
+           << ": it needs Linux 6.14 or later with CONFIG_FUSE_IO_URING";
   }
   RETURN_IF_ERROR(state.status());
   if (absl::StartsWith(*state, "Y")) return absl::OkStatus();
