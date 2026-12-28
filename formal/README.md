@@ -25,8 +25,9 @@ explains TLA+ in five minutes, has the rule that runs TLC.
 | `ForgetsServedFirst` | With `ForgetsFirst`, every forget that was queued before a request is served, and the file system has done what follows it, before its method runs |
 | `EveryRequestAnswered` | A request is answered though others wait for it. This does not hold for a CPU that the process may not use: see below |
 | `InterruptEnds` | An interrupt that the kernel sends cancels its request, which then ends, if what is cancelled finishes |
-| `EndEndsThreads` | Once the connection ends every thread does, so `Connection::Serve` returns. Each request that is served is cancelled, also one that comes after the end. This too needs what is cancelled to finish |
-| `FailureEnds` | A slot that the kernel refuses ends the connection |
+| `EndEndsThreads` | Once the connection ends every thread does, so `Connection::Serve` returns. Each request that is served is cancelled, also one that comes after the end, and so is the server's `Work`. This too needs what is cancelled to finish |
+| `FailureEnds` | A slot that the kernel refuses ends the connection, and so does a failure of the server's `Work` |
+| `WorkIsOver` | No thread ends before the server's `Work` has |
 | `NoWriteAfterFree` | No slot is freed while the kernel may write to it |
 
 ## What the models found

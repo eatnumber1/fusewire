@@ -6,6 +6,7 @@
 // and connections takes a kernel, and crux-llvm runs neither it nor a second
 // thread.
 
+#include <asm-generic/errno.h>
 // include-cleaner attributes sigset_t to this header, and SIG_BLOCK to
 // <signal.h>, not <csignal>.
 #include <bits/types/sigset_t.h>
@@ -149,6 +150,33 @@ class TestFiles final : public RequestServer {
   }
 
   bool ForgetsFirst(const RingSlot &) const override { return true; }
+  // Waits for FailWork. It takes a turn of the ring to end once it is
+  // cancelled.
+  co::Co<absl::Status> Work() override ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    CountWorkBegun();
+    absl::Status waited = co_await work_fails_.Wait();
+    absl::Status ended = co_await co::Shielded(TakeATurn());
+    CountWorkEnded();
+    if (!waited.ok()) co_return waited;
+    if (!ended.ok()) co_return ended;
+    co_return bedrock::ErrnoToStatus(work_errno, "the work of a test");
+  }
+  void FailWork() { work_fails_.Set(); }
+  // What it then fails with.
+  int work_errno = EUCLEAN;
+  void WaitUntilWorkBegins() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    absl::MutexLock lock(mutex_);
+    auto begun = [this]() ABSL_SHARED_LOCKS_REQUIRED(mutex_) {
+      return works_begun_ > 0;
+    };
+    mutex_.Await(absl::Condition(&begun));
+  }
+  // How often Work has ended.
+  int works_ended() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    absl::MutexLock lock(mutex_);
+    return works_ended_;
+  }
+
   bool one_thread() const override { return wants_one_thread; }
   // For the next connection.
   bool wants_one_thread = false;
@@ -299,6 +327,18 @@ class TestFiles final : public RequestServer {
     for (const dcfs::ForgetOne &each : forgets) lookups_ -= each.nlookup;
   }
 
+  static co::Co<absl::Status> TakeATurn() {
+    absl::StatusOr<int> ran = co_await co::Blocking([] { return 0; });
+    co_return ran.status();
+  }
+  void CountWorkBegun() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    absl::MutexLock lock(mutex_);
+    ++works_begun_;
+  }
+  void CountWorkEnded() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    absl::MutexLock lock(mutex_);
+    ++works_ended_;
+  }
   void CountStuckLookup() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
     absl::MutexLock lock(mutex_);
     ++stuck_lookups_;
@@ -310,6 +350,7 @@ class TestFiles final : public RequestServer {
 
   co::Event never_;
   co::Event together_;
+  co::Event work_fails_;
   absl::Mutex mutex_;
   std::vector<int> cpus_ ABSL_GUARDED_BY(mutex_);
   absl::btree_set<std::thread::id> served_by_ ABSL_GUARDED_BY(mutex_);
@@ -322,6 +363,8 @@ class TestFiles final : public RequestServer {
   uint64_t poll_handle_ ABSL_GUARDED_BY(mutex_) = 0;
   bool readable_ ABSL_GUARDED_BY(mutex_) = false;
   int together_count_ ABSL_GUARDED_BY(mutex_) = 0;
+  int works_begun_ ABSL_GUARDED_BY(mutex_) = 0;
+  int works_ended_ ABSL_GUARDED_BY(mutex_) = 0;
 };
 
 // The errno of a stat of `path`, or 0.
@@ -617,6 +660,39 @@ TEST_F(RingConnectionTest, OneThreadServesEveryCpuHoweverManyRequestsWait) {
   }
   StatWhileOthersWait(kStuckName, plan_.back().cpu);
   EXPECT_THAT(files_.TakeThreads(), SizeIs(1));
+}
+
+// That it is cancelled at another end, and is no failure then, is in all the
+// other tests: TearDown.
+class FailingWorkTest : public RingConnectionTest,
+                        public ::testing::WithParamInterface<int> {};
+
+// No proof tried: crux-llvm runs no coroutine and no kernel.
+// NOLINTNEXTLINE(misc-override-with-different-visibility): gtest macro code
+TEST_P(FailingWorkTest, EndsTheConnection) {
+  ASSERT_GT(plan_.size(), 1);
+  EXPECT_EQ(StatErrno(Path(kFileName)), 0);
+  files_.work_errno = GetParam();
+  files_.FailWork();
+  EXPECT_THAT(bedrock::GetErrnoFromStatus(connection_->Serve(stop_)),
+              IsOkAndHolds(GetParam()));
+  // It ran on one thread only.
+  EXPECT_EQ(files_.works_ended(), 1);
+  connection_.reset();
+  // The mount is still there.
+  EXPECT_EQ(StatErrno(Path(kFileName)), ENOTCONN);
+}
+
+// ECANCELED is no failure only once it is cancelled.
+// NOLINTNEXTLINE(modernize-type-traits): gtest macro code
+INSTANTIATE_TEST_SUITE_P(Errors, FailingWorkTest,
+                         ::testing::Values(EUCLEAN, ECANCELED));
+
+// No proof tried: crux-llvm runs no coroutine and no kernel.
+TEST_F(RingConnectionTest, TheEndWaitsForTheServersWork) {
+  files_.WaitUntilWorkBegins();
+  ASSERT_THAT(Stop(), IsOk());
+  EXPECT_EQ(files_.works_ended(), 1);
 }
 
 // The first slots all become free at once, just when the thread has given the

@@ -4,6 +4,7 @@
 #include <sched.h>
 #include <sys/types.h>
 
+#include <atomic>
 #include <cerrno>
 #include <cstddef>
 #include <cstdint>
@@ -89,6 +90,13 @@ struct Reader {
   co::Request<absl::Status> request;
 };
 
+// The coroutine of the server's own work.
+struct Work {
+  Work(co::Io &io, RequestServer &server) : request(io, server.Work()) {}
+
+  co::Request<absl::Status> request;
+};
+
 // Whether `ended`, a slot's or the reader's, is the connection's end, and not
 // something else that went wrong.
 bool IsEnd(const absl::Status &ended) {
@@ -161,6 +169,21 @@ class RingServer::Lane {
     reader_->request.Start();
   }
 
+  size_t thread() const { return thread_; }
+  // Has the thread start the server's own work. From any thread, once.
+  void AskForWork() {
+    work_asked_ = true;
+    Wake();
+  }
+  // Starts it, that of `server`, if somebody has asked and the connection has
+  // not ended.
+  void StartWorkIfAsked(RequestServer &server)
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    if (!work_asked_ || work_.has_value() || CancelsAll()) return;
+    work_.emplace(*ring_, server);
+    work_->request.Start();
+  }
+
   // Has the next RunOnce return, whatever else happens.
   void Wake() {
     bedrock::LogIfFailed(bedrock::syscalls::eventfd_write(wake_, 1),
@@ -208,6 +231,7 @@ class RingServer::Lane {
         slot->slot.Interrupt(slot->slot.header().unique);
       }
     }
+    if (work_.has_value()) work_->request.Cancel();
   }
 
   // How the slots ended that have: the first one's status that `counts`.
@@ -226,12 +250,22 @@ class RingServer::Lane {
     absl::Status ended = ReaderEnded();
     return IsEnd(ended) ? absl::OkStatus() : ended;
   }
+  // What the server's own work failed with, if it was not cancelled.
+  absl::Status WorkFailed() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    if (!work_.has_value()) return absl::OkStatus();
+    absl::Status ended = work_->request.result().value_or(absl::OkStatus());
+    if (bedrock::StatusToErrno(ended) == ECANCELED && CancelsAll()) {
+      return absl::OkStatus();
+    }
+    return ended;
+  }
   // Whether a slot or the reader has met the connection's end.
   bool MetTheEnd() { return !Ended(&IsEnd).ok() || IsEnd(ReaderEnded()); }
   bool AllEnded() {
     if (reader_.has_value() && !reader_->request.result().has_value()) {
       return false;
     }
+    if (work_.has_value() && !work_->request.result().has_value()) return false;
     return absl::c_all_of(queues_, [](const Queue &queue) {
       return absl::c_all_of(queue.slots,
                             [](const std::unique_ptr<Served> &slot) {
@@ -311,6 +345,8 @@ class RingServer::Lane {
   // How often TakeWaiting has asked.
   uint64_t taken_ = 0;
   std::optional<Reader> reader_;
+  std::atomic<bool> work_asked_ = false;
+  std::optional<Work> work_;
   absl::Mutex mutex_;
   // Those of all of queues_, for other threads.
   std::vector<const RingSlot *> slots_ ABSL_GUARDED_BY(mutex_);
@@ -366,6 +402,12 @@ absl::Status RingServer::WaitForStart() {
   auto all = [this]()
                  ABSL_SHARED_LOCKS_REQUIRED(mutex_) { return starting_ == 0; };
   mutex_.Await(absl::Condition(&all));
+  // Not before: a failure of it would make the start fail, for another reason.
+  if (started_.ok()) {
+    for (Lane *lane : lanes_) {
+      if (lane->thread() == 0) lane->AskForWork();
+    }
+  }
   return started_;
 }
 
@@ -425,11 +467,14 @@ void RingServer::Run(std::span<const uint16_t> queues, size_t number,
 
 absl::Status RingServer::RunToEnd(Lane &lane, bool reported) {
   bool reader_reported = false;
+  bool work_reported = false;
   bool ended = false;
   while (true) {
     lane.HandleInterrupts();
+    lane.StartWorkIfAsked(server_);
     ReportOnce(on_failure_, lane.Ended(&IsFailure), reported);
     ReportOnce(on_failure_, lane.ReaderFailed(), reader_reported);
+    ReportOnce(on_failure_, lane.WorkFailed(), work_reported);
     if (lane.MetTheEnd() && !std::exchange(ended, true)) CancelAll();
     if (lane.AllEnded()) return absl::OkStatus();
     lane.AddFreeSlots(device_, payload_size_);

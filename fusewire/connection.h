@@ -62,7 +62,8 @@ class Connection {
   ~Connection();
 
   // Waits until the connection has ended: by an unmount, or because `stop` is
-  // readable, which this does not read, or because a thread failed. Then waits
+  // readable, which this does not read, or because a thread or the server's
+  // Work failed. The mount stays, as it does after the destructor. Then waits
   // for the threads, as the destructor does. The result is the first failure,
   // of a thread or of the wait.
   absl::Status Serve(const bedrock::FileDescriptor &stop)

@@ -31,6 +31,8 @@ CONSTANTS
   MayEnd,        \* Whether something may end the connection: an unmount, a
                  \* stop or a program's write to the `abort` file.
   MayFail,       \* Whether the kernel may refuse a slot, as with ENOMEM.
+  Works,         \* The lanes whose thread runs RequestServer::Work, which ends
+                 \* only if it fails (MayFail) or is cancelled.
   ForgetsFirst,  \* RequestServer::ForgetsFirst.
   OwnCpu,        \* Whether a lane runs on the CPU of its queue.
   MayUseCpu,     \* Whether the process may run on it, which Ask needs.
@@ -41,13 +43,16 @@ ASSUME /\ LaneOf \in [Requests -> Lanes]
        /\ Stuck \subseteq Requests
        /\ Regular \subseteq Requests
        /\ Signalled \subseteq Requests
+       /\ Works \subseteq Lanes
        /\ FirstSlots \in 1..MaxSlots
        /\ {MayEnd, MayFail, ForgetsFirst, OwnCpu, MayUseCpu} \subseteq BOOLEAN
        /\ OwnCpu => MayUseCpu
        /\ Mistake \in {"none", "add no slot", "add without a wake",
                        "take no waiting request", "interrupts first",
                        "cancel once", "free at the end", "keep a failure",
-                       "ask who serves it"}
+                       "ask who serves it", "do not cancel the work",
+                       "keep a failure of the work",
+                       "do not wait for the work"}
 
 VARIABLES
   \* The programs and the kernel.
@@ -82,12 +87,14 @@ VARIABLES
   cancelAll,  \* [Lanes -> BOOLEAN]: Lane::cancel_all_.
   sawEnd,     \* [Lanes -> BOOLEAN]: RunToEnd's `ended`.
   reported,   \* [Lanes -> BOOLEAN]: RunToEnd's `reported`.
-  reader      \* [Lanes -> ...]: the coroutine DeviceMessages::Serve: "polls" or
+  reader,     \* [Lanes -> ...]: the coroutine DeviceMessages::Serve: "polls" or
               \* "ended".
+  work        \* [Lanes -> ...]: the coroutine RequestServer::Work: "runs",
+              \* "cancelled", "ended", "failed".
 
 vars == <<req, signal, phase, queue, ent, entReq, device, sq, cq, wake, pc,
           slot, serves, cancelled, added, asks, interrupts, cancelAll,
-          sawEnd, reported, reader>>
+          sawEnd, reported, reader, work>>
 
 Slots == Lanes \X (1..MaxSlots)
 SlotsOf(l) == {s \in Slots : s[1] = l}
@@ -138,9 +145,10 @@ Init ==
   /\ sawEnd = [l \in Lanes |-> FALSE]
   /\ reported = [l \in Lanes |-> FALSE]
   /\ reader = [l \in Lanes |-> "polls"]
+  /\ work = [l \in Lanes |-> IF l \in Works THEN "runs" ELSE "ended"]
 
 serverVars == <<pc, slot, serves, cancelled, added, asks, interrupts,
-                cancelAll, sawEnd, reported, reader>>
+                cancelAll, sawEnd, reported, reader, work>>
 ringVars == <<sq, cq, wake>>
 
 -----------------------------------------------------------------------------
@@ -179,7 +187,7 @@ SendOwn(l) ==
      \/ ~Connected /\ UNCHANGED <<ent, entReq, queue>>
   /\ UNCHANGED <<req, signal, phase, device, ringVars, pc, slot, serves,
                  cancelled, added, interrupts, cancelAll, sawEnd, reported,
-                 reader>>
+                 reader, work>>
 
 \* Whether the kernel has sent `r` to the server (FR_SENT) and has no reply.
 Sent(r) == \E s \in Slots : ent[s] = "user" /\ entReq[s] = r
@@ -333,7 +341,7 @@ Return(l) ==
   /\ pc' = [pc EXCEPT ![l] = "reap"]
   /\ UNCHANGED <<req, signal, phase, queue, ent, entReq, device, ringVars,
                  slot, serves, cancelled, added, asks, interrupts, cancelAll,
-                 sawEnd, reported, reader>>
+                 sawEnd, reported, reader, work>>
 
 -----------------------------------------------------------------------------
 (* Ring::RunOnce: the lane handles the completions, and so runs coroutines. *)
@@ -412,6 +420,11 @@ Handle(l) ==
                           IF what = "end" THEN "ended" ELSE "failed"]
             /\ UNCHANGED <<wake, device, sq, serves, cancelled, interrupts,
                            reader>>
+       [] what = "work" ->
+            UNCHANGED <<wake, device, sq, slot, serves, cancelled, interrupts,
+                        reader>>
+  /\ work' = IF Head(cq[l])[1] = "work"
+               THEN [work EXCEPT ![l] = Head(cq[l])[2]] ELSE work
   /\ UNCHANGED <<req, signal, phase, queue, ent, entReq, pc, added, asks,
                  cancelAll, sawEnd, reported>>
 
@@ -422,6 +435,15 @@ FinishOperation(s) ==
   /\ <<"answer", s>> \notin Range(cq[s[1]])
   /\ s \in cancelled \/ Answerable(serves[s])
   /\ cq' = [cq EXCEPT ![s[1]] = Append(@, <<"answer", s>>)]
+  /\ UNCHANGED <<req, signal, phase, queue, ent, entReq, device, sq, wake,
+                 serverVars>>
+
+\* What the server's own work awaits finishes, or it was cancelled.
+FinishWork(l) ==
+  /\ work[l] = "cancelled" \/ (work[l] = "runs" /\ MayFail)
+  /\ {<<"work", "ended">>, <<"work", "failed">>} \cap Range(cq[l]) = {}
+  /\ cq' = [cq EXCEPT ![l] = Append(@,
+               <<"work", IF work[l] = "runs" THEN "failed" ELSE "ended">>)]
   /\ UNCHANGED <<req, signal, phase, queue, ent, entReq, device, sq, wake,
                  serverVars>>
 
@@ -438,6 +460,9 @@ HandleInterrupts(l) ==
   /\ interrupts' = [interrupts EXCEPT ![l] = {}]
   /\ cancelAll' = IF Mistake = "cancel once"
                     THEN [cancelAll EXCEPT ![l] = FALSE] ELSE cancelAll
+  /\ work' = IF /\ cancelAll[l] /\ work[l] = "runs"
+                /\ Mistake # "do not cancel the work"
+               THEN [work EXCEPT ![l] = "cancelled"] ELSE work
   /\ pc' = [pc EXCEPT ![l] = IF cq[l] = <<>> THEN "ended" ELSE "reap"]
   /\ UNCHANGED <<req, signal, phase, queue, ent, entReq, device, ringVars,
                  slot, serves, added, asks, sawEnd, reported, reader>>
@@ -446,17 +471,22 @@ SeesEnd(l) == \/ \E s \in SlotsOf(l) : slot[s] = "ended"
               \/ reader[l] = "ended"
 AllEnded(l) == /\ \A s \in Made(l) : slot[s] \in {"ended", "failed"}
                /\ reader[l] = "ended"
+               /\ \/ work[l] \in {"ended", "failed"}
+                  \/ Mistake = "do not wait for the work"
 CheckEnded(l) ==
   /\ pc[l] = "ended"
   /\ LET fails == /\ ~reported[l]
                   /\ \E s \in SlotsOf(l) : slot[s] = "failed"
                   /\ Mistake # "keep a failure"
+         workFails == /\ work[l] = "failed"
+                      /\ Mistake # "keep a failure of the work"
          ends == SeesEnd(l) /\ ~sawEnd[l]
          \* The lanes that are still in RingServer::lanes_.
          told == {m \in Lanes : pc[m] # "exited"}
      IN
      \* Connection::Fail.
-     /\ phase' = IF fails /\ phase = "connected" THEN "ending" ELSE phase
+     /\ phase' = IF (fails \/ workFails) /\ phase = "connected"
+                   THEN "ending" ELSE phase
      /\ reported' = [reported EXCEPT ![l] = @ \/ fails]
      /\ sawEnd' = [sawEnd EXCEPT ![l] = @ \/ ends]
      /\ cancelAll' = [m \in Lanes |-> cancelAll[m] \/ (ends /\ m \in told)]
@@ -465,7 +495,7 @@ CheckEnded(l) ==
                    \/ Mistake = "free at the end" /\ SeesEnd(l)
      IN pc' = [pc EXCEPT ![l] = IF leaves THEN "exited" ELSE "slots"]
   /\ UNCHANGED <<req, signal, queue, ent, entReq, device, sq, cq, slot, serves,
-                 cancelled, added, asks, interrupts, reader>>
+                 cancelled, added, asks, interrupts, reader, work>>
 
 \* Lane::TakeWaiting, the cheap way: the kernel sends a request of its own to
 \* the queue of the CPU that this runs on.
@@ -502,7 +532,7 @@ AddFreeSlots(l) ==
             /\ UNCHANGED <<slot, sq, wake>>
      ELSE UNCHANGED <<slot, sq, added, asks, wake, ent, entReq, queue>>
   /\ UNCHANGED <<req, signal, phase, device, cq, serves, cancelled, interrupts,
-                 cancelAll, sawEnd, reported, reader>>
+                 cancelAll, sawEnd, reported, reader, work>>
 
 -----------------------------------------------------------------------------
 LaneStep(l) ==
@@ -515,7 +545,8 @@ Next ==
   \/ AskForEnd \/ Abort
   \/ \E s \in Slots : \/ Teardown(s) \/ TaskWork(s) \/ NextRequest(s)
                       \/ FinishOperation(s)
-  \/ \E l \in Lanes : LaneStep(l) \/ SeeDevice(l) \/ SendOwn(l)
+  \/ \E l \in Lanes : \/ LaneStep(l) \/ SeeDevice(l) \/ SendOwn(l)
+                      \/ FinishWork(l)
 
 \* The threads run, the kernel goes on with what it has begun, and what a
 \* coroutine awaits finishes if it can.  That what is cancelled finishes is
@@ -529,7 +560,9 @@ Fairness ==
   /\ \A r \in Requests : WF_vars(Send(r))
   /\ \A s \in Slots : /\ WF_vars(Teardown(s)) /\ WF_vars(TaskWork(s))
                       /\ WF_vars(NextRequest(s)) /\ WF_vars(FinishOperation(s))
-  /\ \A l \in Lanes : WF_vars(LaneStep(l)) /\ WF_vars(SendOwn(l))
+  /\ \A l \in Lanes : /\ WF_vars(LaneStep(l)) /\ WF_vars(SendOwn(l))
+                      \* It need not fail.
+                      /\ WF_vars(work[l] = "cancelled" /\ FinishWork(l))
 
 Spec == Init /\ [][Next]_vars /\ Fairness
 
@@ -556,6 +589,7 @@ TypeOK ==
   /\ sawEnd \in [Lanes -> BOOLEAN]
   /\ reported \in [Lanes -> BOOLEAN]
   /\ reader \in [Lanes -> {"polls", "ended"}]
+  /\ work \in [Lanes -> {"runs", "cancelled", "ended", "failed"}]
 
 \* Two coroutines never serve one request.
 ServedOnce ==
@@ -568,6 +602,10 @@ ServedOnce ==
 NoWriteAfterFree ==
   \A s \in Slots :
     pc[s[1]] = "exited" => ent[s] \notin {"avail", "work", "commit"}
+
+\* The server's own work is over before its lane goes.
+WorkIsOver ==
+  \A l \in Lanes : pc[l] = "exited" => work[l] \in {"ended", "failed"}
 
 \* The model has room for each slot that a lane adds.
 RoomForSlots ==
@@ -586,9 +624,10 @@ InterruptEnds ==
   \A r \in Requests : (signal[r] = "sent") ~> (req[r] = "done")
 
 \* A slot or a queue that failed ends the connection, or programs would wait for
-\* it for ever.
+\* it for ever.  So does the server's own work.
 FailureEnds ==
-  (\E s \in Slots : slot[s] = "failed") ~> (phase # "connected")
+  /\ (\E s \in Slots : slot[s] = "failed") ~> (phase # "connected")
+  /\ (\E l \in Lanes : work[l] = "failed") ~> (phase # "connected")
 \* Once the connection ends, every thread does, so Connection::Serve returns.
 EndEndsThreads == \A l \in Lanes : (phase # "connected") ~> (pc[l] = "exited")
 =============================================================================
