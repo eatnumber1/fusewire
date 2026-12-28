@@ -48,6 +48,8 @@
 #include "gtest/gtest.h"
 #include "ringwork/co.h"
 #include "ringwork/event.h"
+#include "ringwork/status_macros.h"
+#include "ringwork/turns.h"
 
 namespace fusewire {
 namespace {
@@ -1481,6 +1483,97 @@ TEST(FileSystemServerTest, TheWorkOfTheServerIsThatOfTheFileSystem) {
   EXPECT_THAT(Work<LeastFiles>(), Optional(IsOk()));
   EXPECT_THAT(Work<WorkingFiles>(),
               Optional(ResultOf(&bedrock::StatusToErrno, Eq(EUCLEAN))));
+}
+
+// Each method that gives a node awaits `steps` coroutines that never wait, and
+// then sets `given`.
+struct SteppingFiles {
+  using Node = FakeNode;
+  using OpenFile = FakeFile;
+
+  static co::Co<absl::Status> Step() { co_return absl::OkStatus(); }
+  co::Co<absl::StatusOr<FakeEntry>> Give() {
+    for (unsigned step = 0; step < steps; ++step) {
+      CO_RETURN_IF_ERROR(co_await Step());
+    }
+    FakeEntry entry = EntryOf(kNode, S_IFREG);
+    entry.node = MakeNode<FakeNode>(kNode);
+    given = true;
+    co_return entry;
+  }
+  [[clang::coro_wrapper]] co::Co<absl::StatusOr<FakeEntry>> Lookup(
+      const Header &, FakeNode &, const dcfs::LookupRequest &) {
+    return Give();
+  }
+  [[clang::coro_wrapper]] co::Co<absl::StatusOr<FakeEntry>> LookupId(
+      const Header &, uint64_t) {
+    return Give();
+  }
+  static co::Co<absl::StatusOr<AttrReply>> Getattr(
+      const Header &, FakeNode &, FakeFile *absl_nullable,
+      const dcfs::GetattrRequest &) {
+    co_return Attr();
+  }
+  static co::Co<absl::StatusOr<FakeOpened>> Opendir(
+      const Header &, FakeNode &, const dcfs::OpendirRequest &) {
+    co_return FakeOpened{.file = std::make_unique<FakeFile>(1)};
+  }
+  co::Generator<DirEntryPlus<FakeNode>> Readdirplus(
+      const Header &, FakeFile &, const dcfs::ReaddirplusRequest &) {
+    absl::StatusOr<FakeEntry> entry = co_await Give();
+    if (!entry.ok()) co_return entry.status();
+    co_yield {.name = "n", .entry = *std::move(entry), .next_offset = 1};
+    co_return absl::OkStatus();
+  }
+
+  unsigned steps = 0;
+  bool given = false;
+};
+
+// Sends the request of `opcode` for `name` or for a whole directory, whose
+// method takes `steps`, and looks whenever the thread is free for another.
+void ExpectCountAtOnce(const bedrock::FileDescriptor &device, uint32_t opcode,
+                       std::string_view name, unsigned steps) {
+  SteppingFiles files = {.steps = steps};
+  FakeNode root(FUSE_ROOT_ID);
+  FileSystemServer server(files, root);
+  FakeQueue queue;
+  RingSlot slot(device, 0, kPayloadSize);
+  co::Request<absl::Status> serving(queue, slot.Serve(server));
+  serving.Start();
+  queue.Send(FUSE_OPENDIR, kUnique, Raw(fuse_open_in{}), "", FUSE_ROOT_ID);
+  std::string op_header;
+  if (opcode == FUSE_READDIRPLUS) {
+    op_header = ReadHeader(OpenedNumber(queue.reply()), kPayloadSize);
+  }
+  queue.Send(opcode, kUnique, op_header, name, FUSE_ROOT_ID);
+  while (!files.given) {
+    EXPECT_THAT(server.LookupsOf(kNode), Eq(0));
+    ASSERT_TRUE(queue.turns().any_put_off());
+    queue.turns().RunPutOff();
+  }
+  EXPECT_THAT(server.LookupsOf(kNode), Eq(1));
+  while (queue.turns().any_put_off()) queue.turns().RunPutOff();
+}
+
+// Wherever the turn of the method ends, for a turn is a number of steps. The
+// server has a coroutine of its own for each of the three.
+// No proof tried: crux-llvm runs no coroutine.
+TEST(FileSystemServerTest, NothingRunsBetweenAMethodAndTheCountOfItsNode) {
+  std::string path = ::testing::TempDir() + "/device.XXXXXX";
+  // Any file: nothing reads it.
+  ASSERT_OK_AND_ASSIGN(bedrock::FileDescriptor device,
+                       bedrock::syscalls::mkstemp(path));
+  std::vector<std::pair<uint32_t, std::string>> requests = {
+      {FUSE_LOOKUP, Name("n")},
+      {FUSE_LOOKUP, Name(".")},
+      {FUSE_READDIRPLUS, ""}};
+  for (const auto &[opcode, name] : requests) {
+    for (unsigned steps = 0; steps <= co::Turns::kHandovers; ++steps) {
+      SCOPED_TRACE(absl::StrCat("opcode ", opcode, " ", steps, " steps"));
+      ExpectCountAtOnce(device, opcode, name, steps);
+    }
+  }
 }
 
 // Serves an `F`, of which the kernel has looked up kNode.
