@@ -149,6 +149,10 @@ int CompareOpcode(const std::string &opcode,
   return compared;
 }
 
+// A guest's kernel that the table has no rows of, since the library does not
+// support it (DESIGN.md, "Kernels").
+constexpr std::string_view kNotInTable = "6.12.122";
+
 TEST(ObservedCheckTest, EveryObservedKeyOfADerivedOpcodeIsExplainedByARow) {
   ASSERT_OK_AND_ASSIGN(std::vector<ReleaseTable> tables,
                        SplitTables(Read("TABLE")));
@@ -156,6 +160,7 @@ TEST(ObservedCheckTest, EveryObservedKeyOfADerivedOpcodeIsExplainedByARow) {
   ASSERT_THAT(observed, absl_testing::IsOk());
   ASSERT_EQ(MissingReleases(*observed), "");
   for (std::string_view kernel : kPinnedReleases) {
+    if (kernel == kNotInTable) continue;
     SCOPED_TRACE(std::string(kernel));
     ASSERT_OK_AND_ASSIGN(std::vector<std::string> rows_of_kernel,
                          LinesOf(tables, kernel));

@@ -249,12 +249,12 @@ bool HasString(const Shape &shape) {
 }
 
 // Whether no request has the page flag `flag` that a row of a send in
-// `function` of the op `op` says is set. The rows of fuse_direct_io have
-// such: fuse_get_user_pages, which it calls, sets in_pages for a write and
-// out_pages for a read, and it tests the same `write`, which nothing changes,
-// again to send the one or the other (fs/fuse/file.c, Linux v6.12, v6.18 and
-// v7.3-rc7). The extractor does not relate the two tests, so it has a row for
-// each pair.
+// `function` of the op `op` says is set. The rows of fuse_direct_io
+// (fuse_do_direct_io from v7.4 on) have such: fuse_get_user_pages, which it
+// calls, sets in_pages for a write and out_pages for a read, and it tests the
+// same `write`, which nothing changes, again to send the one or the other
+// (fs/fuse/file.c, Linux v6.12, v6.18, v7.3-rc7 and v7.4). The extractor does
+// not relate the two tests, so it has a row for each pair.
 
 // Nor has an IOCTL fusewire is sent in_pages without a payload: fuse_do_ioctl
 // leaves the flag set only when it sends one again, for a reply that asked it
@@ -265,7 +265,8 @@ bool IsOfNoRequest(std::string_view function, std::string_view op,
   if (op == "IOCTL" && flag == "in_pages") {
     return function == "fs/fuse/ioctl.c:fuse_do_ioctl";
   }
-  return function == "fs/fuse/file.c:fuse_direct_io" &&
+  return (function == "fs/fuse/file.c:fuse_direct_io" ||
+          function == "fs/fuse/file.c:fuse_do_direct_io") &&
          ((op == "READ" && flag == "in_pages") ||
           (op == "WRITE" && flag == "out_pages"));
 }
@@ -991,6 +992,7 @@ TEST(DecoderCheckTest, APageFlagWithoutItsBytesIsRefused) {
   }
   for (const std::string &taken :
        {row(kDirect, kRead, "in_pages:1"), row(kDirect, kWrite, "out_pages:1"),
+        row("file.c:fuse_do_direct_io", kRead, "in_pages:1"),
         row("file.c:fuse_do_readfolio", kRead, "out_pages:1"),
         row("file.c:fuse_perform_write", kWrite, "in_pages:1")}) {
     ReadTable(taken);
@@ -1107,15 +1109,31 @@ TEST(DecoderCheckTest, EachKnownPathOfTheAsynchronousOpsHasARow) {
     Release until = kNoRelease;
   };
   constexpr auto kPaths = std::to_array<SentBy>(
-      {{.function = "file.c:fuse_readahead#1",
+      {// From v6.19 to v7.1 it sends all by fuse_handle_readahead.
+       {.function = "file.c:fuse_readahead#1",
         .via = "fuse_send_readpages | ",
-        .op = "READ]"},
+        .op = "READ]",
+        .until = {.version = 6, .minor = 19}},
+       {.function = "file.c:fuse_readahead#1",
+        .via = "fuse_send_readpages | ",
+        .op = "READ]",
+        .from = {.version = 7, .minor = 2}},
        {.function = "file.c:fuse_direct_io#1",
         .via = "fuse_send_write | ",
-        .op = "WRITE]"},
+        .op = "WRITE]",
+        .until = {.version = 7, .minor = 4}},
        {.function = "file.c:fuse_direct_io#2",
         .via = "fuse_send_read | ",
-        .op = "READ]"},
+        .op = "READ]",
+        .until = {.version = 7, .minor = 4}},
+       {.function = "file.c:fuse_do_direct_io#1",
+        .via = "fuse_send_write | ",
+        .op = "WRITE]",
+        .from = {.version = 7, .minor = 4}},
+       {.function = "file.c:fuse_do_direct_io#2",
+        .via = "fuse_send_read | ",
+        .op = "READ]",
+        .from = {.version = 7, .minor = 4}},
        {.function = "file.c:fuse_flush_writepages#1",
         .via = "fuse_send_writepage | ",
         .op = "WRITE]"},
@@ -1419,9 +1437,14 @@ TEST(DecoderCheckTest, ThePayloadsThatMustFillTheirRoomAreTheseAlone) {
     }
   }
   EXPECT_THAT(exact, testing::ElementsAre("IOCTL"));
-  // And INIT's reply is a struct an older daemon may cut short: fusewire's is
-  // whole, by its size, compared below.
-  EXPECT_THAT(cut_short, testing::ElementsAre("INIT"));
+  // And the struct of these replies is one that an older daemon may cut short:
+  // INIT's, of which fusewire's is whole, and that of an OPEN, to which v7.4
+  // added backing_id_64. What is cut off stays 0, which is what v7.4 asks of
+  // that field unless INIT granted a flag that fusewire does not know
+  // (fs/fuse/iomode.c, fuse_file_passthrough_open). Their sizes are compared
+  // below.
+  EXPECT_THAT(cut_short, testing::ElementsAre("CREATE", "INIT", "OPEN",
+                                              "OPENDIR", "TMPFILE"));
 }
 
 TEST(DecoderCheckTest, AnOpOfTheTableFusewireDoesNotServeIsAnsweredEnosys) {
@@ -1495,7 +1518,16 @@ TEST(DecoderCheckTest, TheRepliesAreTheSizeTheTableGives) {
       ASSERT_NE(encoder, encoded.end())
           << name << " has a reply of " << row.out_bytes << " bytes on "
           << row.kernel << " and no encoder is named here";
-      EXPECT_EQ(encoder->second, row.out_bytes) << name << " on " << row.kernel;
+      // Where the kernel lets the struct be cut short, fusewire's is no longer
+      // than it, and as long as another kernel's that must be whole.
+      if (row.out_short &&
+          !std::ranges::all_of(op->second.rows, &DerivedRow::out_short)) {
+        EXPECT_LE(encoder->second, row.out_bytes)
+            << name << " on " << row.kernel;
+      } else {
+        EXPECT_EQ(encoder->second, row.out_bytes)
+            << name << " on " << row.kernel;
+      }
       ++compared;
     }
   }
