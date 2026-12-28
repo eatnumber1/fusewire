@@ -1,0 +1,794 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+//
+// Whether the references of an object are followed (references.h), on a small
+// file.c with the shapes of the kernels' own, and on one change of it at a
+// time that breaks what is to be shown.
+#include "kernel/extract/references.h"
+
+#include <memory>
+#include <span>
+#include <string>
+#include <string_view>
+#include <tuple>
+#include <utility>
+#include <vector>
+
+#include "absl/base/nullability.h"
+#include "absl/log/log.h"
+#include "absl/status/statusor.h"
+#include "absl/strings/str_cat.h"
+#include "absl/strings/str_replace.h"
+#include "clang/AST/ASTContext.h"
+#include "clang/AST/Decl.h"
+#include "clang/Frontend/ASTUnit.h"
+#include "gmock/gmock.h"
+#include "gtest/gtest.h"
+#include "kernel/extract/analysis.h"
+#include "llvm/Support/Casting.h"
+
+namespace dcfs {
+namespace {
+
+using ::testing::Contains;
+using ::testing::ElementsAre;
+using ::testing::HasSubstr;
+using ::testing::IsEmpty;
+
+constexpr std::string_view kTypes = R"(
+typedef unsigned long size_t;
+typedef struct { int refs; } refcount_t;
+_Bool refcount_dec_and_test(refcount_t *r);
+void refcount_inc(refcount_t *r);
+void refcount_set(refcount_t *r, int n);
+int refcount_read(refcount_t *r);
+void *kzalloc_noprof(size_t size, int flags);
+void *kmalloc_noprof(size_t size, int flags);
+void kfree(const void *p);
+void *ERR_PTR(long e);
+_Bool IS_ERR(const void *p);
+int PTR_ERR_OR_ZERO(const void *p);
+struct inode { struct fuse_file *files; };
+struct file { int flags; void *private_data; };
+struct file_operations {
+  int (*open)(struct inode *, struct file *);
+  int (*release)(struct inode *, struct file *);
+  int (*flush)(struct file *);
+};
+struct address_space_operations {
+  int (*writepages)(struct file *);
+  int (*direct_IO)(struct file *);
+};
+int finish_open(struct file *file);
+struct fuse_args { int opcode; int nodeid; void (*end)(struct fuse_args *, int); };
+struct fuse_release_args { struct fuse_args args; int flags; };
+struct fuse_file { int id; struct fuse_release_args *args; refcount_t count; };
+struct fuse_io_args { struct fuse_args args; struct fuse_file *ff; };
+void send(struct fuse_args *args);
+int send_background(struct fuse_args *args);
+int ask(void);
+void schedule(void);
+struct wpc;
+struct wpc_ops { int (*range)(struct wpc *); int (*submit)(struct wpc *, int); };
+struct wpc { const struct wpc_ops *ops; struct inode *inode; void *priv; };
+int iomap_writepages(struct wpc *wpc);
+)";
+
+// What the kernels' own have: an object is made, opened, released and got for
+// each request that needs it, one of which is made in a round of write-back
+// that another unit goes through.
+constexpr std::string_view kFile = R"(
+struct fuse_file *fuse_file_alloc(void) {
+  struct fuse_file *ff = kzalloc_noprof(sizeof(*ff), 0);
+  if (__builtin_expect(!ff, 0)) return ((void *)0);
+  ff->args = kzalloc_noprof(sizeof(*ff->args), 0);
+  if (!ff->args) { kfree(ff); return ((void *)0); }
+  refcount_set(&ff->count, 1);
+  return ff;
+}
+void fuse_file_free(struct fuse_file *ff) {
+  kfree(ff->args);
+  kfree(ff);
+}
+struct fuse_file *fuse_file_get(struct fuse_file *ff) {
+  refcount_inc(&ff->count);
+  return ff;
+}
+static void fuse_file_put(struct fuse_file *ff) {
+  if (refcount_dec_and_test(&ff->count)) {
+    struct fuse_args *args = ff->args ? &ff->args->args : ((void *)0);
+    if (args) send(args);
+    kfree(ff);
+  }
+}
+struct fuse_file *fuse_file_open(void) {
+  struct fuse_file *ff = fuse_file_alloc();
+  if (!ff) return ERR_PTR(-12);
+  int err = ask();
+  if (err) { fuse_file_free(ff); return ERR_PTR(err); }
+  return ff;
+}
+int fuse_do_open(struct file *file) {
+  struct fuse_file *ff = fuse_file_open();
+  if (!IS_ERR(ff)) file->private_data = ff;
+  return PTR_ERR_OR_ZERO(ff);
+}
+static void fuse_prepare_release(struct fuse_file *ff, int opcode) {
+  struct fuse_release_args *ra = ff->args;
+  if (!ra) return;
+  ra->args.nodeid = 1;
+  ra->args.opcode = opcode;
+}
+static void fuse_file_release(struct fuse_file *ff) {
+  fuse_prepare_release(ff, 18);
+  fuse_file_put(ff);
+}
+static int fuse_open(struct inode *inode, struct file *file) {
+  int err = fuse_do_open(file);
+  if (err) return err;
+  struct fuse_file *ff = file->private_data;
+  err = ask();
+  if (err) fuse_file_release(ff);
+  return err;
+}
+static int fuse_release(struct inode *inode, struct file *file) {
+  struct fuse_file *ff = file->private_data;
+  fuse_file_release(ff);
+  return 0;
+}
+int fuse_create_open(struct file *file) {
+  struct fuse_file *ff = fuse_file_alloc();
+  int err = -12;
+  if (!ff) goto out;
+  file->private_data = ff;
+  err = finish_open(file);
+  if (err) fuse_file_release(ff);
+out:
+  return err;
+}
+static void fuse_read_end(struct fuse_args *args, int err) {
+  struct fuse_io_args *ia =
+      (void *)((char *)args - __builtin_offsetof(struct fuse_io_args, args));
+  if (ia->ff) fuse_file_put(ia->ff);
+  kfree(ia);
+}
+void fuse_read(struct file *file) {
+  struct fuse_file *ff = file->private_data;
+  struct fuse_io_args *ia = kzalloc_noprof(sizeof(*ia), 0);
+  if (!ia) return;
+  ia->ff = fuse_file_get(ff);
+  ia->args.end = fuse_read_end;
+  int err = send_background(&ia->args);
+  if (err) fuse_read_end(&ia->args, err);
+}
+static struct fuse_file *fuse_write_file_get(struct inode *inode) {
+  struct fuse_file *ff = inode->files;
+  if (ff) fuse_file_get(ff);
+  return ff;
+}
+struct fill { struct fuse_io_args *ia; struct fuse_file *ff; };
+static int fuse_range(struct wpc *wpc) {
+  struct fill *data = wpc->priv;
+  if (!data->ff) {
+    data->ff = fuse_write_file_get(wpc->inode);
+    if (!data->ff) return -5;
+  }
+  struct fuse_io_args *ia = kzalloc_noprof(sizeof(*ia), 0);
+  if (!ia) return -12;
+  ia->ff = data->ff;
+  fuse_file_get(ia->ff);
+  ia->args.end = fuse_read_end;
+  send_background(&ia->args);
+  return 0;
+}
+static int fuse_submit(struct wpc *wpc, int error) {
+  struct fill *data = wpc->priv;
+  if (data->ff) fuse_file_put(data->ff);
+  return error;
+}
+static const struct wpc_ops fuse_wpc_ops = {
+  .range = fuse_range,
+  .submit = fuse_submit,
+};
+static int fuse_writepages(struct file *file) {
+  struct fill data = {};
+  struct wpc wpc = { .ops = &fuse_wpc_ops, .priv = &data };
+  if (ask()) return -5;
+  return iomap_writepages(&wpc);
+}
+static int fuse_direct_IO(struct file *file) { return 0; }
+static const struct file_operations fuse_file_operations = {
+  .open = fuse_open,
+  .release = fuse_release,
+};
+static const struct address_space_operations fuse_file_aops = {
+  .writepages = fuse_writepages,
+  .direct_IO = fuse_direct_IO,
+};
+)";
+
+constexpr std::string_view kIomap = R"(
+int iomap_writepages(struct wpc *wpc) {
+  int error = 0;
+  while (ask() && !error) error = wpc->ops->range(wpc);
+  return wpc->ops->submit(wpc, error);
+}
+)";
+
+const clang::FieldDecl *absl_nonnull CountOf(const clang::ASTContext &unit) {
+  for (const clang::Decl *decl : unit.getTranslationUnitDecl()->decls()) {
+    const auto *record = llvm::dyn_cast<clang::RecordDecl>(decl);
+    if (record == nullptr || record->getName() != "fuse_file") {
+      continue;
+    }
+    for (const clang::FieldDecl *field : record->fields()) {
+      if (field->getName() == "count") {
+        return field;
+      }
+    }
+  }
+  LOG(FATAL) << "no fuse_file.count";
+}
+
+// What is followed in a file.c of `file` and an outer unit of `iomap`.
+References Follow(std::string_view file, std::string_view iomap = kIomap,
+                  std::string_view types = kTypes, int max_steps = kMaxSteps) {
+  std::vector<std::unique_ptr<clang::ASTUnit>> units;
+  std::vector<clang::ASTContext *> contexts;
+  for (const auto &[text, name] :
+       {std::pair(file, std::string("/src/fs/fuse/file.c")),
+        std::pair(iomap, std::string("/src/fs/iomap/buffered-io.c"))}) {
+    absl::StatusOr<std::unique_ptr<clang::ASTUnit>> unit =
+        ParseUnit(absl::StrCat(types, text), {"-std=gnu11"}, name);
+    if (!unit.ok()) {
+      return {.refused = {unit.status().ToString()}};
+    }
+    contexts.push_back(&(*unit)->getASTContext());
+    units.push_back(*std::move(unit));
+  }
+  std::span<clang::ASTContext *const> all = contexts;
+  return FollowReferences(CountOf(*contexts[0]), all.first(1), all.last(1),
+                          "/src", max_steps);
+}
+
+// `text` with its one `from` made `to`.
+std::string With(std::string_view text, std::string_view from,
+                 std::string_view to) {
+  std::string changed(text);
+  EXPECT_EQ(absl::StrReplaceAll({{from, to}}, &changed), 1) << from;
+  return changed;
+}
+
+// Changes of kFile, one at a time: what, to what, and why that is refused.
+using Changes = std::vector<
+    std::tuple<std::string_view, std::string_view, std::string_view>>;
+
+void ExpectRefused(const Changes &changes) {
+  for (const auto &[from, to, why] : changes) {
+    EXPECT_THAT(Follow(With(kFile, from, to)).refused, Contains(HasSubstr(why)))
+        << from << " -> " << to;
+  }
+}
+
+// Code after kFile, one at a time, and why it is refused.
+using Additions = std::vector<std::pair<std::string, std::string_view>>;
+
+void ExpectRefused(const Additions &additions) {
+  for (const auto &[code, why] : additions) {
+    EXPECT_THAT(Follow(absl::StrCat(kFile, code)).refused,
+                Contains(HasSubstr(why)))
+        << code;
+  }
+}
+
+void ExpectShown(std::string_view code) {
+  EXPECT_THAT(Follow(absl::StrCat(kFile, code)).refused, IsEmpty()) << code;
+}
+
+TEST(ReferencesTest, TheFileIsFilledBeforeItsCountEnds) {
+  References shown = Follow(kFile);
+  EXPECT_THAT(shown.refused, IsEmpty());
+  EXPECT_THAT(shown.held_in, ElementsAre("fuse_io_args.ff"));
+}
+
+TEST(ReferencesTest, TheFirstReferenceIsDroppedOnceTheFileIsFilled) {
+  constexpr std::string_view kUnfilled = "made no request of what is sent";
+  ExpectRefused(Changes{
+      {"  fuse_prepare_release(ff, 18);\n", "", kUnfilled},
+      {"  fuse_prepare_release(ff, 18);\n  fuse_file_put(ff);",
+       "  fuse_file_put(ff);\n  fuse_prepare_release(ff, 18);", kUnfilled},
+      {"  ra->args.opcode = opcode;\n", "", kUnfilled},
+      {"  ra->args.opcode = opcode;\n", "  if (ask()) ra->args.opcode = 1;\n",
+       kUnfilled},
+      {"  if (!ra) return;\n", "  if (ask()) return;\n", kUnfilled},
+      // Filled, and then given to what may undo that.
+      {"  ra->args.opcode = opcode;\n",
+       "  ra->args.opcode = opcode;\n  send(&ra->args);\n", kUnfilled},
+      // Filled, and then another is put in its place.
+      {"  ra->args.opcode = opcode;\n",
+       "  ra->args.opcode = opcode;\n  ff->args = kzalloc_noprof(8, 0);\n",
+       kUnfilled},
+  });
+}
+
+TEST(ReferencesTest, EachOtherReferenceIsDroppedByWhoTookIt) {
+  constexpr std::string_view kNotTaken = "was not taken for it";
+  ExpectRefused(Changes{
+      {"  ia->ff = fuse_file_get(ff);\n", "  ia->ff = ff;\n",
+       "in fuse_io_args.ff with no reference taken"},
+      {"  fuse_file_get(ia->ff);\n", "  if (ask()) fuse_file_get(ia->ff);\n",
+       kNotTaken},
+      {"  ia->ff = fuse_file_get(ff);\n",
+       "  ia->ff = ff;\n  schedule();\n  fuse_file_get(ff);\n",
+       "in fuse_io_args.ff with no reference taken"},
+      {"  if (ia->ff) fuse_file_put(ia->ff);\n",
+       "  if (ia->ff) { fuse_file_put(ia->ff); fuse_file_put(ia->ff); }\n",
+       kNotTaken},
+      {"  if (data->ff) fuse_file_put(data->ff);\n",
+       "  if (data->ff) { fuse_file_put(data->ff); fuse_file_put(data->ff); }",
+       kNotTaken},
+      {"  if (ff) fuse_file_get(ff);\n", "", "not taken for it"},
+      {"  if (ff) fuse_file_get(ff);\n  return ff;",
+       "  if (ff) fuse_file_get(ff);\n  while (ff) fuse_file_put(ff);\n"
+       "  return ff;",
+       kNotTaken},
+      {"  kfree(ia);\n", "", "does not free the memory it is in"},
+      {"  kfree(ia);\n", "  if (err) kfree(ia);\n",
+       "does not free the memory it is in"},
+      {"    kfree(ff);\n  }", "    kfree(ff);\n    fuse_file_put(ff);\n  }",
+       "which calls it"},
+  });
+  ExpectRefused(Additions{
+      {"void more(struct fuse_file *ff) { fuse_file_put(ff); }", kNotTaken},
+      {"void more(struct file *file) { fuse_file_put(file->private_data); }",
+       kNotTaken},
+      {"_Bool more(struct fuse_file *ff) {"
+       "  return refcount_dec_and_test(&ff->count);"
+       "}",
+       kNotTaken},
+      // One more table, a pointer in memory, and a call by the table itself.
+      {"static int more(struct file *file) {"
+       "  fuse_file_put(file->private_data);"
+       "  return 0;"
+       "}"
+       "static const struct file_operations ops = {.flush = more};",
+       kNotTaken},
+      {"static void more(struct fuse_args *args, int err) {"
+       "  fuse_file_put(((struct fuse_io_args *)args)->ff);"
+       "}"
+       "void sets(struct fuse_args *args) { args->end = more; }",
+       "does not free the memory it is in"},
+      {"int more(struct inode *inode, struct file *file) {"
+       "  return fuse_file_operations.release(inode, file);"
+       "}",
+       "without the reference that the object was made with"},
+      {"int more(struct inode *inode, struct file *file) {"
+       "  return fuse_release(inode, file);"
+       "}",
+       "without the reference that the object was made with"},
+      {"static void again(struct fuse_file *ff, int n);"
+       "static void more(struct fuse_file *ff) {"
+       "  fuse_file_put(ff);"
+       "  again(ff, 1);"
+       "}"
+       "static void again(struct fuse_file *ff, int n) { more(ff); }",
+       kNotTaken},
+  });
+}
+
+TEST(ReferencesTest, OneThatIsTakenMayBeDropped) {
+  ExpectShown(
+      "void more(struct fuse_file *ff) {"
+      "  fuse_file_get(ff);"
+      "  if (ask()) schedule();"
+      "  fuse_file_put(ff);"
+      "}");
+  ExpectShown(
+      "void more(struct inode *inode) {"
+      "  struct fuse_file *ff = fuse_write_file_get(inode);"
+      "  if (ff) fuse_file_put(ff);"
+      "}");
+  ExpectShown(
+      "void more(struct inode *inode) {"
+      "  for (int i = 0; i < 9; i++) {"
+      "    struct fuse_file *ff = fuse_write_file_get(inode);"
+      "    if (!ff) continue;"
+      "    fuse_file_put(ff);"
+      "  }"
+      "}");
+  ExpectShown(
+      "int more(struct fuse_file *ff) { return refcount_read(&ff->count); }");
+  // To free no memory drops nothing.
+  ExpectShown(
+      "void more(struct fuse_file *ff) {"
+      "  fuse_file_get(ff);"
+      "  kfree((void *)0);"
+      "  fuse_file_put(ff);"
+      "}");
+  // By each way of a conditional operator and of a statement expression.
+  ExpectShown(
+      "void more(struct fuse_file *ff, struct fuse_file *other) {"
+      "  struct fuse_file *one = ask() ? ff : other;"
+      "  struct fuse_file *same = ({ fuse_file_get(one); one; });"
+      "  fuse_file_put(same);"
+      "}");
+  // A path that is not taken, by what is known on it.
+  ExpectShown(
+      "void more(struct fuse_file *ff) {"
+      "  int mine = 0;"
+      "  if (ask()) { fuse_file_get(ff); mine = 1; }"
+      "  if (mine == 1 && !(mine != 1)) fuse_file_put(ff);"
+      "}");
+}
+
+TEST(ReferencesTest, WhoHasNotTheFirstReferenceDoesNotChangeWhatIsSent) {
+  constexpr std::string_view kWithout =
+      "without the reference that the object was made with";
+  ExpectRefused(Additions{
+      {"void more(struct fuse_file *ff) { ff->args->args.opcode = 0; }",
+       kWithout},
+      {"void more(struct fuse_file *ff) { ff->args = 0; }", kWithout},
+      {"void more(struct fuse_file *ff) { kfree(ff->args); }", kWithout},
+      {"void more(struct fuse_file *ff) { send(&ff->args->args); }", kWithout},
+      {"struct has { struct fuse_args *args; };"
+       "void more(struct fuse_file *ff, struct has *has) {"
+       "  has->args = &ff->args->args;"
+       "}",
+       "it stores fuse_file.args in other memory"},
+      {"void more(struct fuse_file *all, int n) { all[n].args->flags = 0; }",
+       "loads fuse_file.args of memory that is not followed"},
+      {"void more(struct fuse_file *all, int n) { all[n].args = 0; }",
+       "stores in fuse_file.args of memory that is not followed"},
+  });
+  // What it reads of it, and what it stores in it of itself.
+  ExpectShown("int more(struct fuse_file *ff) { return ff->args->flags; }");
+}
+
+TEST(ReferencesTest, AFileHasTheFirstReferenceOfOneObject) {
+  constexpr std::string_view kWithout =
+      "in a file without the reference that the object was made with";
+  ExpectRefused(Changes{
+      // open drops it, and the VFS is told that the file is open.
+      {"  if (err) fuse_file_release(ff);\n  return err;",
+       "  if (err) fuse_file_release(ff);\n  return 0;", "may return 0"},
+      {"  err = ask();\n  if (err) fuse_file_release(ff);",
+       "  err = ask();\n  if (ask()) fuse_file_release(ff);", "may return 0"},
+      // The VFS releases what finish_open opened.
+      {"  if (err) fuse_file_release(ff);\nout:",
+       "  fuse_file_release(ff);\nout:",
+       "without the reference that the object was made with"},
+      {"  .direct_IO = fuse_direct_IO,\n", "",
+       "it has no direct_IO, so that finish_open may fail"},
+  });
+  ExpectRefused(Additions{
+      {"void more(struct file *file, struct fuse_file *ff) {"
+       "  file->private_data = ff;"
+       "}",
+       kWithout},
+      {"void more(struct file *file, struct file *other) {"
+       "  other->private_data = file->private_data;"
+       "}",
+       kWithout},
+      {"int more(struct file *file, struct file *other) {"
+       "  struct fuse_file *ff = fuse_file_open();"
+       "  if (IS_ERR(ff)) return -1;"
+       "  file->private_data = ff;"
+       "  other->private_data = ff;"
+       "  return 0;"
+       "}",
+       "one object in two files"},
+  });
+}
+
+TEST(ReferencesTest, OnlyWhoMakesAnObjectSetsItsCount) {
+  constexpr std::string_view kSets =
+      "sets the count of an object that it did not make, or not to 1";
+  ExpectRefused(Changes{
+      {"refcount_set(&ff->count, 1)", "refcount_set(&ff->count, 2)", kSets},
+      {"  refcount_set(&ff->count, 1);\n",
+       "  refcount_set(&ff->count, 1);\n  refcount_set(&ff->count, 1);\n",
+       kSets},
+  });
+  ExpectRefused(Additions{
+      {"void more(struct fuse_file *ff) { refcount_set(&ff->count, 1); }",
+       kSets},
+      {"void more(struct fuse_file *ff) { ff->count.refs--; }",
+       "is the count, used in a way that is not followed"},
+      {"refcount_t *more(struct fuse_file *ff) { return &ff->count; }",
+       "is the count, used in a way that is not followed"},
+      {"void more(struct fuse_file *all, int n) {"
+       "  refcount_inc(&all[n].count);"
+       "}",
+       "counts a reference to an object that is not followed"},
+      {"struct two { struct fuse_file a; struct fuse_file b; };"
+       "void more(struct two *two) {"
+       "  refcount_inc(&two->a.count);"
+       "  refcount_inc(&two->b.count);"
+       "}",
+       "two objects in one"},
+      {"struct two { struct fuse_file a; struct fuse_file b; };"
+       "int more(struct two *two) {"
+       "  return two->a.args->flags + two->b.args->flags;"
+       "}",
+       "two objects in one"},
+  });
+}
+
+TEST(ReferencesTest, AFieldThatHoldsAReferenceIsFollowedByItsName) {
+  ExpectRefused(Additions{
+      {"void more(struct fuse_io_args *ia, struct file *file) {"
+       "  ia->ff = file->private_data;"
+       "}",
+       "in fuse_io_args.ff with no reference taken"},
+      {"void more(struct fuse_io_args *all, int n, struct file *file) {"
+       "  all[n].ff = file->private_data;"
+       "}",
+       "stores in fuse_io_args.ff of memory that is not followed"},
+      {"struct fuse_file **more(struct fuse_io_args *ia) { return &ia->ff; }",
+       "is the address of a field that is followed by its name"},
+      {"void more(void) { struct fuse_io_args ia; send(&ia.args); }",
+       "has a field that holds a reference, and no value"},
+      {"void more(void) {"
+       "  struct fuse_io_args *ia = kmalloc_noprof(sizeof(*ia), 0);"
+       "  if (ia) send(&ia->args);"
+       "}",
+       "is not known to have 0 in it"},
+      {"void more(int n) {"
+       "  struct fuse_io_args *ia;"
+       "  ia = ({ void *p; p = kmalloc_noprof(n, 0); p; });"
+       "  if (ia) send(&ia->args);"
+       "}",
+       "is not known to have 0 in it"},
+      {"void more(struct fuse_file *ff) {"
+       "  struct fuse_io_args ia = {.ff = ff};"
+       "  send(&ia.args);"
+       "}",
+       "in fuse_io_args.ff with no reference taken"},
+  });
+  ExpectShown(
+      "void more(void) { struct fuse_io_args ia = {}; send(&ia.args); }");
+  ExpectShown("void more(struct fuse_io_args *ia) { ia->ff = (void *)0; }");
+  ExpectShown(
+      "void more(void) {"
+      "  struct fuse_io_args *ia ="
+      "      ({ void *p = kzalloc_noprof(sizeof(*ia), 0); p; });"
+      "  if (ia) send(&ia->args);"
+      "}");
+}
+
+// Two structs with one reference between them would each have it dropped.
+TEST(ReferencesTest, AStructThatHoldsAReferenceIsNotCopied) {
+  constexpr std::string_view kCopies = "a struct with a reference in it";
+  ExpectRefused(Additions{
+      {"void more(struct fuse_io_args *a, struct fuse_io_args *b) { *a = *b; }",
+       kCopies},
+      {"void more(struct fuse_io_args *a) {"
+       "  struct fuse_io_args b = *a;"
+       "  send(&b.args);"
+       "}",
+       kCopies},
+      {"struct has { struct fuse_io_args ia; };"
+       "void more(struct has *a) { struct has b = *a; send(&b.ia.args); }",
+       kCopies},
+      {"void puts(struct fuse_io_args ia) { send(&ia.args); }"
+       "void more(struct fuse_io_args *ia) { puts(*ia); }",
+       kCopies},
+      {"struct fuse_io_args more(struct fuse_io_args *ia) { return *ia; }",
+       kCopies},
+      {"void more(struct file *a, struct file *b) { *a = *b; }", kCopies},
+      {"void more(struct fuse_io_args *a, struct fuse_io_args *b) {"
+       "  __builtin_memcpy(a, b, sizeof(*a));"
+       "}",
+       kCopies},
+      {"void *memmove(void *, const void *, unsigned long);"
+       "void more(struct fuse_io_args *a, char *b) {"
+       "  memmove(b, a, sizeof(*a));"
+       "}",
+       kCopies},
+      {"void more(struct fuse_file *ff) {"
+       "  __builtin_memset(ff, 0, sizeof(*ff));"
+       "}",
+       kCopies},
+  });
+}
+
+// What is stored in a field that holds a reference is seen by the field's name.
+TEST(ReferencesTest, AFieldThatHoldsAReferenceHasOneName) {
+  constexpr std::string_view kElse =
+      "has a struct that holds a reference as something else";
+  constexpr std::string_view kUnion = "in a union or a struct with no name";
+  ExpectRefused(Additions{
+      {"void more(struct fuse_io_args *ia, void *p) {"
+       "  *(void **)((char *)ia + __builtin_offsetof(struct fuse_io_args, ff)) "
+       "= p;"
+       "}",
+       kElse},
+      {"void more(struct fuse_io_args *a, struct fuse_io_args *b) {"
+       "  for (int i = 0; i < 4; i++) ((long *)a)[i] = ((long *)b)[i];"
+       "}",
+       kElse},
+      {"void more(struct fuse_io_args *ia, void *p) {"
+       "  *(void **)((unsigned long)ia + 8) = p;"
+       "}",
+       kElse},
+      {"struct has { union { struct fuse_file *ff; void *raw; }; };"
+       "void more(struct has *has) { fuse_file_put(has->ff); kfree(has); }"
+       "void stores(struct has *has, void *p) { has->raw = p; }",
+       kUnion},
+      {"union has { struct fuse_file *ff; void *raw; };"
+       "void more(union has *has) { fuse_file_put(has->ff); kfree(has); }",
+       kUnion},
+      {"struct holds { struct fuse_file *ff; };"
+       "union has { struct holds holds; void *raw; };"
+       "void more(struct holds *has) { fuse_file_put(has->ff); kfree(has); }"
+       "void stores(union has *has, void *p) { has->raw = p; }",
+       kUnion},
+  });
+}
+
+// Each kind of expression that has a rule, where the path that is not taken, or
+// what a value is lost to, would be refused.
+TEST(ReferencesTest, WhatIsKnownOfAValueStaysKnown) {
+  for (std::string_view never :
+       {"int none = !ff; if (!ff) { if (!none) fuse_file_put(ff); }",
+        "int none = !ff; if (ff == (void *)0 && !none) fuse_file_put(ff);",
+        "if (!ff && (void *)0 != ff) fuse_file_put(ff);",
+        "if (NONE) fuse_file_put(ff);",
+        "if (-1 == 1 || (ask(), 0)) fuse_file_put(ff);",
+        "_Bool no = 0; if (no) fuse_file_put(ff);",
+        "int no = {0}; if (no) fuse_file_put(ff);",
+        "int all[2] = {1}; if (all[1]) fuse_file_put(ff);",
+        "int all[2] = {1, 0}; if (all[1]) fuse_file_put(ff);",
+        "union either one = {.a = 0}; if (one.a) fuse_file_put(ff);",
+        "if (sizeof(int) == 5) fuse_file_put(ff);"}) {
+    ExpectShown(
+        absl::StrCat("enum { NONE, SOME };"
+                     "union either { int a; int b; };"
+                     "void more(struct fuse_file *ff) {",
+                     never, "}"));
+  }
+  for (std::string_view maybe :
+       {"int n = 0; n += ask(); if (n) fuse_file_put(ff);",
+        "int n = 0; n++; if (n) fuse_file_put(ff);",
+        "int n; n = ask() & 3; if (n) fuse_file_put(ff);",
+        "int n = ask() ? ask() * 2 : 0; if (n) fuse_file_put(ff);",
+        "static int n; if (n) fuse_file_put(ff);",
+        "if (known) fuse_file_put(ff);", "if (sizes[1]) fuse_file_put(ff);",
+        "if (other == ff) fuse_file_put(ff);",
+        "int all[2] = {0}; all[ask()] = 1; if (all[1]) fuse_file_put(ff);",
+        "int n[2] = {0}; *(n + ask()) = 1; if (n[1]) fuse_file_put(ff);",
+        "if (either.a) fuse_file_put(ff);"}) {
+    ExpectRefused(Additions{
+        {absl::StrCat("extern int known;"
+                      "static const int sizes[2] = {1, 1};"
+                      "static const union { int a; } either = {1};"
+                      "void more(struct fuse_file *ff, void *other) {",
+                      maybe, "}"),
+         "was not taken for it"}});
+  }
+}
+
+TEST(ReferencesTest, WhereMemoryGoesItsReferencesGo) {
+  constexpr std::string_view kList =
+      "struct list { struct fuse_io_args *ia; };"
+      "void more(struct list *list, struct fuse_file *ff) {"
+      "  struct fuse_io_args *ia = kzalloc_noprof(sizeof(*ia), 0);"
+      "  if (!ia) return;"
+      "  ia->ff = ff;";
+  ExpectShown(absl::StrCat(kList, "fuse_file_get(ff); list->ia = ia; }"));
+  ExpectRefused(Additions{
+      {absl::StrCat(kList, "list->ia = ia; fuse_file_get(ff); }"),
+       "in fuse_io_args.ff with no reference taken"},
+      // A cleanup function is a call like others.
+      {absl::StrCat("void done(int *n);", kList,
+                    "{ int n __attribute__((cleanup(done))) = 0; }"
+                    "fuse_file_get(ff); }"),
+       "in fuse_io_args.ff with no reference taken"},
+  });
+  // The address of a variable that is no more is some address.
+  ExpectShown(
+      "struct has { void *data; struct fuse_file *ff; };"
+      "static void puts(struct has *has) {"
+      "  int n = 0;"
+      "  has->data = &n;"
+      "  fuse_file_put(has->ff);"
+      "}"
+      "void more(struct fuse_file *ff) {"
+      "  struct has has = {.ff = fuse_file_get(ff)};"
+      "  puts(&has);"
+      "  if (!has.data) fuse_file_put(ff);"
+      "}");
+}
+
+TEST(ReferencesTest, AFunctionThatIsGivenAwayIsCalledByAnybody) {
+  constexpr std::string_view kNotTaken = "was not taken for it";
+  ExpectRefused(Additions{
+      {"void *more(void) { return fuse_file_put; }", kNotTaken},
+      {"void *more(void) { return fuse_file_put ?: (void *)0; }", kNotTaken},
+      {"unsigned more(void) { return (unsigned long)fuse_file_put | 1; }",
+       kNotTaken},
+      {"struct calls { int : 3; void (*put)(struct fuse_file *); };"
+       "static const struct calls calls = {.put = &fuse_file_put};"
+       "void more(struct fuse_file *ff) { calls.put(ff); }",
+       kNotTaken},
+      {"struct calls { int : 3; void (*put)(struct fuse_file *); };"
+       "static struct calls calls = {.put = fuse_file_put};"
+       "const void *more(void) { return &calls; }",
+       kNotTaken},
+  });
+}
+
+// What the outer unit does is followed too, as it calls what is given to it.
+TEST(ReferencesTest, WhoCallsBackIsFollowed) {
+  for (std::string_view twice :
+       {"int iomap_writepages(struct wpc *wpc) {"
+        "  wpc->ops->submit(wpc, wpc->ops->range(wpc));"
+        "  return wpc->ops->submit(wpc, 0);"
+        "}",
+        "int iomap_writepages(struct wpc *wpc) {"
+        "  while (ask()) wpc->ops->submit(wpc, wpc->ops->range(wpc));"
+        "  return 0;"
+        "}"}) {
+    EXPECT_THAT(Follow(kFile, twice).refused,
+                Contains(HasSubstr("was not taken for it")))
+        << twice;
+  }
+  EXPECT_THAT(Follow(kFile, "").refused,
+              Contains(HasSubstr("to iomap_writepages, whose source is not "
+                                 "here")));
+  ExpectRefused(Additions{
+      {"void more(void (*call)(void *), struct fuse_file *ff) {"
+       "  struct fill data = {};"
+       "  data.ff = fuse_file_get(ff);"
+       "  call(&data);"
+       "}",
+       "to a function that is not known"},
+      {"struct has { void *data; };"
+       "void more(struct has *has, struct fuse_file *ff) {"
+       "  struct fill data = {};"
+       "  data.ff = fuse_file_get(ff);"
+       "  has->data = &data;"
+       "}",
+       "stores the address of a variable with a reference away"},
+      {"extern void *all[9];"
+       "void more(int n, struct fuse_file *ff) {"
+       "  struct fill data = {};"
+       "  data.ff = fuse_file_get(ff);"
+       "  all[n] = &data;"
+       "}",
+       "stores what leads to a reference away"},
+      {"void more(struct fuse_file *ff) {"
+       "  struct fill data = {};"
+       "  data.ff = fuse_file_get(ff);"
+       "  struct fill other = data;"
+       "}",
+       "copies a struct with a reference in it"},
+      {"void more(struct fuse_file *ff) {"
+       "  struct fill data = {};"
+       "  data.ff = fuse_file_get(ff);"
+       "  asm volatile(\"\" : : \"r\"(&data));"
+       "}",
+       "gives a reference to assembly"},
+  });
+}
+
+TEST(ReferencesTest, AFunctionWithTooManyPathsIsRefused) {
+  constexpr int kFewSteps = 20;
+  EXPECT_THAT(Follow(kFile, kIomap, kTypes, kFewSteps).refused,
+              Contains(HasSubstr("it has too many paths")));
+}
+
+TEST(ReferencesTest, AnObjectWithNothingToSendIsNotFollowed) {
+  EXPECT_THAT(Follow("", "",
+                     With(kTypes, "struct fuse_release_args *args; refcount_t",
+                          "refcount_t"))
+                  .refused,
+              ElementsAre("it has no pointer to what is sent"));
+  EXPECT_THAT(Follow("", "",
+                     With(kTypes, "struct fuse_release_args *args; refcount_t",
+                          "struct fuse_release_args *args, *more; refcount_t"))
+                  .refused,
+              ElementsAre("it has two objects to send"));
+}
+
+}  // namespace
+}  // namespace dcfs
