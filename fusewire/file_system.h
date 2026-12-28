@@ -68,6 +68,8 @@ struct Opened {
   // As dcfs::OpenReply's.
   std::optional<int32_t> backing_id = std::nullopt;
   bool no_flush = false;
+  bool direct_io = false;
+  bool parallel_direct_writes = false;
 };
 
 // A file that is new, and open.

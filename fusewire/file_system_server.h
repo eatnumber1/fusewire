@@ -725,7 +725,9 @@ absl::StatusOr<dcfs::OpenReply> FileSystemServer<F>::Hold(
   }
   return dcfs::OpenReply{.fh = holds_.AddOpenFile(std::move(open.file)),
                          .backing_id = open.backing_id,
-                         .no_flush = open.no_flush};
+                         .no_flush = open.no_flush,
+                         .direct_io = open.direct_io,
+                         .parallel_direct_writes = open.parallel_direct_writes};
 }
 
 template <FileSystem F>

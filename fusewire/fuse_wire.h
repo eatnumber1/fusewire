@@ -170,9 +170,7 @@ struct FileLock {
 // GETLK's reply: a lock that keeps the program's off, or none.
 WireBytes<kFuseLkOutSize> EncodeLock(absl::optional_ref<const FileLock> lock);
 
-// OPEN's and OPENDIR's reply, and half of CREATE's. dcfs sets none of
-// libfuse's other open flags (direct_io, keep_cache and the rest are never
-// set in dcfs/dir_cache_fs.cc), so only these two are carried.
+// OPEN's and OPENDIR's reply, and half of CREATE's.
 struct OpenReply {
   uint64_t fh = 0;
   // The id FUSE_DEV_IOC_BACKING_OPEN returned, which makes the open a
@@ -185,6 +183,19 @@ struct OpenReply {
   // Pinned in dircachefs:
   // PassthroughRightsFactsTest.ACloseSendsNoFlushWhereTheOpenSaidSo
   bool no_flush = false;
+  // Reads and writes of the open pass the kernel's cache by, as O_DIRECT's do,
+  // and the kernel does not ask for the attributes before each read
+  // (FOPEN_DIRECT_IO; fs/fuse/file.c:fuse_direct_read_iter, Linux v6.18).
+  // read(2) and its like end where the server says. A read by io_uring or AIO
+  // that starts at or after the size that the kernel knows gives nothing, and
+  // does not refresh that size.
+  // A write is not followed by an FSYNC for RWF_DSYNC: WriteRequest::flags has
+  // it. The open can be mapped shared only with kDirectIoAllowMmap granted.
+  bool direct_io = false;
+  // With `direct_io`, writes that do not go past the end of the file come side
+  // by side, but for those with O_APPEND and while the file is mapped shared or
+  // has an open without `direct_io` (FOPEN_PARALLEL_DIRECT_WRITES).
+  bool parallel_direct_writes = false;
 };
 
 WireBytes<kFuseOpenOutSize> EncodeOpen(const OpenReply &open);
@@ -310,6 +321,7 @@ enum class InitFlag : uint64_t {
   kCacheSymlinks = uint64_t{1} << 23,
   kHandleKillprivV2 = uint64_t{1} << 28,
   kInitExt = uint64_t{1} << 30,
+  kDirectIoAllowMmap = uint64_t{1} << 36,
   kPassthrough = uint64_t{1} << 37,
   // Granted by AnswerInit alone (init_answer.h).
   kOverIoUring = uint64_t{1} << 41,

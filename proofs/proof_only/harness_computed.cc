@@ -3,9 +3,9 @@
 // field they copy is a test's (fuse_wire_test), but for a lock's and POLL's. An
 // object's device number is the kernel's new_encode_dev of it, no 32-bit field
 // loses a value the kernel's statx can say, a finite timeout is its whole
-// seconds and the nanoseconds left, passthrough is said exactly with a backing
-// id, and a copy's count is whole in either width. Of the three times mtime
-// alone is proved. Which values are possible, each check assumes.
+// seconds and the nanoseconds left, and a copy's count is whole in either
+// width. Of the three times mtime alone is proved. Which values are possible,
+// each check assumes.
 #include <fcntl.h>
 #include <linux/fuse.h>
 #include <linux/stat.h>
@@ -84,7 +84,7 @@ void CheckStatx() {
   st.st_rdev = makedev(major, minor);
   st.st_nlink = Any("statx_nlink", kAny32);
   st.st_blksize = static_cast<blksize_t>(Any("statx_blksize", kAny32));
-  // Asked of the variable and not of the optional: see CheckOpen.
+  // Asked of the variable and not of the optional: see harness_open.cc.
   uint32_t mask = STATX_BASIC_STATS;
   std::optional<absl::Time> birth_time;
   if ((CrucibleInt8("has_birth_time") & 1) != 0) {
@@ -110,26 +110,6 @@ void CheckTimeout() {
       ToWireTimeout(absl::Seconds(static_cast<int64_t>(seconds)) +
                     absl::Nanoseconds(static_cast<int64_t>(nanoseconds)));
   Check(out.seconds == seconds && out.nanoseconds == nanoseconds, "timeout");
-}
-
-void CheckOpen() {
-  OpenReply open;
-  open.fh = static_cast<uint64_t>(CrucibleInt64("fh"));
-  // What the answer says of it. (Asked of the optional itself, the optimizer
-  // reads the value of an empty one too, which is no value: the tool says so.)
-  uint32_t flags = 0;
-  int32_t id = 0;
-  if ((CrucibleInt8("has_id") & 1) != 0) {
-    flags = FOPEN_PASSTHROUGH;
-    id = static_cast<int32_t>(CrucibleInt64("backing_id"));
-    open.backing_id = id;
-  }
-  open.no_flush = (CrucibleInt8("no_flush") & 1) != 0;
-  if (open.no_flush) flags |= FOPEN_NOFLUSH;
-  auto out = Load<fuse_open_out>(EncodeOpen(open));
-  Check(out.fh == open.fh, "fh");
-  Check(out.open_flags == flags, "open-flags");
-  Check(out.backing_id == id, "backing-id");
 }
 
 // Assumed: a block size, a fragment size and a longest name of 32 bits. They
@@ -189,7 +169,6 @@ int main() {
   dcfs::CheckAttr();
   dcfs::CheckStatx();
   dcfs::CheckTimeout();
-  dcfs::CheckOpen();
   dcfs::CheckStatfs();
   dcfs::CheckCopied();
   dcfs::CheckLockReply();

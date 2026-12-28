@@ -1342,21 +1342,35 @@ TEST(DecoderCheckTest, TheRepliesWhoseSizeIsNotCheckedAreTheseAlone) {
   EXPECT_THAT(unsaid, testing::ElementsAre("IOCTL", "READLINK"));
 }
 
+// What EncodeOpen says of the open in each reply that OpenReply can ask for.
+std::vector<uint32_t> OpenFlagsOfEveryReply() {
+  std::vector<OpenReply> replies(1);
+  auto each_with = [&replies](auto ask) {
+    std::vector<OpenReply> asked = replies;
+    std::ranges::for_each(asked, ask);
+    replies.insert(replies.end(), asked.begin(), asked.end());
+  };
+  each_with([](OpenReply &open) { open.backing_id = 1; });
+  each_with([](OpenReply &open) { open.no_flush = true; });
+  each_with([](OpenReply &open) { open.direct_io = true; });
+  each_with([](OpenReply &open) { open.parallel_direct_writes = true; });
+  std::vector<uint32_t> flags;
+  flags.reserve(replies.size());
+  for (const OpenReply &open : replies) {
+    flags.push_back(std::bit_cast<fuse_open_out>(EncodeOpen(open)).open_flags);
+  }
+  return flags;
+}
+
 // An object that is sent as it was made, or with an OPEN's reply in it: what is
 // then the opcode is no op fusewire serves, so whatever follows no handler
-// runs. But FOPEN_NOFLUSH is FUSE_SETLK, which may be served where the table
-// derives that the object is not sent with a reply in it.
+// runs. But FOPEN_DIRECT_IO is FUSE_LOOKUP, FOPEN_NOFLUSH is FUSE_SETLK, and
+// both are FUSE_SETLKW. These may be served where the table derives that the
+// object is not sent with a reply in it.
 TEST(DecoderCheckTest, AnObjectSentUnfilledIsNoOpFusewireServes) {
-  std::vector<uint32_t> in_reply;
-  for (const OpenReply &reply :
-       {OpenReply{.fh = std::numeric_limits<uint64_t>::max(),
-                  .backing_id = std::nullopt},
-        OpenReply{.backing_id = std::numeric_limits<int32_t>::max()},
-        OpenReply{.backing_id = std::nullopt, .no_flush = true},
-        OpenReply{.backing_id = 1, .no_flush = true}}) {
-    auto encoded = EncodeOpen(reply);
-    in_reply.push_back(std::bit_cast<fuse_open_out>(encoded).open_flags);
-  }
+  std::vector<uint32_t> in_reply = OpenFlagsOfEveryReply();
+  absl::btree_set<uint32_t> may_be_served = {FUSE_LOOKUP, FUSE_SETLK,
+                                             FUSE_SETLKW};
   absl::btree_set<std::string> kernels;
   Table table = LoadTable();
   for (const UnfilledRow &row : table.unfilled) {
@@ -1367,7 +1381,7 @@ TEST(DecoderCheckTest, AnObjectSentUnfilledIsNoOpFusewireServes) {
       opcodes = in_reply;
     }
     for (uint32_t value : opcodes) {
-      if (row.unsent && value == FUSE_SETLK) continue;
+      if (row.unsent && may_be_served.contains(value)) continue;
       EXPECT_FALSE(Serves(value)) << value;
     }
   }
@@ -1448,8 +1462,8 @@ TEST(DecoderCheckTest, ThePayloadsThatMustFillTheirRoomAreTheseAlone) {
                                               "OPENDIR", "TMPFILE"));
 }
 
-// The longest name that a READDIRPLUS's entry may have on each kernel. No proof:
-// this compares two constants with the table, which is a file.
+// The longest name that a READDIRPLUS's entry may have on each kernel. No
+// proof: this compares two constants with the table, which is a file.
 TEST(DecoderCheckTest, TheLongestNamesAreTheKernels) {
   absl::btree_map<std::string, std::string> refused;
   std::string table = TableText();
@@ -1473,9 +1487,9 @@ TEST(DecoderCheckTest, TheLongestNamesAreTheKernels) {
     limits.insert(limit);
   }
   EXPECT_THAT(kernels, testing::Eq(LoadTable().kernels));
-  EXPECT_THAT(limits,
-              testing::ElementsAre(
-                  "(4096 - 1)", testing::Eq(absl::StrCat(kLongestNameEverywhere))));
+  EXPECT_THAT(limits, testing::ElementsAre(
+                          "(4096 - 1)",
+                          testing::Eq(absl::StrCat(kLongestNameEverywhere))));
   EXPECT_THAT(kLongestName, testing::Eq(4096 - 1));
 }
 

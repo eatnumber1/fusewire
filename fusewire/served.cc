@@ -54,6 +54,7 @@ bool IsInitFlag(InitFlag flag) {
     case InitFlag::kCacheSymlinks:
     case InitFlag::kHandleKillprivV2:
     case InitFlag::kInitExt:
+    case InitFlag::kDirectIoAllowMmap:
     case InitFlag::kPassthrough:
     case InitFlag::kOverIoUring:
     case InitFlag::kHasSyncfs:
