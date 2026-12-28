@@ -1,0 +1,148 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# The models of the ring server's concurrency: see README.md. Each test is one
+# run of TLC, the model checker of TLA+, on the host. The rule comes from
+# dircachefs, as Clang's libraries do; only fusewire's own build has it.
+load("@dircachefs//third_party/tlaplus:tlc.bzl", "tlc_test")
+load(":model.bzl", "broken_model", "changed_model")
+
+package(default_testonly = True)
+
+# How TLC reports each kind of violation.
+TEMPORAL = "Temporal properties were violated."
+
+FREED = "Invariant NoWriteAfterFree is violated"
+
+# The lookups, replies and forgets of a node.
+tlc_test(
+    name = "kernel_holds_test",
+    size = "medium",
+    timeout = "moderate",
+    config = "kernel_holds.cfg",
+    resources = "default",
+    spec = "kernel_holds.tla",
+)
+
+# The same where requests may be served before the forgets.
+changed_model(
+    name = "kernel_holds_any_order_test",
+    size = "medium",
+    timeout = "moderate",
+    change = {"ForgetsFirst = TRUE": "ForgetsFirst = FALSE"},
+    config = "kernel_holds.cfg",
+    resources = "default",
+    spec = "kernel_holds.tla",
+)
+
+# Mistakes that this model has to find.
+[
+    broken_model(
+        name = "kernel_holds_%s_test" % mistake.replace(" ", "_"),
+        size = "medium",
+        timeout = "moderate",
+        change = {'Mistake = "none"': 'Mistake = "%s"' % mistake},
+        config = "kernel_holds.cfg",
+        resources = "small",
+        spec = "kernel_holds.tla",
+        violation = "Invariant %s is violated" % invariant,
+    )
+    for mistake, invariant in {
+        "count after the reply": "CountsAgree",
+        "drop a forget of the ring": "CountsAgree",
+        "release the lock early": "ForgetsServedFirst",
+        "take any entry": "CountsAgree",
+    }.items()
+]
+
+# CountsAgree sees each of them first. This shows that NodeFound can fail too.
+broken_model(
+    name = "kernel_holds_node_lost_test",
+    size = "medium",
+    timeout = "moderate",
+    change = {
+        "CountsAgree ": "",
+        'Mistake = "none"': 'Mistake = "count after the reply"',
+    },
+    config = "kernel_holds.cfg",
+    resources = "small",
+    spec = "kernel_holds.tla",
+    violation = "Invariant NodeFound is violated",
+)
+
+# The threads and their slots. Each configuration says what it is for.
+[
+    tlc_test(
+        name = config + "_test",
+        size = "large",
+        timeout = timeout,
+        srcs = ["ring_server.tla"],
+        config = config + ".cfg",
+        resources = resources,
+        spec = "MCring_server.tla",
+    )
+    for config, timeout, resources in [
+        # About 2 million states, 9 minutes with 2 workers.
+        ("ring_end", "eternal", "largest"),
+        ("ring_failure", "long", "default"),
+        ("ring_interrupt", "long", "default"),
+        ("ring_late", "long", "default"),
+        ("ring_slots", "long", "default"),
+    ]
+]
+
+# An end while a request that comes has the forgets served first.
+changed_model(
+    name = "ring_late_forgets_first_test",
+    size = "large",
+    timeout = "long",
+    srcs = ["ring_server.tla"],
+    change = {"ForgetsFirst = FALSE": "ForgetsFirst = TRUE"},
+    config = "ring_late.cfg",
+    resources = "default",
+    spec = "MCring_server.tla",
+)
+
+# Mistakes that this model has to find.
+[
+    broken_model(
+        name = "ring_%s_test" % mistake.replace(" ", "_"),
+        size = "large",
+        timeout = "long",
+        srcs = ["ring_server.tla"],
+        change = {'Mistake = "none"': 'Mistake = "%s"' % mistake},
+        config = config,
+        resources = "default",
+        spec = "MCring_server.tla",
+        violation = violation,
+    )
+    for mistake, config, violation in [
+        ("add no slot", "ring_slots.cfg", TEMPORAL),
+        ("add without a wake", "ring_slots.cfg", TEMPORAL),
+        ("cancel once", "ring_late.cfg", TEMPORAL),
+        ("free at the end", "ring_late.cfg", FREED),
+        ("interrupts first", "ring_interrupt.cfg", TEMPORAL),
+        ("keep a failure", "ring_failure.cfg", TEMPORAL),
+        ("take no waiting request", "ring_slots.cfg", TEMPORAL),
+    ]
+]
+
+# Faults that the code has: a request that waits though a slot is free
+# (README.md, "What the models found"). Whoever mends one changes the model with
+# the code, and the test here to one that holds.
+[
+    broken_model(
+        name = "ring_gap_%s_test" % gap,
+        size = "large",
+        timeout = "long",
+        srcs = ["ring_server.tla"],
+        change = change,
+        config = "ring_slots.cfg",
+        resources = "default",
+        spec = "MCring_server.tla",
+        violation = TEMPORAL,
+    )
+    for gap, change in {
+        "directories": {"Regular = {r1, r2, r3}": "Regular = {}"},
+        "none_served": {"WaitForLast": "SecondWaitsForLast"},
+        "other_cpu": {"OwnCpu = TRUE": "OwnCpu = FALSE"},
+    }.items()
+]
