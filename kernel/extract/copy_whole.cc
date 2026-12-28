@@ -29,6 +29,7 @@
 #include "clang/AST/OperationKinds.h"
 #include "clang/AST/Stmt.h"
 #include "clang/AST/Type.h"
+#include "kernel/extract/bit_ops.h"
 #include "kernel/extract/path_body.h"
 #include "kernel/extract/path_runner.h"
 #include "kernel/extract/path_state.h"
@@ -134,10 +135,10 @@ constexpr auto kLeaveBytes = std::to_array<std::string_view>(
      "folio_size", "get_page", "kmap_local_folio", "kmap_local_page",
      "put_page", "set_page_dirty_lock"});
 
-// These change no more than they are given, which must be of the request.
+// These, and those of a bit (bit_ops.h), change no more than they are given,
+// which must be of the request.
 constexpr auto kOfRequest =
-    std::to_array<std::string_view>({"_test_bit", "clear_bit", "const_test_bit",
-                                     "set_bit", "spin_lock", "spin_unlock"});
+    std::to_array<std::string_view>({"spin_lock", "spin_unlock"});
 // These clear the page that they are given.
 constexpr auto kClear =
     std::to_array<std::string_view>({"clear_highpage", "folio_zero_range"});
@@ -853,7 +854,8 @@ std::string CopyRunner::WhyNoCall(const State &s, std::string_view name,
     may = !absl::c_any_of(given, [&](const Val &v) {
       return is_in(v, {kState, kBuffer, kCurrent});
     });
-  } else if (absl::c_linear_search(kOfRequest, name)) {
+  } else if (absl::c_linear_search(kOfRequest, name) ||
+             BitOpOf(name).has_value()) {
     may =
         all([&](const Val &v) { return is_number(v) || is_in(v, {kRequest}); });
   } else if (absl::c_linear_search(kClear, name)) {

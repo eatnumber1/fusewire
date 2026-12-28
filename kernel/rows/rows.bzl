@@ -12,7 +12,6 @@ load("@bedrock//third_party/linux:releases.bzl", "linux_release")
 # functions of. One that a kernel lacks is not in its bundle, and the analysis
 # says so where it needs it.
 WANTED = [
-    "arch/x86/include/asm/uaccess_64.h",
     "fs/backing-file.c",
     "fs/fuse",
     "fs/open.c",
@@ -35,17 +34,19 @@ WANTED = [
 # one that is not derived, and the row says who is missing.
 _CALLERS = ["mm/page-writeback.c", "fs/iomap/buffered-io.c"]
 
-def kernel_bundle(name, release):
+def kernel_bundle(name, release, arch = "x86_64"):
     """What the analysis reads of a kernel (//kernel/extract:gather.h).
 
     Args:
       name: the target; the bundle is `NAME.bundle`.
       release: one of the RELEASES of @bedrock//third_party/linux:releases.bzl.
+      arch: the architecture it is configured and compiled for.
     """
-    source = linux_release(release)
+    source = linux_release(release, arch)
     linux_prepared_tree_run(
         name = name,
         testonly = True,
+        arch = arch,
         out = name + ".bundle",
         command = [
             "{root}/$(execpath //kernel/extract:bundle)",

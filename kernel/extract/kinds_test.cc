@@ -5,6 +5,7 @@
 // once its line is gone. What the engine makes of a refusal: analysis_test.
 #include "kernel/extract/kinds.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <memory>
 #include <optional>
@@ -88,7 +89,6 @@ TEST(KindsTest, AKindInNoTableIsRefused) {
            {"void f(int *p) { _Defer *p = 1; }", "statement DeferStmt"},
            {"void f(void *p) { goto *p; l: p = &&l; }",
             "statement IndirectGotoStmt"},
-           {"void *f(void) { l: return &&l; }", "statement AddrLabelExpr"},
            {"union u { int *p; }; union u f(int *p) { return (union u)p; }",
             "cast ToUnion"},
            {"int f(void) { return __extension__ 1; }",
@@ -294,6 +294,9 @@ void builtins(char *s, const char *t, unsigned n, ...) {
   n += __builtin_expect(n, 1) + __builtin_bswap16(n) + __builtin_bswap32(n);
   n += __builtin_bswap64(n) + __builtin_clz(n) + __builtin_clzl(n);
   n += __builtin_clzll(n) + __builtin_ctzl(n) + __builtin_strlen(s);
+  n += __builtin_ctz(n) + __builtin_ctzll(n) + __builtin_ffs(n);
+  n += __builtin_ffsl(n) + __builtin_ffsll(n);
+  n += ({ __label__ here; here: (unsigned long)&&here; });
   n += __builtin_memcmp(s, t, 1);
   __builtin_memcpy(s, t, 1);
   __builtin_prefetch(__builtin_return_address(0));
@@ -383,16 +386,26 @@ TEST(KindsTest, AKindWhoseLineIsGoneIsRefused) {
   units.push_back(Parse(kEveryKind, KernelFlags()));
   units.push_back(
       Parse("void plain(char c) {}", {"-std=gnu11", "-fms-anonymous-structs"}));
+  // What arm64 is compiled with (arch/arm64/Makefile).
+  units.push_back(
+      Parse("void on_arm64(void) {}",
+            {"-std=gnu11", "--target=aarch64-linux-gnu",
+             "-fstack-protector-strong", "-mbranch-protection=pac-ret+bti"}));
   for (const std::unique_ptr<clang::ASTUnit> &unit : units) {
     ASSERT_NE(unit, nullptr);
     EXPECT_EQ(UnlistedIn(*unit, EngineKinds()), std::nullopt);
   }
+  auto is_used = [&](const ListedKinds &listed) {
+    return std::ranges::any_of(units, [&](const auto &unit) {
+      return UnlistedIn(*unit, listed).has_value();
+    });
+  };
   std::vector<std::string> unused;
   for (size_t table = 0; table < kKindTables; ++table) {
     for (unsigned kind : EngineKinds().kinds[table]) {
       ListedKinds listed = EngineKinds();
       listed.kinds[table].erase(kind);
-      if (!UnlistedIn(*units[0], listed) && !UnlistedIn(*units[1], listed)) {
+      if (!is_used(listed)) {
         unused.push_back(absl::StrCat("table ", table, " kind ", kind));
       }
     }
@@ -400,7 +413,7 @@ TEST(KindsTest, AKindWhoseLineIsGoneIsRefused) {
   for (const std::string &option : EngineKinds().options) {
     ListedKinds listed = EngineKinds();
     listed.options.erase(option);
-    if (!UnlistedIn(*units[0], listed) && !UnlistedIn(*units[1], listed)) {
+    if (!is_used(listed)) {
       unused.push_back(option);
     }
   }

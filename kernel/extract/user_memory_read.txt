@@ -14,8 +14,8 @@
 # Not a list of what is let by: it grows when fs/fuse calls something new.
 # shrink-only: no
 
-read copy_to_user | out 1 | include/linux/uaccess.h:copy_to_user include/linux/uaccess.h:_inline_copy_to_user lib/usercopy.c:_copy_to_user arch/x86/include/asm/uaccess_64.h:raw_copy_to_user arch/x86/include/asm/uaccess_64.h:copy_user_generic | copies as many bytes as it is told from its second argument, and no others
-read copy_from_user | in | include/linux/uaccess.h:copy_from_user include/linux/uaccess.h:_inline_copy_from_user lib/usercopy.c:_copy_from_user arch/x86/include/asm/uaccess_64.h:raw_copy_from_user arch/x86/include/asm/uaccess_64.h:copy_user_generic | copies the other way, and clears what it did not get
+read copy_to_user | out 1 | include/linux/uaccess.h:copy_to_user include/linux/uaccess.h:_inline_copy_to_user lib/usercopy.c:_copy_to_user | copies as many bytes as it is told from its second argument, and no others, by the architecture's raw_copy_to_user, which is taken to do so
+read copy_from_user | in | include/linux/uaccess.h:copy_from_user include/linux/uaccess.h:_inline_copy_from_user lib/usercopy.c:_copy_from_user | copies the other way, and clears what it did not get
 read iov_iter_get_pages2 | pages | lib/iov_iter.c:iov_iter_get_pages2 lib/iov_iter.c:__iov_iter_get_pages_alloc lib/iov_iter.c:want_pages_array | pins the pages of the user memory and gives them to its caller; it reads and writes none of their bytes
 read import_iovec | in | lib/iov_iter.c:import_iovec lib/iov_iter.c:__import_iovec lib/iov_iter.c:__import_iovec_ubuf lib/iov_iter.c:iovec_from_user lib/iov_iter.c:copy_iovec_from_user lib/iov_iter.c:copy_compat_iovec_from_user | copies the array of segments in, and makes an iov_iter of it
 read import_ubuf | nothing | lib/iov_iter.c:import_ubuf include/linux/uio.h:iov_iter_ubuf | makes an iov_iter of one user buffer
@@ -43,10 +43,10 @@ read fuse_dev_splice_write | inside | fs/fuse/dev.c:fuse_dev_splice_write | take
 
 digest add_to_pipe 2bfe2822d5658483909e803fedacd72f8afd5dfee0bfbe359c889b66f3235b2a
 digest add_to_pipe dc859c6af57cbe5947ae10df68a6d835f41dc22ead81ef8243510d4274edad39
-digest copy_from_user 6b3467abd725c226ab0beec58607316e4451447445a8cc8cd2639c3cc05893e3
-digest copy_from_user b3d2926f16e946cf5239ad0a7109e1f06f16940d2ab1f6305516dec332e33ec8
-digest copy_to_user cc42beb2384dc91e489e1ff1dc34c394d1644240c7c8af0f1e821bb1e8d9fd72
-digest copy_to_user e4b684d16139d1a8656b960a7d6d6e3b09d5e08f72c116b53af8a8246214ed13
+digest copy_from_user 65b7b0f08019b201b73ca71318cda155770ce35cab01732ce675742c67442762
+digest copy_from_user 67249046617119fb272a15748ffdfb41d99090582d07f802a85a0aa0daa59097
+digest copy_to_user 63817bcb43ab8a108d41744ac7c047070bda560dbd8dec781e957b194eabb8f3
+digest copy_to_user e475ea99b65883d713a7bb4090ac6ca038fb980f9d5e04a79a1eb531e6c2404e
 digest fuse_copy_fill de3181d11b218d2ced4d8e48adce5826a6025303ef4ed67852adf76479b3b2a1
 digest fuse_copy_fill dea1f853c1046231d34b1c107aefab9f052c95729414bda41eaf3450fa96e0d9
 digest fuse_copy_finish 30c141de8ac897258d6c534ed8b872937ad4eec3277c2e9bac380a7a2812307d

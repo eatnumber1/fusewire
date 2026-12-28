@@ -93,8 +93,11 @@ class ShellLexer {
   char quote_ = 0;
 };
 
+// Some architectures are compiled with -ffreestanding, by which Clang no longer
+// knows memcpy and memset for the functions of C, which the kernel's are.
 bool IsDroppedOption(const std::string &word) {
-  return word == "-c" || absl::StartsWith(word, "-Wp,");
+  return word == "-c" || word == "-ffreestanding" ||
+         absl::StartsWith(word, "-Wp,");
 }
 
 }  // namespace

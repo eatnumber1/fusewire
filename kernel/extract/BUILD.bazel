@@ -376,6 +376,8 @@ cc_test(
     tags = ["clang_libraries"],
     deps = [
         ":analysis_fixture",
+        ":analysis_lib",
+        "@absl//absl/status:status_matchers",
         "@absl//absl/strings",
         "@googletest//:gtest",
         "@googletest//:gtest_main",
@@ -400,6 +402,8 @@ cc_library(
     visibility = ["//visibility:private"],
     deps = [
         ":analysis_lib",
+        "//third_party/clang:analysis",
+        "//third_party/clang:tooling",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
     ],
@@ -659,6 +663,7 @@ cc_library(
     tags = ["clang_libraries"],
     visibility = ["//visibility:private"],
     deps = [
+        ":bit_ops_lib",
         ":path_runner_lib",
         ":program_lib",
         ":read_functions_lib",
@@ -668,6 +673,15 @@ cc_library(
         "@absl//absl/container:btree",
         "@absl//absl/strings",
     ],
+)
+
+# The kernel's functions of one bit, by their names (bit_ops.h).
+cc_library(
+    name = "bit_ops_lib",
+    srcs = ["bit_ops.cc"],
+    hdrs = ["bit_ops.h"],
+    visibility = ["//visibility:private"],
+    deps = ["@absl//absl/strings"],
 )
 
 # How much of a request a read of /dev/fuse copies (read_request.h).
@@ -696,6 +710,7 @@ cc_library(
     tags = ["clang_libraries"],
     visibility = ["//visibility:private"],
     deps = [
+        ":bit_ops_lib",
         ":path_runner_lib",
         ":program_lib",
         "//third_party/clang:analysis",
@@ -880,6 +895,24 @@ cc_test(
     ],
 )
 
+# How the rows of a reply write what the source says (written.h).
+cc_library(
+    name = "written_lib",
+    srcs = ["written.cc"],
+    hdrs = ["written.h"],
+    tags = ["clang_libraries"],
+    visibility = ["//visibility:private"],
+    deps = [
+        ":kinds_lib",
+        ":program_lib",
+        "//third_party/clang:analysis",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/base:nullability",
+        "@absl//absl/container:btree",
+        "@absl//absl/strings",
+    ],
+)
+
 # What a function comes to on each side of a condition (outcomes.h).
 cc_library(
     name = "outcomes_lib",
@@ -889,6 +922,7 @@ cc_library(
     visibility = ["//visibility:private"],
     deps = [
         ":program_lib",
+        ":written_lib",
         "//third_party/clang:analysis",
         "@absl//absl/algorithm:container",
         "@absl//absl/base:nullability",
@@ -907,8 +941,10 @@ cc_library(
     tags = ["clang_libraries"],
     visibility = ["//visibility:private"],
     deps = [
+        ":kinds_lib",
         ":outcomes_lib",
         ":program_lib",
+        ":written_lib",
         "//third_party/clang:analysis",
         "@absl//absl/algorithm:container",
         "@absl//absl/base:nullability",
@@ -936,6 +972,7 @@ cc_library(
         ":program_lib",
         ":read_functions_lib",
         ":said_lib",
+        ":written_lib",
         "//third_party/clang:analysis",
         "@absl//absl/algorithm:container",
         "@absl//absl/base:nullability",

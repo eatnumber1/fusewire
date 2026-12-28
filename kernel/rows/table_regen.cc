@@ -2,10 +2,14 @@
 // Regenerates the checked-in table and conditions of a reply (table.txt,
 // reply_conditions.txt) from the rows the kernels give (`bazel run
 // //kernel/rows:table_regen`); each file's header, which a person edits,
-// is kept. The arguments are the rows files of the kernels. table_check_test
-// says when the files are stale.
+// is kept. The arguments are the rows files of the kernels; then `--`, and for
+// each other architecture `RELEASE ARCHITECTURE`, its rows file and x86-64's,
+// from which architectures.txt is made. table_check_test says when the files
+// are stale.
+#include <algorithm>
 #include <cstddef>
 #include <cstdio>
+#include <iterator>
 #include <span>
 #include <string>
 #include <utility>
@@ -17,6 +21,7 @@
 #include "absl/strings/str_format.h"
 #include "bedrock/environment.h"
 #include "bedrock/span_of.h"
+#include "bedrock/status.h"
 #include "bedrock/testonly/files.h"
 #include "kernel/extract/table.h"
 
@@ -31,11 +36,40 @@ absl::Status Rewrite(const std::string &path,
   return WriteStringToFile(path, file);
 }
 
-absl::Status Regenerate(const std::vector<std::string> &rows_files) {
+// The same of architectures.txt, from what is after the `--`.
+absl::Status RewriteArchitectures(const std::string &path,
+                                  std::span<const std::string> arguments) {
+  // `RELEASE ARCHITECTURE` and two files.
+  constexpr size_t kEach = 3;
+  std::vector<std::string> texts;
+  for (size_t at = 0; at + kEach <= arguments.size(); at += kEach) {
+    for (const std::string &file : arguments.subspan(at + 1, kEach - 1)) {
+      ASSIGN_OR_RETURN(std::string text, ReadFileToString(file));
+      texts.push_back(std::move(text));
+    }
+  }
+  std::vector<ArchitectureRows> architectures;
+  for (size_t i = 0; i + 1 < texts.size(); i += 2) {
+    architectures.push_back({.name = arguments[i / 2 * kEach],
+                             .rows = texts[i],
+                             .x86_64 = texts[i + 1]});
+  }
+  ASSIGN_OR_RETURN(std::string old, ReadFileToString(path));
+  return WriteStringToFile(path, ArchitecturesFile(old, architectures));
+}
+
+absl::Status Regenerate(std::span<const std::string> arguments) {
+  auto rest = std::ranges::find(arguments, "--");
+  if (rest == arguments.end()) {
+    return bedrock::InvalidArgumentErrorBuilder() << "no `--` in the arguments";
+  }
+  auto count = static_cast<size_t>(std::distance(arguments.begin(), rest));
+  std::span<const std::string> rows_files = arguments.first(count);
   ASSIGN_OR_RETURN(auto environment, ReadEnvironment());
   auto workspace = environment.find("BUILD_WORKSPACE_DIRECTORY");
   if (workspace == environment.end() || workspace->second.empty()) {
-    return absl::FailedPreconditionError("run it with `bazel run`");
+    return bedrock::FailedPreconditionErrorBuilder()
+           << "run it with `bazel run`";
   }
   std::vector<std::string> texts;
   for (const std::string &path : rows_files) {
@@ -45,8 +79,10 @@ absl::Status Regenerate(const std::vector<std::string> &rows_files) {
   std::string directory = absl::StrCat(workspace->second, "/kernel/extract/");
   RETURN_IF_ERROR(
       Rewrite(absl::StrCat(directory, "table.txt"), texts, RowKind::kTable));
-  return Rewrite(absl::StrCat(directory, "reply_conditions.txt"), texts,
-                 RowKind::kCondition);
+  RETURN_IF_ERROR(Rewrite(absl::StrCat(directory, "reply_conditions.txt"),
+                          texts, RowKind::kCondition));
+  return RewriteArchitectures(absl::StrCat(directory, "architectures.txt"),
+                              arguments.subspan(count + 1));
 }
 
 }  // namespace

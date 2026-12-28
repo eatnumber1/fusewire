@@ -400,6 +400,15 @@ what a release changed is what starts or ends there.
 [releases.h](/kernel/extract/releases.h) gives the distinct tables of the file.
 `table_check_test` fails when it is not what the kernels give, byte for byte.
 
+The table is x86-64's. The analysis reads a kernel that is compiled for any
+architecture, as "the developer of a fuse library using fusewire will need to
+implement" what is specific to one (russ, 2026-12-28). The number of an error,
+a flag of an open or the size of a page is in a row by its name, and its `value`
+row has the number. The oldest and the newest release are also analysed for
+arm64 and for 32-bit big-endian MIPS, and
+[architectures.txt](/kernel/extract/architectures.txt) has the rows that differ:
+none on arm64, and on MIPS such numbers and what 32 bits change.
+
 **It fails, and does not guess.** There is no table while the analysis cannot
 derive all of it: the build fails with each place that it could not follow, and
 why. Then the analysis is taught to follow it (russ, 2026-12-28: "Future

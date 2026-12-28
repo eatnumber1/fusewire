@@ -25,6 +25,17 @@ using ::testing::Field;
 using ::testing::HasSubstr;
 using ::testing::Optional;
 
+// No proof: a file's text has no model to prove against. None tried.
+TEST(ArchitecturesFileTest, HasWhatIsNotAsOnX8664) {
+  std::vector<ArchitectureRows> architectures = {
+      {.name = "6.14 arm64", .rows = "6.14 a\n", .x86_64 = "6.14 a\n"},
+      {.name = "6.14 mips",
+       .rows = "6.14 a\n6.14 c\n",
+       .x86_64 = "6.14 b\n6.14 a\n"}};
+  EXPECT_EQ(ArchitecturesFile("# header\n6.13 mips\n- 6.13 a\n", architectures),
+            "# header\n6.14 arm64\n6.14 mips\n- 6.14 b\n+ 6.14 c\n");
+}
+
 TEST(TableTest, TheSameTablesHaveNoDiff) {
   EXPECT_EQ(DiffTable("a\nb\n", "b\na\n"), "");
 }
