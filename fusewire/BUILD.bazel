@@ -66,6 +66,10 @@ cc_library(
     name = "fuse_wire",
     hdrs = ["fuse_wire.h"],
     srcs = ["fuse_wire.cc"],
+    # It includes only headers of its direct deps. The first include of
+    # :linux_uapi_fuse that this checks, so it holds system_header to naming the
+    # header in a module map.
+    features = ["layering_check"],
     visibility = ["//visibility:public"],
     deps = [
       "@bedrock//bedrock:span_of",
