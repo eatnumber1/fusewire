@@ -127,7 +127,7 @@ absl::Status AddLine(std::string_view line, std::string_view kernel,
   std::string_view rest = line;
   if (absl::ConsumePrefix(&rest, "read ")) {
     std::vector<std::string> fields = absl::StrSplit(rest, " | ");
-    constexpr size_t kFields = 4;
+    constexpr size_t kFields = 4;  // `read NAME | DOES | FILE:FUNC | WORDS`
     if (fields.size() != kFields) {
       return InvalidArgumentErrorBuilder()
              << "not `read NAME | DOES | FILE:FUNC | WORDS`: " << line;
@@ -139,7 +139,7 @@ absl::Status AddLine(std::string_view line, std::string_view kernel,
     return absl::OkStatus();
   }
   std::vector<std::string> words = absl::StrSplit(line, ' ');
-  constexpr size_t kWords = 3;
+  constexpr size_t kWords = 3;  // `KERNEL NAME DIGEST`
   if (words.size() != kWords) {
     return InvalidArgumentErrorBuilder()
            << "not `KERNEL NAME DIGEST`: " << line;

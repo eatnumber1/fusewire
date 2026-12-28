@@ -193,8 +193,7 @@ dcfs::EntryReply WireEntry(const Entry &entry) {
 // one goes on.
 absl::StatusOr<size_t> Hold(KernelHolds &holds, Entry entry,
                             std::span<char> out) {
-  ABSL_ASSIGN_OR_RETURN(size_t size,
-                        Put(dcfs::EncodeEntry(WireEntry(entry)), out));
+  ASSIGN_OR_RETURN(size_t size, Put(dcfs::EncodeEntry(WireEntry(entry)), out));
   if (entry.node != nullptr) {
     holds.AddLookup(entry.id, TypeOf(entry), std::move(entry.node));
   }
@@ -213,24 +212,23 @@ absl::StatusOr<dcfs::OpenReply> Hold(KernelHolds &holds, Opened open) {
 absl::StatusOr<size_t> Answer(KernelHolds &holds, Entry entry,
                               const dcfs::LookupRequest &,
                               std::span<char> out) {
-  ABSL_RETURN_IF_ERROR(Check(entry));
+  RETURN_IF_ERROR(Check(entry));
   return Hold(holds, std::move(entry), out);
 }
 absl::StatusOr<size_t> Answer(KernelHolds &holds, Entry entry,
                               const auto &request, std::span<char> out) {
-  ABSL_RETURN_IF_ERROR(CheckMade(holds, entry, request));
+  RETURN_IF_ERROR(CheckMade(holds, entry, request));
   return Hold(holds, std::move(entry), out);
 }
 absl::StatusOr<size_t> Answer(KernelHolds &holds, Opened open, const auto &,
                               std::span<char> out) {
-  ABSL_ASSIGN_OR_RETURN(dcfs::OpenReply reply, Hold(holds, std::move(open)));
+  ASSIGN_OR_RETURN(dcfs::OpenReply reply, Hold(holds, std::move(open)));
   return Put(dcfs::EncodeOpen(reply), out);
 }
 absl::StatusOr<size_t> Answer(KernelHolds &holds, Created created,
                               const auto &request, std::span<char> out) {
-  ABSL_RETURN_IF_ERROR(CheckMade(holds, created.entry, request));
-  ABSL_ASSIGN_OR_RETURN(dcfs::OpenReply open,
-                        Hold(holds, std::move(created.open)));
+  RETURN_IF_ERROR(CheckMade(holds, created.entry, request));
+  ASSIGN_OR_RETURN(dcfs::OpenReply open, Hold(holds, std::move(created.open)));
   dcfs::EntryReply entry = WireEntry(created.entry);
   holds.AddLookup(created.entry.id, TypeOf(created.entry),
                   std::move(created.entry.node));
@@ -278,26 +276,26 @@ absl::StatusOr<std::reference_wrapper<OpenFile>> FindFile(
 template <typename Request>
 auto Find(KernelHolds &holds, const Header &header, const Request &)
     -> absl::StatusOr<std::tuple<HeldNode>> {
-  ABSL_ASSIGN_OR_RETURN(HeldNode node, FindNode(holds, header.nodeid));
+  ASSIGN_OR_RETURN(HeldNode node, FindNode(holds, header.nodeid));
   return std::tuple(std::move(node));
 }
 template <typename Request>
   requires std::same_as<decltype(Request::fh), uint64_t>
 auto Find(KernelHolds &holds, const Header &, const Request &request)
     -> absl::StatusOr<std::tuple<std::reference_wrapper<OpenFile>>> {
-  ABSL_ASSIGN_OR_RETURN(std::reference_wrapper<OpenFile> file,
-                        FindFile(holds, request.fh));
+  ASSIGN_OR_RETURN(std::reference_wrapper<OpenFile> file,
+                   FindFile(holds, request.fh));
   return std::tuple(file);
 }
 template <typename Request>
   requires std::same_as<decltype(Request::fh), std::optional<uint64_t>>
 auto Find(KernelHolds &holds, const Header &header, const Request &request)
     -> absl::StatusOr<std::tuple<HeldNode, OpenFile *absl_nullable>> {
-  ABSL_ASSIGN_OR_RETURN(HeldNode node, FindNode(holds, header.nodeid));
+  ASSIGN_OR_RETURN(HeldNode node, FindNode(holds, header.nodeid));
   OpenFile *file = nullptr;
   if (request.fh.has_value()) {
-    ABSL_ASSIGN_OR_RETURN(std::reference_wrapper<OpenFile> found,
-                          FindFile(holds, *request.fh));
+    ASSIGN_OR_RETURN(std::reference_wrapper<OpenFile> found,
+                     FindFile(holds, *request.fh));
     file = &found.get();
   }
   return std::tuple(std::move(node), file);
@@ -324,25 +322,25 @@ absl::StatusOr<std::tuple<std::unique_ptr<OpenFile>>> Find(
 absl::StatusOr<std::tuple<HeldNode, HeldNode>> Find(
     KernelHolds &holds, const Header &header,
     const dcfs::RenameRequest &request) {
-  ABSL_ASSIGN_OR_RETURN(HeldNode from, FindNode(holds, header.nodeid));
-  ABSL_ASSIGN_OR_RETURN(HeldNode to, FindNode(holds, request.newdir));
+  ASSIGN_OR_RETURN(HeldNode from, FindNode(holds, header.nodeid));
+  ASSIGN_OR_RETURN(HeldNode to, FindNode(holds, request.newdir));
   return std::tuple(std::move(from), std::move(to));
 }
 absl::StatusOr<std::tuple<HeldNode, HeldNode>> Find(
     KernelHolds &holds, const Header &header,
     const dcfs::LinkRequest &request) {
-  ABSL_ASSIGN_OR_RETURN(HeldNode node, FindNode(holds, request.oldnodeid));
-  ABSL_ASSIGN_OR_RETURN(HeldNode parent, FindNode(holds, header.nodeid));
+  ASSIGN_OR_RETURN(HeldNode node, FindNode(holds, request.oldnodeid));
+  ASSIGN_OR_RETURN(HeldNode parent, FindNode(holds, header.nodeid));
   return std::tuple(std::move(node), std::move(parent));
 }
 absl::StatusOr<std::tuple<std::reference_wrapper<OpenFile>,
                           std::reference_wrapper<OpenFile>>>
 Find(KernelHolds &holds, const Header &,
      const dcfs::CopyFileRangeRequest &request) {
-  ABSL_ASSIGN_OR_RETURN(std::reference_wrapper<OpenFile> from,
-                        FindFile(holds, request.fh_in));
-  ABSL_ASSIGN_OR_RETURN(std::reference_wrapper<OpenFile> to,
-                        FindFile(holds, request.fh_out));
+  ASSIGN_OR_RETURN(std::reference_wrapper<OpenFile> from,
+                   FindFile(holds, request.fh_in));
+  ASSIGN_OR_RETURN(std::reference_wrapper<OpenFile> to,
+                   FindFile(holds, request.fh_out));
   return std::tuple(from, to);
 }
 

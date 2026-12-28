@@ -37,7 +37,7 @@ namespace dcfs {
 // exactly this version, so a new pin is a deliberate edit here too.
 // Pinned: KernelFactsFuseRequestsTest.TheRequestsOfAFileAreDecodedAsSent
 inline constexpr uint32_t kFuseProtocolMajor = 7;
-inline constexpr uint32_t kFuseProtocolMinor = 46;
+inline constexpr uint32_t kFuseProtocolMinor = 46;  // as said above
 
 // The sizes of the wire structs this header's encoders return, each checked
 // against the uapi struct's sizeof in fuse_wire.cc.

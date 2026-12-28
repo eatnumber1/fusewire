@@ -42,8 +42,10 @@ constexpr auto kRead = std::to_array<std::string_view>(
 // that: "... if `C`, which is `D` | then ...".
 absl::StatusOr<std::string_view> ConditionOf(std::string_view row) {
   std::vector<std::string_view> quoted = absl::StrSplit(row, '`');
+  // What the quotes split a row into: what is before, in and after the one
+  // pair, or the two.
   constexpr size_t kPlain = 3;
-  constexpr size_t kExpanded = 5;
+  constexpr size_t kExpanded = 5;  // of two pairs
   bool expanded = quoted.size() == kExpanded && quoted[2] == ", which is ";
   if (!absl::EndsWith(quoted[0], " if ") ||
       absl::EndsWith(quoted[0], " holds if ") ||

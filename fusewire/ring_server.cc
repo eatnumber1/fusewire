@@ -75,11 +75,11 @@ class RingServer::Lane {
  public:
   // Makes the ring.
   absl::Status Open(co::ThreadPool &pool) {
-    ABSL_ASSIGN_OR_RETURN(wake_, bedrock::syscalls::eventfd(0));
+    ASSIGN_OR_RETURN(wake_, bedrock::syscalls::eventfd(0));
     blocking_.emplace(pool, inbox_);
-    ABSL_ASSIGN_OR_RETURN(
-        ring_, co::Ring::Create(kRingEntries, *blocking_, wake_,
-                                [this] { inbox_.FinishAnswered(); }));
+    ASSIGN_OR_RETURN(ring_,
+                     co::Ring::Create(kRingEntries, *blocking_, wake_,
+                                      [this] { inbox_.FinishAnswered(); }));
     return absl::OkStatus();
   }
 
@@ -246,7 +246,7 @@ class RingServer::Lane {
 };
 
 absl::Status RingServer::Start(std::span<const RingThread> plan) {
-  ABSL_RETURN_IF_ERROR(messages_.Open());
+  RETURN_IF_ERROR(messages_.Open());
   for (const RingThread &thread : plan) {
     bool reads_device = &thread == &plan.front();
     {

@@ -28,8 +28,8 @@ a small tree that keeps every message it reads.
 
 ## What the kernel does
 
-`//kernel` has what the kernel's own FUSE client sends and accepts, read from its
-source, for Linux 6.12.122, 6.18.68 and 7.3.9.
+`//kernel` has what the kernel's own FUSE client sends and accepts, read from
+its source, for Linux 6.12.122, 6.18.68 and 7.3.9.
 
 | Package | What it has |
 | --- | --- |
@@ -52,9 +52,9 @@ fusewire decodes has neither a proof nor a reason in
 [unproved.txt](proofs/unproved.txt).
 
 The analysed kernels and Clang's libraries come from dircachefs, the guests and
-their kernels from bedrock, and the rule that tests a file system in a guest from
-fsgauntlet. Only fusewire's own build depends on dircachefs and fsgauntlet. A
-project that uses fusewire gets neither.
+their kernels from bedrock, and the rule that tests a file system in a guest
+from fsgauntlet. Only fusewire's own build depends on dircachefs and fsgauntlet.
+A project that uses fusewire gets neither.
 
 The code is still in the C++ namespace `dcfs`, and `fuse_mount` still names the
 file system type `fuse.dcfs`. A comment that names a file of `docs/`, `dcfs/` or
@@ -101,14 +101,14 @@ and an include `"fusewire/fuse_wire.h"`.
 ## Tests
 
 `bazel test //...` runs the tests that need neither root nor a kernel. The tests
-of `fuse_request` and `session_loop` need both. They are in dircachefs, which has
-the harness that boots a kernel for them.
-`--config=sanitize` adds the address and undefined-behaviour sanitizers. They
-leave out the proofs and what needs Clang.
+of `fuse_request` and `session_loop` need both. They are in dircachefs, which
+has the harness that boots a kernel for them. `--config=sanitize` adds the
+address and undefined-behaviour sanitizers. They leave out the proofs and what
+needs Clang.
 
 Without BuildBuddy the first run compiles Clang, which takes long. To leave out
-what needs it, add `--build_tag_filters=-clang_libraries
---test_tag_filters=-clang_libraries`.
+what needs it, add
+`--build_tag_filters=-clang_libraries --test_tag_filters=-clang_libraries`.
 
 `bazel coverage //fusewire/...` measures what the tests and the guests run of
 `fusewire/`. CI's check `coverage` fails if that falls below
@@ -121,7 +121,7 @@ lowers the floor. When tests raise it, raise the floor to what the check prints.
 Its key stays out of this repository: put these lines in your `~/.bazelrc`, the
 last one to make it the default.
 
-```
+```text
 common:remote --remote_header=x-buildbuddy-api-key=KEY
 common:remote --bes_header=x-buildbuddy-api-key=KEY
 common --config=remote
@@ -134,9 +134,10 @@ repository has the secret `BUILDBUDDY_API_KEY`, and on its runner when not.
 ## The rules
 
 `AGENTS.md` has the rules of this project. It is generated: a shared rule is
-changed in [groundrules](https://github.com/eatnumber1/groundrules), and what is
-fusewire's own in `docs/rules/_agents.md`. To take newer rules, move the pin of
-groundrules in `MODULE.bazel`. After either change:
+changed in
+[bedrock](https://github.com/eatnumber1/bedrock/blob/main/groundrules/README.md),
+and what is fusewire's own in `docs/rules/_agents.md`. To take newer rules, move
+the pin of bedrock in `MODULE.bazel`. After either change:
 
 ```sh
 bazel build //docs/rules:agents
@@ -144,6 +145,21 @@ install -m 644 bazel-bin/docs/rules/agents.md AGENTS.md
 ```
 
 `//docs/rules:agents_current_test` fails until that is done.
+
+[Programs](https://github.com/eatnumber1/bedrock/blob/main/groundrules/README.md#the-checks-of-the-files)
+check some of the rules. Each build runs them on its C and C++, and CI runs them
+on every file. To do that here:
+
+```sh
+bazel run @bedrock//checks:tree_checks
+```
+
+`source_checks.txt` lists what was there before a check came. It only shrinks.
+
+CI also reads the commits of a pull request, with the
+[Weakens check](https://github.com/eatnumber1/bedrock/blob/main/groundrules/README.md#the-weakens-check)
+(`weakens.conf` says what are tests here) and the
+[checks of messages and lists](https://github.com/eatnumber1/bedrock/blob/main/groundrules/README.md#the-other-checks-of-a-range).
 
 ## Submitting a change
 
@@ -154,9 +170,10 @@ top of `main` and of the pull requests ahead of it, and submits its commits by a
 rebase: each keeps its message, but its id changes. So it holds only its own
 commits, each fit for `main`.
 
-- A push takes the label off (`.github/workflows/submit-label.yml`). Set it again
-  once the new commits are reviewed and that run has ended. If the run failed, run
-  it again first: until it passes, the queue doesn't take the pull request.
+- A push takes the label off (`.github/workflows/submit-label.yml`). Set it
+  again once the new commits are reviewed and that run has ended. If the run
+  failed, run it again first: until it passes, the queue doesn't take the pull
+  request.
 - CI fails if that rebase would give other files than the branch has, as when a
   merge commit resolved a conflict. Rebase the branch on `main` then.
 - The queue takes no pull request from a fork, because its tests could read the

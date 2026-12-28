@@ -49,7 +49,7 @@ constexpr std::string_view kState = "fuse_copy_state";
 constexpr unsigned kCopyArguments = 3;
 // What gives a list of links, and by its last argument how many (dev.c).
 constexpr std::string_view kDequeue = "fuse_dequeue_forget";
-constexpr unsigned kDequeueArguments = 3;
+constexpr unsigned kDequeueArguments = 3;  // the queue, how many, the count
 constexpr std::string_view kFree = "kfree";
 // Lets go of the page the last copy was to, and copies nothing (dev.c).
 constexpr std::string_view kFinish = "fuse_copy_finish";
@@ -576,7 +576,7 @@ class Wire {
   // ...); head = p->next; kfree(p); }`, those four in that order: a copy for
   // each link of the list, as many as the header's len and the struct say.
   bool Loop(const clang::WhileStmt *absl_nonnull s) {
-    constexpr size_t kSteps = 4;
+    constexpr size_t kSteps = 4;  // the four above
     std::vector<const Stmt *> steps = StepsOf(s->getBody());
     if (counted_field_ == nullptr || items_.empty() ||
         Named(s->getCond()) != list_ || steps.size() != kSteps) {

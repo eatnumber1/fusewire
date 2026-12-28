@@ -236,7 +236,7 @@ class NamespacedProcess {
 
  private:
   static absl::Status Drop(CapabilitySet dropped) {
-    ABSL_ASSIGN_OR_RETURN(syscalls::CapabilitySets mine, syscalls::capget());
+    ASSIGN_OR_RETURN(syscalls::CapabilitySets mine, syscalls::capget());
     mine.effective = CapabilitySet::FromKernel(mine.effective.ToKernel() &
                                                ~dropped.ToKernel());
     return syscalls::capset(mine);

@@ -28,6 +28,7 @@ namespace dcfs {
 namespace {
 
 constexpr uint32_t kAny32 = std::numeric_limits<uint32_t>::max();
+// What is less than a second.
 constexpr uint64_t kLargestNanoseconds = 999'999'999;
 
 uint64_t Any(std::string_view what, uint64_t most) {
@@ -38,9 +39,9 @@ uint64_t Any(std::string_view what, uint64_t most) {
 
 // include/linux/kdev_t.h:new_encode_dev (Linux v6.12 and v7.3-rc7).
 uint32_t NewEncodeDev(uint32_t major, uint32_t minor) {
-  constexpr uint32_t kLowMinor = 0xff;
-  constexpr int kMajorAt = 8;
-  constexpr int kHighMinorBy = 12;
+  constexpr uint32_t kLowMinor = 0xff;  // `minor & 0xff` there
+  constexpr int kMajorAt = 8;           // `major << 8` there
+  constexpr int kHighMinorBy = 12;      // `(minor & ~0xff) << 12` there
   return (minor & kLowMinor) | (major << kMajorAt) |
          ((minor & ~kLowMinor) << kHighMinorBy);
 }
@@ -49,7 +50,7 @@ void CheckAttr() {
   // The kernel's own ranges: 12 and 20 bits (MINORBITS), and u32 for nlink and
   // blksize (include/linux/stat.h:struct kstat).
   constexpr uint32_t kLargestMajor = 0xfff;
-  constexpr uint32_t kLargestMinor = 0xfffff;
+  constexpr uint32_t kLargestMinor = 0xfffff;  // MINORBITS
   auto major = static_cast<uint32_t>(Any("major", kLargestMajor));
   auto minor = static_cast<uint32_t>(Any("minor", kLargestMinor));
   struct stat st = {};

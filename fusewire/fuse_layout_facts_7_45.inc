@@ -16,6 +16,7 @@
 namespace dcfs {
 namespace {
 
+// The minor of each: the changelog at the top of linux/fuse.h.
 inline constexpr std::array kLateFacts = {
     ConstantFact("FUSE_COPY_FILE_RANGE_64", FUSE_COPY_FILE_RANGE_64, 45),
     StructFact("fuse_copy_file_range_out", sizeof(fuse_copy_file_range_out),

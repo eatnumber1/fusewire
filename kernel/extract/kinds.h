@@ -43,7 +43,7 @@ enum class KindTable : size_t {
   kCfgElement,       // clang::CFGElement::Kind
   kCfgTerminator,    // clang::Stmt::StmtClass
 };
-inline constexpr size_t kKindTables = 13;
+inline constexpr size_t kKindTables = 13;  // the enumerators of KindTable
 
 // The kinds listed, as each table's enumerators, and the language options, as
 // the flags of Clang's frontend without their values (`-fwrapv`).

@@ -26,7 +26,7 @@ namespace fusewire {
 
 absl::StatusOr<ConnectionAbort> ConnectionAbort::Open(uint32_t connection) {
   // Not bedrock::MountFusectl's, which is read-only.
-  ABSL_ASSIGN_OR_RETURN(
+  ASSIGN_OR_RETURN(
       bedrock::FileDescriptor fusectl,
       bedrock::MountDetached(
           "fusectl", MOUNT_ATTR_NOSUID | MOUNT_ATTR_NODEV | MOUNT_ATTR_NOEXEC),
@@ -36,10 +36,9 @@ absl::StatusOr<ConnectionAbort> ConnectionAbort::Open(uint32_t connection) {
 
 absl::StatusOr<ConnectionAbort> ConnectionAbort::OpenIn(
     const bedrock::FileDescriptor &fusectl, uint32_t connection) {
-  ABSL_ASSIGN_OR_RETURN(
-      bedrock::FileDescriptor file,
-      bedrock::BackingOpenat(fusectl, absl::StrCat(connection, "/abort"),
-                             O_WRONLY));
+  ASSIGN_OR_RETURN(bedrock::FileDescriptor file,
+                   bedrock::BackingOpenat(
+                       fusectl, absl::StrCat(connection, "/abort"), O_WRONLY));
   return ConnectionAbort(std::move(file));
 }
 
