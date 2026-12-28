@@ -295,6 +295,7 @@ void builtins(char *s, const char *t, unsigned n, ...) {
   n += __builtin_bswap64(n) + __builtin_clz(n) + __builtin_clzl(n);
   n += __builtin_clzll(n) + __builtin_ctzl(n) + __builtin_strlen(s);
   n += __builtin_memcmp(s, t, 1);
+  __builtin_memcpy(s, t, 1);
   __builtin_prefetch(__builtin_return_address(0));
   __builtin_prefetch(__builtin_frame_address(0));
   if (__builtin_add_overflow(n, 1, &n) || __builtin_sub_overflow(n, 1, &n) ||

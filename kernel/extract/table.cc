@@ -11,15 +11,17 @@
 #include <utility>
 #include <vector>
 
-#include "absl/container/btree_map.h"
+#include "absl/container/btree_set.h"
 #include "absl/status/status.h"
+#include "absl/status/status_macros.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/match.h"
 #include "absl/strings/numbers.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_join.h"
 #include "absl/strings/str_split.h"
-#include "kernel/extract/op_compare.h"
+#include "bedrock/status.h"
+#include "kernel/extract/releases.h"
 
 namespace dcfs {
 namespace {
@@ -31,6 +33,17 @@ std::vector<std::string> SortedLines(std::string_view text) {
   }
   std::ranges::sort(lines);
   return lines;
+}
+
+// Whether `row` has `text` where no backtick is open, which quotes C source.
+bool SaysOutsideQuotes(std::string_view row, std::string_view text) {
+  for (size_t at = row.find(text); at != std::string_view::npos;
+       at = row.find(text, at + 1)) {
+    if (std::ranges::count(row.substr(0, at), '`') % 2 == 0) {
+      return true;
+    }
+  }
+  return false;
 }
 
 }  // namespace
@@ -60,50 +73,33 @@ absl::StatusOr<std::optional<OpField>> OpFieldOf(std::string_view row) {
   return std::nullopt;
 }
 
-absl::StatusOr<std::string> IncompleteRow(std::string_view kernel,
-                                          std::span<const std::string> rows) {
-  absl::btree_map<int64_t, std::string> opcodes;
-  int unnamed = 0;
+absl::Status AllDerived(std::string_view kernel,
+                        std::span<const std::string> rows) {
+  std::string missing;
   for (std::string_view row : rows) {
-    if (KindOf(row) != RowKind::kRefusal &&
-        !absl::StrContains(row, kHandBuiltRow) &&
-        (!absl::StrContains(row, kUnfilledRow) ||
-         absl::StrContains(row, kUnsent))) {
-      continue;
+    if (SaysOutsideQuotes(row, " not derived") ||
+        SaysOutsideQuotes(row, " not modelled") ||
+        (absl::StrContains(row, kUnfilledRow) &&
+         !absl::StrContains(row, kUnsent))) {
+      absl::StrAppend(&missing, "\n", row);
     }
-    absl::StatusOr<std::optional<OpField>> op = OpFieldOf(row);
-    if (!op.ok()) {
-      return op.status();
-    }
-    if (!op->has_value()) {
-      ++unnamed;
-      continue;
-    }
-    opcodes.try_emplace((*op)->value, (*op)->text);
   }
-  std::vector<std::string_view> names;
-  names.reserve(opcodes.size());
-  for (const auto &[number, name] : opcodes) {
-    names.push_back(name);
+  if (missing.empty()) {
+    return absl::OkStatus();
   }
-  return absl::StrCat(kernel, " incomplete opcodes: ",
-                      names.empty() ? "-" : absl::StrJoin(names, " "),
-                      " | rows naming no opcode: ", unnamed);
+  return bedrock::FailedPreconditionErrorBuilder()
+         << kernel
+         << ": the analysis cannot derive all of the table:" << missing;
 }
 
 RowKind KindOf(std::string_view line) {
-  if (absl::StrContains(line, kAskedRow)) {
-    return RowKind::kCondition;
-  }
-  return absl::StrContains(line, " not derived") &&
-                 !absl::StrContains(line, " compat not derived") &&
-                 !absl::StrContains(line, kHandBuiltRow)
-             ? RowKind::kRefusal
-             : RowKind::kTable;
+  return absl::StrContains(line, kAskedRow) ? RowKind::kCondition
+                                            : RowKind::kTable;
 }
 
-std::string BuildFile(std::string_view old_file,
-                      const std::vector<std::string> &row_texts, RowKind kind) {
+absl::StatusOr<std::string> BuildFile(std::string_view old_file,
+                                      const std::vector<std::string> &row_texts,
+                                      RowKind kind) {
   std::string header;
   for (std::string_view line :
        absl::StrSplit(old_file, '\n', absl::SkipEmpty())) {
@@ -111,34 +107,29 @@ std::string BuildFile(std::string_view old_file,
       absl::StrAppend(&header, line, "\n");
     }
   }
-  std::vector<std::string> rows;
+  std::vector<ReleaseTable> tables;
   for (const std::string &text : row_texts) {
+    absl::btree_set<std::string_view> names;
+    std::vector<std::string> rows;
     for (std::string_view line :
          absl::StrSplit(text, '\n', absl::SkipEmpty())) {
+      std::pair<std::string_view, std::string_view> parts =
+          absl::StrSplit(line, absl::MaxSplits(' ', 1));
+      names.insert(parts.first);
       if (KindOf(line) == kind) {
-        rows.emplace_back(line);
+        rows.emplace_back(parts.second);
       }
     }
-  }
-  if (kind == RowKind::kTable) {
-    for (std::string &row : OpCompareRows(row_texts)) {
-      rows.push_back(std::move(row));
+    if (names.size() != 1) {
+      return bedrock::InvalidArgumentErrorBuilder()
+             << "the rows of one kernel are of these: "
+             << absl::StrJoin(names, ", ");
     }
+    ASSIGN_OR_RETURN(Release release, ParseRelease(*names.begin()));
+    tables.push_back({.releases = {release}, .rows = std::move(rows)});
   }
-  std::ranges::sort(rows);
-  std::string file = header;
-  for (const std::string &row : rows) {
-    absl::StrAppend(&file, row, "\n");
-  }
-  return file;
-}
-
-Rebuilt Rebuild(std::string_view old_file,
-                const std::vector<std::string> &row_texts, RowKind kind) {
-  std::string file = BuildFile(old_file, row_texts, kind);
-  std::string report =
-      kind == RowKind::kTable ? OpChanges(old_file, file) : std::string();
-  return {.file = std::move(file), .report = std::move(report)};
+  ASSIGN_OR_RETURN(std::string rows, MergeTables(tables));
+  return absl::StrCat(header, rows);
 }
 
 std::string DiffTable(std::string_view expected, std::string_view actual) {

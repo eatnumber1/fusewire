@@ -379,6 +379,7 @@ constexpr auto kBuiltinFunctions = std::to_array<Line>({
     {ID::BI__builtin_sub_overflow, kEmitsEach},
     {ID::BI__builtin_mul_overflow, kEmitsEach},
     {ID::BI__builtin_memcmp, kLibraryCall},
+    {ID::BI__builtin_memcpy, kEmitsEach},
     {ID::BI__builtin_strlen, kLibraryCall},
     {ID::BImemchr, kLibraryCall},
     {ID::BImemcmp, kLibraryCall},

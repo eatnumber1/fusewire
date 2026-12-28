@@ -10,30 +10,54 @@
 
 #include <array>
 #include <cstddef>
+#include <iterator>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
-#include "absl/container/btree_map.h"
+#include "absl/algorithm/container.h"
+#include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/match.h"
 #include "absl/strings/numbers.h"
 #include "absl/strings/str_split.h"
+#include "absl/strings/strip.h"
 #include "bedrock/testonly/files.h"
 #include "fusewire/testonly/test_environment.h"
+#include "gmock/gmock.h"
 #include "gtest/gtest.h"
+#include "kernel/extract/releases.h"
 
 namespace fusewire {
 namespace {
 
 constexpr size_t kOpInSize = sizeof(fuse_uring_req_header::op_in);
-// The kernels before 6.14 have no ring.
-constexpr std::string_view kNoRing = "6.12.";
+// The first release with a ring.
+constexpr dcfs::Release kFirstRing = {.version = 6, .minor = 14};
 constexpr int kFewestRows = 50;
-// The kernels of the table that have a ring: 6.18 and 7.3.
-constexpr int kRings = 2;
-constexpr int kKernels = 3;
+
+// The distinct tables of the file, at least one.
+std::vector<dcfs::ReleaseTable> Tables() {
+  absl::StatusOr<std::string> file =
+      bedrock::ReadFileToString(dcfs::RequiredVariable("TABLE"));
+  EXPECT_THAT(file, absl_testing::IsOk());
+  absl::StatusOr<std::vector<dcfs::ReleaseTable>> tables =
+      dcfs::SplitTables(file.ok() ? *file : "");
+  EXPECT_THAT(tables,
+              absl_testing::IsOkAndHolds(testing::Not(testing::IsEmpty())));
+  return tables.ok() ? *std::move(tables) : std::vector<dcfs::ReleaseTable>();
+}
+
+// Those of the kernels that have a ring.
+std::vector<dcfs::ReleaseTable> TablesWithARing() {
+  std::vector<dcfs::ReleaseTable> tables = Tables();
+  std::erase_if(tables, [](const dcfs::ReleaseTable &table) {
+    return table.releases.front() < kFirstRing;
+  });
+  EXPECT_THAT(tables, testing::Not(testing::IsEmpty()));
+  return tables;
+}
 
 // Whether the kernel puts the first argument of `in`, a row's arguments, whole
 // into `op_in`: `-` is no argument, `N[text]` is a struct of N bytes.
@@ -68,94 +92,74 @@ std::string_view InOf(std::string_view row) {
 // DecodeRingRequest reads the header from in_out, the struct from op_in and the
 // rest from the payload.
 TEST(RingSplitTest, EachPartIsWhereTheDecoderReadsIt) {
-  absl::StatusOr<std::string> table =
-      bedrock::ReadFileToString(dcfs::RequiredVariable("TABLE"));
-  ASSERT_TRUE(table.ok()) << table.status();
-  int rings = 0;
-  for (std::string_view row : absl::StrSplit(*table, '\n')) {
-    if (absl::StartsWith(row, "#") || !absl::StrContains(row, " ring fs/")) {
-      continue;
-    }
-    ++rings;
-    EXPECT_TRUE(absl::StrContains(
-        row,
-        " | in_out=in.h | op_in=in_args[0], where it has a size | "
-        "payload=in_args[1] and on, the last by pages with in_pages | "
-        "ring_ent_in_out=commit_id:in.h.unique,flags:0 | "))
-        << row;
+  for (const dcfs::ReleaseTable &table : TablesWithARing()) {
+    std::vector<std::string_view> rings;
+    absl::c_copy_if(
+        table.rows, std::back_inserter(rings),
+        [](std::string_view row) { return absl::StartsWith(row, "ring fs/"); });
+    EXPECT_THAT(
+        rings,
+        testing::ElementsAre(testing::HasSubstr(
+            " | in_out=in.h | op_in=in_args[0], where it has a size | "
+            "payload=in_args[1] and on, the last by pages with in_pages | "
+            "ring_ent_in_out=commit_id:in.h.unique,flags:0 | ")))
+        << dcfs::Name(table.releases.front());
   }
-  EXPECT_EQ(rings, kRings);
 }
 
 // What the ring's rows and those of /dev/fuse say is copied is copied whole.
 TEST(RingSplitTest, EachCopyIsOfAllThatItIsToldTo) {
-  absl::StatusOr<std::string> table =
-      bedrock::ReadFileToString(dcfs::RequiredVariable("TABLE"));
-  ASSERT_TRUE(table.ok()) << table.status();
   // What copies some bytes, those of a page and those of a request's pages; the
-  // last two are of pages in 6.12, and of folios since.
+  // last two are of pages in the older kernels, and of folios since.
   constexpr auto kCopiers =
       std::to_array<std::pair<std::string_view, std::string_view>>(
           {{"fuse_copy_one | ", "fuse_copy_one | "},
            {"fuse_copy_folio | ", "fuse_copy_page | "},
            {"fuse_copy_folios | ", "fuse_copy_pages | "},
            {"fuse_copy_args | ", "fuse_copy_args | "}});
-  for (const auto &[name, other] : kCopiers) {
-    int kernels = 0;
-    for (std::string_view row : absl::StrSplit(*table, '\n')) {
-      if (!absl::StartsWith(row, "#") &&
-          absl::StrContains(row, " whole fs/fuse/dev.c:") &&
-          (absl::StrContains(row, name) || absl::StrContains(row, other))) {
-        ++kernels;
-      }
+  for (const dcfs::ReleaseTable &table : Tables()) {
+    for (const auto &[name, other] : kCopiers) {
+      auto is_whole = [&](std::string_view row) {
+        return absl::ConsumePrefix(&row, "whole fs/fuse/dev.c:") &&
+               (absl::StartsWith(row, name) || absl::StartsWith(row, other));
+      };
+      EXPECT_EQ(absl::c_count_if(table.rows, is_whole), 1)
+          << name << " of " << dcfs::Name(table.releases.front());
     }
-    EXPECT_EQ(kernels, kKernels) << name;
   }
 }
 
 // A read of /dev/fuse gives all of a request, as decode.h takes it: the header,
 // and each argument right after the one before.
 TEST(RingSplitTest, AReadGivesAllOfARequest) {
-  absl::StatusOr<std::string> table =
-      bedrock::ReadFileToString(dcfs::RequiredVariable("TABLE"));
-  ASSERT_TRUE(table.ok()) << table.status();
-  int kernels = 0;
-  for (std::string_view row : absl::StrSplit(*table, '\n')) {
-    if (!absl::StartsWith(row, "#") &&
-        absl::EndsWith(row,
-                       " read fs/fuse/dev.c:fuse_dev_do_read | in.h | in_args, "
-                       "in order, the last by pages with in_pages | returns "
-                       "in.h.len, or fails")) {
-      ++kernels;
-    }
+  for (const dcfs::ReleaseTable &table : Tables()) {
+    EXPECT_THAT(table.rows,
+                testing::Contains(
+                    "read fs/fuse/dev.c:fuse_dev_do_read | in.h | in_args, "
+                    "in order, the last by pages with in_pages | returns "
+                    "in.h.len, or fails"))
+        << dcfs::Name(table.releases.front());
   }
-  EXPECT_EQ(kernels, kKernels);
 }
 
 TEST(RingSplitTest, EveryFirstArgumentIsAStructThatFitsOpIn) {
-  absl::StatusOr<std::string> table =
-      bedrock::ReadFileToString(dcfs::RequiredVariable("TABLE"));
-  ASSERT_TRUE(table.ok()) << table.status();
-  absl::btree_map<std::string, int> checked;  // rows, by kernel
-  for (std::string_view row : absl::StrSplit(*table, '\n')) {
-    if (absl::StartsWith(row, "#") || absl::StartsWith(row, kNoRing) ||
-        !absl::StrContains(row, " derived | ")) {
-      continue;
+  for (const dcfs::ReleaseTable &table : TablesWithARing()) {
+    int checked = 0;
+    for (std::string_view row : table.rows) {
+      if (!absl::StrContains(row, " derived | ")) {
+        continue;
+      }
+      ++checked;
+      // The row of fuse_file_put's arguments as OPEN's answer leaves them,
+      // before a RELEASE is stored there: it gives no size. RELEASE has its own
+      // rows.
+      if (absl::StrContains(row,
+                            " | opcode=any[fuse_open_out.open_flags] | ")) {
+        continue;
+      }
+      EXPECT_TRUE(FirstFitsOpIn(InOf(row))) << row;
     }
-    std::vector<std::string_view> kernel =
-        absl::StrSplit(row, absl::MaxSplits(' ', 1));
-    ++checked[std::string(kernel[0])];
-    // The row of fuse_file_put's arguments as OPEN's answer leaves them, before
-    // a RELEASE is stored there: it gives no size. RELEASE has its own rows.
-    if (absl::StrContains(row, " | opcode=any[fuse_open_out.open_flags] | ")) {
-      continue;
-    }
-    EXPECT_TRUE(FirstFitsOpIn(InOf(row))) << row;
-  }
-  // Each kernel of the table that has a ring, and not a handful of its rows.
-  EXPECT_EQ(checked.size(), kRings);
-  for (const auto &[kernel, rows] : checked) {
-    EXPECT_GT(rows, kFewestRows) << kernel;
+    EXPECT_GT(checked, kFewestRows) << dcfs::Name(table.releases.front());
   }
 }
 

@@ -202,8 +202,13 @@ absl::StatusOr<ReadFunctions> ReadIn(
   ReadFunctions present;
   for (auto &[name, function] : read.functions) {
     ASSIGN_OR_RETURN(std::string digest, DigestOf(function.sources, file));
-    // One that the kernel has no such function of is given by no caller.
-    if (digest.empty()) continue;
+    // One that the kernel has no such function of is given by no caller. A rule
+    // that is in no function is one that moved.
+    if (digest.empty()) {
+      if (function.does != ReadFunction::Does::kRule) continue;
+      return NotFoundErrorBuilder()
+             << "the kernel has no function of the rule " << name;
+    }
     if (!read.digests[name].contains(digest)) {
       unread.push_back(absl::StrCat("digest ", name, " ", digest));
     }

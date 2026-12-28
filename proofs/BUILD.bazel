@@ -125,6 +125,7 @@ cc_binary(
     deps = [
         ":reply_rules_text",
         ":row_shapes_text",
+        "//kernel/extract:releases_lib",
         "@absl//absl/base:nullability",
         "@absl//absl/status",
         "@absl//absl/status:statusor",

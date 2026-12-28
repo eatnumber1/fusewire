@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #include "kernel/extract/header_fields.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <iterator>
 #include <optional>
@@ -86,24 +87,83 @@ bool Leaves(const Stmt *absl_nonnull use) {
          (cast != nullptr && cast->getCastKind() == clang::CK_LValueToRValue);
 }
 
-// Whether `use` is the address of a header that is given to fuse_copy_one,
-// whose row `whole` says what it does with it, or that copy_to_user, which
-// changes nothing there, copies from.
-bool IsCopied(const Stmt *absl_nonnull use, const clang::ParentMap &parents) {
+// Which functions of fs/fuse are given an address, by their parameters.
+class Given {
+ public:
+  // Whether `call`, which has `address` as an argument, only copies from it:
+  // it calls fuse_copy_one, whose row `whole` says what it does with it, or
+  // copy_to_user, which changes nothing there, or a function of fs/fuse, whose
+  // uses of its parameter are then to be asked for.
+  bool Take(const FuseProgram &program, const Stmt *absl_nonnull call,
+            const Stmt *absl_nonnull address);
+
+  // Those given it, each once.
+  const std::vector<const clang::ParmVarDecl *> &all() const { return all_; }
+
+ private:
+  std::vector<const clang::ParmVarDecl *> all_;
+};
+
+bool Given::Take(const FuseProgram &program, const Stmt *absl_nonnull call,
+                 const Stmt *absl_nonnull address) {
+  const FunctionDecl *callee = CalleeOf(call);
+  if (callee == nullptr) {
+    return false;
+  }
+  if (NameOf(callee) == "fuse_copy_one") {
+    return true;
+  }
+  auto arguments = llvm::cast<clang::CallExpr>(call)->arguments();
+  auto at = absl::c_find_if(arguments, [&](const Expr *absl_nonnull one) {
+    return one->IgnoreParenCasts() == address;
+  });
+  auto number = static_cast<unsigned>(at - arguments.begin());
+  if (NameOf(callee) == "copy_to_user") {
+    return number == 1;
+  }
+  const FuseFunction *ours = program.Ours(callee);
+  if (ours == nullptr || number >= ours->decl->getNumParams()) {
+    return false;
+  }
+  const clang::ParmVarDecl *param = ours->decl->getParamDecl(number);
+  if (!absl::c_linear_search(all_, param)) {
+    all_.push_back(param);
+  }
+  return true;
+}
+
+// Whether each use of `param` in its function is one that `given` takes.
+bool IsOnlyGiven(const FuseProgram &program,
+                 const clang::ParmVarDecl *absl_nonnull param, Given &given) {
+  const FuseFunction *f =
+      program.Ours(llvm::cast<FunctionDecl>(param->getDeclContext()));
+  clang::ParentMap parents(f->decl->getBody());
+  return absl::c_all_of(f->stmts, [&](const Stmt *absl_nonnull one) {
+    const auto *named = llvm::dyn_cast<clang::DeclRefExpr>(one);
+    return named == nullptr || named->getDecl() != param ||
+           given.Take(program,
+                      parents.getParentIgnoreParenCasts(
+                          const_cast<clang::DeclRefExpr *>(named)),
+                      named);
+  });
+}
+
+// Whether `use` is the address of a header that is only copied from.
+bool IsCopied(const FuseProgram &program, const Stmt *absl_nonnull use,
+              const clang::ParentMap &parents) {
   const auto *address = llvm::dyn_cast<clang::UnaryOperator>(use);
   if (address == nullptr || address->getOpcode() != clang::UO_AddrOf) {
     return false;
   }
-  const Stmt *parent = parents.getParentIgnoreParenImpCasts(
-      const_cast<clang::UnaryOperator *>(address));
-  const FunctionDecl *callee = CalleeOf(parent);
-  if (callee == nullptr) {
-    return false;
+  Given given;
+  bool copied = given.Take(program,
+                           parents.getParentIgnoreParenCasts(
+                               const_cast<clang::UnaryOperator *>(address)),
+                           address);
+  for (size_t i = 0; copied && i < given.all().size(); ++i) {
+    copied = IsOnlyGiven(program, given.all()[i], given);
   }
-  const auto *call = llvm::dyn_cast<clang::CallExpr>(parent);
-  return NameOf(callee) == "fuse_copy_one" ||
-         (NameOf(callee) == "copy_to_user" && call->getNumArgs() > 1 &&
-          call->getArg(1)->IgnoreParenImpCasts() == address);
+  return copied;
 }
 
 // ---- How long a request says that it is ----
@@ -419,7 +479,7 @@ void Headers::Use(const FuseFunction &f, const HeaderPart &part,
                      SourceText(*assign->getRHS(), context), "`"));
     return;
   }
-  if (!Leaves(use) && !IsCopied(use, parents)) {
+  if (!Leaves(use) && !IsCopied(program_, use, parents)) {
     NotDerived(f, absl::StrCat("its header is used as `",
                                SourceText(*use, context), "`"));
   }

@@ -18,8 +18,10 @@
 #include <utility>
 #include <vector>
 
+#include "absl/algorithm/container.h"
 #include "absl/container/btree_map.h"
 #include "absl/container/btree_set.h"
+#include "absl/status/status_macros.h"
 #include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/match.h"
@@ -28,12 +30,13 @@
 #include "absl/strings/str_format.h"
 #include "absl/strings/str_join.h"
 #include "absl/strings/str_split.h"
-#include "absl/strings/strip.h"
+#include "bedrock/testonly/assert_ok_and_assign.h"
 #include "bedrock/testonly/files.h"
 #include "fusewire/fuse_wire.h"
 #include "fusewire/testonly/test_environment.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
+#include "kernel/extract/releases.h"
 #include "kernel/extract/table.h"
 #include "kernel/extract/wire_key.h"
 #include "kernel/observed/observed.h"
@@ -48,37 +51,19 @@ std::string Read(std::string_view variable) {
   return text.ok() ? *std::move(text) : "";
 }
 
-std::vector<std::string> LinesOf(std::string_view text,
-                                 std::string_view kernel) {
+// The rows that `tables` has of `kernel`, each after its name.
+absl::StatusOr<std::vector<std::string>> LinesOf(
+    const std::vector<ReleaseTable> &tables, std::string_view kernel) {
+  ASSIGN_OR_RETURN(Release release, ParseRelease(kernel));
   std::vector<std::string> lines;
-  std::string prefix = absl::StrCat(kernel, " ");
-  for (std::string_view line : absl::StrSplit(text, '\n', absl::SkipEmpty())) {
-    if (absl::StartsWith(line, prefix)) {
-      lines.emplace_back(line);
+  for (const ReleaseTable &table : tables) {
+    if (absl::c_linear_search(table.releases, release)) {
+      for (const std::string &row : table.rows) {
+        lines.push_back(absl::StrCat(kernel, " ", row));
+      }
     }
   }
   return lines;
-}
-
-// The opcode (`FUSE_X` as `X`) a refusal row names by its `op=` field, or "".
-std::string OpcodeNamedBy(std::string_view line) {
-  absl::StatusOr<std::optional<OpField>> field = OpFieldOf(line);
-  if (!field.ok()) {
-    ADD_FAILURE() << field.status();
-    return "";
-  }
-  if (!field->has_value()) {
-    return "";
-  }
-  std::string_view op = (*field)->text;
-  size_t open = op.find('[');
-  size_t close = op.find(']');
-  if (open == std::string_view::npos || close == std::string_view::npos) {
-    return "";
-  }
-  op = op.substr(open + 1, close - open - 1);
-  absl::ConsumePrefix(&op, "FUSE_");
-  return std::string(op);
 }
 
 // The largest minor the kernel's compat stage tests, from the table's
@@ -111,18 +96,8 @@ struct Comparable {
   absl::btree_set<std::string> skipped;
 };
 
-Comparable ComparableRows(const std::vector<std::string> &table,
-                          const std::vector<std::string> &refusals) {
-  // A refusal that names no opcode (the C of the table's `incomplete
-  // opcodes` row) skips nothing, though it may be a send of an opcode with
-  // derived rows, whose keys are then compared against those rows alone: a
-  // false red at worst, never a false green (leaving it out only compares
-  // more keys).
-  absl::btree_set<std::string> refused;
-  for (const std::string &line : refusals) {
-    refused.insert(OpcodeNamedBy(line));
-  }
-  // No `compat minor < N` row (`compat unconditional` or `not derived`):
+Comparable ComparableRows(const std::vector<std::string> &table) {
+  // No `compat minor < N` row (`compat unconditional`):
   // the stage may rewrite a request at any minor, so no adjusted row is
   // what goes on the wire.
   std::optional<uint32_t> compat = LargestCompatMinor(table);
@@ -144,9 +119,6 @@ Comparable ComparableRows(const std::vector<std::string> &table,
     }
     if (row->compat == "adjusted" && !adjusted_comparable) {
       comparable.skipped.insert(absl::StrCat(row->opcode, compat_skip));
-    } else if (refused.contains(row->opcode)) {
-      comparable.skipped.insert(
-          absl::StrCat(row->opcode, " (a refusal names it)"));
     } else {
       comparable.rows[row->opcode].push_back(*std::move(row));
     }
@@ -177,23 +149,17 @@ int CompareOpcode(const std::string &opcode,
   return compared;
 }
 
-// A refusal quotes C source before its real `op=` field.
-TEST(ObservedCheckTest, TheOpcodeANamedRowNamesIsFromItsRealField) {
-  EXPECT_EQ(OpcodeNamedBy("7.3.9 a.c:f#1 not derived: `a | op=3[FUSE_X]` x | "
-                          "op=22[FUSE_GETXATTR]"),
-            "GETXATTR");
-}
-
 TEST(ObservedCheckTest, EveryObservedKeyOfADerivedOpcodeIsExplainedByARow) {
-  std::string table_text = Read("TABLE");
-  std::string refusals_text = Read("REFUSALS");
+  ASSERT_OK_AND_ASSIGN(std::vector<ReleaseTable> tables,
+                       SplitTables(Read("TABLE")));
   absl::StatusOr<ShapeTable> observed = ParseShapeTable(Read("OBSERVED"));
   ASSERT_THAT(observed, absl_testing::IsOk());
   ASSERT_EQ(MissingReleases(*observed), "");
   for (std::string_view kernel : kPinnedReleases) {
     SCOPED_TRACE(std::string(kernel));
-    Comparable comparable = ComparableRows(LinesOf(table_text, kernel),
-                                           LinesOf(refusals_text, kernel));
+    ASSERT_OK_AND_ASSIGN(std::vector<std::string> rows_of_kernel,
+                         LinesOf(tables, kernel));
+    Comparable comparable = ComparableRows(rows_of_kernel);
     int compared = 0;
     for (const auto &[opcode, rows] : comparable.rows) {
       compared +=
