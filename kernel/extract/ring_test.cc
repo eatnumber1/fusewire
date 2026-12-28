@@ -384,16 +384,7 @@ TEST(RingTest, WhatIsNotFollowedIsRefused) {
       // What has the entry may change it.
       {"  int err = import_ubuf(iter);\n",
        "  int err = import_ubuf(iter);\n  look(ent);\n", "it copies"},
-  });
-}
-
-// The start of copy_to_ring, and what follows the copies of the arguments.
-constexpr std::string_view kStart =
-    "  if (req->in.h.unique == 0) return -22;\n";
-constexpr std::string_view kEnd = "  in_header = req->in.h;\n";
-
-TEST(RingTest, APartIsAllOfItAndNoMore) {
-  ExpectRefused({
+      // A part is all of it and no more.
       {"in_args->value, in_args->size)", "in_args->value, in_args->size + 8)",
        "what is not followed"},
       {"arg->value, arg->size)", "arg->value, arg->size + 8)",
@@ -411,8 +402,14 @@ TEST(RingTest, APartIsAllOfItAndNoMore) {
   });
 }
 
-TEST(RingTest, SomeOfAFieldIsNotTheField) {
+// The start of copy_to_ring, and what follows the copies of the arguments.
+constexpr std::string_view kStart =
+    "  if (req->in.h.unique == 0) return -22;\n";
+constexpr std::string_view kEnd = "  in_header = req->in.h;\n";
+
+TEST(RingTest, WhatIsNotTheFieldOrItsCopyIsRefused) {
   ExpectRefused({
+      // Some of a field is not the field.
       {"in_args->value, in_args->size)",
        "in_args->value, *(unsigned char *)&in_args->size)",
        "what is not followed"},
@@ -427,11 +424,7 @@ TEST(RingTest, SomeOfAFieldIsNotTheField) {
       {"= req->args;\n  struct fuse_in_arg",
        "= (void *)(size_t)*(unsigned *)&req->args;\n  struct fuse_in_arg",
        "it copies"},
-  });
-}
-
-TEST(RingTest, ARecordThatChangedIsNoMoreTheCopy) {
-  ExpectRefused({
+      // A record that changed is no more the copy.
       {kEnd, "  in_header = req->in.h;\n  in_header.nodeid = 5;\n",
        "what is not followed"},
       {kEnd, "  in_header = req->in.h;\n  in_header.unique = 5;\n",

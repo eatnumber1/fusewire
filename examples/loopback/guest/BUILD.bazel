@@ -49,6 +49,7 @@ LOOPBACK = guest_filesystem(
             "@bedrock//bedrock:syscalls_process",
             "@bedrock//bedrock:whole_file",
             "@bedrock//bedrock/testonly:assert_ok_and_assign",
+            "@bedrock//bedrock/testonly:case_name",
             "@bedrock//bedrock/testonly:files",
             "@bedrock//test/qemu:guest",
             "@bedrock//test/qemu:spawn",

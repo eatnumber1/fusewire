@@ -34,12 +34,14 @@
 #include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_format.h"
+#include "absl/strings/str_replace.h"
 #include "absl/strings/str_split.h"
 #include "bedrock/fd.h"
 #include "bedrock/status.h"
 #include "bedrock/syscalls.h"
 #include "bedrock/syscalls_process.h"
 #include "bedrock/testonly/assert_ok_and_assign.h"
+#include "bedrock/testonly/case_name.h"
 #include "bedrock/testonly/files.h"
 #include "bedrock/whole_file.h"
 #include "examples/loopback/source_handles.h"
@@ -104,7 +106,10 @@ class LoopbackTest : public testing::Test {
 
  private:
   static std::string TestName() {
-    return testing::UnitTest::GetInstance()->current_test_info()->name();
+    // The name of a TEST_P's case has a slash, which would be a directory.
+    return absl::StrReplaceAll(
+        testing::UnitTest::GetInstance()->current_test_info()->name(),
+        {{"/", "_"}});
   }
 
   std::string source_;
@@ -548,12 +553,12 @@ TEST_F(LoopbackTest, ATerminationSignalTakesTheMountAway) {
 
 // The mount has ended, and another is in its place before the daemon has seen
 // that. A termination signal comes too, or none.
-class LoopbackReplacedTest : public LoopbackTest {
- protected:
-  void ReplaceMount(bool terminate);
-};
+class LoopbackReplacedTest
+    : public LoopbackTest,
+      public testing::WithParamInterface<bedrock::NamedInput<bool>> {};
 
-void LoopbackReplacedTest::ReplaceMount(bool terminate) {
+// NOLINTNEXTLINE(misc-override-with-different-visibility): gtest macro code
+TEST_P(LoopbackReplacedTest, Stays) {
   std::unique_ptr<DaemonMount> daemon = TakeDaemon();
   ASSERT_OK_AND_ASSIGN(pid_t pid, daemon->Running());
   ASSERT_THAT(daemon->Stop(), IsOk());
@@ -563,18 +568,19 @@ void LoopbackReplacedTest::ReplaceMount(bool terminate) {
     EXPECT_THAT(syscalls::umount2(Mount(""), 0), IsOk());
   };
   ASSERT_THAT(WriteFile(Mount("file"), "another's"), IsOk());
-  if (terminate) ASSERT_THAT(syscalls::kill(pid, SIGTERM), IsOk());
+  if (GetParam().input) ASSERT_THAT(syscalls::kill(pid, SIGTERM), IsOk());
   ASSERT_THAT(daemon->Continue(), IsOk());
   EXPECT_THAT(daemon->Reap(), IsOkAndHolds(0));
   EXPECT_THAT(ReadFileToString(Mount("file")), IsOkAndHolds("another's"));
 }
 
-TEST_F(LoopbackReplacedTest, AnothersMountStays) {
-  ReplaceMount(/*terminate=*/false);
-}
-TEST_F(LoopbackReplacedTest, AnothersMountStaysAfterASignal) {
-  ReplaceMount(/*terminate=*/true);
-}
+// NOLINTNEXTLINE(modernize-type-traits): gtest macro expansion.
+INSTANTIATE_TEST_SUITE_P(
+    Cases, LoopbackReplacedTest,
+    testing::Values(
+        bedrock::NamedInput<bool>{"AnothersMountStays", false},
+        bedrock::NamedInput<bool>{"AnothersMountStaysAfterASignal", true}),
+    bedrock::CaseName());
 
 // `umount -f` of a busy mount ends the connection, and leaves the mount.
 TEST_F(LoopbackTest, AMountThatIsServedNoLongerIsTakenAway) {
