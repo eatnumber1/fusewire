@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# Ends the run of ci.yml of a pull request that gets the label `submit`: the merge
+# queue tests it anyway, on top of what goes ahead of it (.mergify.yml).
+#
+# GitHub ends that run because this one joins its concurrency group, which is
+# one for all workflows of a repository. So the job has nothing to do, and needs
+# no token. Any other label, as Mergify's own, gives a group with nothing in it.
+name: Submitted
+
+on:
+  pull_request:
+    types: [labeled]
+
+permissions: {}
+
+concurrency:
+  # The first is the group of ci.yml. Not by github.ref: for a pull request that
+  # is already merged that is main, whose run would be ended.
+  group: ${{ github.event.label.name == 'submit' && format('ci-refs/pull/{0}/merge', github.event.number) || format('label-{0}', github.run_id) }}
+  cancel-in-progress: true
+
+jobs:
+  submitted:
+    if: ${{ github.event.label.name == 'submit' }}
+    runs-on: ubuntu-24.04
+    # Only to end a hang.
+    timeout-minutes: 5
+    steps:
+      - name: Say what was ended
+        run: echo "The merge queue tests this pull request now. Its own run of ci.yml was ended, if there was one."
