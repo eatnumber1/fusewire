@@ -85,6 +85,22 @@ void RenameDebts(std::vector<PathDebt> &debts, const Names &names) {
   debts = std::move(kept);
 }
 
+// `ranges` in order, those that touch as one: the same bits are the same text.
+std::vector<PathRange> Merged(std::vector<PathRange> ranges) {
+  absl::c_sort(ranges, [](const PathRange &a, const PathRange &b) {
+    return a.from < b.from;
+  });
+  std::vector<PathRange> merged;
+  for (const PathRange &one : ranges) {
+    if (merged.empty() || merged.back().to < one.from) {
+      merged.push_back(one);
+    } else {
+      merged.back().to = std::max(merged.back().to, one.to);
+    }
+  }
+  return merged;
+}
+
 // The widths of the cells that `s` still has.
 absl::btree_map<PathCell, int64_t> RenamedWidths(const PathState &s,
                                                  const Names &names) {
@@ -199,10 +215,7 @@ void PathState::Put(PathCell cell, int64_t bits, const PathValue &v) {
       }
     }
   }
-  absl::c_sort(left, [](const PathRange &a, const PathRange &b) {
-    return a.from < b.from;
-  });
-  lost = std::move(left);
+  lost = Merged(std::move(left));
   cells[cell] = v;
   widths[cell] = bits;
 }
@@ -210,6 +223,14 @@ void PathState::Put(PathCell cell, int64_t bits, const PathValue &v) {
 void PathState::Lose(int base) {
   EraseCells([&](const auto &cell) { return cell.first.first == base; });
   bases.at(base).lost = {{.from = INT64_MIN, .to = INT64_MAX}};
+}
+
+void PathState::Lose(PathCell cell, int64_t bits) {
+  Put(cell, bits, {});
+  cells.erase(cell);
+  std::vector<PathRange> &lost = bases.at(cell.first).lost;
+  lost.push_back(RangeOf(cell.second, bits));
+  lost = Merged(std::move(lost));
 }
 
 std::optional<PathValue> PathState::Held(PathCell cell, int64_t bits) const {

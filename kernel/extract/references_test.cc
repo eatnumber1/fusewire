@@ -640,11 +640,15 @@ TEST(ReferencesTest, WhatIsKnownOfAValueStaysKnown) {
         "int all[2] = {1, 0}; if (all[1]) fuse_file_put(ff);",
         "union either one = {.a = 0}; if (one.a) fuse_file_put(ff);",
         "struct bits b = {0}; b.yes = 1; if (b.no) fuse_file_put(ff);",
-        "if (sizeof(int) == 5) fuse_file_put(ff);"}) {
+        "if (sizeof(int) == 5) fuse_file_put(ff);",
+        "struct two t = {0}; t.a = 1; if (t.b) fuse_file_put(ff);",
+        "struct two t[2]={0}; t[0]=t[1]; if (t[1].b) fuse_file_put(ff);",
+        "struct two t; *(int *)&t=1; t.a=0; if (t.a) fuse_file_put(ff);"}) {
     ExpectShown(
         absl::StrCat("enum { NONE, SOME };"
                      "struct bits { _Bool no:1; _Bool yes:1; };"
                      "union either { int a; int b; };"
+                     "struct two { short a; short b; };"
                      "void more(struct fuse_file *ff) {",
                      never, "}"));
   }
@@ -659,12 +663,18 @@ TEST(ReferencesTest, WhatIsKnownOfAValueStaysKnown) {
         "if (other == ff) fuse_file_put(ff);",
         "int all[2] = {0}; all[ask()] = 1; if (all[1]) fuse_file_put(ff);",
         "int n[2] = {0}; *(n + ask()) = 1; if (n[1]) fuse_file_put(ff);",
-        "if (either.a) fuse_file_put(ff);"}) {
+        "if (either.a) fuse_file_put(ff);",
+        // A store of another size, over what was stored or zeroed.
+        "struct two t={0}; *(unsigned *)&t=1; if (t.b) fuse_file_put(ff);",
+        "struct two t={0}; t=*(struct two *)other; if (t.b) fuse_file_put(ff);",
+        "unsigned n=0; ((struct two *)&n)->b=1; if (n) fuse_file_put(ff);",
+        "struct two t={1, 2}; if (*(unsigned *)&t == 1) fuse_file_put(ff);"}) {
     ExpectRefused(Additions{
         {absl::StrCat("extern int known;"
                       "static const int sizes[2] = {1, 1};"
                       "static const union { int a; } either = {1};"
                       "union some { int all; _Bool bit:1; };"
+                      "struct two { short a; short b; };"
                       "void more(struct fuse_file *ff, void *other) {",
                       maybe, "}"),
          "was not taken for it"}});

@@ -40,8 +40,8 @@
 
 namespace dcfs {
 
-// The kernels' own take some 300'000.
-inline constexpr int kMaxSteps = 1'000'000;
+// The kernels' own take some 1'100'000.
+inline constexpr int kMaxSteps = 4'000'000;
 
 struct References {
   // The fields that hold a reference of the memory they are in,
