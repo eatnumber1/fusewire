@@ -53,11 +53,11 @@ class RequestServer {
   // (fs/fuse/readdir.c:fuse_force_forget, Linux v6.18).
   virtual void Forget(std::span<const dcfs::ForgetOne> forgets) = 0;
 
-  // Whether the request that comes next is to be served after every forget that
-  // the kernel queued before it. They come another way, so it may pass them.
-  // Asked before each request, on its thread. One that is cancelled meanwhile is
+  // Whether the request in `slot` is to be served after every forget that the
+  // kernel queued before it. They come another way, so it may pass them. Asked
+  // on the request's thread before Serve. One that is cancelled meanwhile is
   // served at once.
-  virtual bool ForgetsFirst() const { return false; }
+  virtual bool ForgetsFirst(const RingSlot & /*slot*/) const { return false; }
 };
 
 // Memory that the kernel puts one request at a time into and takes its reply

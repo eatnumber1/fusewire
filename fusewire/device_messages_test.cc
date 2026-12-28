@@ -77,7 +77,7 @@ class ForgetRecorder final : public RequestServer {
   // How many requests came.
   int requests = 0;
 
-  bool ForgetsFirst() const override { return true; }
+  bool ForgetsFirst(const RingSlot &) const override { return true; }
   co::Co<absl::StatusOr<size_t>> Serve(RingSlot &) override {
     ++requests;
     co_return bedrock::ErrnoToStatus(ENOSYS, "there is no ring here");

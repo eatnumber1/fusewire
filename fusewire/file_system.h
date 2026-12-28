@@ -481,10 +481,12 @@ concept HasReleasedir =
       } -> std::same_as<Done>;
     };
 
-// As RequestServer::ForgetsFirst. Without it: false.
+// Whether the request of `header` is to be served after every forget that the
+// kernel queued before it (RequestServer::ForgetsFirst). That costs at least
+// one system call. Without it: false.
 template <typename F>
-concept HasForgetsFirst = requires(const F &files) {
-  { files.ForgetsFirst() } -> std::same_as<bool>;
+concept HasForgetsFirst = requires(const F &files, const Header &header) {
+  { files.ForgetsFirst(header) } -> std::same_as<bool>;
 };
 
 // What a connection serves. `F::Node` is what it keeps for a node, and

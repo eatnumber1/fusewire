@@ -725,6 +725,10 @@ absl::StatusOr<DecodedRequest> DecodeRingRequest(
 absl::StatusOr<RequestHeader> DecodeRequestHeader(
     std::span<const char> message);
 
+// The same of the `header` that DecodeRingRequest gets, which says of itself
+// nothing that could be refused.
+RequestHeader DecodeRingHeader(std::span<const char, kFuseInHeaderSize> header);
+
 // Whether the kernel waits for a reply to a request of `opcode`: not for a
 // FORGET or a BATCH_FORGET (fs/fuse/dev.c:fuse_read_forget, Linux v7.3-rc7:
 // no request, so nothing to answer), nor for an INTERRUPT, whose reply only

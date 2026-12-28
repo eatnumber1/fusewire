@@ -256,11 +256,12 @@ at the forget. That moves the directory's change time. A program that asks for
 the time after the forget would see the old time, and then see it move although
 nothing happened.
 
-`ForgetsFirst` is asked before each request. If it says yes, the thread first
-reads and serves every forget that waits on `/dev/fuse`. Then it waits until the
-other threads are done with those that they had read, while its other coroutines
-run. That costs each request at least one system call. So a file system says yes
-only while it has something that a forget would change.
+`ForgetsFirst` is asked before each request, with its header. If it says yes,
+the thread first reads and serves every forget that waits on `/dev/fuse`. Then
+it waits until the other threads are done with those that they had read, while
+its other coroutines run. That costs the request at least one system call. So a file system says yes
+only while it has something that a forget would change, and only for an operation
+that would show it.
 
 ### Who reads `/dev/fuse`
 

@@ -369,8 +369,9 @@ class FakeFileSystem final {
     co_return called;
   }
 
-  bool ForgetsFirst() const { return forgets_first; }
-  bool forgets_first = false;
+  static bool ForgetsFirst(const Header &header) {
+    return header.opcode == FUSE_GETATTR && header.nodeid == kOther;
+  }
 
   // What the methods that give a node or an open file give: a new object each
   // time, of this number and, if it is not 0, this type.
@@ -837,10 +838,14 @@ TEST_F(FileSystemTest, AnOpenGivesTheNumberOfItsFile) {
   }
 }
 
+// No proof tried: crux-llvm runs no coroutine, and a request comes by one.
 TEST_F(FileSystemTest, TheFileSystemSaysWhetherForgetsComeFirst) {
-  EXPECT_FALSE(server_.ForgetsFirst());
-  files_.forgets_first = true;
-  EXPECT_TRUE(server_.ForgetsFirst());
+  StatErrno(kNode);
+  EXPECT_FALSE(server_.ForgetsFirst(slot_));
+  StatErrno(kOther);
+  EXPECT_TRUE(server_.ForgetsFirst(slot_));
+  Send(FUSE_LOOKUP, "", Name("n"), kOther);
+  EXPECT_FALSE(server_.ForgetsFirst(slot_));
 }
 
 TEST_F(FileSystemTest, ANodeIsKeptForEachReplyThatGivesIt) {
