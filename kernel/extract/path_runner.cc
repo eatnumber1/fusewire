@@ -555,7 +555,10 @@ Val PathRunner::Cast(State &s, const clang::CastExpr *absl_nonnull e) {
       int64_t to_size = SizeOf(e->getType(), Context());
       int64_t from_size = SizeOf(from->getType(), Context());
       // A narrower one may be 0 where it was not, and a sum may have wrapped.
-      return v.kind == Kind::kInt || to_size == from_size ||
+      bool fits =
+          v.kind == Kind::kNonZero &&
+          (to_size > from_size || (v.n > 0 && v.n <= to_size * CHAR_BIT));
+      return v.kind == Kind::kInt || to_size == from_size || fits ||
                      (to_size > from_size && v.n == 0)
                  ? v
                  : Narrowed(s, v);

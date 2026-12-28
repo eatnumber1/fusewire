@@ -755,6 +755,7 @@
 6.12.122 whole fs/fuse/dev.c:fuse_copy_page | all of its bytes from its offset, in order, or the pipe is given them, or fails
 6.12.122 whole fs/fuse/dev.c:fuse_copy_pages | of each page, in order, from its offset, its length or what is left, until no byte or page is, or fails
 6.18.68 awaits fs/fuse/dev.c:fuse_dev_do_read | reply=yes
+6.18.68 awaits fs/fuse/dev_uring.c:fuse_uring_add_to_pq | reply=yes,no
 6.18.68 awaits fs/fuse/dev_uring.c:fuse_uring_prepare_send | reply=yes,no
 6.18.68 counted fs/fuse/file.c:fuse_file_put | count=fuse_file.count | held in=fuse_io_args.ff
 6.18.68 fs/fuse/acl.c:__fuse_get_acl reply#1 if `fc->no_getxattr` | then returns 0 | else goes on | for=FUSE_GETXATTR, fuse_common_inode_operations.get_acl, fuse_common_inode_operations.get_inode_acl, fuse_dir_inode_operations.get_acl, fuse_dir_inode_operations.get_inode_acl
@@ -1247,6 +1248,7 @@
 6.18.68 whole fs/fuse/dev.c:fuse_copy_folios | of each page, in order, from its offset, its length or what is left, until no byte or page is, or fails
 6.18.68 whole fs/fuse/dev.c:fuse_copy_one | all of its bytes, in order, or fails
 7.3.9 awaits fs/fuse/dev.c:fuse_dev_do_read | reply=yes
+7.3.9 awaits fs/fuse/dev_uring.c:fuse_uring_add_to_pq | reply=yes,no
 7.3.9 awaits fs/fuse/dev_uring.c:fuse_uring_prepare_send | reply=yes,no
 7.3.9 counted fs/fuse/file.c:fuse_file_put | count=fuse_file.count | held in=fuse_io_args.ff
 7.3.9 fs/fuse/acl.c:__fuse_get_acl reply#1 if `fc->no_getxattr` | then returns 0 | else goes on | for=FUSE_GETXATTR, fuse_common_inode_operations.get_acl, fuse_common_inode_operations.get_inode_acl, fuse_dir_inode_operations.get_acl, fuse_dir_inode_operations.get_inode_acl

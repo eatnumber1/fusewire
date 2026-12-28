@@ -202,7 +202,9 @@ class RingRunner : private PathRunner {
                                 const std::vector<Val> &given);
   // Where in the ring's headers `to` is; empty when it is not.
   std::string WhereIs(const State &s, const Val &to) const;
-  Outcomes Copy(State s, const std::string &to, const std::string &what);
+  // Copies `what` to `to`, or returns `error`.
+  Outcomes Copy(State s, const std::string &to, const std::string &what,
+                const Val &error);
 
   const FuseProgram &program_;
   Layout layout_;
@@ -422,7 +424,8 @@ std::string RingRunner::WhereIs(const State &s, const Val &to) const {
 }
 
 RingRunner::Outcomes RingRunner::Copy(State s, const std::string &to,
-                                      const std::string &what) {
+                                      const std::string &what,
+                                      const Val &error) {
   if (to.empty() || what.empty()) {
     Refuse("it copies out what is not followed, or to where is not");
   }
@@ -430,7 +433,7 @@ RingRunner::Outcomes RingRunner::Copy(State s, const std::string &to,
   State failed = s;
   s.copied.push_back(absl::StrCat(to, "=", what));
   out.push_back({.state = std::move(s), .returned = Val::Int(0)});
-  out.push_back({.state = std::move(failed), .returned = Val::NonZero()});
+  out.push_back({.state = std::move(failed), .returned = error});
   return out;
 }
 
@@ -455,11 +458,14 @@ std::optional<RingRunner::Outcomes> RingRunner::Known(
   if (name == "copy_to_user") {
     std::string to = WhereIs(s, given[0]);
     std::string what = WhatIs(s, given[1], given[2]);
-    return Copy(std::move(s), to, what);
+    // It returns how many bytes it did not copy, and the size of what WhatIs
+    // knows is that of a struct, or of an argument.
+    return Copy(std::move(s), to, what, Val::NonZero(layout_.size_width));
   }
   if (name == "io_buffer_register_bvec") {
     CallOther(s, name, given);
-    return Copy(std::move(s), std::string(kBuffer), std::string(kPages));
+    return Copy(std::move(s), std::string(kBuffer), std::string(kPages),
+                Val::NonZero());
   }
   if ((name == "memset" || name == "__builtin_memset") &&
       Clears(s, given, Context())) {
@@ -506,7 +512,7 @@ RingRunner::Outcomes RingRunner::CopyToPayload(State s, bool pages,
           Val::Int(*skips ? 1 : 0));
   }
   if (!pages || !*skips) {
-    return Copy(std::move(s), std::string(kPayload), what);
+    return Copy(std::move(s), std::string(kPayload), what, Val::NonZero());
   }
   Outcomes out;
   out.push_back({.state = std::move(s), .returned = Val::Int(0)});

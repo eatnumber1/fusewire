@@ -94,6 +94,11 @@ TEST(GatherTest, ATreeThatIsNotAsItsLogSaysIsAnError) {
                      {}),
               StatusIs(absl::StatusCode::kInvalidArgument,
                        HasSubstr("could not preprocess /t/src/fs/a.c")));
+  EXPECT_THAT(
+      Gathered(llvm::vfs::createPhysicalFileSystem(),
+               {.source = "/t/src", .build = "/no/such/build", .log = "/t/log"},
+               {}),
+      StatusIs(absl::StatusCode::kNotFound, HasSubstr("/no/such/build")));
 }
 
 }  // namespace
