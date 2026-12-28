@@ -117,6 +117,7 @@ cc_test(
         "@absl//absl/status:status_matchers",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
+        "@bedrock//bedrock/testonly:case_name",
         "@bedrock//bedrock/testonly:files",
         "@googletest//:gtest",
         "@googletest//:gtest_main",

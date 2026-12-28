@@ -14,6 +14,7 @@
 #include "absl/status/statusor.h"
 #include "absl/strings/match.h"
 #include "absl/strings/str_split.h"
+#include "bedrock/testonly/case_name.h"
 #include "bedrock/testonly/files.h"
 #include "fusewire/testonly/test_environment.h"
 #include "gmock/gmock.h"
@@ -45,17 +46,29 @@ void CheckFile(std::string_view variable, RowKind kind) {
       << TableMismatch(*expected, actual, kRegenerate);
 }
 
-TEST(FuseTableTest, TheCheckedInTableIsWhatTheKernelsGive) {
-  CheckFile("TABLE", RowKind::kTable);
+struct CheckedInFile {
+  std::string_view name;
+  std::string_view file;
+  RowKind kind;
+};
+
+class FuseTableFileTest : public testing::TestWithParam<CheckedInFile> {};
+
+// NOLINTNEXTLINE(misc-override-with-different-visibility): gtest macro code
+TEST_P(FuseTableFileTest, IsWhatTheKernelsGive) {
+  CheckFile(GetParam().file, GetParam().kind);
 }
 
-TEST(FuseTableTest, TheCheckedInRefusalsAreWhatTheKernelsGive) {
-  CheckFile("REFUSALS", RowKind::kRefusal);
-}
-
-TEST(FuseTableTest, TheCheckedInConditionsAreWhatTheKernelsGive) {
-  CheckFile("CONDITIONS", RowKind::kCondition);
-}
+// NOLINTNEXTLINE(modernize-type-traits): gtest macro expansion.
+INSTANTIATE_TEST_SUITE_P(
+    Cases, FuseTableFileTest,
+    testing::Values(CheckedInFile{"TheCheckedInTableIsWhatTheKernelsGive",
+                                  "TABLE", RowKind::kTable},
+                    CheckedInFile{"TheCheckedInRefusalsAreWhatTheKernelsGive",
+                                  "REFUSALS", RowKind::kRefusal},
+                    CheckedInFile{"TheCheckedInConditionsAreWhatTheKernelsGive",
+                                  "CONDITIONS", RowKind::kCondition}),
+    bedrock::CaseName());
 
 // The site (`KERNEL FILE:FUNC#N`) a row of a send names, or "" for a row of
 // a function, an object or a fact.
