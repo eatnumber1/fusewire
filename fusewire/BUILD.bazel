@@ -509,9 +509,9 @@ cc_library(
         ":linux_uapi_fuse",
         ":node_ref",
         "@absl//absl/base:nullability",
-        "@absl//absl/container:flat_hash_map",
         "@absl//absl/synchronization",
         "@bedrock//bedrock:sharded",
+        "@bedrock//bedrock:steady_map",
     ],
 )
 
