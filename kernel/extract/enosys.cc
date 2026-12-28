@@ -26,6 +26,7 @@
 #include "clang/AST/Expr.h"
 #include "clang/AST/OperationKinds.h"
 #include "clang/AST/Stmt.h"
+#include "clang/Lex/Lexer.h"
 #include "kernel/extract/askers.h"
 #include "kernel/extract/opcodes.h"
 #include "kernel/extract/outcomes.h"
@@ -38,8 +39,8 @@
 
 // What is taken for granted of the kernel, and of no function of fs/fuse:
 // - no function outside fs/fuse returns ENOSYS, so that a number which is not
-//   known is not that. Where a path loses an answer that is, the comparison
-//   that asks for it was asked of no answer, which is refused;
+//   known is not that. A comparison of what others may have stored, once a
+//   request was sent, is refused, and so is one that no answer came to;
 // - what reply_runner.cc does.
 // Another thread may set a field between two looks at it: each look is one of
 // its own. Once an ENOSYS set one it stays, but for the functions that a row
@@ -63,6 +64,9 @@ using Fields = absl::btree_map<std::string, int64_t>;
 // What a base is (PathBase::field), before the name of a field of the
 // connection: what a look at it gave.
 constexpr std::string_view kLook = "a look at ";
+// What a number, which may be below 0, is that others may have stored: an
+// answer too.
+constexpr std::string_view kStored = "what others stored";
 
 // ---- What a path did, as the first word of what it notes ----
 
@@ -120,6 +124,65 @@ std::vector<const BinaryOperator *> AsksOf(const FuseFunction &f,
     }
   }
   return asks;
+}
+
+// Whether `s` is the number that ENOSYS stands for.
+bool IsEnosys(const Stmt *absl_nonnull s, const clang::ASTContext &context) {
+  return llvm::isa<clang::IntegerLiteral>(s) && s->getBeginLoc().isMacroID() &&
+         clang::Lexer::getImmediateMacroName(s->getBeginLoc(),
+                                             context.getSourceManager(),
+                                             context.getLangOpts()) == "ENOSYS";
+}
+
+// Adds what `value`, which is returned or stored, is, where that is a number.
+void AddNumbers(const Expr *absl_nullable value,
+                const clang::ASTContext &context,
+                absl::flat_hash_set<const Stmt *> &numbers) {
+  std::vector<const Expr *> values = {value};
+  while (!values.empty()) {
+    const Expr *one = values.back();
+    values.pop_back();
+    if (one == nullptr) {
+      continue;
+    }
+    if (const auto *either = llvm::dyn_cast<clang::ConditionalOperator>(
+            one->IgnoreParenCasts())) {
+      values.push_back(either->getTrueExpr());
+      values.push_back(either->getFalseExpr());
+    } else if (ConstantOf(one, context).has_value()) {
+      Statements parts;
+      parts.TraverseStmt(one);
+      numbers.insert(parts.all.begin(), parts.all.end());
+    }
+  }
+}
+
+// Where `f` names ENOSYS, but as what it returns or stores, or in one of the
+// comparisons `asks`; null for nowhere.
+const Stmt *absl_nullable StrayEnosys(
+    const FuseFunction &f, std::span<const BinaryOperator *const> asks) {
+  const clang::ASTContext &context = f.decl->getASTContext();
+  absl::flat_hash_set<const Stmt *> known;
+  for (const BinaryOperator *one : asks) {
+    AddNumbers(one->getRHS(), context, known);
+  }
+  for (const Stmt *s : f.stmts) {
+    if (const auto *returns = llvm::dyn_cast<clang::ReturnStmt>(s)) {
+      AddNumbers(returns->getRetValue(), context, known);
+    } else if (const BinaryOperator *store = AssignmentOf(s)) {
+      AddNumbers(store->getRHS(), context, known);
+    } else if (const auto *declares = llvm::dyn_cast<clang::DeclStmt>(s)) {
+      for (const clang::Decl *d : declares->decls()) {
+        if (const auto *var = llvm::dyn_cast<clang::VarDecl>(d)) {
+          AddNumbers(var->getInit(), context, known);
+        }
+      }
+    }
+  }
+  auto stray = absl::c_find_if(f.stmts, [&](const Stmt *absl_nonnull s) {
+    return IsEnosys(s, context) && !known.contains(s);
+  });
+  return stray == f.stmts.end() ? nullptr : *stray;
 }
 
 // Whether `name` is a field of the connection, or of what it has the requests
@@ -220,6 +283,8 @@ class EnosysRunner : public ReplyRunner {
     }
     return s.New({.field = absl::StrCat(kLook, name)});
   }
+  Val Load(State &s, const Val &address,
+           const Expr *absl_nonnull lvalue) override;
   bool Stored(State &s, const Val &address, const Val &v,
               const Expr *absl_nonnull lvalue, std::string_view name) override;
   // Of what a function that it calls sends, the rows of requests say who does.
@@ -239,6 +304,20 @@ class EnosysRunner : public ReplyRunner {
   int64_t enosys_;
   absl::btree_map<const Stmt *, Names> asked_;
 };
+
+Val EnosysRunner::Load(State &s, const Val &address,
+                       const Expr *absl_nonnull lvalue) {
+  bool held = address.kind == Kind::kPointer &&
+              s.Held({address.base, address.n}, WidthOf(lvalue, Context()))
+                      .value_or(Val{})
+                      .kind != Kind::kAny;
+  Val v = ReplyRunner::Load(s, address, lvalue);
+  if (!held && lvalue->getType()->isSignedIntegerType() &&
+      v.kind == Kind::kPointer && SaidOf(s, v).empty()) {
+    s.bases.at(v.base).field = kStored;
+  }
+  return v;
+}
 
 bool EnosysRunner::Stored(State &s, const Val & /*address*/, const Val &v,
                           const Expr *absl_nonnull /*lvalue*/,
@@ -298,6 +377,10 @@ Val EnosysRunner::Computed(State &s, const BinaryOperator *absl_nonnull e,
                            const Val &v, const Val &left, const Val &right) {
   if (!e->isEqualityOp() || right.kind != Kind::kInt || right.n != -enosys_) {
     return ReplyRunner::Computed(s, e, v, left, right);
+  }
+  if (SaidOf(s, left) == kStored && !Said(LogOf(s), kSent).empty() &&
+      !IsWritten(NameOfLvalue(e->getLHS()->IgnoreParenImpCasts()))) {
+    Refuse("it asks for ENOSYS what others may have stored");
   }
   bool is = left.kind == Kind::kInt && left.n == -enosys_;
   if (is) {
@@ -518,6 +601,8 @@ class EnosysTable {
   Names SettersOf(std::string_view name) const;
   // The functions that name `where`.
   Names Naming(std::string_view where) const;
+  // Whether a variable at file scope starts with the address of `where`.
+  bool IsInTable(std::string_view where) const;
   // Those that send `opcode`, by a function that is not `f`, but `f`.
   Names OthersThatSend(std::string_view opcode, const FuseFunction &f) const;
 
@@ -564,22 +649,37 @@ Names EnosysTable::SettersOf(std::string_view name) const {
   return setters;
 }
 
+// Whether `s` names the function `where`.
+bool NamesFunction(const FuseProgram &program, const Stmt *absl_nonnull s,
+                   std::string_view where) {
+  const auto *name = llvm::dyn_cast<clang::DeclRefExpr>(s);
+  const FuseFunction *ours = program.Ours(
+      name == nullptr ? nullptr
+                      : llvm::dyn_cast<clang::FunctionDecl>(name->getDecl()));
+  return ours != nullptr && ours->where == where;
+}
+
 Names EnosysTable::Naming(std::string_view where) const {
   Names naming;
   for (const auto &f : program_.functions()) {
-    for (const Stmt *s : f->stmts) {
-      const auto *name = llvm::dyn_cast<clang::DeclRefExpr>(s);
-      const auto *decl =
-          name == nullptr
-              ? nullptr
-              : llvm::dyn_cast<clang::FunctionDecl>(name->getDecl());
-      const FuseFunction *ours = program_.Ours(decl);
-      if (ours != nullptr && ours->where == where) {
-        naming.insert(f->where);
-      }
+    if (absl::c_any_of(f->stmts, [&](const Stmt *absl_nonnull s) {
+          return NamesFunction(program_, s, where);
+        })) {
+      naming.insert(f->where);
     }
   }
   return naming;
+}
+
+bool EnosysTable::IsInTable(std::string_view where) const {
+  return absl::c_any_of(
+      program_.variables(), [&](const clang::VarDecl *absl_nonnull var) {
+        Statements parts;
+        parts.TraverseStmt(var->getInit());
+        return absl::c_any_of(parts.all, [&](const Stmt *absl_nonnull s) {
+          return NamesFunction(program_, s, where);
+        });
+      });
 }
 
 Names EnosysTable::OthersThatSend(std::string_view opcode,
@@ -587,9 +687,15 @@ Names EnosysTable::OthersThatSend(std::string_view opcode,
   Names others;
   for (std::string_view row : requests_) {
     std::string asker = AskerIn(row, opcode);
-    if (!asker.empty() && asker != f.where) {
-      others.merge(Naming(asker));
+    if (asker.empty() || asker == f.where) {
+      continue;
     }
+    Names naming = Naming(asker);
+    // One that nobody here calls is called from outside.
+    if (naming.empty() || IsInTable(asker)) {
+      others.insert(asker);
+    }
+    others.merge(naming);
   }
   others.erase(f.where);
   return others;
@@ -610,6 +716,15 @@ std::string EnosysTable::Row(const FuseFunction &f, const EnosysRunner &runner,
   std::string then = absl::StrCat(" | then ", paths.After().Text(errors_));
   if (sets->empty()) {
     return absl::StrCat(start, " | sent again", then);
+  }
+  if (opcode == kUnknown) {
+    return Refusal(kernel_, f,
+                   absl::StrCat("it sets `", absl::StrJoin(*sets, "`, `"),
+                                "` for a request that is not known"));
+  }
+  if (paths.After().sends.contains(opcode)) {
+    return Refusal(kernel_, f,
+                   absl::StrCat("it sends ", opcode, " again at once"));
   }
   Then later;
   Names setters;
@@ -707,7 +822,9 @@ std::vector<std::string> EnosysTable::Rows() const {
   Names asked;
   for (const auto &f : program_.functions()) {
     std::vector<const BinaryOperator *> asks = AsksOf(*f, errors_);
-    if (!asks.empty()) {
+    if (StrayEnosys(*f, asks) != nullptr) {
+      rows.push_back(Refusal(kernel_, *f, "it names ENOSYS in another way"));
+    } else if (!asks.empty()) {
       std::vector<std::string> more = RowsOf(*f, asks, asked);
       rows.insert(rows.end(), more.begin(), more.end());
     }

@@ -232,6 +232,10 @@ std::vector<std::string> RowsOfText(std::string_view text) {
       absl::StrCat("k fs/fuse/dir.c:fuse_send_ioctl", kVia,
                    " | caller=fs/fuse/dir.c:fuse_do_ioctl#1"
                    " | op=39[FUSE_IOCTL]")};
+  if (absl::StrContains(text, "int second(void)")) {
+    requests.push_back(
+        absl::StrCat("k fs/fuse/dir.c:second", kVia, " | op=34[FUSE_ACCESS]"));
+  }
   return EnosysRows("k", contexts, "", requests, *opcodes);
 }
 
@@ -369,6 +373,23 @@ TEST(EnosysTest, WhatIsNotKnownIsRefused) {
             "`fuse_conn.no_access=1`"},
            {kAccess, "if (fc->no_access) return 0;",
             "if (!fc->no_access) return 0;", "it may send FUSE_ACCESS again"},
+           {kAccess, "err = fuse_simple_request(&args);",
+            "again: err = fuse_simple_request(&args);"
+            "if (err == -ENOSYS) { fc->no_access = 1; goto again; }",
+            "it sends FUSE_ACCESS again at once"},
+           {kAccess, "args.opcode = FUSE_ACCESS;", "args.opcode = ask();",
+            "it sets `fuse_conn.no_access=1` for a request that is not known"},
+           {kAccess, "if (err == -ENOSYS) {",
+            "switch (err) { case -ENOSYS: fc->no_access = 1; return 0; }"
+            "if (err == -ENOSYS) {",
+            "it names ENOSYS in another way"},
+           {kAccess, "err == -ENOSYS", "-ENOSYS == err",
+            "it names ENOSYS in another way"},
+           {kAccess, "err == -ENOSYS", "-err == ENOSYS",
+            "it names ENOSYS in another way"},
+           {kAccess, "err = fuse_simple_request(&args);",
+            "err = fuse_simple_request(&args); look(&err);",
+            "it asks for ENOSYS what others may have stored"},
            {kAccess, "fc->no_access = 1;", "if (mask) fc->no_access = 1;",
             "paths differ in what they set for FUSE_ACCESS"},
            {kAccess, "fc->no_access = 1;",
@@ -430,6 +451,43 @@ int other(void) { return send(); }
                                  {{"send(", "fuse_access("},
                                   {"int other(void) { return send(); }", ""}})),
       ElementsAre(HasSubstr("fuse_flush | FUSE_ACCESS | sent no more")));
+  // One that a table has is called from outside, whoever else calls it.
+  EXPECT_THAT(
+      RowsOf(absl::StrReplaceAll(
+          kShared,
+          {{"send(", "fuse_access("},
+           {"int other(void) { return send(); }",
+            "struct operations { int (*access)(void); };"
+            "const struct operations all = { .access = fuse_access };"}})),
+      ElementsAre(HasSubstr("FUSE_ACCESS is sent by others too: "
+                            "fs/fuse/dir.c:fuse_access")));
+  EXPECT_THAT(RowsOf(absl::StrCat(kAccess, R"(
+int second(void) {
+  struct fuse_args args = {};
+  args.opcode = FUSE_ACCESS;
+  return fuse_simple_request(&args);
+}
+)")),
+              Contains(HasSubstr("FUSE_ACCESS is sent by others too: "
+                                 "fs/fuse/dir.c:second")));
+}
+
+// A callee that is given the opcode.
+TEST(EnosysTest, RequestThatIsNotKnownIsRefused) {
+  EXPECT_THAT(RowsOf(R"(
+static int fuse_access(struct inode *inode, u32 opcode) {
+  struct fuse_args args = {};
+  args.opcode = opcode;
+  return fuse_simple_request(&args);
+}
+int first(struct inode *inode) {
+  int err = fuse_access(inode, ask());
+  if (err == -ENOSYS) inode->fc->no_access = 1;
+  return err;
+}
+)"),
+              Contains(HasSubstr("it sets `fuse_conn.no_access=1` for a "
+                                 "request that is not known")));
 }
 
 }  // namespace
