@@ -229,6 +229,10 @@ int64_t OffsetOf(const clang::FieldDecl *absl_nonnull field) {
       .getQuantity();
 }
 
+int64_t PlaceOfBit(int64_t at, int64_t number) {
+  return at + (number / CHAR_BIT) + (((number % CHAR_BIT) + 1) * kBitPlaces);
+}
+
 int64_t PlaceOf(const clang::FieldDecl *absl_nonnull field) {
   int64_t place = OffsetOf(field);
   if (field->isBitField()) {
