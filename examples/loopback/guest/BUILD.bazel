@@ -40,8 +40,10 @@ LOOPBACK = guest_filesystem(
         deps = [
             "//examples/loopback:source_handles",
             "//fusewire:kernel_ring",
+            "//fusewire:ring_threads",
             "@absl//absl/base:nullability",
             "@absl//absl/cleanup",
+            "@absl//absl/functional:function_ref",
             "@absl//absl/status",
             "@absl//absl/status:status_macros",
             "@absl//absl/status:status_matchers",
@@ -51,6 +53,7 @@ LOOPBACK = guest_filesystem(
             "@bedrock//bedrock:status",
             "@bedrock//bedrock:syscalls",
             "@bedrock//bedrock:syscalls_process",
+            "@bedrock//bedrock:thread",
             "@bedrock//bedrock:whole_file",
             "@bedrock//bedrock/testonly:assert_ok_and_assign",
             "@bedrock//bedrock/testonly:case_name",

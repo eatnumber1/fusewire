@@ -24,6 +24,7 @@
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/time/time.h"
+#include "bedrock/blocking.h"
 #include "bedrock/dirents.h"
 #include "bedrock/fd.h"
 #include "bedrock/status.h"
@@ -35,6 +36,7 @@
 #include "fusewire/init_choice.h"
 #include "fusewire/kernel_holds.h"
 #include "ringwork/co.h"
+#include "ringwork/status_macros.h"
 #include "ringwork/syscalls.h"
 
 namespace loopback {
@@ -51,13 +53,21 @@ using ::fusewire::StatxReply;
 // A file or directory of the source that a program has open.
 class SourceFile final : public fusewire::OpenFile {
  public:
-  explicit SourceFile(FileDescriptor fd) : fd_(std::move(fd)) {}
+  // `flags`: those of the open. `local`: SourceNodes::OnLocalRoot of its node.
+  SourceFile(FileDescriptor fd, uint32_t flags, bool local)
+      : fd_(std::move(fd)),
+        only_reads_((flags & O_ACCMODE) == O_RDONLY),
+        local_(local) {}
 
   const FileDescriptor &fd() const { return fd_; }
   FileDescriptor TakeFd() { return std::move(fd_); }
+  bool only_reads() const { return only_reads_; }
+  bool local() const { return local_; }
 
  private:
   FileDescriptor fd_;
+  bool only_reads_;
+  bool local_;
 };
 
 // Every node and open file of the kernel's is one that this file system gave.
@@ -120,24 +130,72 @@ AttrReply AttrOf(const struct stat &st) {
   return {.attr = st, .timeout = absl::ZeroDuration()};
 }
 
-Opened OpenedOf(FileDescriptor fd) {
-  return {.file = std::make_unique<SourceFile>(std::move(fd))};
+Opened OpenedOf(FileDescriptor fd, uint32_t flags, bool local) {
+  auto file = std::make_unique<SourceFile>(std::move(fd), flags, local);
+  // Flush does nothing, but a writer's close has to write its pages back, which
+  // the kernel leaves out with the request (fs/fuse/file.c:fuse_flush, Linux
+  // v6.18).
+  bool no_flush = file->only_reads();
+  return {.file = std::move(file), .no_flush = no_flush};
 }
 
-Created CreatedOf(NewFile made) {
+Created CreatedOf(NewFile made, uint32_t flags, bool local) {
   return {.entry = std::move(made.entry),
-          .open = OpenedOf(std::move(made.file))};
+          .open = OpenedOf(std::move(made.file), flags, local)};
 }
 
-// Opens the object behind an O_PATH descriptor.
-co::Co<absl::StatusOr<Opened>> OpenNode(const SourceNode &node,
+// Opens `path`, the /proc link of an object of ext4, whose inode is in memory
+// because a descriptor holds it: 1 us where the ring takes 20, because the ring
+// gives an open through such a link to another thread. UNAVAILABLE for one that
+// has to wait, for the holder of a lease (fcntl(2)). Accepted: one that a
+// fanotify(7) watcher of the source has to permit holds up this CPU's requests.
+//
+// The descriptor keeps O_NONBLOCK, which ext4's reads and writes ignore.
+absl::StatusOr<FileDescriptor> OpenFromMemory(const std::string &path,
+                                              int flags) {
+  return bedrock::BlockOnPurpose(
+      "O_NONBLOCK does not wait for a lease, and the inode is in memory",
+      [&] { return bedrock::syscalls::open(path, flags | O_NONBLOCK); });
+}
+
+// Opens the object behind an O_PATH descriptor. `local`: it is on a file system
+// that opens from memory.
+co::Co<absl::StatusOr<Opened>> OpenNode(const SourceNode &node, bool local,
                                         uint32_t flags) {
   // O_NOFOLLOW would refuse the link in /proc.
   int source_flags = SourceFlags(flags) & ~(O_NOFOLLOW | O_CREAT | O_EXCL);
-  absl::StatusOr<FileDescriptor> fd = co_await co::Shielded(ring::openat(
-      bedrock::DirFd::kCwd, bedrock::ProcFdPath(node.fd()), source_flags));
+  std::string path = bedrock::ProcFdPath(node.fd());
+  absl::StatusOr<FileDescriptor> fd =
+      local && (flags & O_TRUNC) == 0
+          ? OpenFromMemory(path, source_flags)
+          : absl::UnavailableError("not tried from memory");
+  if (absl::IsUnavailable(fd.status())) {
+    fd = co_await co::Shielded(
+        ring::openat(bedrock::DirFd::kCwd, path, source_flags));
+  }
   if (!fd.ok()) co_return fd.status();
-  co_return OpenedOf(*std::move(fd));
+  co_return OpenedOf(*std::move(fd), flags, local);
+}
+
+absl::Status ChangeMode(const FileDescriptor &fd, mode_t mode) {
+  return bedrock::syscalls::fchmod(fd, mode & ALLPERMS);
+}
+
+// Takes setuid and setgid away from `file`, where a write does.
+co::Co<absl::Status> ClearSetids(const fusewire::OpenFile &file) {
+  const auto &source = dynamic_cast<const SourceFile &>(file);
+  const FileDescriptor &fd = source.fd();
+  constexpr unsigned int kMask = STATX_TYPE | STATX_MODE;
+  absl::StatusOr<struct statx> stx =
+      source.local()
+          ? co_await co::Shielded(
+                ring::statx_from_memory(fd, "", AT_EMPTY_PATH, kMask))
+          : co_await co::Shielded(ring::statx(fd, "", AT_EMPTY_PATH, kMask));
+  if (!stx.ok()) co_return stx.status();
+  mode_t mode = stx->stx_mode;
+  if (WithoutSetids(mode) == mode) co_return absl::OkStatus();
+  co_return co_await OnPool(
+      [&] { return ChangeMode(fd, WithoutSetids(mode)); });
 }
 
 co::Co<absl::Status> Sync(const FileDescriptor &fd, bool data_only) {
@@ -153,8 +211,9 @@ absl::StatusOr<dcfs::InitChoice> Loopback::Init(
   dcfs::InitGrants grants(offer);
   // Not READDIRPLUS, which would look up every name of a directory, for
   // attributes that are not kept.
-  for (dcfs::InitFlag flag : {kAsyncRead, kBigWrites, kAutoInvalData, kAsyncDio,
-                              kInitExt, kPosixAcl, kDontMask, kHasSyncfs}) {
+  for (dcfs::InitFlag flag :
+       {kAsyncRead, kBigWrites, kAutoInvalData, kAsyncDio, kInitExt, kPosixAcl,
+        kDontMask, kHandleKillprivV2, kHasSyncfs}) {
     grants.Grant(flag);
   }
   if (nodes_.Lasting()) grants.Grant(kExportSupport);
@@ -367,7 +426,9 @@ co::Co<absl::Status> Loopback::Removexattr(
 co::Co<absl::StatusOr<Opened>> Loopback::Open(
     const Header & /*header*/, fusewire::Node &node,
     const dcfs::OpenRequest &request) {
-  co_return co_await OpenNode(SourceOf(node), request.flags);
+  const SourceNode &source = SourceOf(node);
+  co_return co_await OpenNode(source, nodes_.OnLocalRoot(source),
+                              request.flags);
 }
 
 co::Co<absl::StatusOr<Created>> Loopback::Create(
@@ -376,7 +437,8 @@ co::Co<absl::StatusOr<Created>> Loopback::Create(
   absl::StatusOr<NewFile> made = co_await OnPool(
       [&] { return CreateFile(nodes_, header, SourceOf(parent), request); });
   if (!made.ok()) co_return made.status();
-  co_return CreatedOf(*std::move(made));
+  co_return CreatedOf(*std::move(made), request.flags,
+                      nodes_.OnLocalRoot(SourceOf(parent)));
 }
 
 co::Co<absl::StatusOr<Created>> Loopback::Tmpfile(
@@ -385,7 +447,8 @@ co::Co<absl::StatusOr<Created>> Loopback::Tmpfile(
   absl::StatusOr<NewFile> made = co_await OnPool(
       [&] { return CreateFile(nodes_, header, SourceOf(parent), request); });
   if (!made.ok()) co_return made.status();
-  co_return CreatedOf(*std::move(made));
+  co_return CreatedOf(*std::move(made), request.flags,
+                      nodes_.OnLocalRoot(SourceOf(parent)));
 }
 
 co::Co<absl::StatusOr<size_t>> Loopback::Read(const Header & /*header*/,
@@ -409,6 +472,9 @@ co::Co<absl::StatusOr<size_t>> Loopback::Read(const Header & /*header*/,
 co::Co<absl::StatusOr<uint32_t>> Loopback::Write(
     const Header & /*header*/, fusewire::OpenFile &file,
     const dcfs::WriteRequest &request) {
+  if (request.kill_suidgid) {
+    CO_RETURN_IF_ERROR(co_await ClearSetids(file));
+  }
   absl::StatusOr<size_t> written = co_await co::Shielded(
       ring::pwrite(FdOf(file), request.data.data(), request.data.size(),
                    static_cast<off_t>(request.offset)));
@@ -457,7 +523,7 @@ co::Co<absl::Status> Loopback::Release(
     const Header & /*header*/,
     absl_nonnull std::unique_ptr<fusewire::OpenFile> file,
     const dcfs::ReleaseRequest & /*request*/) {
-  closer_.Close(dynamic_cast<SourceFile &>(*file).TakeFd());
+  CloseFile(std::move(file));
   co_return absl::OkStatus();
 }
 
@@ -479,10 +545,27 @@ co::Co<absl::StatusOr<uint32_t>> Loopback::Poll(
   co_return bedrock::ErrnoToStatus(EOPNOTSUPP, "POLL");
 }
 
+void Loopback::CloseFile(
+    absl_nonnull std::unique_ptr<fusewire::OpenFile> file) {
+  auto &source = dynamic_cast<SourceFile &>(*file);
+  if (!source.local() || !source.only_reads()) {
+    closer_.Close(source.TakeFd());
+    return;
+  }
+  // The kernel forgets the node, whose descriptor holds the inode, after it
+  // closes the last file of it. What a reader's close may still do is to start
+  // the write of a file that was truncated and written again, once (fs/ext4/
+  // file.c:ext4_release_file, Linux v6.18).
+  bedrock::BlockOnPurpose("the last close of a reader frees nothing on ext4",
+                          [&] { file.reset(); });
+}
+
 co::Co<absl::StatusOr<Opened>> Loopback::Opendir(
     const Header & /*header*/, fusewire::Node &node,
     const dcfs::OpendirRequest &request) {
-  co_return co_await OpenNode(SourceOf(node), request.flags);
+  const SourceNode &source = SourceOf(node);
+  co_return co_await OpenNode(source, nodes_.OnLocalRoot(source),
+                              request.flags);
 }
 
 co::Generator<fusewire::DirEntry> Loopback::Readdir(
@@ -519,7 +602,7 @@ co::Co<absl::Status> Loopback::Releasedir(
     const Header & /*header*/,
     absl_nonnull std::unique_ptr<fusewire::OpenFile> file,
     const dcfs::ReleasedirRequest & /*request*/) {
-  closer_.Close(dynamic_cast<SourceFile &>(*file).TakeFd());
+  CloseFile(std::move(file));
   co_return absl::OkStatus();
 }
 

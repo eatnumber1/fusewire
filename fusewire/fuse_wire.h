@@ -440,6 +440,8 @@ struct AttrChanges {
   // that sets nothing: no chown(-1, -1) runs for it (dcfs::SetsNothing).
   // Read, not pinned: a new bit would be ignored, as said here.
   bool unnamed_bits = false;
+
+  friend bool operator==(const AttrChanges &, const AttrChanges &) = default;
 };
 struct SetattrRequest {
   AttrChanges changes;
@@ -521,6 +523,9 @@ struct WriteRequest {
   uint32_t flags = 0;
   // FUSE_WRITE_CACHE: a writeback of the page cache, libfuse's writepage.
   bool cache = false;
+  // FUSE_WRITE_KILL_SUIDGID, only with kHandleKillprivV2 granted: the writer
+  // may not keep setuid and setgid (CAP_FSETID), so the file loses them.
+  bool kill_suidgid = false;
 };
 struct StatfsRequest {};
 struct ReleaseRequest {

@@ -71,6 +71,7 @@ cc_library(
         "@absl//absl/status:statusor",
         "@absl//absl/synchronization",
         "@absl//absl/time",
+        "@bedrock//bedrock:blocking",
         "@bedrock//bedrock:dirents",
         "@bedrock//bedrock:span_of",
         "@bedrock//bedrock:status",
@@ -78,6 +79,7 @@ cc_library(
         "@bedrock//bedrock:thread",
         "@ringwork//ringwork:co",
         "@ringwork//ringwork:inbox",
+        "@ringwork//ringwork:status_macros",
         "@ringwork//ringwork:syscalls",
     ],
 )

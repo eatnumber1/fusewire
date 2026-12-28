@@ -66,6 +66,15 @@ absl::StatusOr<NewFile> CreateFile(SourceNodes &nodes,
                                    const SourceNode &parent,
                                    const dcfs::TmpfileRequest &request);
 
+// `mode` without the bits that a change of the contents takes away: setuid, and
+// setgid where the group may execute. Without that, setgid once meant mandatory
+// locks (inode(7)).
+constexpr mode_t WithoutSetids(mode_t mode) {
+  if (!S_ISREG(mode)) return mode;
+  mode_t gone = S_ISUID | ((mode & S_IXGRP) != 0 ? S_ISGID : mode_t{0});
+  return mode & ~gone;
+}
+
 // Makes the changes, and gives the attributes after them.
 absl::StatusOr<struct stat> ChangeAttributes(
     const SourceNode &node, const dcfs::SetattrRequest &request);
