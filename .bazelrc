@@ -104,6 +104,24 @@ build --@bedrock//tools/style_matchers:namespaces=dcfs,fusewire
 # rules"), and what they let pass.
 build --aspects=@bedrock//checks:defs.bzl%source_checks
 build --@bedrock//checks:exceptions=//:source_checks.txt
+# The builds of other projects, which make headers with a configure script.
+build --@bedrock//checks:host_programs_allowed=@@gawk+//:config_h
+build --@bedrock//checks:host_programs_allowed=@@liburing+//:generate_headers
+# An image that fsgauntlet makes with a genrule: the shell only starts the
+# program that does it.
+build --@bedrock//checks:host_programs_allowed=@@fsgauntlet+//third_party/debian:rootfs_cthon04
+# What dircachefs makes for //kernel, whose build of the kernel's headers runs
+# in the machine's shell: Debian's packages, their trees, the kernels'
+# configurations, and headers of LLVM's own build. The rows are made in that
+# build.
+build --@bedrock//checks:host_programs_allowed=//kernel/rows:rows_6_12
+build --@bedrock//checks:host_programs_allowed=//kernel/rows:rows_6_18
+build --@bedrock//checks:host_programs_allowed=//kernel/rows:rows_7_3
+build --@bedrock//checks:host_programs_allowed=@@dircachefs++pinned+*
+build --@bedrock//checks:host_programs_allowed=@@dircachefs+//third_party/debian
+build --@bedrock//checks:host_programs_allowed=@@dircachefs+//third_party/linux
+build --@bedrock//checks:host_programs_allowed=@@dircachefs++llvm_configure+llvm-project//clang:builtin_headers_gen
+build --@bedrock//checks:host_programs_allowed=@@dircachefs++llvm_configure+llvm-project//llvm:instrumentor_variables_gen
 
 test --test_output=errors
 

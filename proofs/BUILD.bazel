@@ -5,6 +5,7 @@
 # green only on "Valid" with every goal proved; one canary per planted break,
 # green only if the tool finds it; shapes_test: no served opcode without a proof
 # or a reason (unproved.txt). They run on Linux x86-64.
+load("@bazel_skylib//rules:run_binary.bzl", "run_binary")
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("@bedrock//tools:style_checks.bzl", "style_findings_here")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
@@ -129,22 +130,28 @@ cc_binary(
     ],
 )
 
-genrule(
+run_binary(
     name = "row_shapes",
     srcs = ["//kernel/extract:table.txt"],
     outs = ["row_shapes.h"],
-    cmd = "$(location :table_header_gen) shapes " +
-          "$(location //kernel/extract:table.txt) $@",
-    tools = [":table_header_gen"],
+    args = [
+        "shapes",
+        "$(location //kernel/extract:table.txt)",
+        "$(location row_shapes.h)",
+    ],
+    tool = ":table_header_gen",
 )
 
-genrule(
+run_binary(
     name = "reply_rules",
     srcs = ["//kernel/extract:table.txt"],
     outs = ["reply_rules.h"],
-    cmd = "$(location :table_header_gen) rules " +
-          "$(location //kernel/extract:table.txt) $@",
-    tools = [":table_header_gen"],
+    args = [
+        "rules",
+        "$(location //kernel/extract:table.txt)",
+        "$(location reply_rules.h)",
+    ],
+    tool = ":table_header_gen",
 )
 
 cc_library(

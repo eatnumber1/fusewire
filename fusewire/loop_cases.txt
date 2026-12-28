@@ -3,6 +3,7 @@
 # on a kernel of each of these series. A project may name one as what holds its
 # replies to a rule; //fusewire/guest:loop_cases_test holds the list against the
 # tests, and writes the list that it expects.
+# shrink-only: no
 kernels 6.12 6.18 7.3
 AppendDirEntriesPlusTest.FitsEverythingWhenBufferIsLargeEnough
 AppendDirEntriesPlusTest.NothingFollowsAnEntryThatDoesNotFit

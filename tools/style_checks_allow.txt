@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# shrink-only: bar-count
 # The findings of :style_checks_test that are allowed, one line for each file,
 # function and check: path|function|check|count. The list only shrinks.
 fusewire/decoder_check_test.cc|AddValueMessages|pointer_without_nullability|1
