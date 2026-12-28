@@ -109,13 +109,15 @@ an opcode's struct is the last part and is longer than expected, a later kernel
 has added to it, and the known prefix is read. Before a name or data the same
 growth is refused, because the two cannot be told apart.
 
-**Opcodes that only some are asked for.** `SYNCFS` comes only to a file system
-that grants `kHasSyncfs`, which Linux 7.4 honours for a server of `/dev/fuse`.
-`POLL` has no flag: the kernel asks until the answer is `ENOSYS`, which it gets
-the first time if the file system says that it does not poll
+**Opcodes that only some are asked for.** The kernel sends `GETLK`, `SETLK` and
+`SETLKW` only to a file system that grants a lock flag (`kPosixLocks`,
+`kFlockLocks`); otherwise it keeps the locks itself, at no cost here. It sends
+`SYNCFS` only for `kHasSyncfs`, which Linux 7.4 honours for a server of
+`/dev/fuse`. `POLL` has no flag: the kernel asks until the answer is `ENOSYS`,
+which it gets the first time if the file system says that it does not poll
 (`FileSystem::Polls`).
 
-**Opcodes that are not served.** Locks, `BMAP` and unknown opcodes decode to
+**Opcodes that are not served.** `BMAP` and unknown opcodes decode to
 `UnsupportedRequest`, which is answered `ENOSYS`. The kernel then stops asking
 for that operation. For this reason an `ENOSYS` from a file system's own method
 becomes `EOPNOTSUPP` (`ReplyError`): otherwise one failure would turn the
@@ -188,9 +190,8 @@ of `/dev/fuse`, and with it none.
 Each queue starts with 32 slots (`kSlotsOfQueue`). A slot is busy until its
 request is answered, also while the coroutine waits. With a fixed number of
 slots a queue could stop for ever. Suppose that 32 requests each wait for a
-33rd, as requests for a file lock would wait for its unlock (locks are not
-served yet). The 33rd has no slot to arrive in, so none of them is ever
-answered.
+33rd, as requests for a file lock wait for its unlock. The 33rd has no slot to
+arrive in, so none of them is ever answered.
 
 So when all slots of a queue are busy, the thread adds one. The library sets no
 upper bound, because any bound brings that case back. What bounds the number is

@@ -39,6 +39,8 @@ namespace {
 bool IsInitFlag(InitFlag flag) {
   switch (flag) {
     case InitFlag::kAsyncRead:
+    case InitFlag::kPosixLocks:
+    case InitFlag::kFlockLocks:
     case InitFlag::kExportSupport:
     case InitFlag::kBigWrites:
     case InitFlag::kDontMask:

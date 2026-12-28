@@ -32,6 +32,7 @@
 #include "absl/status/status_macros.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/match.h"
+#include "absl/types/optional_ref.h"
 #include "bedrock/status.h"
 #include "fusewire/fuse_wire.h"
 #include "fusewire/kernel_holds.h"
@@ -242,6 +243,11 @@ absl::StatusOr<size_t> Answer(KernelHolds &holds, Created created,
   holds.AddLookup(created.entry.id, TypeOf(created.entry),
                   std::move(created.entry.node));
   return Put(dcfs::EncodeCreate(entry, open), out);
+}
+absl::StatusOr<size_t> Answer(KernelHolds &,
+                              absl::optional_ref<const dcfs::FileLock> lock,
+                              const dcfs::GetlkRequest &, std::span<char> out) {
+  return Put(dcfs::EncodeLock(lock), out);
 }
 template <typename Result>
 absl::StatusOr<size_t> Answer(KernelHolds &, const Result &result,
@@ -693,6 +699,12 @@ const Handler &HandlerOf(const FileSystem &file_system,
                      },
                      [](const dcfs::ReleaseRequest &) -> const Handler & {
                        return kWith<&FileSystem::Release>;
+                     },
+                     [](const dcfs::GetlkRequest &) -> const Handler & {
+                       return kWith<&FileSystem::Getlk>;
+                     },
+                     [](const dcfs::SetlkRequest &) -> const Handler & {
+                       return kWith<&FileSystem::Setlk>;
                      },
                      [&](const dcfs::PollRequest &) -> const Handler & {
                        if (!file_system.Polls()) return kUnsupported;

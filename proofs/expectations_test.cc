@@ -353,30 +353,26 @@ TEST(ExpectationsTest,
          FUSE_REMOVEXATTR, FUSE_SYMLINK, FUSE_MKNOD, FUSE_MKDIR, FUSE_RENAME,
          FUSE_RENAME2, FUSE_LINK, FUSE_CREATE, FUSE_TMPFILE, FUSE_OPEN,
          FUSE_OPENDIR, FUSE_READ, FUSE_READDIR, FUSE_READDIRPLUS, FUSE_RELEASE,
-         FUSE_RELEASEDIR, FUSE_FSYNC, FUSE_FSYNCDIR, FUSE_FLUSH, FUSE_POLL,
-         FUSE_WRITE, FUSE_IOCTL, FUSE_FALLOCATE, FUSE_LSEEK,
-         FUSE_COPY_FILE_RANGE, FUSE_COPY_FILE_RANGE_64, FUSE_GETXATTR,
-         FUSE_LISTXATTR, FUSE_SETXATTR, FUSE_BATCH_FORGET>{});
+         FUSE_RELEASEDIR, FUSE_FSYNC, FUSE_FSYNCDIR, FUSE_FLUSH, FUSE_GETLK,
+         FUSE_SETLK, FUSE_SETLKW, FUSE_POLL, FUSE_WRITE, FUSE_IOCTL,
+         FUSE_FALLOCATE, FUSE_LSEEK, FUSE_COPY_FILE_RANGE,
+         FUSE_COPY_FILE_RANGE_64, FUSE_GETXATTR, FUSE_LISTXATTR, FUSE_SETXATTR,
+         FUSE_BATCH_FORGET>{});
 }
 
 // A field no request holds (`dropped_` in NameEveryField, and the flag words'
-// other bits) is dropped for a reason, and some reasons rest on an INIT flag
-// fusewire does not grant: lock_owner of READ, READDIR, READDIRPLUS, WRITE and
-// SETATTR goes with FUSE_POSIX_LOCKS, RELEASEDIR's lock_owner and flags with
-// FUSE_FLOCK_LOCKS, and OPEN's and OPENDIR's open_flags with
-// FUSE_ATOMIC_O_TRUNC. Should one be granted, the field would matter.
+// other bits) is dropped for a reason, and one reason rests on an INIT flag
+// fusewire does not grant: OPEN's and OPENDIR's open_flags go with
+// FUSE_ATOMIC_O_TRUNC. Should it be granted, the field would matter.
 TEST(ExpectationsTest, TheReasonsOfTheFieldsLeftOutHold) {
   uint64_t granted = GrantedFlags();
   EXPECT_NE(granted, 0u);
-  for (uint64_t flag : {uint64_t{FUSE_POSIX_LOCKS}, uint64_t{FUSE_FLOCK_LOCKS},
-                        uint64_t{FUSE_ATOMIC_O_TRUNC}}) {
-    EXPECT_EQ(granted & flag, 0u) << flag;
-  }
+  EXPECT_EQ(granted & FUSE_ATOMIC_O_TRUNC, 0u);
 }
 
 // An opcode the decoder serves that the test above does not run is a gap.
 TEST(ExpectationsTest, NoServedOpcodeIsLeftOut) {
-  constexpr std::array<uint32_t, 44> kRun = {FUSE_INIT,
+  constexpr std::array<uint32_t, 47> kRun = {FUSE_INIT,
                                              FUSE_DESTROY,
                                              FUSE_FORGET,
                                              FUSE_INTERRUPT,
@@ -409,6 +405,9 @@ TEST(ExpectationsTest, NoServedOpcodeIsLeftOut) {
                                              FUSE_FSYNC,
                                              FUSE_FSYNCDIR,
                                              FUSE_FLUSH,
+                                             FUSE_GETLK,
+                                             FUSE_SETLK,
+                                             FUSE_SETLKW,
                                              FUSE_POLL,
                                              FUSE_WRITE,
                                              FUSE_IOCTL,

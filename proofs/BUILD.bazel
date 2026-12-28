@@ -277,6 +277,9 @@ OPS = [
     "FUSE_FSYNC",
     "FUSE_FSYNCDIR",
     "FUSE_FLUSH",
+    "FUSE_GETLK",
+    "FUSE_SETLK",
+    "FUSE_SETLKW",
     "FUSE_POLL",
     "FUSE_WRITE",
     "FUSE_IOCTL",
@@ -897,6 +900,33 @@ canary(
     },
     shape_source = "proof_only/harness_computed.cc",
     what = "wide",
+    deps = ["@absl//absl/time"],
+)
+
+canary(
+    name = "plant_a_lock_without_its_end",
+    src = "//fusewire:fuse_wire.cc",
+    plant = {"    out.lk.end = lock->end;\n": ""},
+    shape_source = "proof_only/harness_computed.cc",
+    what = "lock-range",
+    deps = ["@absl//absl/time"],
+)
+
+canary(
+    name = "plant_a_lock_without_its_holder",
+    src = "//fusewire:fuse_wire.cc",
+    plant = {"    out.lk.pid = lock->pid;\n": ""},
+    shape_source = "proof_only/harness_computed.cc",
+    what = "lock-holder",
+    deps = ["@absl//absl/time"],
+)
+
+canary(
+    name = "plant_no_lock_that_is_one",
+    src = "//fusewire:fuse_wire.cc",
+    plant = {"out.lk.type = F_UNLCK;": "out.lk.type = F_RDLCK;"},
+    shape_source = "proof_only/harness_computed.cc",
+    what = "no-lock",
     deps = ["@absl//absl/time"],
 )
 

@@ -179,6 +179,14 @@ class WithoutPoll final : public FileSystem {
                                const dcfs::ReleaseRequest &) override {
     co_return Unasked();
   }
+  co::Co<absl::StatusOr<std::optional<dcfs::FileLock>>> Getlk(
+      const Header &, OpenFile &, const dcfs::GetlkRequest &) override {
+    co_return Unasked();
+  }
+  co::Co<absl::Status> Setlk(const Header &, OpenFile &,
+                             const dcfs::SetlkRequest &) override {
+    co_return Unasked();
+  }
   co::Co<absl::StatusOr<uint32_t>> Poll(const Header &, OpenFile &,
                                         const dcfs::PollRequest &) override {
     co_return Unasked();

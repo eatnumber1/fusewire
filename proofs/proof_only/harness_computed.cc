@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // crux-llvm harness for what the encoders of an answer compute or decide; a
-// field they copy is a test's (fuse_wire_test), but for POLL's. An object's
-// device number is the kernel's new_encode_dev of it, no 32-bit field loses a
-// value the kernel's statx can say, a finite timeout is its whole seconds and
-// the nanoseconds left, passthrough is said exactly with a backing id, and a
-// copy's count is whole in either width. Of the three times mtime alone is
-// proved. Which values are possible, each check assumes.
+// field they copy is a test's (fuse_wire_test), but for a lock's and POLL's. An
+// object's device number is the kernel's new_encode_dev of it, no 32-bit field
+// loses a value the kernel's statx can say, a finite timeout is its whole
+// seconds and the nanoseconds left, passthrough is said exactly with a backing
+// id, and a copy's count is whole in either width. Of the three times mtime
+// alone is proved. Which values are possible, each check assumes.
+#include <fcntl.h>
 #include <linux/fuse.h>
 #include <linux/stat.h>
 #include <sys/stat.h>
@@ -156,6 +157,18 @@ void CheckCopied() {
         "narrow");
 }
 
+void CheckLockReply() {
+  FileLock lock = {.start = static_cast<uint64_t>(CrucibleInt64("start")),
+                   .end = static_cast<uint64_t>(CrucibleInt64("end")),
+                   .type = static_cast<uint32_t>(Any("type", kAny32)),
+                   .pid = static_cast<uint32_t>(Any("pid", kAny32))};
+  fuse_file_lock held = Load<fuse_lk_out>(EncodeLock(lock)).lk;
+  Check(held.start == lock.start && held.end == lock.end, "lock-range");
+  Check(held.type == lock.type && held.pid == lock.pid, "lock-holder");
+  Check(Load<fuse_lk_out>(EncodeLock(std::nullopt)).lk.type == F_UNLCK,
+        "no-lock");
+}
+
 void CheckPoll() {
   auto events = static_cast<uint32_t>(Any("events", kAny32));
   Check(Load<fuse_poll_out>(EncodePoll(events)).revents == events, "events");
@@ -179,6 +192,7 @@ int main() {
   dcfs::CheckOpen();
   dcfs::CheckStatfs();
   dcfs::CheckCopied();
+  dcfs::CheckLockReply();
   dcfs::CheckPoll();
 #ifdef VACUITY_ACCEPT
   dcfs::Check(false, "vacuity-accept");

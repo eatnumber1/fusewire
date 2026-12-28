@@ -19,6 +19,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -103,6 +104,9 @@ StatxReply SomeStatx() {
           .birth_time = absl::FromUnixSeconds(kCount),
           .timeout = absl::Seconds(kCount + 1)};
 }
+dcfs::FileLock Lock() {
+  return {.start = 1, .end = kCount, .type = F_WRLCK, .pid = kRoom};
+}
 struct statvfs Stats() {
   struct statvfs stats = {};
   stats.f_bsize = kRoom;
@@ -142,6 +146,16 @@ class FakeFileSystem final : public FileSystem {
   co::Co<absl::Status> Syncfs(const Header &, Node &node,
                               const dcfs::SyncfsRequest &) override {
     co_return Called("Syncfs", {Name(node)});
+  }
+  co::Co<absl::StatusOr<std::optional<dcfs::FileLock>>> Getlk(
+      const Header &, OpenFile &file, const dcfs::GetlkRequest &) override {
+    absl::Status called = Called("Getlk", {Name(&file)});
+    if (!called.ok()) co_return called;
+    co_return Lock();
+  }
+  co::Co<absl::Status> Setlk(const Header &, OpenFile &file,
+                             const dcfs::SetlkRequest &request) override {
+    co_return Called(request.wait ? "Setlkw" : "Setlk", {Name(&file)});
   }
   bool Polls() const override { return polls; }
   bool polls = true;
@@ -700,6 +714,21 @@ TEST_F(FileSystemTest, EachRequestGetsTheReplyOfItsMethod) {
        .op_header = AboutFile<fuse_flush_in>(kFirstFile),
        .payload = "",
        .call = "Flush file 1",
+       .reply = ""},
+      {.opcode = FUSE_GETLK,
+       .op_header = AboutFile<fuse_lk_in>(kFirstFile),
+       .payload = "",
+       .call = "Getlk file 1",
+       .reply = Text(dcfs::EncodeLock(Lock()))},
+      {.opcode = FUSE_SETLK,
+       .op_header = AboutFile<fuse_lk_in>(kFirstFile),
+       .payload = "",
+       .call = "Setlk file 1",
+       .reply = ""},
+      {.opcode = FUSE_SETLKW,
+       .op_header = AboutFile<fuse_lk_in>(kFirstFile),
+       .payload = "",
+       .call = "Setlkw file 1",
        .reply = ""},
       {.opcode = FUSE_POLL,
        .op_header = AboutFile<fuse_poll_in>(kFirstFile),

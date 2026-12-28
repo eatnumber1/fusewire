@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -146,6 +147,15 @@ class Loopback final : public fusewire::FileSystem {
       const Header &header,
       absl_nonnull std::unique_ptr<fusewire::OpenFile> file,
       const dcfs::ReleaseRequest &request) override;
+
+  // Never asked: Init grants neither kind of lock. The kernel keeps those that
+  // programs take on this mount, and a program that uses the source directly
+  // does not see them.
+  co::Co<absl::StatusOr<std::optional<dcfs::FileLock>>> Getlk(
+      const Header &header, fusewire::OpenFile &file,
+      const dcfs::GetlkRequest &request) override;
+  co::Co<absl::Status> Setlk(const Header &header, fusewire::OpenFile &file,
+                             const dcfs::SetlkRequest &request) override;
 
   // Without Poll the kernel takes every file to be ready at all times, which a
   // regular file and a directory are. It serves every other kind itself.
