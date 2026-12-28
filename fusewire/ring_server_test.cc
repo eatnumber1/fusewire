@@ -10,15 +10,18 @@
 
 #include <cerrno>
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <span>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
 #include "absl/base/nullability.h"
 #include "absl/base/thread_annotations.h"
+#include "absl/container/btree_map.h"
 #include "absl/container/btree_set.h"
 #include "absl/status/status.h"
 #include "absl/status/status_matchers.h"
@@ -43,6 +46,7 @@ namespace {
 
 using ::absl_testing::IsOk;
 using ::absl_testing::IsOkAndHolds;
+using ::testing::ElementsAre;
 using ::testing::UnorderedElementsAreArray;
 
 constexpr size_t kPayloadSize = 8192;
@@ -221,6 +225,69 @@ TEST_F(RingServerTest, AQueueGetsASlotWhenAllOfItsOwnServe) {
   // chosen: a few more than it starts with.
   constexpr size_t kAdded = 8;
   server.WaitFor(queues * (kSlotsOfQueue + kAdded));
+  ASSERT_THAT(bedrock::syscalls::dup2(file_, device), IsOk());
+  server.GoOn();
+  threads.reset();
+}
+
+// Has each request wait, and says where the threads that got them may run.
+class PlaceRecorder final : public RequestServer {
+ public:
+  co::Co<absl::StatusOr<size_t>> Serve(RingSlot &) override
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    Record();
+    absl::Status waited = co_await go_on_.Wait();
+    if (!waited.ok()) co_return waited;
+    co_return size_t{0};
+  }
+  co::Co<absl::Status> Forget(std::span<const dcfs::ForgetOne>) override {
+    co_return absl::OkStatus();
+  }
+
+  // Waits for `count` requests. For each thread the plan that it would make for
+  // its own CPUs.
+  std::vector<absl::StatusOr<std::vector<RingThread>>> WaitFor(size_t count)
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    absl::MutexLock lock(mutex_);
+    auto enough = [&]() ABSL_SHARED_LOCKS_REQUIRED(mutex_) {
+      return count_ >= count;
+    };
+    mutex_.Await(absl::Condition(&enough));
+    std::vector<absl::StatusOr<std::vector<RingThread>>> places;
+    places.reserve(places_.size());
+    for (const auto &[thread, place] : places_) places.push_back(place);
+    return places;
+  }
+  void GoOn() { go_on_.Set(); }
+
+ private:
+  void Record() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    absl::MutexLock lock(mutex_);
+    ++count_;
+    if (!places_.contains(std::this_thread::get_id())) {
+      places_.emplace(std::this_thread::get_id(), RingThreadsHere());
+    }
+  }
+
+  co::Event go_on_;
+  absl::Mutex mutex_;
+  size_t count_ ABSL_GUARDED_BY(mutex_) = 0;
+  absl::btree_map<std::thread::id, absl::StatusOr<std::vector<RingThread>>>
+      places_ ABSL_GUARDED_BY(mutex_);
+};
+
+// No proof tried: crux-llvm runs no coroutine and no kernel.
+TEST_F(RingServerTest, OneThreadServesWhereItsCallerMayRun) {
+  ASSERT_OK_AND_ASSIGN(bedrock::FileDescriptor device,
+                       bedrock::syscalls::open("/dev/null", O_RDWR));
+  ASSERT_OK_AND_ASSIGN(int queues, PossibleCpus());
+  PlaceRecorder server;
+  std::optional<RingServer> threads(std::in_place, device, kNoMount,
+                                    kPayloadSize, server, *pool_,
+                                    [](const absl::Status &) {});
+  ASSERT_THAT(threads->StartOne(static_cast<uint16_t>(queues)), IsOk());
+  EXPECT_THAT(server.WaitFor(static_cast<size_t>(queues) * kSlotsOfQueue),
+              ElementsAre(IsOkAndHolds(plan_)));
   ASSERT_THAT(bedrock::syscalls::dup2(file_, device), IsOk());
   server.GoOn();
   threads.reset();

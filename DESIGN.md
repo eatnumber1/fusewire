@@ -173,6 +173,11 @@ request on the queue of the CPU that the program ran on. `PlanRingThreads` makes
 one thread for each CPU that the process may use, fixed to that CPU. The queue
 of any other CPU goes to the thread with the nearest number.
 
+A file system that says `kOneThread` has one thread for all of the queues, so
+that its code needs no locks against itself. That thread is not fixed to a CPU:
+the process has other threads, which would have to share it. dircachefs wants
+it, because its state is written for one thread.
+
 A `RingSlot` is memory for one request at a time, and its reply is written over
 the request. Each slot has one coroutine, which hands the slot to the kernel,
 serves what comes, and replies. The reply and the wait for the next request are
@@ -209,7 +214,7 @@ new slot, in one of two ways:
 
 - `FUSE_NOTIFY_RETRIEVE` of no bytes (`TakeWaitingRequest`). It is the cheap
   one, and needs a request for a regular file that is still served, and a thread
-  on the CPU of the queue.
+  fixed to the CPU of the queue.
 - Otherwise `ustat(2)` with the device number of the mount, which the kernel
   makes a `FUSE_STATFS` of (`OwnRequests`). The server answers it itself. The
   call is made by a short process that shares the server's memory, and not by a
@@ -222,7 +227,7 @@ call, or if the process may not use the mount itself (`allow_other`). The first
 two are logged.
 
 **A request stays on one thread.** A coroutine runs only on the thread that its
-request came to, and that thread is fixed to its CPU. A call on the
+request came to. A call on the
 `BlockingPool` runs on another thread, but its answer comes back through the
 first thread's `co::Inbox`, and the coroutine goes on there. So the reply goes
 over the ring that the request came on. The kernel needs that too: a slot

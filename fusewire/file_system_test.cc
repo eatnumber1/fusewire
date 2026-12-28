@@ -1381,7 +1381,16 @@ struct WrongResult : LeastFiles {
 };
 static_assert(!FileSystem<WrongResult>);
 
+struct WrongOneThread : LeastFiles {
+  static constexpr int kOneThread = 1;
+};
+static_assert(!FileSystem<WrongOneThread>);
+struct OneThreadFiles : LeastFiles {
+  static constexpr bool kOneThread = true;
+};
+
 static_assert(ServesOnly<LeastFiles>({"Lookup", "Getattr"}));
+static_assert(ServesOnly<OneThreadFiles>({"Lookup", "Getattr", "kOneThread"}));
 static_assert(!ServesOnly<LeastFiles>({"Lookup", "Getattr", "Open"}));
 static_assert(!ServesOnly<LeastFiles>({"Lookup", "Getattr", "Opne"}));
 static_assert(!ServesOnly<LeastFiles>({"Lookup"}));
@@ -1426,6 +1435,15 @@ struct OpenableFiles : LeastFiles {
 };
 
 static_assert(ServesOnly<OpenableFiles>({"Lookup", "Getattr", "Open"}));
+
+// No proof tried: a proof of a constant would repeat it.
+TEST(FileSystemServerTest, TheFileSystemSaysWhetherItWantsOneThread) {
+  FakeNode root(FUSE_ROOT_ID);
+  LeastFiles least;
+  EXPECT_FALSE(FileSystemServer(least, root).one_thread());
+  OneThreadFiles one;
+  EXPECT_TRUE(FileSystemServer(one, root).one_thread());
+}
 
 // Serves an `F`, of which the kernel has looked up kNode.
 template <FileSystem F>

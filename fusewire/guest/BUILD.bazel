@@ -41,6 +41,7 @@ ring_guest_test(
         "//fusewire:ring_threads",
         "@absl//absl/base:core_headers",
         "@absl//absl/base:nullability",
+        "@absl//absl/container:btree",
         "@absl//absl/status",
         "@absl//absl/status:status_macros",
         "@absl//absl/status:status_matchers",

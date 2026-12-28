@@ -505,6 +505,22 @@ concept HasForgetsFirst = requires(const F &files, const Header &header) {
   { files.ForgetsFirst(header) } -> std::same_as<bool>;
 };
 
+// Whether one thread is to run all of the file system's code, so that it needs
+// no locks against itself: `static constexpr bool kOneThread = true;`.
+// Coroutines still take turns at each co_await. The methods, the destructors of
+// nodes and open files, and whatever else the connection calls are then never
+// run at the same moment. It is slower where programs call from several CPUs.
+// Without it: false.
+template <typename F>
+concept HasOneThread = requires {
+  { F::kOneThread } -> std::same_as<const bool &>;
+};
+template <typename F>
+consteval bool WantsOneThread() {
+  if constexpr (HasOneThread<F>) return F::kOneThread;
+  return false;
+}
+
 // What a connection serves. `F::Node` is what it keeps for a node, and
 // `F::OpenFile` for a file or directory that a program has open: any types. A
 // node may be destroyed on a thread that reads the kernel's forgets, which its
@@ -563,6 +579,7 @@ concept FileSystem =
       requires HasReleasedir<F> || !requires { &F::Releasedir; };
       requires HasForgotten<F> || !requires { &F::Forgotten; };
       requires HasForgetsFirst<F> || !requires { &F::ForgetsFirst; };
+      requires HasOneThread<F> || !requires { &F::kOneThread; };
     };
 
 // Whether the methods of `F` are those that `names` has and no other of the
@@ -617,6 +634,7 @@ consteval bool ServesOnly(std::initializer_list<std::string_view> names) {
       {.name = "Releasedir", .served = HasReleasedir<F>},
       {.name = "Forgotten", .served = HasForgotten<F>},
       {.name = "ForgetsFirst", .served = HasForgetsFirst<F>},
+      {.name = "kOneThread", .served = WantsOneThread<F>()},
   });
   auto is_named = [&names](const Method &method) {
     return std::ranges::find(names, method.name) != names.end();

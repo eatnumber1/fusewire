@@ -858,6 +858,7 @@ cc_library(
         "@absl//absl/algorithm:container",
         "@absl//absl/base:core_headers",
         "@absl//absl/base:nullability",
+        "@absl//absl/container:fixed_array",
         "@absl//absl/debugging:leak_check",
         "@absl//absl/functional:function_ref",
         "@absl//absl/status",

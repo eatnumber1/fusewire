@@ -35,11 +35,13 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
 #include "absl/base/nullability.h"
 #include "absl/base/thread_annotations.h"
+#include "absl/container/btree_set.h"
 #include "absl/status/status.h"
 #include "absl/status/status_macros.h"
 #include "absl/status/status_matchers.h"
@@ -147,6 +149,9 @@ class TestFiles final : public RequestServer {
   }
 
   bool ForgetsFirst(const RingSlot &) const override { return true; }
+  bool one_thread() const override { return wants_one_thread; }
+  // For the next connection.
+  bool wants_one_thread = false;
 
   // Waits until a lookup blocks its thread.
   void WaitUntilBlocked() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
@@ -162,6 +167,12 @@ class TestFiles final : public RequestServer {
   std::vector<int> TakeCpus() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
     absl::MutexLock lock(mutex_);
     return std::exchange(cpus_, {});
+  }
+  // The threads that served those since the last call.
+  absl::btree_set<std::thread::id> TakeThreads()
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    absl::MutexLock lock(mutex_);
+    return std::exchange(served_by_, {});
   }
   // How many requests for the numbers of statfs(2) came since the last call.
   int TakeStatfs() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
@@ -255,6 +266,7 @@ class TestFiles final : public RequestServer {
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
     absl::MutexLock lock(mutex_);
     cpus_.push_back(sched_getcpu());
+    served_by_.insert(std::this_thread::get_id());
     if (header.opcode == FUSE_STATFS) ++statfs_;
     if (header.opcode == FUSE_GETATTR && IsStuck(header.nodeid)) {
       ++stuck_stats_;
@@ -300,6 +312,7 @@ class TestFiles final : public RequestServer {
   co::Event together_;
   absl::Mutex mutex_;
   std::vector<int> cpus_ ABSL_GUARDED_BY(mutex_);
+  absl::btree_set<std::thread::id> served_by_ ABSL_GUARDED_BY(mutex_);
   uint64_t lookups_ ABSL_GUARDED_BY(mutex_) = 0;
   int statfs_ ABSL_GUARDED_BY(mutex_) = 0;
   int stuck_stats_ ABSL_GUARDED_BY(mutex_) = 0;
@@ -446,6 +459,16 @@ class RingConnectionTest : public ::testing::Test {
     ASSERT_THAT(StartConnection(), IsOk());
   }
 
+  // Has the test start another connection, with a mount of its own.
+  void EndConnection() {
+    ASSERT_THAT(Stop(), IsOk());
+    connection_.reset();
+    ASSERT_THAT(bedrock::BackingUmount2(mountpoint_, 0), IsOk());
+    ASSERT_OK_AND_ASSIGN(device_, OpenDevice());
+    ASSERT_OK_AND_ASSIGN(mountpoint_, Mount(device_));
+    ASSERT_OK_AND_ASSIGN(stop_, bedrock::syscalls::eventfd(0));
+  }
+
   absl::Status StartConnection() {
     ASSIGN_OR_RETURN(connection_,
                      Connection::Start(device_, mountpoint_, &GrantNothingMore,
@@ -571,18 +594,29 @@ TEST_F(RingConnectionTest, ARequestIsServedHoweverManyWaitForADirectory) {
 // one.
 TEST_F(RingConnectionTest, ARequestIsServedHoweverManyWaitOnACpuWithoutThread) {
   ASSERT_GT(plan_.size(), 1);
-  ASSERT_THAT(Stop(), IsOk());
-  connection_.reset();
-  ASSERT_THAT(bedrock::BackingUmount2(mountpoint_, 0), IsOk());
-  ASSERT_OK_AND_ASSIGN(device_, OpenDevice());
-  ASSERT_OK_AND_ASSIGN(mountpoint_, Mount(device_));
-  ASSERT_OK_AND_ASSIGN(stop_, bedrock::syscalls::eventfd(0));
+  ASSERT_NO_FATAL_FAILURE(EndConnection());
   ASSERT_THAT(bedrock::Thread::Start(
                   {.name = "start", .affinity = OnlyCpu(plan_[0].cpu)},
                   [this] { ASSERT_THAT(StartConnection(), IsOk()); }),
               IsOk());
   ASSERT_THAT(connection_, NotNull());
   StatWhileOthersWait(kStuckName, plan_[1].cpu);
+}
+
+// No proof tried: crux-llvm runs no coroutine and no kernel.
+TEST_F(RingConnectionTest, OneThreadServesEveryCpuHoweverManyRequestsWait) {
+  ASSERT_GT(plan_.size(), 1);
+  ASSERT_NO_FATAL_FAILURE(EndConnection());
+  files_.wants_one_thread = true;
+  ASSERT_THAT(StartConnection(), IsOk());
+  files_.TakeThreads();
+  for (const RingThread &thread : plan_) {
+    StatProgram program(Path(kFileName));
+    ASSERT_THAT(program.Start(signal_, OnlyCpu(thread.cpu)), IsOk());
+    EXPECT_EQ(program.Errno(), 0);
+  }
+  StatWhileOthersWait(kStuckName, plan_.back().cpu);
+  EXPECT_THAT(files_.TakeThreads(), SizeIs(1));
 }
 
 // The first slots all become free at once, just when the thread has given the

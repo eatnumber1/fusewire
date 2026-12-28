@@ -32,6 +32,9 @@ struct RingThread {
 std::vector<RingThread> PlanRingThreads(int possible,
                                         std::span<const int> allowed);
 
+// How many CPUs this machine can have, which is how many queues the kernel has.
+absl::StatusOr<int> PossibleCpus();
+
 // The plan for this machine and the CPUs that this thread may use.
 absl::StatusOr<std::vector<RingThread>> RingThreadsHere();
 

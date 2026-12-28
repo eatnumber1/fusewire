@@ -87,6 +87,10 @@ class RingServer {
   // threads have the caller's signal mask.
   absl::Status Start(std::span<const RingThread> plan)
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_);
+  // The same with one thread for the kernel's queues, of which there are
+  // `queues`. It may run where the caller may, so that the other threads of the
+  // process leave it a CPU.
+  absl::Status StartOne(uint16_t queues) ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_);
 
   // Cancels the coroutine that answers the request `unique`, on whichever
   // thread it is, and does nothing when none does. Only that thread is woken.
@@ -98,9 +102,16 @@ class RingServer {
   // What one thread serves with.
   class Lane;
 
-  // What a thread does. Says once, by Started, how its start went. `number` is
-  // its number in messages_.
-  void Run(const RingThread &thread, size_t number)
+  // Starts a thread that serves `queues`, which stay until Started has said how
+  // that went. `number` is its number in messages_, and `cpu` the one it stays
+  // on, if it does.
+  absl::Status StartThread(std::span<const uint16_t> queues, size_t number,
+                           std::optional<int> cpu)
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_);
+  // Waits until each thread has started or failed to: the first failure.
+  absl::Status WaitForStart() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_);
+  // What a thread does. Says once, by Started, how its start went.
+  void Run(std::span<const uint16_t> queues, size_t number, bool stays)
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_);
   void Started(const absl::Status &status)
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_);
