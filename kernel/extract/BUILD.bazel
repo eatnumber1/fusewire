@@ -603,6 +603,42 @@ cc_library(
     ],
 )
 
+# What is put in the header of a request (header_fields.h).
+cc_library(
+    name = "header_fields_lib",
+    srcs = ["header_fields.cc"],
+    hdrs = ["header_fields.h"],
+    tags = ["clang_libraries"],
+    visibility = ["//visibility:private"],
+    deps = [
+        ":kinds_lib",
+        ":path_runner_lib",
+        ":program_lib",
+        "//third_party/clang:analysis",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/base:nullability",
+        "@absl//absl/strings",
+    ],
+)
+
+cc_test(
+    name = "header_fields_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["header_fields_test.cc"],
+    tags = ["clang_libraries"],
+    deps = [
+        ":analysis_lib",
+        ":header_fields_lib",
+        "//third_party/clang:analysis",
+        "//third_party/clang:tooling",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
 # What the counts of references show of the objects sent (counts.h).
 cc_library(
     name = "counts_lib",
@@ -979,6 +1015,7 @@ cc_binary(
         ":copy_whole_lib",
         ":counts_lib",
         ":replies_lib",
+        ":header_fields_lib",
         ":inputs_lib",
         ":opcodes_lib",
         ":read_functions_lib",

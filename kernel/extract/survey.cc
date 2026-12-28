@@ -613,11 +613,31 @@ std::vector<std::string> HandBuiltRows(std::string_view kernel,
   return {rows.begin(), rows.end()};
 }
 
+namespace {
+
+// What the function `at`, KERNEL FILE:FUNC, does with the arguments it reads,
+// by the kernel's `rows`.
+std::string_view OtherConsumer(std::string_view at,
+                               std::span<const std::string> rows) {
+  auto has = [&](std::string_view kind) {
+    return absl::c_any_of(rows, [&](std::string_view row) {
+      return absl::ConsumePrefix(&row, at) && row.starts_with(kind);
+    });
+  };
+  if (has(" copy#")) {
+    return "not modelled";
+  }
+  return has(" header ") ? "modelled: header" : "copies nothing";
+}
+
+}  // namespace
+
 std::vector<std::string> ConsumerRows(
     std::string_view kernel, std::span<ASTContext *const> units,
     std::string_view root,
-    const absl::btree_map<std::string, std::string> &modelled) {
-  absl::btree_set<std::string> rows;
+    const absl::btree_map<std::string, std::string> &modelled,
+    std::span<const std::string> rows) {
+  absl::btree_set<std::string> consumers;
   for (ASTContext *context : units) {
     for (const clang::Decl *decl : context->getTranslationUnitDecl()->decls()) {
       const auto *f = llvm::dyn_cast<FunctionDecl>(decl);
@@ -629,14 +649,15 @@ std::vector<std::string> ConsumerRows(
       if (!reads.reads) {
         continue;
       }
+      std::string at = absl::StrCat(kernel, " ", Where(f, root));
       auto model = modelled.find(f->getName().str());
-      rows.insert(absl::StrCat(
-          kernel, " ", Where(f, root), " consumer ",
-          model == modelled.end() ? "not modelled"
+      consumers.insert(absl::StrCat(
+          at, " consumer ",
+          model == modelled.end() ? OtherConsumer(at, rows)
                                   : absl::StrCat("modelled: ", model->second)));
     }
   }
-  return {rows.begin(), rows.end()};
+  return {consumers.begin(), consumers.end()};
 }
 
 std::vector<std::string> CompatRows(std::string_view kernel,

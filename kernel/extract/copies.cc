@@ -32,6 +32,7 @@
 #include "clang/AST/Decl.h"
 #include "clang/AST/Expr.h"
 #include "clang/AST/OperationKinds.h"
+#include "clang/AST/ParentMap.h"
 #include "clang/AST/Stmt.h"
 #include "clang/AST/Type.h"
 #include "kernel/extract/kinds.h"
@@ -491,6 +492,8 @@ class Copies {
   bool AddSite(const Function &f, const clang::CallExpr &call, unsigned index,
                bool by_state);
   bool AddSites(const Function &f);
+  bool IsNumberOnly(const Stmt *absl_nonnull s,
+                    const clang::ParentMap &parents) const;
   void AddOtherSites(const Function &f);
   void SettleCopies();
 
@@ -1008,12 +1011,28 @@ bool Copies::MayBeTheDaemons(const Function &f) const {
   return reached_.contains(&f) || IsRing(f);
 }
 
+// Whether `s` makes a user pointer a number that nobody can store by: one that
+// is given to a function that was read, or taken from another. Whoever makes a
+// pointer of a number has a user pointer again, by its type.
+bool Copies::IsNumberOnly(const Stmt *absl_nonnull s,
+                          const clang::ParentMap &parents) const {
+  const auto *cast = llvm::dyn_cast<clang::CastExpr>(s);
+  if (cast == nullptr || !cast->getType()->isIntegerType()) {
+    return false;
+  }
+  const Stmt *use = parents.getParentIgnoreParenCasts(cast);
+  const auto *binary = llvm::dyn_cast_or_null<clang::BinaryOperator>(use);
+  return (binary != nullptr && binary->getOpcode() == clang::BO_Sub) ||
+         (use != nullptr && Does(CalleeOf(use), ReadFunction::Does::kNothing));
+}
+
 // Adds the copies out of `f` that are no such call (Unread), and a use of a
 // state's pages by a function nobody has read.
 void Copies::AddOtherSites(const Function &f) {
+  clang::ParentMap parents(f.decl->getBody());
   for (const Stmt *s : f.stmts) {
     if (std::string_view why = Unread(s, f.decl->getASTContext());
-        !why.empty()) {
+        !why.empty() && !IsNumberOnly(s, parents)) {
       sites_[&f].push_back({.why = std::string(why)});
     }
     if (!Does(f.decl, ReadFunction::Does::kInside) &&

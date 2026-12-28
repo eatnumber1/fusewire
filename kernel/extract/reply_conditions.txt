@@ -15,6 +15,7 @@
 6.12.122 fs/fuse/control.c:fuse_conn_max_background_write asks `!fc->blocked`
 6.12.122 fs/fuse/dev.c:__fuse_simple_request asks `!ret && args->out_argvar`
 6.12.122 fs/fuse/dev.c:flush_bg_queue asks `fc->active_background < fc->max_background && !list_empty(&fc->bg_queue)`
+6.12.122 fs/fuse/dev.c:fuse_adjust_compat asks `args->opcode`, 2 times
 6.12.122 fs/fuse/dev.c:fuse_adjust_compat asks `fc->minor < 12`
 6.12.122 fs/fuse/dev.c:fuse_adjust_compat asks `fc->minor < 4 && args->opcode == FUSE_STATFS`
 6.12.122 fs/fuse/dev.c:fuse_adjust_compat asks `fc->minor < 9`
@@ -32,6 +33,7 @@
 6.12.122 fs/fuse/dev.c:fuse_copy_pages asks `min(nbytes, ap->folio_descs[i].length)`, 2 times
 6.12.122 fs/fuse/dev.c:fuse_dequeue_forget asks `*newhead != NULL && count < max`, which is `*newhead != ((void *)0) && count < max`
 6.12.122 fs/fuse/dev.c:fuse_dev_do_read asks `!err`
+6.12.122 fs/fuse/dev.c:fuse_dev_do_read asks `args->opcode == FUSE_SETXATTR`
 6.12.122 fs/fuse/dev.c:fuse_dev_do_read asks `err`, 2 times
 6.12.122 fs/fuse/dev.c:fuse_dev_do_read asks `fiq->forget_batch <= -8`
 6.12.122 fs/fuse/dev.c:fuse_dev_do_read asks `max_t(size_t, FUSE_MIN_READ_BUFFER, sizeof(struct fuse_in_header) + sizeof(struct fuse_write_in) + fc->max_write)`
@@ -69,6 +71,7 @@
 6.12.122 fs/fuse/dev.c:request_wait_answer asks `!fc->no_interrupt`
 6.12.122 fs/fuse/dir.c:__fuse_release_nowrite asks `BUG_ON(fi->writectr != FUSE_NOWRITE)`, which is `__builtin_expect(!!(fi->writectr != (-((int)(~0U >> 1)) - 1)), 0)`
 6.12.122 fs/fuse/dir.c:create_new_entry asks `!inode`
+6.12.122 fs/fuse/dir.c:create_new_entry asks `args->opcode != FUSE_LINK`
 6.12.122 fs/fuse/dir.c:create_new_entry asks `err == -EEXIST`, which is `err == -17`
 6.12.122 fs/fuse/dir.c:create_new_entry asks `err`, 2 times
 6.12.122 fs/fuse/dir.c:fuse_atomic_open asks `err == -EEXIST`, which is `err == -17`
@@ -89,9 +92,11 @@
 6.12.122 fs/fuse/dir.c:fuse_dir_open asks `!(ff->open_flags & FOPEN_KEEP_CACHE)`, which is `!(ff->open_flags & (1 << 1))`
 6.12.122 fs/fuse/dir.c:fuse_dir_open asks `ff->open_flags & (FOPEN_STREAM | FOPEN_NONSEEKABLE)`, which is `ff->open_flags & ((1 << 4) | (1 << 2))`
 6.12.122 fs/fuse/dir.c:fuse_do_getattr asks `!err`
+6.12.122 fs/fuse/dir.c:fuse_do_getattr asks `file && S_ISREG(inode->i_mode)`, which is `file && (((inode->i_mode) & 61440) == 32768)`
 6.12.122 fs/fuse/dir.c:fuse_do_setattr asks `!fc->default_permissions`
 6.12.122 fs/fuse/dir.c:fuse_do_setattr asks `!is_wb || is_truncate`
 6.12.122 fs/fuse/dir.c:fuse_do_setattr asks `(is_truncate || !is_wb) && S_ISREG(inode->i_mode) && oldsize != outarg.attr.size`, which is `(is_truncate || !is_wb) && (((inode->i_mode) & 61440) == 32768) && oldsize != outarg.attr.size`
+6.12.122 fs/fuse/dir.c:fuse_do_setattr asks `WARN_ON(!S_ISREG(inode->i_mode))`, which is `__builtin_expect(!!(__ret_warn_on), 0)`
 6.12.122 fs/fuse/dir.c:fuse_do_setattr asks `err == -EINTR`, which is `err == -4`
 6.12.122 fs/fuse/dir.c:fuse_do_setattr asks `err`, 4 times
 6.12.122 fs/fuse/dir.c:fuse_do_setattr asks `fc->handle_killpriv_v2 && !S_ISDIR(inode->i_mode) && attr->ia_valid & (ATTR_UID | ATTR_GID)`, which is `fc->handle_killpriv_v2 && !(((inode->i_mode) & 61440) == 16384) && attr->ia_valid & ((1 << 1) | (1 << 2))`
@@ -102,7 +107,9 @@
 6.12.122 fs/fuse/dir.c:fuse_do_setattr asks `trust_local_cmtime`
 6.12.122 fs/fuse/dir.c:fuse_do_statx asks `(sx->mask & STATX_BASIC_STATS) == STATX_BASIC_STATS`, which is `(sx->mask & 2047U) == 2047U`
 6.12.122 fs/fuse/dir.c:fuse_do_statx asks `err`
+6.12.122 fs/fuse/dir.c:fuse_do_statx asks `file && S_ISREG(inode->i_mode)`, which is `file && (((inode->i_mode) & 61440) == 32768)`
 6.12.122 fs/fuse/dir.c:fuse_do_statx asks `min_t(u32, sx->btime.tv_nsec, NSEC_PER_SEC - 1)`
+6.12.122 fs/fuse/dir.c:fuse_entry_unlinked asks `S_ISDIR(inode->i_mode)`, which is `(((inode->i_mode) & 61440) == 16384)`
 6.12.122 fs/fuse/dir.c:fuse_fillattr asks `attr->blksize != 0`
 6.12.122 fs/fuse/dir.c:fuse_fillattr asks `ilog2(attr->blksize)`, which is `(attr->blksize) < 2`
 6.12.122 fs/fuse/dir.c:fuse_fillattr asks `ilog2(attr->blksize)`, which is `__builtin_constant_p(attr->blksize)`
@@ -132,7 +139,9 @@
 6.12.122 fs/fuse/dir.c:fuse_set_nowrite asks `wait_event(fi->page_waitq, fi->writectr == FUSE_NOWRITE)`, which is `fi->writectr == (-((int)(~0U >> 1)) - 1)`, 2 times
 6.12.122 fs/fuse/dir.c:fuse_setattr asks `!fc->handle_killpriv && !fc->handle_killpriv_v2`
 6.12.122 fs/fuse/dir.c:fuse_setattr asks `!ret`
+6.12.122 fs/fuse/dir.c:fuse_setattr asks `(inode->i_mode & (S_ISGID | S_IXGRP)) == (S_ISGID | S_IXGRP)`, which is `(inode->i_mode & (1024 | 8)) == (1024 | 8)`
 6.12.122 fs/fuse/dir.c:fuse_setattr asks `fc->posix_acl`
+6.12.122 fs/fuse/dir.c:fuse_setattr asks `inode->i_mode & S_ISUID`, which is `inode->i_mode & 2048`
 6.12.122 fs/fuse/dir.c:fuse_setattr asks `ret`
 6.12.122 fs/fuse/dir.c:fuse_symlink_read_folio asks `!err`
 6.12.122 fs/fuse/dir.c:fuse_time_to_jiffies asks `min_t(u32, nsec, NSEC_PER_SEC - 1)`
@@ -144,6 +153,7 @@
 6.12.122 fs/fuse/dir.c:get_create_ext asks `!err && ext.size`
 6.12.122 fs/fuse/dir.c:get_create_ext asks `!err && fc->create_supp_group`
 6.12.122 fs/fuse/dir.c:get_create_ext asks `fc->init_security`
+6.12.122 fs/fuse/dir.c:get_security_context asks `err`
 6.12.122 fs/fuse/dir.c:iattr_to_fattr asks `!(ivalid & ATTR_MTIME_SET) && !trust_local_cmtime`, which is `!(ivalid & (1 << 8)) && !trust_local_cmtime`
 6.12.122 fs/fuse/dir.c:iattr_to_fattr asks `(ivalid & ATTR_CTIME) && trust_local_cmtime`, which is `(ivalid & (1 << 6)) && trust_local_cmtime`
 6.12.122 fs/fuse/file.c:__fuse_copy_file_range asks `err`, 4 times
@@ -195,10 +205,12 @@
 6.12.122 fs/fuse/file.c:fuse_file_lock asks `fc->no_lock`
 6.12.122 fs/fuse/file.c:fuse_file_open asks `!err`
 6.12.122 fs/fuse/file.c:fuse_file_open asks `err != -ENOSYS`, which is `err != -38`
+6.12.122 fs/fuse/file.c:fuse_file_open asks `isdir`, 5 times
 6.12.122 fs/fuse/file.c:fuse_file_open asks `open`
 6.12.122 fs/fuse/file.c:fuse_file_poll asks `!err`
 6.12.122 fs/fuse/file.c:fuse_file_put asks `args->opcode == FUSE_RELEASE && ff->fm->fc->no_open`
 6.12.122 fs/fuse/file.c:fuse_file_read_iter asks `ff->open_flags & FOPEN_DIRECT_IO`, which is `ff->open_flags & (1 << 0)`
+6.12.122 fs/fuse/file.c:fuse_file_release asks `isdir`
 6.12.122 fs/fuse/file.c:fuse_file_release asks `ra && ff->flock`
 6.12.122 fs/fuse/file.c:fuse_file_write_iter asks `ff->open_flags & FOPEN_DIRECT_IO`, which is `ff->open_flags & (1 << 0)`
 6.12.122 fs/fuse/file.c:fuse_fill_write_pages asks `!tmp`
@@ -279,6 +291,7 @@
 6.12.122 fs/fuse/file.c:fuse_write_args_fill asks `ff->fm->fc->minor < 9`
 6.12.122 fs/fuse/file.c:fuse_write_begin asks `WARN_ON(!fc->writeback_cache)`, which is `__builtin_expect(!!(__ret_warn_on), 0)`
 6.12.122 fs/fuse/file.c:fuse_write_begin asks `err`
+6.12.122 fs/fuse/file.c:fuse_write_end asks `pos > inode->i_size`
 6.12.122 fs/fuse/file.c:fuse_writepage_add asks `WARN_ON(new_ap->num_pages != 0)`, which is `__builtin_expect(!!(__ret_warn_on), 0)`
 6.12.122 fs/fuse/file.c:fuse_writepage_add asks `WARN_ON(tmp->ia.ap.num_pages != 1)`, which is `__builtin_expect(!!(__ret_warn_on), 0)`
 6.12.122 fs/fuse/file.c:fuse_writepage_add_to_bucket asks `!fc->sync_fs`
@@ -299,10 +312,12 @@
 6.12.122 fs/fuse/inode.c:fuse_change_attributes_common asks `min_t(u32, sx->btime.tv_nsec, NSEC_PER_SEC - 1)`
 6.12.122 fs/fuse/inode.c:fuse_change_attributes_common asks `sx->mask & STATX_BTIME`, which is `sx->mask & 2048U`
 6.12.122 fs/fuse/inode.c:fuse_change_attributes_common asks `sx`
+6.12.122 fs/fuse/inode.c:fuse_change_attributes_i asks `!cache_mask && S_ISREG(inode->i_mode)`, which is `!cache_mask && (((inode->i_mode) & 61440) == 32768)`
 6.12.122 fs/fuse/inode.c:fuse_change_attributes_i asks `!fc->explicit_inval_data`
 6.12.122 fs/fuse/inode.c:fuse_change_attributes_i asks `!timespec64_equal(&old_mtime, &new_mtime)`
 6.12.122 fs/fuse/inode.c:fuse_change_attributes_i asks `fc->auto_inval_data`
 6.12.122 fs/fuse/inode.c:fuse_change_attributes_i asks `oldsize != attr->size`
+6.12.122 fs/fuse/inode.c:fuse_evict_inode asks `S_ISREG(inode->i_mode) && !fuse_is_bad(inode)`, which is `(((inode->i_mode) & 61440) == 32768) && !fuse_is_bad(inode)`
 6.12.122 fs/fuse/inode.c:fuse_evict_inode asks `WARN_ON(fi->iocachectr != 0)`, which is `__builtin_expect(!!(__ret_warn_on), 0)`
 6.12.122 fs/fuse/inode.c:fuse_evict_inode asks `fi->nlookup`
 6.12.122 fs/fuse/inode.c:fuse_fill_super_submount asks `!root`
@@ -314,6 +329,10 @@
 6.12.122 fs/fuse/inode.c:fuse_iget asks `inode != d_inode(sb->s_root)`
 6.12.122 fs/fuse/inode.c:fuse_ilookup asks `inode`
 6.12.122 fs/fuse/inode.c:fuse_init_inode asks `!fc->posix_acl`
+6.12.122 fs/fuse/inode.c:fuse_init_inode asks `S_ISCHR(inode->i_mode) || S_ISBLK(inode->i_mode) || S_ISFIFO(inode->i_mode) || S_ISSOCK(inode->i_mode)`, which is `(((inode->i_mode) & 61440) == 8192) || (((inode->i_mode) & 61440) == 24576) || (((inode->i_mode) & 61440) == 4096) || (((inode->i_mode) & 61440) == 49152)`
+6.12.122 fs/fuse/inode.c:fuse_init_inode asks `S_ISDIR(inode->i_mode)`, which is `(((inode->i_mode) & 61440) == 16384)`
+6.12.122 fs/fuse/inode.c:fuse_init_inode asks `S_ISLNK(inode->i_mode)`, which is `(((inode->i_mode) & 61440) == 40960)`
+6.12.122 fs/fuse/inode.c:fuse_init_inode asks `S_ISREG(inode->i_mode)`, which is `(((inode->i_mode) & 61440) == 32768)`
 6.12.122 fs/fuse/inode.c:fuse_reverse_inval_inode asks `len <= 0`
 6.12.122 fs/fuse/inode.c:fuse_reverse_inval_inode asks `offset >= 0`
 6.12.122 fs/fuse/inode.c:fuse_show_options asks `fc->default_permissions`
@@ -376,6 +395,7 @@
 6.12.122 fs/fuse/ioctl.c:fuse_fileattr_get asks `err`, 2 times
 6.12.122 fs/fuse/ioctl.c:fuse_fileattr_set asks `err`
 6.12.122 fs/fuse/ioctl.c:fuse_priv_ioctl asks `!err`
+6.12.122 fs/fuse/ioctl.c:fuse_priv_ioctl asks `S_ISDIR(inode->i_mode)`, which is `(((inode->i_mode) & 61440) == 16384)`
 6.12.122 fs/fuse/ioctl.c:fuse_priv_ioctl asks `outarg.result < 0`
 6.12.122 fs/fuse/ioctl.c:fuse_send_ioctl asks `ret >= 0 && outarg->result == -ENOSYS`, which is `ret >= 0 && outarg->result == -38`
 6.12.122 fs/fuse/ioctl.c:fuse_verify_ioctl_iov asks `n < count`
@@ -454,6 +474,7 @@
 6.18.68 fs/fuse/dev.c:__fuse_simple_request asks `!ret && args->out_argvar`
 6.18.68 fs/fuse/dev.c:flush_bg_queue asks `fc->active_background < fc->max_background && !list_empty(&fc->bg_queue)`
 6.18.68 fs/fuse/dev.c:fuse_abort_conn asks `fc->timeout.req_timeout`
+6.18.68 fs/fuse/dev.c:fuse_adjust_compat asks `args->opcode`, 2 times
 6.18.68 fs/fuse/dev.c:fuse_adjust_compat asks `fc->minor < 12`
 6.18.68 fs/fuse/dev.c:fuse_adjust_compat asks `fc->minor < 4 && args->opcode == FUSE_STATFS`
 6.18.68 fs/fuse/dev.c:fuse_adjust_compat asks `fc->minor < 9`
@@ -472,6 +493,7 @@
 6.18.68 fs/fuse/dev.c:fuse_copy_one asks `size`
 6.18.68 fs/fuse/dev.c:fuse_dequeue_forget asks `*newhead != NULL && count < max`, which is `*newhead != ((void *)0) && count < max`
 6.18.68 fs/fuse/dev.c:fuse_dev_do_read asks `!err`
+6.18.68 fs/fuse/dev.c:fuse_dev_do_read asks `args->opcode == FUSE_SETXATTR`
 6.18.68 fs/fuse/dev.c:fuse_dev_do_read asks `err`, 2 times
 6.18.68 fs/fuse/dev.c:fuse_dev_do_read asks `fiq->forget_batch <= -8`
 6.18.68 fs/fuse/dev.c:fuse_dev_do_read asks `max_t(size_t, FUSE_MIN_READ_BUFFER, sizeof(struct fuse_in_header) + sizeof(struct fuse_write_in) + fc->max_write)`
@@ -538,8 +560,10 @@
 6.18.68 fs/fuse/dev_uring.c:setup_fuse_copy_state asks `err`
 6.18.68 fs/fuse/dir.c:__fuse_release_nowrite asks `BUG_ON(fi->writectr != FUSE_NOWRITE)`, which is `__builtin_expect(!!(fi->writectr != (-((int)(~0U >> 1)) - 1)), 0)`
 6.18.68 fs/fuse/dir.c:create_new_entry asks `!inode`
+6.18.68 fs/fuse/dir.c:create_new_entry asks `args->opcode != FUSE_LINK`
 6.18.68 fs/fuse/dir.c:create_new_entry asks `err == -EEXIST`, which is `err == -17`
 6.18.68 fs/fuse/dir.c:create_new_entry asks `err`, 2 times
+6.18.68 fs/fuse/dir.c:create_new_nondir asks `WARN_ON_ONCE(S_ISDIR(mode))`, which is `__builtin_expect(!!(__ret_warn_on), 0)`
 6.18.68 fs/fuse/dir.c:fuse_atomic_open asks `err == -EEXIST`, which is `err == -17`
 6.18.68 fs/fuse/dir.c:fuse_atomic_open asks `err == -ENOSYS`, which is `err == -38`
 6.18.68 fs/fuse/dir.c:fuse_atomic_open asks `err`
@@ -558,9 +582,11 @@
 6.18.68 fs/fuse/dir.c:fuse_dir_open asks `!(ff->open_flags & FOPEN_KEEP_CACHE)`, which is `!(ff->open_flags & (1 << 1))`
 6.18.68 fs/fuse/dir.c:fuse_dir_open asks `ff->open_flags & (FOPEN_STREAM | FOPEN_NONSEEKABLE)`, which is `ff->open_flags & ((1 << 4) | (1 << 2))`
 6.18.68 fs/fuse/dir.c:fuse_do_getattr asks `!err`
+6.18.68 fs/fuse/dir.c:fuse_do_getattr asks `file && S_ISREG(inode->i_mode)`, which is `file && (((inode->i_mode) & 61440) == 32768)`
 6.18.68 fs/fuse/dir.c:fuse_do_setattr asks `!fc->default_permissions`
 6.18.68 fs/fuse/dir.c:fuse_do_setattr asks `!is_wb || is_truncate`
 6.18.68 fs/fuse/dir.c:fuse_do_setattr asks `(is_truncate || !is_wb) && S_ISREG(inode->i_mode) && oldsize != outarg.attr.size`, which is `(is_truncate || !is_wb) && (((inode->i_mode) & 61440) == 32768) && oldsize != outarg.attr.size`
+6.18.68 fs/fuse/dir.c:fuse_do_setattr asks `WARN_ON(!S_ISREG(inode->i_mode))`, which is `__builtin_expect(!!(__ret_warn_on), 0)`
 6.18.68 fs/fuse/dir.c:fuse_do_setattr asks `err == -EINTR`, which is `err == -4`
 6.18.68 fs/fuse/dir.c:fuse_do_setattr asks `err`, 4 times
 6.18.68 fs/fuse/dir.c:fuse_do_setattr asks `fc->handle_killpriv_v2 && !S_ISDIR(inode->i_mode) && attr->ia_valid & (ATTR_UID | ATTR_GID)`, which is `fc->handle_killpriv_v2 && !(((inode->i_mode) & 61440) == 16384) && attr->ia_valid & ((1 << 1) | (1 << 2))`
@@ -571,7 +597,9 @@
 6.18.68 fs/fuse/dir.c:fuse_do_setattr asks `trust_local_cmtime`
 6.18.68 fs/fuse/dir.c:fuse_do_statx asks `(sx->mask & STATX_BASIC_STATS) == STATX_BASIC_STATS`, which is `(sx->mask & 2047U) == 2047U`
 6.18.68 fs/fuse/dir.c:fuse_do_statx asks `err`
+6.18.68 fs/fuse/dir.c:fuse_do_statx asks `file && S_ISREG(inode->i_mode)`, which is `file && (((inode->i_mode) & 61440) == 32768)`
 6.18.68 fs/fuse/dir.c:fuse_do_statx asks `min_t(u32, sx->btime.tv_nsec, NSEC_PER_SEC - 1)`
+6.18.68 fs/fuse/dir.c:fuse_entry_unlinked asks `S_ISDIR(inode->i_mode)`, which is `(((inode->i_mode) & 61440) == 16384)`
 6.18.68 fs/fuse/dir.c:fuse_fillattr asks `attr->blksize != 0`
 6.18.68 fs/fuse/dir.c:fuse_fillattr asks `ilog2(attr->blksize)`, which is `(attr->blksize) < 2`
 6.18.68 fs/fuse/dir.c:fuse_fillattr asks `ilog2(attr->blksize)`, which is `__builtin_constant_p(attr->blksize)`
@@ -603,7 +631,9 @@
 6.18.68 fs/fuse/dir.c:fuse_set_nowrite asks `wait_event(fi->page_waitq, fi->writectr == FUSE_NOWRITE)`, which is `fi->writectr == (-((int)(~0U >> 1)) - 1)`, 3 times
 6.18.68 fs/fuse/dir.c:fuse_setattr asks `!fc->handle_killpriv && !fc->handle_killpriv_v2`
 6.18.68 fs/fuse/dir.c:fuse_setattr asks `!ret`
+6.18.68 fs/fuse/dir.c:fuse_setattr asks `(inode->i_mode & (S_ISGID | S_IXGRP)) == (S_ISGID | S_IXGRP)`, which is `(inode->i_mode & (1024 | 8)) == (1024 | 8)`
 6.18.68 fs/fuse/dir.c:fuse_setattr asks `fc->posix_acl`
+6.18.68 fs/fuse/dir.c:fuse_setattr asks `inode->i_mode & S_ISUID`, which is `inode->i_mode & 2048`
 6.18.68 fs/fuse/dir.c:fuse_setattr asks `ret`
 6.18.68 fs/fuse/dir.c:fuse_symlink_read_folio asks `!err`
 6.18.68 fs/fuse/dir.c:fuse_time_to_jiffies asks `min_t(u32, nsec, NSEC_PER_SEC - 1)`
@@ -617,6 +647,7 @@
 6.18.68 fs/fuse/dir.c:get_create_ext asks `fc->init_security`
 6.18.68 fs/fuse/dir.c:iattr_to_fattr asks `!(ivalid & ATTR_MTIME_SET) && !trust_local_cmtime`, which is `!(ivalid & (1 << 8)) && !trust_local_cmtime`
 6.18.68 fs/fuse/dir.c:iattr_to_fattr asks `(ivalid & ATTR_CTIME) && trust_local_cmtime`, which is `(ivalid & (1 << 6)) && trust_local_cmtime`
+6.18.68 fs/fuse/file.c:__fuse_copy_file_range asks `args.opcode == FUSE_COPY_FILE_RANGE`
 6.18.68 fs/fuse/file.c:__fuse_copy_file_range asks `bytes_copied`
 6.18.68 fs/fuse/file.c:__fuse_copy_file_range asks `err == -ENOSYS`, which is `err == -38`
 6.18.68 fs/fuse/file.c:__fuse_copy_file_range asks `err`, 4 times
@@ -669,10 +700,12 @@
 6.18.68 fs/fuse/file.c:fuse_file_lock asks `fc->no_lock`
 6.18.68 fs/fuse/file.c:fuse_file_open asks `!err`
 6.18.68 fs/fuse/file.c:fuse_file_open asks `err != -ENOSYS`, which is `err != -38`
+6.18.68 fs/fuse/file.c:fuse_file_open asks `isdir`, 5 times
 6.18.68 fs/fuse/file.c:fuse_file_open asks `open`
 6.18.68 fs/fuse/file.c:fuse_file_poll asks `!err`
 6.18.68 fs/fuse/file.c:fuse_file_put asks `args->opcode == FUSE_RELEASE && ff->fm->fc->no_open`
 6.18.68 fs/fuse/file.c:fuse_file_read_iter asks `ff->open_flags & FOPEN_DIRECT_IO`, which is `ff->open_flags & (1 << 0)`
+6.18.68 fs/fuse/file.c:fuse_file_release asks `isdir`
 6.18.68 fs/fuse/file.c:fuse_file_release asks `ra && ff->flock`
 6.18.68 fs/fuse/file.c:fuse_file_write_iter asks `ff->open_flags & FOPEN_DIRECT_IO`, which is `ff->open_flags & (1 << 0)`
 6.18.68 fs/fuse/file.c:fuse_fill_write_pages asks `!fc->big_writes || offset != 0`
@@ -768,11 +801,13 @@
 6.18.68 fs/fuse/inode.c:fuse_change_attributes_common asks `min_t(u32, sx->btime.tv_nsec, NSEC_PER_SEC - 1)`
 6.18.68 fs/fuse/inode.c:fuse_change_attributes_common asks `sx->mask & STATX_BTIME`, which is `sx->mask & 2048U`
 6.18.68 fs/fuse/inode.c:fuse_change_attributes_common asks `sx`
+6.18.68 fs/fuse/inode.c:fuse_change_attributes_i asks `!cache_mask && S_ISREG(inode->i_mode)`, which is `!cache_mask && (((inode->i_mode) & 61440) == 32768)`
 6.18.68 fs/fuse/inode.c:fuse_change_attributes_i asks `!fc->explicit_inval_data`
 6.18.68 fs/fuse/inode.c:fuse_change_attributes_i asks `!timespec64_equal(&old_mtime, &new_mtime)`
 6.18.68 fs/fuse/inode.c:fuse_change_attributes_i asks `fc->auto_inval_data`
 6.18.68 fs/fuse/inode.c:fuse_change_attributes_i asks `oldsize != attr->size`
 6.18.68 fs/fuse/inode.c:fuse_conn_put asks `fc->timeout.req_timeout`
+6.18.68 fs/fuse/inode.c:fuse_evict_inode asks `S_ISREG(inode->i_mode) && !fuse_is_bad(inode)`, which is `(((inode->i_mode) & 61440) == 32768) && !fuse_is_bad(inode)`
 6.18.68 fs/fuse/inode.c:fuse_evict_inode asks `WARN_ON(fi->iocachectr != 0)`, which is `__builtin_expect(!!(__ret_warn_on), 0)`
 6.18.68 fs/fuse/inode.c:fuse_evict_inode asks `fi->nlookup`
 6.18.68 fs/fuse/inode.c:fuse_fill_super_submount asks `!root`
@@ -784,6 +819,10 @@
 6.18.68 fs/fuse/inode.c:fuse_iget asks `inode != d_inode(sb->s_root)`
 6.18.68 fs/fuse/inode.c:fuse_ilookup asks `inode`
 6.18.68 fs/fuse/inode.c:fuse_init_inode asks `!fc->posix_acl`
+6.18.68 fs/fuse/inode.c:fuse_init_inode asks `S_ISCHR(inode->i_mode) || S_ISBLK(inode->i_mode) || S_ISFIFO(inode->i_mode) || S_ISSOCK(inode->i_mode)`, which is `(((inode->i_mode) & 61440) == 8192) || (((inode->i_mode) & 61440) == 24576) || (((inode->i_mode) & 61440) == 4096) || (((inode->i_mode) & 61440) == 49152)`
+6.18.68 fs/fuse/inode.c:fuse_init_inode asks `S_ISDIR(inode->i_mode)`, which is `(((inode->i_mode) & 61440) == 16384)`
+6.18.68 fs/fuse/inode.c:fuse_init_inode asks `S_ISLNK(inode->i_mode)`, which is `(((inode->i_mode) & 61440) == 40960)`
+6.18.68 fs/fuse/inode.c:fuse_init_inode asks `S_ISREG(inode->i_mode)`, which is `(((inode->i_mode) & 61440) == 32768)`
 6.18.68 fs/fuse/inode.c:fuse_reverse_inval_inode asks `len <= 0`
 6.18.68 fs/fuse/inode.c:fuse_reverse_inval_inode asks `offset >= 0`
 6.18.68 fs/fuse/inode.c:fuse_send_init asks `!err`
@@ -857,6 +896,7 @@
 6.18.68 fs/fuse/ioctl.c:fuse_fileattr_get asks `err`, 2 times
 6.18.68 fs/fuse/ioctl.c:fuse_fileattr_set asks `err`
 6.18.68 fs/fuse/ioctl.c:fuse_priv_ioctl asks `!err`
+6.18.68 fs/fuse/ioctl.c:fuse_priv_ioctl asks `S_ISDIR(inode->i_mode)`, which is `(((inode->i_mode) & 61440) == 16384)`
 6.18.68 fs/fuse/ioctl.c:fuse_priv_ioctl asks `outarg.result < 0`
 6.18.68 fs/fuse/ioctl.c:fuse_send_ioctl asks `ret >= 0 && outarg->result == -ENOSYS`, which is `ret >= 0 && outarg->result == -38`
 6.18.68 fs/fuse/ioctl.c:fuse_verify_ioctl_iov asks `n < count`
@@ -932,6 +972,8 @@
 7.3.9 fs/fuse/backing.c:fuse_backing_open asks `d_is_dir(file->f_path.dentry)`
 7.3.9 fs/fuse/backing.c:fuse_backing_open asks `res < 0`
 7.3.9 fs/fuse/dev.c:flush_bg_queue asks `fch->active_background < fch->max_background && !list_empty(&fch->bg_queue)`
+7.3.9 fs/fuse/dev.c:fuse_adjust_compat asks `args->opcode`, 2 times
+7.3.9 fs/fuse/dev.c:fuse_adjust_compat asks `fch->minor < 4 && args->opcode == FUSE_STATFS`
 7.3.9 fs/fuse/dev.c:fuse_chan_abort asks `fch->timeout.req_timeout`
 7.3.9 fs/fuse/dev.c:fuse_chan_max_background_set asks `!fch->blocked`
 7.3.9 fs/fuse/dev.c:fuse_chan_release asks `fch->timeout.req_timeout`
@@ -949,6 +991,7 @@
 7.3.9 fs/fuse/dev.c:fuse_copy_one asks `size`
 7.3.9 fs/fuse/dev.c:fuse_dequeue_forget asks `*newhead != NULL && count < max`, which is `*newhead != ((void *)0) && count < max`
 7.3.9 fs/fuse/dev.c:fuse_dev_do_read asks `!err`
+7.3.9 fs/fuse/dev.c:fuse_dev_do_read asks `args->opcode == FUSE_SETXATTR`
 7.3.9 fs/fuse/dev.c:fuse_dev_do_read asks `err`, 2 times
 7.3.9 fs/fuse/dev.c:fuse_dev_do_read asks `fiq->forget_batch <= -8`
 7.3.9 fs/fuse/dev.c:fuse_dev_do_write asks `!oh.unique`
@@ -1006,8 +1049,10 @@
 7.3.9 fs/fuse/dev_uring.c:zero_copy_unregister asks `err`
 7.3.9 fs/fuse/dir.c:__fuse_release_nowrite asks `BUG_ON(fi->writectr != FUSE_NOWRITE)`, which is `__builtin_expect(!!(fi->writectr != (-((int)(~0U >> 1)) - 1)), 0)`
 7.3.9 fs/fuse/dir.c:create_new_entry asks `!inode`
+7.3.9 fs/fuse/dir.c:create_new_entry asks `args->opcode != FUSE_LINK`
 7.3.9 fs/fuse/dir.c:create_new_entry asks `err == -EEXIST`, which is `err == -17`
 7.3.9 fs/fuse/dir.c:create_new_entry asks `err`, 2 times
+7.3.9 fs/fuse/dir.c:create_new_nondir asks `WARN_ON_ONCE(S_ISDIR(mode))`, which is `__builtin_expect(!!(__ret_warn_on), 0)`
 7.3.9 fs/fuse/dir.c:fuse_atomic_open asks `err == -EEXIST`, which is `err == -17`
 7.3.9 fs/fuse/dir.c:fuse_atomic_open asks `err == -ENOSYS`, which is `err == -38`
 7.3.9 fs/fuse/dir.c:fuse_atomic_open asks `err`
@@ -1028,9 +1073,11 @@
 7.3.9 fs/fuse/dir.c:fuse_dir_open asks `!(ff->open_flags & FOPEN_KEEP_CACHE)`, which is `!(ff->open_flags & (1 << 1))`
 7.3.9 fs/fuse/dir.c:fuse_dir_open asks `ff->open_flags & (FOPEN_STREAM | FOPEN_NONSEEKABLE)`, which is `ff->open_flags & ((1 << 4) | (1 << 2))`
 7.3.9 fs/fuse/dir.c:fuse_do_getattr asks `!err`
+7.3.9 fs/fuse/dir.c:fuse_do_getattr asks `file && S_ISREG(inode->i_mode)`, which is `file && (((inode->i_mode) & 61440) == 32768)`
 7.3.9 fs/fuse/dir.c:fuse_do_setattr asks `!fc->default_permissions`
 7.3.9 fs/fuse/dir.c:fuse_do_setattr asks `!is_wb || is_truncate`
 7.3.9 fs/fuse/dir.c:fuse_do_setattr asks `(is_truncate || !is_wb) && S_ISREG(inode->i_mode) && oldsize != outarg.attr.size`, which is `(is_truncate || !is_wb) && (((inode->i_mode) & 61440) == 32768) && oldsize != outarg.attr.size`
+7.3.9 fs/fuse/dir.c:fuse_do_setattr asks `WARN_ON(!S_ISREG(inode->i_mode))`, which is `__builtin_expect(!!(__ret_warn_on), 0)`
 7.3.9 fs/fuse/dir.c:fuse_do_setattr asks `err == -EINTR`, which is `err == -4`
 7.3.9 fs/fuse/dir.c:fuse_do_setattr asks `err`, 4 times
 7.3.9 fs/fuse/dir.c:fuse_do_setattr asks `fc->handle_killpriv_v2 && !S_ISDIR(inode->i_mode) && attr->ia_valid & (ATTR_UID | ATTR_GID)`, which is `fc->handle_killpriv_v2 && !(((inode->i_mode) & 61440) == 16384) && attr->ia_valid & ((1 << 1) | (1 << 2))`
@@ -1041,7 +1088,9 @@
 7.3.9 fs/fuse/dir.c:fuse_do_setattr asks `trust_local_cmtime`
 7.3.9 fs/fuse/dir.c:fuse_do_statx asks `(sx->mask & STATX_BASIC_STATS) == STATX_BASIC_STATS`, which is `(sx->mask & 2047U) == 2047U`
 7.3.9 fs/fuse/dir.c:fuse_do_statx asks `err`
+7.3.9 fs/fuse/dir.c:fuse_do_statx asks `file && S_ISREG(inode->i_mode)`, which is `file && (((inode->i_mode) & 61440) == 32768)`
 7.3.9 fs/fuse/dir.c:fuse_do_statx asks `min_t(u32, sx->btime.tv_nsec, NSEC_PER_SEC - 1)`
+7.3.9 fs/fuse/dir.c:fuse_entry_unlinked asks `S_ISDIR(inode->i_mode)`, which is `(((inode->i_mode) & 61440) == 16384)`
 7.3.9 fs/fuse/dir.c:fuse_epoch_work asks `inode`
 7.3.9 fs/fuse/dir.c:fuse_fillattr asks `attr->blksize != 0`
 7.3.9 fs/fuse/dir.c:fuse_fillattr asks `ilog2(attr->blksize)`, which is `(attr->blksize) < 2`
@@ -1074,7 +1123,9 @@
 7.3.9 fs/fuse/dir.c:fuse_set_nowrite asks `wait_event(fi->page_waitq, fi->writectr == FUSE_NOWRITE)`, which is `fi->writectr == (-((int)(~0U >> 1)) - 1)`, 3 times
 7.3.9 fs/fuse/dir.c:fuse_setattr asks `!fc->handle_killpriv && !fc->handle_killpriv_v2`
 7.3.9 fs/fuse/dir.c:fuse_setattr asks `!ret`
+7.3.9 fs/fuse/dir.c:fuse_setattr asks `(inode->i_mode & (S_ISGID | S_IXGRP)) == (S_ISGID | S_IXGRP)`, which is `(inode->i_mode & (1024 | 8)) == (1024 | 8)`
 7.3.9 fs/fuse/dir.c:fuse_setattr asks `fc->posix_acl`
+7.3.9 fs/fuse/dir.c:fuse_setattr asks `inode->i_mode & S_ISUID`, which is `inode->i_mode & 2048`
 7.3.9 fs/fuse/dir.c:fuse_setattr asks `ret`
 7.3.9 fs/fuse/dir.c:fuse_symlink_read_folio asks `!err`
 7.3.9 fs/fuse/dir.c:fuse_time_to_jiffies asks `min_t(u32, nsec, NSEC_PER_SEC - 1)`
@@ -1088,6 +1139,7 @@
 7.3.9 fs/fuse/dir.c:get_create_ext asks `fc->init_security`
 7.3.9 fs/fuse/dir.c:iattr_to_fattr asks `!(ivalid & ATTR_MTIME_SET) && !trust_local_cmtime`, which is `!(ivalid & (1 << 8)) && !trust_local_cmtime`
 7.3.9 fs/fuse/dir.c:iattr_to_fattr asks `(ivalid & ATTR_CTIME) && trust_local_cmtime`, which is `(ivalid & (1 << 6)) && trust_local_cmtime`
+7.3.9 fs/fuse/file.c:__fuse_copy_file_range asks `args.opcode == FUSE_COPY_FILE_RANGE`
 7.3.9 fs/fuse/file.c:__fuse_copy_file_range asks `bytes_copied`
 7.3.9 fs/fuse/file.c:__fuse_copy_file_range asks `err == -ENOSYS`, which is `err == -38`
 7.3.9 fs/fuse/file.c:__fuse_copy_file_range asks `err`, 4 times
@@ -1141,9 +1193,11 @@
 7.3.9 fs/fuse/file.c:fuse_file_lock asks `fc->no_lock`
 7.3.9 fs/fuse/file.c:fuse_file_open asks `!err`
 7.3.9 fs/fuse/file.c:fuse_file_open asks `err != -ENOSYS`, which is `err != -38`
+7.3.9 fs/fuse/file.c:fuse_file_open asks `isdir`, 5 times
 7.3.9 fs/fuse/file.c:fuse_file_open asks `open`
 7.3.9 fs/fuse/file.c:fuse_file_put asks `args->opcode == FUSE_RELEASE && ff->fm->fc->no_open`
 7.3.9 fs/fuse/file.c:fuse_file_read_iter asks `ff->open_flags & FOPEN_DIRECT_IO`, which is `ff->open_flags & (1 << 0)`
+7.3.9 fs/fuse/file.c:fuse_file_release asks `isdir`
 7.3.9 fs/fuse/file.c:fuse_file_release asks `ra && ff->flock`
 7.3.9 fs/fuse/file.c:fuse_file_write_iter asks `ff->open_flags & FOPEN_DIRECT_IO`, which is `ff->open_flags & (1 << 0)`
 7.3.9 fs/fuse/file.c:fuse_fill_write_pages asks `!fc->big_writes`
@@ -1231,10 +1285,12 @@
 7.3.9 fs/fuse/inode.c:fuse_change_attributes_common asks `min_t(u32, sx->btime.tv_nsec, NSEC_PER_SEC - 1)`
 7.3.9 fs/fuse/inode.c:fuse_change_attributes_common asks `sx->mask & STATX_BTIME`, which is `sx->mask & 2048U`
 7.3.9 fs/fuse/inode.c:fuse_change_attributes_common asks `sx`
+7.3.9 fs/fuse/inode.c:fuse_change_attributes_i asks `!cache_mask && S_ISREG(inode->i_mode)`, which is `!cache_mask && (((inode->i_mode) & 61440) == 32768)`
 7.3.9 fs/fuse/inode.c:fuse_change_attributes_i asks `!fc->explicit_inval_data`
 7.3.9 fs/fuse/inode.c:fuse_change_attributes_i asks `!timespec64_equal(&old_mtime, &new_mtime)`
 7.3.9 fs/fuse/inode.c:fuse_change_attributes_i asks `fc->auto_inval_data`
 7.3.9 fs/fuse/inode.c:fuse_change_attributes_i asks `oldsize != attr->size`
+7.3.9 fs/fuse/inode.c:fuse_evict_inode asks `S_ISREG(inode->i_mode) && !fuse_is_bad(inode)`, which is `(((inode->i_mode) & 61440) == 32768) && !fuse_is_bad(inode)`
 7.3.9 fs/fuse/inode.c:fuse_evict_inode asks `WARN_ON(fi->iocachectr != 0)`, which is `__builtin_expect(!!(__ret_warn_on), 0)`
 7.3.9 fs/fuse/inode.c:fuse_evict_inode asks `fi->nlookup`
 7.3.9 fs/fuse/inode.c:fuse_fill_super_submount asks `!root`
@@ -1246,6 +1302,10 @@
 7.3.9 fs/fuse/inode.c:fuse_iget asks `inode != d_inode(sb->s_root)`
 7.3.9 fs/fuse/inode.c:fuse_ilookup asks `inode`
 7.3.9 fs/fuse/inode.c:fuse_init_inode asks `!fc->posix_acl`
+7.3.9 fs/fuse/inode.c:fuse_init_inode asks `S_ISCHR(inode->i_mode) || S_ISBLK(inode->i_mode) || S_ISFIFO(inode->i_mode) || S_ISSOCK(inode->i_mode)`, which is `(((inode->i_mode) & 61440) == 8192) || (((inode->i_mode) & 61440) == 24576) || (((inode->i_mode) & 61440) == 4096) || (((inode->i_mode) & 61440) == 49152)`
+7.3.9 fs/fuse/inode.c:fuse_init_inode asks `S_ISDIR(inode->i_mode)`, which is `(((inode->i_mode) & 61440) == 16384)`
+7.3.9 fs/fuse/inode.c:fuse_init_inode asks `S_ISLNK(inode->i_mode)`, which is `(((inode->i_mode) & 61440) == 40960)`
+7.3.9 fs/fuse/inode.c:fuse_init_inode asks `S_ISREG(inode->i_mode)`, which is `(((inode->i_mode) & 61440) == 32768)`
 7.3.9 fs/fuse/inode.c:fuse_reverse_inval_inode asks `len <= 0`
 7.3.9 fs/fuse/inode.c:fuse_reverse_inval_inode asks `offset >= 0`
 7.3.9 fs/fuse/inode.c:fuse_send_init asks `!err`
@@ -1314,6 +1374,7 @@
 7.3.9 fs/fuse/ioctl.c:fuse_fileattr_get asks `err`, 2 times
 7.3.9 fs/fuse/ioctl.c:fuse_fileattr_set asks `err`
 7.3.9 fs/fuse/ioctl.c:fuse_priv_ioctl asks `!err`
+7.3.9 fs/fuse/ioctl.c:fuse_priv_ioctl asks `S_ISDIR(inode->i_mode)`, which is `(((inode->i_mode) & 61440) == 16384)`
 7.3.9 fs/fuse/ioctl.c:fuse_priv_ioctl asks `outarg.result < 0`
 7.3.9 fs/fuse/ioctl.c:fuse_send_ioctl asks `ret >= 0 && outarg->result == -ENOSYS`, which is `ret >= 0 && outarg->result == -38`
 7.3.9 fs/fuse/ioctl.c:fuse_verify_ioctl_iov asks `n < count`

@@ -18,17 +18,18 @@
 namespace dcfs {
 
 // One row per function of the units that reads `in_args` or `in_numargs` of
-// a `struct fuse_args` (a read is any use that is not the target of an
-// assignment, an increment or a decrement; a header's function is listed
-// once):
+// a `struct fuse_args` (not as what a store changes; once for a header's):
 //   KERNEL FILE:FUNC consumer modelled: MODEL
+//   KERNEL FILE:FUNC consumer copies nothing
 //   KERNEL FILE:FUNC consumer not modelled
-// `modelled` maps a function's name to the model that covers it
-// (`wire:dev`).
+// `modelled` has the MODEL (`wire:dev`) of a function's name. Of any other, the
+// kernel's `header` and `copy#` rows, `rows`, say it: MODEL is `header` where
+// it has a header row, and it is not modelled where it copies something out.
 std::vector<std::string> ConsumerRows(
     std::string_view kernel, std::span<clang::ASTContext *const> units,
     std::string_view root,
-    const absl::btree_map<std::string, std::string> &modelled);
+    const absl::btree_map<std::string, std::string> &modelled,
+    std::span<const std::string> rows);
 
 // The one row of the function `stage` (the kernel's fuse_adjust_compat):
 //   KERNEL FILE:FUNC compat minor < 4;9;12
