@@ -46,8 +46,9 @@
 //   fs/fuse's callbacks, which compare and store the nodeid, take for that of
 //   the number it is given;
 // - d_splice_alias returns an error that it is given;
-// - a connection starts as zeros. A bit of it that no function here sets is 0:
-//   what is said is not of virtiofs, which alone has submounts;
+// - a connection starts as zeros, and memset gives it nothing else. A bit of it
+//   that no function here sets is 0: what is said is not of virtiofs, which
+//   alone has submounts;
 // - nobody stores in a reply once it is there, nor in a request but who is
 //   given it.
 namespace dcfs {
@@ -163,6 +164,8 @@ class Known {
   bool IsPure(const FuseFunction &f) const { return pure_.contains(&f); }
   // Whether something stores in the field `name`.
   bool IsStored(std::string_view name) const { return stored_.contains(name); }
+  // Whether something stores in a whole struct fuse_conn.
+  bool StoresConnection() const { return stores_connection_; }
 
  private:
   using Functions = absl::flat_hash_set<const FuseFunction *>;
@@ -176,6 +179,7 @@ class Known {
   int64_t forget_;
   absl::flat_hash_set<std::string> sends_;
   absl::flat_hash_set<std::string> stored_;
+  bool stores_connection_ = false;
   Functions counts_;
   Functions fills_;
   Functions straight_;
@@ -312,6 +316,11 @@ Known::Known(const FuseProgram &program, std::span<const std::string> requests,
   for (const auto &f : program.functions()) {
     for (const Stmt *s : f->stmts) {
       stored_.insert(NameStoredIn(s));
+      const Expr *lvalue = StoredIn(s);
+      stores_connection_ =
+          stores_connection_ ||
+          (lvalue != nullptr && !lvalue->getType()->isPointerType() &&
+           IsRecord(lvalue->getType(), "fuse_conn"));
     }
   }
   counts_ =
@@ -638,7 +647,7 @@ Val LookupRunner::LoadOther(State &s, const Val &address,
                             const Expr *absl_nonnull lvalue) const {
   std::string name = NameOfLvalue(lvalue);
   if (absl::StartsWith(name, "fuse_conn.") && !known_.IsStored(name) &&
-      IsBit(lvalue)) {
+      !known_.StoresConnection() && IsBit(lvalue)) {
     return Val::Int(0);
   }
   if (name == "fuse_inode.nodeid") {

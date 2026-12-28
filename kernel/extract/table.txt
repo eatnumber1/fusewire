@@ -193,7 +193,8 @@
 # `forgets` is how a FORGET of one goes for an entry that the kernel took and
 # then could not keep: by the queue for them, or as a request of its own. Each
 # path through FUNC does one or the other, or has asked such a COND
-# (lookups.h). An error for a reply has no entry. A `lookup` with no reply is of
+# (lookups.h). `for` has the requests that lead there, also one that is sent
+# beside, whose reply has no entry. An error for a reply has no entry. A `lookup` with no reply is of
 # an inode that FUNC makes itself, and `forget` says what else sends FORGETs,
 # for which node, of how many. Of virtiofs, which alone has submounts, nothing is
 # said. What is taken for granted is in lookups.cc.

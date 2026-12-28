@@ -459,6 +459,11 @@ TEST(LookupsTest, AnotherConditionIsSaid) {
 
 // A bit of the connection that something here sets may be 1.
 TEST(LookupsTest, ABitThatIsSetHereIsNotZero) {
+  EXPECT_THAT(RowsOf(absl::StrCat(kLookup,
+                                  "void init(struct fuse_conn *fc) {"
+                                  "  *fc = (struct fuse_conn){.submounts = 1};"
+                                  "}")),
+              ElementsAre(HasSubstr("fuse_lookup_name not derived")));
   EXPECT_THAT(
       RowsOf(absl::StrCat(
           kLookup,
@@ -466,6 +471,12 @@ TEST(LookupsTest, ABitThatIsSetHereIsNotZero) {
       ElementsAre(HasSubstr(
           "fuse_lookup_name not derived: which lookups it counts: it counts no "
           "lookup of an entry, and has asked nothing of it that says so: ")));
+  // A store in a pointer to one stores in none.
+  std::string pointer =
+      absl::StrCat(kLookup,
+                   "void init(struct fuse_conn *fc, struct fuse_conn *other) {"
+                   "  fc = other; look(fc); }");
+  EXPECT_EQ(RowsOf(pointer), RowsOf(kLookup));
 }
 
 // What is not followed is no row that says something.
