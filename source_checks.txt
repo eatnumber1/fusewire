@@ -15,6 +15,4 @@ kernel/extract/references.h | written before the check came | long_comment_block
 kernel/extract/ring.h | written before the check came | long_comment_blocks | 1
 kernel/extract/wire_key.h | written before the check came | no_test_only_comments | 1
 kernel/observed/BUILD.bazel | wrapped before the check came | long_lines | 1
-kernel/rows/BUILD.bazel | written before the check came | long_comment_blocks | 1
-kernel/rows/BUILD.bazel | wrapped before the check came | long_lines | 4
 proofs/BUILD.bazel | wrapped before the check came | long_lines | 2

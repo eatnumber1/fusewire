@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # The analysis of //kernel/extract run over each pinned kernel, and the check
 # that its table is what they give. dircachefs has the kernels and the rule that
-# prepares their source; only fusewire's own build has dircachefs (MODULE.bazel),
-# so no other package loads from it.
+# prepares their source; only fusewire's own build has dircachefs
+# (MODULE.bazel), so no other package loads from it.
 load("@bedrock//tools:style_checks.bzl", "style_findings_here")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_test")
 load(":rows.bzl", "kernel_bundle", "kernel_rows")
@@ -11,28 +11,20 @@ load(":rows.bzl", "kernel_bundle", "kernel_rows")
 # of dircachefs's guests), from the tree configured with the guest's own
 # .config. The action fails if `make olddefconfig` changes that .config, so the
 # tree is the one the guest kernel is built from. `make fs/fuse/` builds what
-# the config builds into the kernel and logs each compile command. The fifth
-# item is the kernel's funnel member that waits for the reply before it
-# returns (analysis.h, SliceOptions::synchronous; read from dev.c, where it
-# calls __fuse_request_send, which sleeps in request_wait_answer until the
-# request is finished): a name, so the tool fails if the kernel lacks it. Then
-# the source outside fs/fuse that calls its functions back in a round of
-# write-back, which has a reference to a file (//kernel/extract:references.h):
-# without the right one that is not derived, and the row says who is missing.
+# the config builds into the kernel and logs each compile command.
 KERNELS = [
-    ("6_12", "6.12.122", "linux_6_12_tarball", "qemu_6_12_config", "__fuse_simple_request", "mm/page-writeback.c"),
-    ("6_18", "6.18.68", "linux_6_18_tarball", "qemu_6_18_config", "__fuse_simple_request", "fs/iomap/buffered-io.c"),
-    ("7_3", "7.3.9", "linux_latest_tarball", "qemu_latest_config", "fuse_chan_send", "fs/iomap/buffered-io.c"),
+    ("6_12", "6.12.122", "linux_6_12_tarball", "qemu_6_12_config"),
+    ("6_18", "6.18.68", "linux_6_18_tarball", "qemu_6_18_config"),
+    ("7_3", "7.3.9", "linux_latest_tarball", "qemu_latest_config"),
 ]
 
 [
     kernel_bundle(
         name = "tree_" + short,
-        callers = [callers],
         config = "@dircachefs//third_party/linux:" + config,
         tarball = "@dircachefs//third_party/linux:" + tarball,
     )
-    for short, _, tarball, config, _, callers in KERNELS
+    for short, _, tarball, config in KERNELS
 ]
 
 [
@@ -40,13 +32,10 @@ KERNELS = [
         name = "rows_" + short,
         testonly = True,
         bundle = ":tree_%s.bundle" % short,
-        callers = [callers],
-        excluded = "//kernel/extract:excluded_%s.txt" % short,
         kernel = label,
-        synchronous = synchronous,
         tags = ["clang_libraries"],
     )
-    for short, label, _, _, synchronous, callers in KERNELS
+    for short, label, _, _ in KERNELS
 ]
 
 [
@@ -57,12 +46,12 @@ KERNELS = [
         output_group = "stats",
         tags = ["clang_libraries"],
     )
-    for short, _, _, _, _, _ in KERNELS
+    for short, _, _, _ in KERNELS
 ]
 
-ROWS = [":rows_" + short for short, _, _, _, _, _ in KERNELS]
+ROWS = [":rows_" + short for short, _, _, _ in KERNELS]
 
-STATS = [":rows_%s.stats" % short for short, _, _, _, _, _ in KERNELS]
+STATS = [":rows_%s.stats" % short for short, _, _, _ in KERNELS]
 
 # Rewrites table.txt and refusals.txt from the kernels' rows.
 cc_binary(

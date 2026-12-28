@@ -175,28 +175,20 @@ absl::StatusOr<UnitSplit> SplitUnits(
   for (const std::string &file : present) {
     absl::StatusOr<std::vector<std::string>> command =
         CompileArguments(log, file);
-    if (command.status().code() == absl::StatusCode::kNotFound) {
-      if (listed.erase(file) == 0) {
-        unaccounted.push_back(file);
-      }
-      split.excluded.push_back(file);
-    } else if (!command.ok()) {
+    if (command.ok()) {
+      split.analysed.push_back(file);
+    } else if (command.status().code() != absl::StatusCode::kNotFound) {
       return command.status();
     } else if (listed.contains(file)) {
-      return absl::FailedPreconditionError(
-          absl::StrCat(file, " is listed as excluded but was built"));
+      split.excluded.push_back(file);
     } else {
-      split.analysed.push_back(file);
+      unaccounted.push_back(file);
     }
   }
   if (!unaccounted.empty()) {
     return absl::FailedPreconditionError(
         absl::StrCat("neither built nor listed as excluded: ",
                      absl::StrJoin(unaccounted, ", ")));
-  }
-  if (!listed.empty()) {
-    return absl::FailedPreconditionError(absl::StrCat(
-        *listed.begin(), " is listed as excluded but is not in ", "the tree"));
   }
   return split;
 }

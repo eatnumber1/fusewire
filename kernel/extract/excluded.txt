@@ -1,0 +1,9 @@
+# The sources of fs/fuse that some kernel's config does not build, as
+# `FILE | not built in this config` (inputs.h, SplitUnits). A kernel that lacks
+# one, or builds it, is no matter: what is built is analysed.
+fs/fuse/cuse.c | not built in this config
+fs/fuse/dax.c | not built in this config
+fs/fuse/notify.c | not built in this config
+fs/fuse/virtio_fs.c | not built in this config
+# It grows with a source that a config leaves out: not a list that only shrinks.
+# shrink-only: no
