@@ -5,6 +5,7 @@
 #include <asm-generic/errno.h>
 #include <fcntl.h>
 #include <linux/falloc.h>
+#include <linux/stat.h>
 #include <sys/mman.h>
 #include <sys/mount.h>  // IWYU pragma: keep (MNT_DETACH)
 #include <sys/stat.h>
@@ -203,6 +204,19 @@ TEST_F(LoopbackTest, AttributesAreTheSources) {
     EXPECT_EQ(st.st_mtim.tv_sec, 2000);
     EXPECT_EQ(st.st_mtim.tv_nsec, 2);
   }
+}
+
+TEST_F(LoopbackTest, AFileWasMadeWhenTheSourceSays) {
+  ASSERT_THAT(WriteFile(Mount("file"), "x"), IsOk());
+  auto birth_of = [](const std::string &path) {
+    return syscalls::statx(bedrock::DirFd::kCwd, path, 0, STATX_BTIME);
+  };
+  ASSERT_OK_AND_ASSIGN(struct statx made, birth_of(Source("file")));
+  ASSERT_NE(made.stx_mask & STATX_BTIME, 0u);
+  ASSERT_OK_AND_ASSIGN(struct statx shown, birth_of(Mount("file")));
+  EXPECT_NE(shown.stx_mask & STATX_BTIME, 0u);
+  EXPECT_EQ(shown.stx_btime.tv_sec, made.stx_btime.tv_sec);
+  EXPECT_EQ(shown.stx_btime.tv_nsec, made.stx_btime.tv_nsec);
 }
 
 // A user makes files of their own in a directory anyone can write, and is
