@@ -19,7 +19,8 @@ EXTENDS Naturals, Sequences, FiniteSets
 
 CONSTANTS
   Programs,
-  Threads,       \* The threads whose DeviceMessages::Serve reads.
+  Threads,       \* The threads: DeviceMessages::Serve of each reads, and each
+                 \* serves slots.
   MaxRequests,   \* How many requests all of them make.
   ForgetsFirst,  \* RequestServer::ForgetsFirst.
   Mistake        \* "none", or a mistake that the model has to find.
@@ -28,6 +29,7 @@ ASSUME /\ MaxRequests \in Nat
        /\ ForgetsFirst \in BOOLEAN
        /\ Mistake \in {"none", "count after the reply",
                        "do not wait for a reader", "take any entry",
+                       "read beside another of the thread",
                        "drop a forget of the ring", "drop a cancelled request"}
 
 VARIABLES
@@ -50,14 +52,17 @@ VARIABLES
   \* The server.
   lookups,   \* KernelHolds::HeldNode::lookups, 0 when it is not in the map.
   message,   \* [Readers -> ...]: what each has read and not served, or <<>>.
+  thread,    \* [Programs -> Threads]: whose slot serves it.  Never changes.
+  begun,     \* [Threads -> BOOLEAN]: Thread::of_request, whether one of the
+             \* thread's slots has read a message and is not done with it.
   waits,     \* What each program's slot waits for: the numbers of the forgets
              \* that others had read when it found the device empty.
   late       \* The lookups that a mistaken server has still to count.
 
 vars == <<nlookup, forgets, made, numbered, pc, kind, gives, before, lookups,
-          message, waits, late>>
+          message, thread, begun, waits, late>>
 kernelVars == <<nlookup, forgets, made, numbered>>
-deviceVars == <<message, waits, late>>
+deviceVars == <<message, thread, begun, waits, late>>
 
 \* Who reads /dev/fuse: a thread, or a slot that serves the forgets first.
 Readers == Threads \cup Programs
@@ -75,6 +80,9 @@ SumOf(some) ==
        Sum(message[w]) + SumOf(some \ {w})
 \* The numbers of those that are read and not served.
 Taken == {message[w][1].number : w \in {v \in Readers : message[v] # <<>>}}
+\* Those that DeviceMessages::NextUnderWay knows of.
+Seen(w) == message[w] # <<>> /\ (w \in Programs => begun[thread[w]])
+SeenTaken == {message[w][1].number : w \in {v \in Readers : Seen(v)}}
 Unserved == {forgets[i].number : i \in DOMAIN forgets}
             \cup Taken
 
@@ -89,6 +97,8 @@ Init ==
   /\ before = [p \in Programs |-> {}]
   /\ lookups = 0
   /\ message = [w \in Readers |-> <<>>]
+  /\ thread \in [Programs -> Threads]
+  /\ begun = [t \in Threads |-> FALSE]
   /\ waits = [p \in Programs |-> {}]
   /\ late = 0
 
@@ -172,17 +182,19 @@ ReadMessage(who) ==
   /\ forgets # <<>>
   /\ message' = [message EXCEPT ![who] = <<Head(forgets)>>]
   /\ forgets' = Tail(forgets)
-  /\ UNCHANGED <<waits, late>>
+  /\ UNCHANGED <<thread, waits, late>>
 \* With it UnderWay::End.
 ServeMessage(who) ==
   /\ message[who] # <<>>
   /\ lookups' = Forgotten(message[who][1].count)
   /\ message' = [message EXCEPT ![who] = <<>>]
-  /\ UNCHANGED <<waits, late, kernelVars, pc, kind, gives, before>>
+  /\ begun' = IF who \in Programs THEN [begun EXCEPT ![thread[who]] = FALSE]
+              ELSE begun
+  /\ UNCHANGED <<thread, waits, late, kernelVars, pc, kind, gives, before>>
 
 ThreadReads(t) ==
   /\ ReadMessage(t)
-  /\ UNCHANGED <<nlookup, made, numbered, pc, kind, gives, before, lookups>>
+  /\ UNCHANGED <<begun, nlookup, made, numbered, pc, kind, gives, before, lookups>>
 
 -----------------------------------------------------------------------------
 (* A slot.                                                                  *)
@@ -194,7 +206,9 @@ Take(p) ==
   /\ UNCHANGED <<kernelVars, kind, gives, before, lookups, deviceVars>>
 SlotReads(p) ==
   /\ pc[p] = "forgets"
+  /\ ~begun[thread[p]] \/ Mistake = "read beside another of the thread"
   /\ ReadMessage(p)
+  /\ begun' = [begun EXCEPT ![thread[p]] = TRUE]
   /\ UNCHANGED <<nlookup, made, numbered, pc, kind, gives, before, lookups>>
 FindsDeviceEmpty(p) ==
   /\ pc[p] = "forgets"
@@ -202,24 +216,29 @@ FindsDeviceEmpty(p) ==
   /\ forgets = <<>>
   /\ pc' = [pc EXCEPT ![p] = "wait"]
   /\ waits' = [waits EXCEPT ![p] =
-                 IF Mistake = "do not wait for a reader" THEN {} ELSE Taken]
-  /\ UNCHANGED <<kernelVars, kind, gives, before, lookups, message, late>>
+                 IF Mistake = "do not wait for a reader" THEN {} ELSE SeenTaken]
+  /\ UNCHANGED <<kernelVars, kind, gives, before, lookups, message, thread, begun,
+                 late>>
 OthersAreDone(p) ==
   /\ pc[p] = "wait"
-  /\ waits[p] \cap Taken = {}
+  /\ waits[p] \cap SeenTaken = {}
   /\ pc' = [pc EXCEPT ![p] = "find"]
   /\ waits' = [waits EXCEPT ![p] = {}]
-  /\ UNCHANGED <<kernelVars, kind, gives, before, lookups, message, late>>
+  /\ UNCHANGED <<kernelVars, kind, gives, before, lookups, message, thread, begun,
+                 late>>
 
 \* A signal or the end of the connection cancels the request as it waits.  It
-\* is served all the same, and has no promise of the forgets before it.
+\* is served all the same, and has no promise of the forgets before it.  It may
+\* also wait before it has found the device empty: for another request of its
+\* thread that has read a message.  The one that has read it serves all of it.
 CancelWait(p) ==
-  /\ pc[p] = "wait"
+  /\ pc[p] \in {"forgets", "wait"}
+  /\ message[p] = <<>>
   /\ pc' = [pc EXCEPT ![p] = IF Mistake = "drop a cancelled request"
                                THEN "answered" ELSE "find"]
   /\ waits' = [waits EXCEPT ![p] = {}]
   /\ before' = [before EXCEPT ![p] = {}]
-  /\ UNCHANGED <<kernelVars, kind, gives, lookups, message, late>>
+  /\ UNCHANGED <<kernelVars, kind, gives, lookups, message, thread, begun, late>>
 
 \* What comes before the file system's method: the node is found, for a request
 \* that names it.  ForgetOfARing has no method.
@@ -260,12 +279,13 @@ Reply(p) ==
   /\ pc' = [pc EXCEPT ![p] = "answered"]
   /\ late' = IF gives[p] # "none" /\ Mistake = "count after the reply"
                THEN late + 1 ELSE late
-  /\ UNCHANGED <<kernelVars, kind, gives, before, lookups, message, waits>>
+  /\ UNCHANGED <<kernelVars, kind, gives, before, lookups, message, thread, begun,
+                 waits>>
 CountLate ==
   /\ late > 0
   /\ late' = late - 1
   /\ lookups' = lookups + 1
-  /\ UNCHANGED <<kernelVars, pc, kind, gives, before, message, waits>>
+  /\ UNCHANGED <<kernelVars, pc, kind, gives, before, message, thread, begun, waits>>
 
 -----------------------------------------------------------------------------
 SlotStep(p) == \/ Take(p) \/ SlotReads(p) \/ FindsDeviceEmpty(p)
@@ -293,6 +313,7 @@ TypeOK ==
   /\ gives \in [Programs -> {"none", "node", "invalid"}]
   /\ \A p \in Programs : before[p] \subseteq 1..numbered
   /\ \A w \in Readers : Len(message[w]) <= 1
+  /\ thread \in [Programs -> Threads] /\ begun \in [Threads -> BOOLEAN]
   /\ \A p \in Programs : waits[p] \subseteq 1..numbered
 
 \* A request that names the node finds it: no program gets ESTALE for a file

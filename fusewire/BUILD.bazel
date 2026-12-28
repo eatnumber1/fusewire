@@ -622,6 +622,7 @@ cc_test(
         "@googletest//:gtest_main",
         "@ringwork//ringwork:co",
         "@ringwork//ringwork:io",
+        "@ringwork//ringwork:turns",
         "@ringwork//ringwork/testonly:fake_io",
     ],
 )

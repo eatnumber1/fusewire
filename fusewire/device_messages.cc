@@ -104,8 +104,10 @@ void Refuse(const bedrock::FileDescriptor &device,
                        "the answer to a request of /dev/fuse");
 }
 
+}  // namespace
+
 // Says whether somebody has read a message and is not done with it.
-class UnderWay {
+class DeviceMessages::UnderWay {
  public:
   // Before the read: who then finds the device empty sees this.
   void Begin() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
@@ -140,8 +142,6 @@ class UnderWay {
   absl_nullable std::shared_ptr<co::Event> end_ ABSL_GUARDED_BY(mutex_);
 };
 
-}  // namespace
-
 // On cache lines of its own, because its thread writes it for each message.
 struct alignas(ABSL_CACHELINE_SIZE) DeviceMessages::Thread {
   explicit Thread(bedrock::UnforkedMemory of_its_own)
@@ -151,7 +151,8 @@ struct alignas(ABSL_CACHELINE_SIZE) DeviceMessages::Thread {
   bedrock::UnforkedMemory memory;
   // What Serve has, which may wait before it is done with it.
   UnderWay of_loop;
-  // What a ServeThoseThere has, which never does: so one at a time.
+  // What a ServeThoseThere has. The thread's others wait for it before they
+  // read, so it is one at a time.
   UnderWay of_request;
 };
 
@@ -181,7 +182,8 @@ co::Co<absl::Status> DeviceMessages::Serve(size_t thread) {
   Thread &own = *threads_.at(thread);
   size_t served = 0;
   while (true) {
-    absl::StatusOr<bool> one = co_await ServeOne(own, served);
+    own.of_loop.Begin();
+    absl::StatusOr<bool> one = co_await ServeOne(own, own.of_loop, served);
     if (!one.ok()) co_return one.status();
     if (*one) continue;
     absl::Status readable = co_await Readable(device_);
@@ -191,9 +193,9 @@ co::Co<absl::Status> DeviceMessages::Serve(size_t thread) {
 }
 
 co::Co<absl::StatusOr<bool>> DeviceMessages::ServeOne(Thread &thread,
+                                                      UnderWay &under_way,
                                                       size_t &served) {
-  thread.of_loop.Begin();
-  absl::Cleanup end = [&thread] { thread.of_loop.End(); };
+  absl::Cleanup end = [&under_way] { under_way.End(); };
   absl::StatusOr<std::optional<std::vector<dcfs::ForgetOne>>> read =
       Read(thread);
   if (!read.ok()) co_return read.status();
@@ -202,25 +204,41 @@ co::Co<absl::StatusOr<bool>> DeviceMessages::ServeOne(Thread &thread,
   // One that has no forgets counts too.
   if (forgets.empty()) ++served;
   while (true) {
-    if (served >= kForgetsInOneGo) {
-      absl::Status ran = co_await OthersRun();
-      if (!ran.ok()) co_return ran;
-      served = 0;
-    }
-    if (forgets.empty()) co_return true;
     auto lot =
         forgets.first(std::min(forgets.size(), kForgetsInOneGo - served));
-    server_.Forget(lot);
+    if (!lot.empty()) server_.Forget(lot);
     served += lot.size();
     forgets = forgets.subspan(lot.size());
+    if (forgets.empty() && served < kForgetsInOneGo) co_return true;
+    // Shielded, because nobody else has the rest of the forgets of a request
+    // that is cancelled.
+    absl::Status ran = co_await co::Shielded(OthersRun());
+    if (!ran.ok()) co_return ran;
+    served = 0;
+    if (forgets.empty()) co_return true;
   }
 }
 
 co::Co<absl::Status> DeviceMessages::ServeThoseThere(size_t thread) {
   Thread &own = *threads_.at(thread);
-  absl::StatusOr<bool> served = true;
-  while (served.ok() && *served) served = ServeOneThere(own);
-  if (!served.ok()) co_return served.status();
+  size_t served = 0;
+  while (true) {
+    // Mostly there is none. A read would find that too, but others that ask for
+    // the forgets at the same time would see it under way and wait for it: 2.3
+    // times as many stats were served without (4 CPUs, Linux 6.18.44).
+    absl::StatusOr<bool> there = HasMessage(device_);
+    if (!there.ok()) co_return there.status();
+    if (!*there) break;
+    if (std::shared_ptr<co::Event> end = own.of_request.Current()) {
+      absl::Status ended = co_await end->Wait();
+      if (!ended.ok()) co_return ended;
+      continue;
+    }
+    // Before the co_await, which may let another of the thread come here.
+    own.of_request.Begin();
+    absl::StatusOr<bool> one = co_await ServeOne(own, own.of_request, served);
+    if (!one.ok()) co_return one.status();
+  }
   // Nobody reads one from before the call after this, but somebody may still
   // serve what was read before.
   size_t reader = 0;
@@ -229,21 +247,6 @@ co::Co<absl::Status> DeviceMessages::ServeThoseThere(size_t thread) {
     if (!ended.ok()) co_return ended;
   }
   co_return absl::OkStatus();
-}
-
-absl::StatusOr<bool> DeviceMessages::ServeOneThere(Thread &thread) {
-  // Mostly there is none. A read would find that too, but others that ask for
-  // the forgets at the same time would see it under way and wait for it: 2.3
-  // times as many stats were served without (4 CPUs, Linux 6.18.44).
-  ASSIGN_OR_RETURN(bool there, HasMessage(device_));
-  if (!there) return false;
-  thread.of_request.Begin();
-  absl::Cleanup end = [&thread] { thread.of_request.End(); };
-  ASSIGN_OR_RETURN(std::optional<std::vector<dcfs::ForgetOne>> forgets,
-                   Read(thread));
-  if (!forgets.has_value()) return false;
-  if (!forgets->empty()) server_.Forget(*forgets);
-  return true;
 }
 
 absl_nullable std::shared_ptr<co::Event> DeviceMessages::NextUnderWay(
