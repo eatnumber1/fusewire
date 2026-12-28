@@ -91,12 +91,14 @@
 # fields of the header that are not zero, and nobody waits for a reply
 # (`noreply:1`; an INTERRUPT may be answered, with a header alone).
 # Other rows:
-#   KERNEL FILE:FUNC consumer modelled: wire:dev | consumer not modelled
+#   KERNEL FILE:FUNC consumer modelled: wire:dev | consumer modelled: ring |
+#       consumer not modelled
 # a function that reads a `struct fuse_args`'s in_args or in_numargs (the
 # request's arguments), and the model that covers it: `wire:dev` is the copy
 # to /dev/fuse (dev.c: fuse_dev_do_read), which the cross-check against the
-# shapes the kernels were seen to send (observed_check_test) uses. The others
-# are the transport stage's to model (the io_uring copy, virtio-fs, the
+# shapes the kernels were seen to send (observed_check_test) uses, and `ring`
+# the copy to the io_uring queue, of which the `ring` row says where it puts each
+# part. The others are the transport stage's to model (virtio-fs, the
 # total_extlen of fuse_args_to_req).
 #   KERNEL FILE:FUNC compat minor < 4;9;12
 # the protocol minors below which fuse_adjust_compat rewrites a request (each
@@ -128,12 +130,21 @@
 # in no such class is a refusal, as it may hand over any request.
 # `to the ring` is in a function that has an entry of the io_uring queue: the
 # call is as it is written, so that a kernel that writes it otherwise changes the
-# row. A person read them: `fuse_uring_args_to_ring` puts the first argument in
-# `op_in` and the others in the payload, which fusewire's decoder relies on
-# (fusewire/ring_split_test.cc). Two things that decide it are not in the rows,
-# and a kernel that changes one has to be read again: which field each
-# FUSE_URING_HEADER_* is (ring_header_type_offset), and the `in_args++;
-# num_args--` that leaves the first argument out of the payload.
+# row. Where each part of the request goes is in the `ring` row.
+#   KERNEL ring FILE:FUNC | in_out=in.h | op_in=in_args[0], where it has a size |
+#       payload=in_args[1] and on, the last by pages with in_pages |
+#       ring_ent_in_out=commit_id:in.h.unique,flags:0 | zero copy=-|WORDS
+# how FUNC puts a request on the io_uring queue: what goes in each field of
+# struct fuse_uring_req_header and in the payload, as is derived from each path
+# through it, for each number of arguments (ring.h). fusewire's decoder relies on
+# it (fusewire/ring_split_test.cc). A kernel that puts a part elsewhere on any
+# path has a refusal instead. `zero copy` is what is otherwise in a request that
+# goes that way, `-` where the kernel has none; which requests do
+# (can_zero_copy_req) is not said, nor what payload_sz and offset are. Taken for
+# granted: nobody else changes a request or an entry while it is copied, and an
+# entry has no zero copy of an earlier request then. That fuse_copy_one and
+# fuse_copy_folios (fuse_copy_pages) copy what they are given, or fail, was read
+# (user_memory_read.txt).
 #   KERNEL FILE:FUNC reply#N if `COND` | then END | else END | for=NAME, NAME
 #   KERNEL FILE:FUNC reply#N holds if `COND` | for=NAME, NAME
 #   KERNEL rule NAME | FILE:FUNC FILE:FUNC | WORDS
@@ -585,7 +596,7 @@
 6.18.68 fs/fuse/dev.c:fuse_send_one consumer not modelled
 6.18.68 fs/fuse/dev_uring.c:copy_header_from_ring reply#1 if `copy_from_user(header, ring, header_size)` | then returns -EFAULT | else returns 0 | for=fuse_dev_operations.uring_cmd
 6.18.68 fs/fuse/dev_uring.c:copy_header_to_ring reply#1 if `copy_to_user(ring, header, header_size)` | then returns -EFAULT | else returns 0 | for=?, FUSE_INIT, FUSE_READ, FUSE_RELEASE, FUSE_RELEASEDIR, FUSE_WRITE, fuse_dev_operations.uring_cmd, fuse_io_uring_ops.send_req
-6.18.68 fs/fuse/dev_uring.c:fuse_uring_args_to_ring consumer not modelled
+6.18.68 fs/fuse/dev_uring.c:fuse_uring_args_to_ring consumer modelled: ring
 6.18.68 fs/fuse/dev_uring.c:fuse_uring_args_to_ring copy#1 out: to the ring, as `copy_header_to_ring(ent, FUSE_URING_HEADER_OP, in_args->value, in_args->size)`
 6.18.68 fs/fuse/dev_uring.c:fuse_uring_args_to_ring copy#2 out: to the ring, as `fuse_copy_args(&cs, num_args, args->in_pages, (struct fuse_arg *)in_args, 0)`
 6.18.68 fs/fuse/dev_uring.c:fuse_uring_args_to_ring copy#3 out: to the ring, as `copy_header_to_ring(ent, FUSE_URING_HEADER_RING_ENT, &ent_in_out, sizeof(ent_in_out))`
@@ -827,6 +838,7 @@
 6.18.68 op    1048576 CUSE_INIT_BSWAP_RESERVED | derived=0 refused=0 hand-built=0 | no row names it
 6.18.68 op  436207616 FUSE_INIT_BSWAP_RESERVED | derived=0 refused=0 hand-built=0 | no row names it
 6.18.68 ops compared with 6.12.122 | added: FUSE_COPY_FILE_RANGE_64(53) | removed: none | renamed: none
+6.18.68 ring fs/fuse/dev_uring.c:fuse_uring_copy_to_ring | in_out=in.h | op_in=in_args[0], where it has a size | payload=in_args[1] and on, the last by pages with in_pages | ring_ent_in_out=commit_id:in.h.unique,flags:0 | zero copy=-
 6.18.68 rule answer-to-a-request | fs/fuse/dev.c:fuse_dev_do_write | the unique of an answer is that of a request that was read and is not answered; else the write of it is ENOENT
 6.18.68 rule backing-close-id | fs/fuse/passthrough.c:fuse_backing_close? fs/fuse/backing.c:fuse_backing_close? | FUSE_DEV_IOC_BACKING_CLOSE has an id that BACKING_OPEN gave and no close took; else it is EINVAL or ENOENT
 6.18.68 rule backing-open-depth | fs/fuse/passthrough.c:fuse_backing_open? fs/fuse/backing.c:fuse_backing_open? | the file system of its fd is stacked less deep than the max_stack_depth of the answer to INIT; else it is ELOOP
@@ -899,7 +911,7 @@
 7.3.9 fs/fuse/dev_uring.c:fuse_uring_add_queue reply#1 if `qid >= ring->nr_queues` | then returns -EINVAL | else goes on | for=fuse_dev_operations.uring_cmd
 7.3.9 fs/fuse/dev_uring.c:fuse_uring_add_queue reply#2 if `flags & ~FUSE_URING_ADD_QUEUE_FLAGS`, which is `flags & ~((1 << 0))` | then returns -EINVAL | else goes on | for=fuse_dev_operations.uring_cmd
 7.3.9 fs/fuse/dev_uring.c:fuse_uring_add_queue reply#3 if `zero_copy && !capable(CAP_SYS_ADMIN)`, which is `zero_copy && !capable(21)` | then returns -1 | else goes on | for=fuse_dev_operations.uring_cmd
-7.3.9 fs/fuse/dev_uring.c:fuse_uring_args_to_ring consumer not modelled
+7.3.9 fs/fuse/dev_uring.c:fuse_uring_args_to_ring consumer modelled: ring
 7.3.9 fs/fuse/dev_uring.c:fuse_uring_args_to_ring copy#1 out: to the ring, as `copy_header_to_ring(ent, FUSE_URING_HEADER_OP, in_args->value, in_args->size)`
 7.3.9 fs/fuse/dev_uring.c:fuse_uring_args_to_ring copy#2 out: to the ring, as `fuse_copy_args(&cs, num_args, args->in_pages, (struct fuse_arg *)in_args, 0)`
 7.3.9 fs/fuse/dev_uring.c:fuse_uring_args_to_ring copy#3 out: to the ring, as `copy_header_to_ring(ent, FUSE_URING_HEADER_RING_ENT, &ent_in_out, sizeof(ent_in_out))`
@@ -1164,6 +1176,7 @@
 7.3.9 op    1048576 CUSE_INIT_BSWAP_RESERVED | derived=0 refused=0 hand-built=0 | no row names it
 7.3.9 op  436207616 FUSE_INIT_BSWAP_RESERVED | derived=0 refused=0 hand-built=0 | no row names it
 7.3.9 ops compared with 6.18.68 | added: none | removed: none | renamed: none
+7.3.9 ring fs/fuse/dev_uring.c:fuse_uring_copy_to_ring | in_out=in.h | op_in=in_args[0], where it has a size | payload=in_args[1] and on, the last by pages with in_pages | ring_ent_in_out=commit_id:in.h.unique,flags:0 | zero copy=flags:1, and a registered buffer in the place of the pages
 7.3.9 rule answer-to-a-request | fs/fuse/dev.c:fuse_dev_do_write | the unique of an answer is that of a request that was read and is not answered; else the write of it is ENOENT
 7.3.9 rule backing-close-id | fs/fuse/passthrough.c:fuse_backing_close? fs/fuse/backing.c:fuse_backing_close? | FUSE_DEV_IOC_BACKING_CLOSE has an id that BACKING_OPEN gave and no close took; else it is EINVAL or ENOENT
 7.3.9 rule backing-open-depth | fs/fuse/passthrough.c:fuse_backing_open? fs/fuse/backing.c:fuse_backing_open? | the file system of its fd is stacked less deep than the max_stack_depth of the answer to INIT; else it is ELOOP

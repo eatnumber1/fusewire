@@ -40,6 +40,7 @@
 #include "kernel/extract/opcodes.h"
 #include "kernel/extract/read_functions.h"
 #include "kernel/extract/replies.h"
+#include "kernel/extract/ring.h"
 #include "kernel/extract/survey.h"
 #include "kernel/extract/table.h"
 #include "llvm/ADT/StringRef.h"
@@ -63,9 +64,11 @@ constexpr char kCompatStage[] = "fuse_adjust_compat";
 
 // The consumers of a request's arguments the table says are modelled, with
 // the model: dev.c's read of the arguments for /dev/fuse (the wire the
-// guests' kernel_facts_fuse_requests_test observes).
+// guests' kernel_facts_fuse_requests_test observes), and dev_uring.c's copy of
+// them, which is a part of what the `ring` rows derive (ring.h).
 absl::btree_map<std::string, std::string> Modelled() {
-  return {{"fuse_dev_do_read", "wire:dev"}};
+  return {{"fuse_dev_do_read", "wire:dev"},
+          {"fuse_uring_args_to_ring", "ring"}};
 }
 
 struct Flags {
@@ -231,7 +234,8 @@ absl::StatusOr<std::vector<std::string>> Run(const Flags &flags) {
   for (std::vector<std::string> more :
        {dcfs::ConsumerRows(flags.kernel, contexts, flags.root, Modelled()),
         dcfs::CompatRows(flags.kernel, contexts, flags.root, kCompatStage),
-        std::move(by_hand), std::move(copies), std::move(replies)}) {
+        dcfs::RingRows(flags.kernel, contexts, flags.root), std::move(by_hand),
+        std::move(copies), std::move(replies)}) {
     rows.insert(rows.end(), more.begin(), more.end());
   }
   // The incomplete row and the opcode rows are both made from the rows so

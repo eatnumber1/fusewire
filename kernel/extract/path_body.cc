@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #include "kernel/extract/path_body.h"
 
+#include <climits>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -28,6 +29,9 @@ namespace {
 using clang::Expr;
 using clang::Stmt;
 using clang::VarDecl;
+
+// The place of the first bit of a struct's first byte, past the end of any.
+constexpr int64_t kBitPlaces = int64_t{1} << 40;
 
 using Variables = absl::flat_hash_set<const VarDecl *>;
 
@@ -203,7 +207,8 @@ std::optional<int64_t> ConstantOf(const Expr *absl_nonnull e,
       !e->EvaluateAsInt(result, context)) {
     return std::nullopt;
   }
-  return result.Val.getInt().getExtValue();
+  // Nothing for one that is too much for it.
+  return result.Val.getInt().tryExtValue();
 }
 
 int64_t SizeOf(clang::QualType type, const clang::ASTContext &context) {
@@ -219,8 +224,55 @@ int64_t OffsetOf(const clang::FieldDecl *absl_nonnull field) {
       .getQuantity();
 }
 
+int64_t PlaceOf(const clang::FieldDecl *absl_nonnull field) {
+  int64_t place = OffsetOf(field);
+  if (field->isBitField()) {
+    auto bits =
+        static_cast<int64_t>(field->getASTContext().getFieldOffset(field) %
+                             field->getASTContext().getCharWidth());
+    place += (bits + 1) * kBitPlaces;
+  }
+  return place;
+}
+
+bool Overlaps(int64_t to, int64_t size, int64_t place, int64_t pointer) {
+  // A bit-field shares its byte with others, and no other store is of less.
+  if (to >= kBitPlaces) {
+    return to == place || (place < kBitPlaces && to % kBitPlaces >= place &&
+                           to % kBitPlaces < place + pointer);
+  }
+  int64_t at = place >= kBitPlaces ? place % kBitPlaces : place;
+  return at < to + size && at + pointer > to;
+}
+
 std::string NameOfField(const clang::FieldDecl *absl_nonnull field) {
   return absl::StrCat(OwnerOf(field), ".", field->getName().str());
+}
+
+std::string NameOfLvalue(const Expr *absl_nonnull lvalue) {
+  const clang::MemberExpr *member = MemberOf(lvalue);
+  return member == nullptr ? "" : NameOfField(FieldOf(member));
+}
+
+PathRange RangeOf(int64_t place, int64_t bits) {
+  // A byte may be before the start.
+  int64_t bit = (place + (kBitPlaces / 2)) / kBitPlaces;
+  int64_t from = (place - (bit * kBitPlaces)) * CHAR_BIT;
+  from += bit == 0 ? 0 : bit - 1;
+  return {.from = from, .to = from + bits};
+}
+
+int64_t WidthOf(const clang::FieldDecl *absl_nonnull field) {
+  return field->isBitField()
+             ? int64_t{field->getBitWidthValue()}
+             : SizeOf(field->getType(), field->getASTContext()) * CHAR_BIT;
+}
+
+int64_t WidthOf(const Expr *absl_nonnull lvalue,
+                const clang::ASTContext &context) {
+  const clang::MemberExpr *member = MemberOf(lvalue);
+  return member == nullptr ? SizeOf(lvalue->getType(), context) * CHAR_BIT
+                           : WidthOf(FieldOf(member));
 }
 
 }  // namespace dcfs

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #include "kernel/extract/path_state.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
@@ -9,19 +10,27 @@
 #include <utility>
 #include <vector>
 
+#include "absl/algorithm/container.h"
 #include "absl/base/nullability.h"
 #include "absl/container/btree_map.h"
 #include "absl/container/btree_set.h"
 #include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
 #include "absl/strings/str_cat.h"
+#include "absl/strings/str_join.h"
 #include "clang/AST/Decl.h"
 #include "clang/AST/Expr.h"
+#include "kernel/extract/path_body.h"
 
 namespace dcfs {
 namespace {
 
 using Kind = PathValue::Kind;
+
+// Whether `v` leads to memory.
+bool HasBase(const PathValue &v) {
+  return v.kind == Kind::kPointer || v.kind == Kind::kWithin;
+}
 
 // The new names of bases.
 class Names {
@@ -76,6 +85,19 @@ void RenameDebts(std::vector<PathDebt> &debts, const Names &names) {
   debts = std::move(kept);
 }
 
+// The widths of the cells that `s` still has.
+absl::btree_map<PathCell, int64_t> RenamedWidths(const PathState &s,
+                                                 const Names &names) {
+  absl::btree_map<PathCell, int64_t> renamed;
+  for (const auto &[cell, bits] : s.widths) {
+    int now = names.Of(cell.first);
+    if (now >= 0 && s.cells.contains(cell)) {
+      renamed[{now, cell.second}] = bits;
+    }
+  }
+  return renamed;
+}
+
 // What `one` is where `zero`, a pointer or whether one is not 0, is 0.
 PathValue WithZero(const PathValue &one, const PathValue &zero) {
   if (one.base != zero.base || one.n != zero.n) {
@@ -109,7 +131,12 @@ std::string TextOf(const PathBase &b) {
       BitsOf({b.nonzero, b.zeroed, b.allocated, b.counted, b.filled, b.empty,
               b.ended, b.dropped, b.in_file, b.own}),
       ",", b.at.value_or(-1), ",", b.first, ",", b.taken, ",", b.sent_by, ",",
-      from.first, ",", from.second, ";");
+      from.first, ",", from.second, ",", b.field, ",",
+      absl::StrJoin(b.lost, " ",
+                    [](std::string *absl_nonnull out, const PathRange &r) {
+                      absl::StrAppend(out, r.from, "-", r.to);
+                    }),
+      ";");
 }
 
 std::string TextOf(const std::vector<PathDebt> &debts) {
@@ -143,8 +170,7 @@ absl::btree_set<int> PathState::LocalsFrom(const PathValue &v) const {
   while (!work.empty()) {
     PathValue one = work.back();
     work.pop_back();
-    if ((one.kind != Kind::kPointer && one.kind != Kind::kWithin) ||
-        !IsLocal(one.base) || !found.insert(one.base).second) {
+    if (!HasBase(one) || !IsLocal(one.base) || !found.insert(one.base).second) {
       continue;
     }
     for (const auto &[cell, in] : CellsOf(one.base)) {
@@ -154,11 +180,80 @@ absl::btree_set<int> PathState::LocalsFrom(const PathValue &v) const {
   return found;
 }
 
+void PathState::Put(PathCell cell, int64_t bits, const PathValue &v) {
+  PathRange over = RangeOf(cell.second, bits);
+  std::vector<PathRange> &lost = bases.at(cell.first).lost;
+  for (const auto &[at, in] : CellsOf(cell.first)) {
+    if (PathRange had = RangeOf(at.second, widths[at]); had.Meets(over)) {
+      lost.push_back(had);
+      cells.erase(at);
+    }
+  }
+  std::vector<PathRange> left;
+  for (const PathRange &one : lost) {
+    for (PathRange part :
+         {PathRange{.from = one.from, .to = std::min(one.to, over.from)},
+          PathRange{.from = std::max(one.from, over.to), .to = one.to}}) {
+      if (part.from < part.to) {
+        left.push_back(part);
+      }
+    }
+  }
+  absl::c_sort(left, [](const PathRange &a, const PathRange &b) {
+    return a.from < b.from;
+  });
+  lost = std::move(left);
+  cells[cell] = v;
+  widths[cell] = bits;
+}
+
+void PathState::Lose(int base) {
+  EraseCells([&](const auto &cell) { return cell.first.first == base; });
+  bases.at(base).lost = {{.from = INT64_MIN, .to = INT64_MAX}};
+}
+
+std::optional<PathValue> PathState::Held(PathCell cell, int64_t bits) const {
+  PathRange asked = RangeOf(cell.second, bits);
+  const PathBase &in = bases.at(cell.first);
+  bool lost = absl::c_any_of(
+      in.lost, [&](const PathRange &one) { return one.Meets(asked); });
+  for (const auto &[at, v] : CellsOf(cell.first)) {
+    PathRange had = RangeOf(at.second, widths.at(at));
+    if (had == asked) {
+      return v;
+    }
+    lost = lost || had.Meets(asked);
+  }
+  if (lost) {
+    return PathValue{};
+  }
+  return in.zeroed ? std::optional(PathValue::Int(0)) : std::nullopt;
+}
+
 void PathState::DropShared() {
   EraseCells([&](const auto &cell) { return IsShared(cell.first.first); });
   for (auto &[id, b] : bases) {
     b.zeroed = b.zeroed && b.var != nullptr;
   }
+}
+
+absl::btree_set<int> PathState::Give(const std::vector<PathValue> &arguments) {
+  absl::btree_set<int> given;
+  for (const PathValue &v : arguments) {
+    if (HasBase(v)) {
+      given.insert(v.base);
+    }
+    for (int base : LocalsFrom(v)) {
+      for (const auto &[cell, in] : CellsOf(base)) {
+        if (HasBase(in)) {
+          given.insert(in.base);
+        }
+        cells.erase(cell);
+      }
+      bases.at(base).zeroed = false;
+    }
+  }
+  return given;
 }
 
 PathValue PathState::Get(const clang::Expr *absl_nonnull e) const {
@@ -270,6 +365,7 @@ void PathState::Rename() {
     gave = gave || (lost && b.first + b.taken > 0);
     closed = closed || (lost && b.in_file && b.dropped);
   }
+  widths = RenamedWidths(*this, names);
   cells = std::move(renamed);
   bases = std::move(kept);
   next = static_cast<int>(names.reached().size());
@@ -294,8 +390,11 @@ std::string PathState::Key() const {
   for (const auto &[cell, v] : cells) {
     absl::StrAppend(&key, cell.first, "+", cell.second, "=", TextOf(v));
   }
-  absl::StrAppend(&key, TextOf(stored), TextOf(unfreed),
-                  BitsOf({gave, closed}));
+  for (const auto &[cell, bits] : widths) {
+    absl::StrAppend(&key, cell.first, "+", cell.second, ":", bits, ";");
+  }
+  absl::StrAppend(&key, absl::StrJoin(copied, ","), TextOf(stored),
+                  TextOf(unfreed), BitsOf({gave, closed}));
   return key;
 }
 

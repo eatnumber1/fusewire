@@ -54,7 +54,31 @@ std::optional<int64_t> ConstantOf(const clang::Expr *absl_nonnull e,
 int64_t SizeOf(clang::QualType type, const clang::ASTContext &context);
 int64_t OffsetOf(const clang::FieldDecl *absl_nonnull field);
 // STRUCT.FIELD
+// Where `field` is in what a runner knows of its struct: its offset, but that a
+// bit-field has a place of its own beside the others of its byte.
+int64_t PlaceOf(const clang::FieldDecl *absl_nonnull field);
+// Whether to store `size` bytes at `to` changes the pointer or number, of
+// `pointer` bytes at the most, at `place`; both are places.
+bool Overlaps(int64_t to, int64_t size, int64_t place, int64_t pointer);
 std::string NameOfField(const clang::FieldDecl *absl_nonnull field);
+// The same of the field that `lvalue` is; empty when it is none.
+std::string NameOfLvalue(const clang::Expr *absl_nonnull lvalue);
+
+// Some bits of what a runner knows of some memory: `to` is the first past them.
+struct PathRange {
+  int64_t from = 0;
+  int64_t to = 0;
+
+  bool operator==(const PathRange &) const = default;
+  bool Meets(const PathRange &other) const {
+    return from < other.to && other.from < to;
+  }
+};
+// The `bits` bits at `place`.
+PathRange RangeOf(int64_t place, int64_t bits);
+int64_t WidthOf(const clang::FieldDecl *absl_nonnull field);  // in bits
+int64_t WidthOf(const clang::Expr *absl_nonnull lvalue,
+                const clang::ASTContext &context);
 
 }  // namespace dcfs
 

@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+//
+// Runs each path through a function on abstract values (path_state.h), with
+// the functions it calls where who runs it says so. A loop is run until nothing
+// new holds at its top. What a load, a store and a call come to is the
+// runner's to say.
+#ifndef KERNEL_EXTRACT_PATH_RUNNER_H_
+#define KERNEL_EXTRACT_PATH_RUNNER_H_
+
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "absl/base/nullability.h"
+#include "absl/container/flat_hash_map.h"
+#include "clang/AST/ASTContext.h"
+#include "clang/AST/Decl.h"
+#include "clang/AST/Expr.h"
+#include "clang/AST/Stmt.h"
+#include "clang/AST/Type.h"
+#include "clang/Analysis/CFG.h"
+#include "kernel/extract/path_body.h"
+#include "kernel/extract/path_state.h"
+
+namespace dcfs {
+
+// What `address`, in a variable at file scope, has.
+PathValue LoadStatic(const PathValue &address);
+
+class PathRunner {
+ public:
+  PathRunner(const PathRunner &) = delete;
+  PathRunner(PathRunner &&) = delete;
+  PathRunner &operator=(const PathRunner &) = delete;
+  PathRunner &operator=(PathRunner &&) = delete;
+  virtual ~PathRunner();
+
+ protected:
+  // The end of a path through an expression or a function.
+  struct Outcome {
+    PathState state;
+    PathValue returned = {};
+  };
+  using Outcomes = std::vector<Outcome>;
+
+  // Where `counts`, a number that is known stays so when it is added to: only
+  // for who knows how often each loop is run.
+  PathRunner(int max_steps, bool counts)
+      : max_steps_(max_steps), counts_(counts) {}
+
+  // The function that runs.
+  const clang::ASTContext &Context() const {
+    return running_.back()->getASTContext();
+  }
+
+  // Why it cannot be followed; no more is run once it was.
+  virtual void Refuse(std::string_view why) = 0;
+  virtual bool Refused() const = 0;
+  virtual std::string WhereOf(
+      const clang::FunctionDecl *absl_nonnull f) const = 0;
+
+  // `lvalue`, which is at `address`.
+  virtual PathValue Load(PathState &s, const PathValue &address,
+                         const clang::Expr *absl_nonnull lvalue) = 0;
+  // Stores `v` in `lvalue`, which is at `address`.
+  virtual void Store(PathState &s, const PathValue &address, PathValue v,
+                     const clang::Expr *absl_nonnull lvalue) = 0;
+  virtual Outcomes Call(PathState s, const clang::CallExpr *absl_nonnull e) = 0;
+  // Assembly that is given `given`.
+  virtual void Assembly(PathState &s, const std::vector<PathValue> &given) = 0;
+  // A variable's cleanup function runs.
+  virtual void Cleanup(PathState &s) = 0;
+  // `e` is about to store `v`.
+  virtual void Assigning(PathState & /*s*/,
+                         const clang::BinaryOperator *absl_nonnull /*e*/,
+                         const PathValue & /*v*/) {}
+  // An initialiser put `v` in `cell`, `name` of a struct.
+  virtual void Initialised(PathState & /*s*/, PathCell /*cell*/,
+                           const PathValue & /*v*/,
+                           const std::string & /*name*/) {}
+  // `v` goes where it is not followed.
+  virtual void Escape(const PathValue & /*v*/) {}
+
+  // Runs `f`.
+  Outcomes Run(const clang::FunctionDecl *absl_nonnull f,
+               const std::vector<PathValue> &arguments, PathState s);
+
+  // The function that was called first, and those it calls.
+  std::vector<const clang::FunctionDecl *> running_;
+  int steps_ = 0;
+
+ private:
+  std::vector<PathState> RunBlock(PathState s, const clang::CFGBlock &block,
+                                  const PathBody &body);
+  std::vector<PathState> StepOne(PathState s,
+                                 const clang::Stmt *absl_nonnull stmt,
+                                 const PathBody &body);
+  std::vector<PathState> StepExpression(PathState s,
+                                        const clang::Expr *absl_nonnull e,
+                                        const PathBody &body);
+  void StepAssembly(PathState &s, const clang::AsmStmt *absl_nonnull assembly);
+
+  PathValue Evaluate(PathState &s, const clang::Expr *absl_nonnull e);
+  PathValue EvaluateOne(PathState &s, const clang::Expr *absl_nonnull e);
+  PathValue EvaluateOther(PathState &s, const clang::Expr *absl_nonnull e);
+  PathValue Element(PathState &s,
+                    const clang::ArraySubscriptExpr *absl_nonnull e);
+  PathValue Unary(PathState &s, const clang::UnaryOperator *absl_nonnull e);
+  PathValue Step(PathState &s, const clang::UnaryOperator *absl_nonnull e,
+                 const PathValue &address);
+  PathValue Sum(PathValue left, const PathValue &right,
+                clang::QualType type) const;
+  std::optional<int64_t> NumberOf(const PathValue &v,
+                                  const clang::Expr *absl_nonnull e) const;
+  PathValue AssignMore(PathState &s,
+                       const clang::BinaryOperator *absl_nonnull e,
+                       const PathValue &address, const PathValue &more);
+  PathValue Past(const clang::BinaryOperator *absl_nonnull e, PathValue left,
+                 const PathValue &right) const;
+  PathValue Binary(PathState &s, const clang::BinaryOperator *absl_nonnull e);
+  PathValue Assign(PathState &s, const clang::BinaryOperator *absl_nonnull e);
+  PathValue Cast(PathState &s, const clang::CastExpr *absl_nonnull e);
+  void Declare(PathState &s, const clang::VarDecl *absl_nonnull var);
+  void Initialise(PathState &s, PathCell to, const clang::Expr *absl_nonnull e);
+  void InitialiseField(PathState &s, PathCell record,
+                       const clang::FieldDecl *absl_nonnull field,
+                       const clang::Expr *absl_nonnull e);
+
+  absl::flat_hash_map<const clang::FunctionDecl *, std::unique_ptr<PathBody>>
+      bodies_;
+  int max_steps_;
+  bool counts_;
+};
+
+}  // namespace dcfs
+
+#endif  // KERNEL_EXTRACT_PATH_RUNNER_H_
