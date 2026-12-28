@@ -24,6 +24,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "absl/base/nullability.h"
@@ -58,8 +59,10 @@ using ::testing::Eq;
 using ::testing::Ge;
 using ::testing::IsEmpty;
 using ::testing::Optional;
+using ::testing::Pair;
 using ::testing::ResultOf;
 using ::testing::SizeIs;
+using ::testing::UnorderedElementsAre;
 
 // chosen: distinct values, so that one in the wrong place shows.
 constexpr uint64_t kNode = 5;
@@ -902,8 +905,16 @@ TEST_F(FileSystemTest, ANodeIsKeptForEachReplyThatGivesIt) {
   Send(FUSE_CREATE, Raw(fuse_create_in{}), Name("n"));
   Send(FUSE_TMPFILE, Raw(fuse_create_in{}), Name("/"));
   ASSERT_THAT(files_.nodes, SizeIs(kGivers));
+  EXPECT_THAT(server_.LookupsOf(kGiven), Eq(kGivers));
   Forget(kGiven, kGivers - 1);
   EXPECT_THAT(StatErrno(kGiven), Eq(0));
+  std::vector<std::pair<uint64_t, uint64_t>> held;
+  server_.ForEachNode([&held](uint64_t id, FakeNode &node, uint64_t lookups) {
+    EXPECT_THAT(node.id, Eq(id));
+    held.emplace_back(id, lookups);
+  });
+  EXPECT_THAT(held, UnorderedElementsAre(Pair(kNode, 1), Pair(kOther, 1),
+                                         Pair(kGiven, 1)));
   // The last one that was given is the one that counts.
   EXPECT_FALSE(files_.nodes.back().expired());
   Forget(kGiven, 1);
