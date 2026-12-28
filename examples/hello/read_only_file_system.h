@@ -84,6 +84,10 @@ class ReadOnlyFileSystem : public fusewire::FileSystem {
   co::Co<absl::StatusOr<struct statvfs>> Statfs(
       const Header &header, fusewire::Node &node,
       const dcfs::StatfsRequest &request) override;
+  co::Co<absl::Status> Syncfs(const Header &, fusewire::Node &,
+                              const dcfs::SyncfsRequest &) override {
+    co_return absl::OkStatus();
+  }
   co::Co<absl::StatusOr<std::string>> Getxattr(
       const Header &, fusewire::Node &,
       const dcfs::GetxattrRequest &) override {

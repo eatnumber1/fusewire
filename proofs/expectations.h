@@ -88,6 +88,11 @@ inline void NameEveryField(const fuse_setattr_in &fields) {
        dropped_unused5);
   Used(fields.padding, fields.lock_owner, fields.unused4, fields.unused5);
 }
+inline void NameEveryField(const fuse_syncfs_in &fields) {
+  const auto &[dropped_padding] = fields;
+  Used(dropped_padding);
+  Used(fields.padding);
+}
 inline void NameEveryField(const fuse_access_in &fields) {
   const auto &[mask, dropped_padding] = fields;  // padding
   Used(mask, dropped_padding);
@@ -246,6 +251,7 @@ static_assert(kFuseStatxShapes == 1);
 static_assert(kFuseSetattrShapes == 1);
 static_assert(kFuseReadlinkShapes == 1);
 static_assert(kFuseStatfsShapes == 1);
+static_assert(kFuseSyncfsShapes == 1);
 static_assert(kFuseAccessShapes == 1);
 static_assert(kFuseLookupShapes == 1);
 static_assert(kFuseUnlinkShapes == 1);
@@ -315,6 +321,8 @@ constexpr std::span<const RowItem> Row(uint32_t op) {
       return kFuseReadlinkShape0;
     case FUSE_STATFS:
       return kFuseStatfsShape0;
+    case FUSE_SYNCFS:
+      return kFuseSyncfsShape0;
     case FUSE_ACCESS:
       return kFuseAccessShape0;
     case FUSE_LOOKUP:
@@ -543,6 +551,13 @@ void CheckOp(Checker check, OpTag<FUSE_STATFS>, const RequestBody &body,
              std::span<const char>, const RowLayout &) {
   static_assert(std::is_empty_v<StatfsRequest>);
   check(std::holds_alternative<StatfsRequest>(body), "type");
+}
+
+template <typename Checker>
+void CheckOp(Checker check, OpTag<FUSE_SYNCFS>, const RequestBody &body,
+             std::span<const char>, const RowLayout &) {
+  static_assert(std::is_empty_v<SyncfsRequest>);
+  check(std::holds_alternative<SyncfsRequest>(body), "type");
 }
 
 template <typename Checker>

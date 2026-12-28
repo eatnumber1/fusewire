@@ -138,6 +138,10 @@ class FakeFileSystem final : public FileSystem {
                               const dcfs::AccessRequest &) override {
     co_return Called("Access", {Name(node)});
   }
+  co::Co<absl::Status> Syncfs(const Header &, Node &node,
+                              const dcfs::SyncfsRequest &) override {
+    co_return Called("Syncfs", {Name(node)});
+  }
   co::Co<absl::Status> Setxattr(const Header &, Node &node,
                                 const dcfs::SetxattrRequest &) override {
     co_return Called("Setxattr", {Name(node)});
@@ -572,6 +576,11 @@ TEST_F(FileSystemTest, EachRequestGetsTheReplyOfItsMethod) {
        .op_header = RenameHeader(kOther),
        .payload = Name("n") + Name("to"),
        .call = "Rename node 5 node 6",
+       .reply = ""},
+      {.opcode = FUSE_SYNCFS,
+       .op_header = Raw(fuse_syncfs_in{}),
+       .payload = "",
+       .call = "Syncfs node 5",
        .reply = ""},
       {.opcode = FUSE_GETATTR,
        .op_header = Raw(fuse_getattr_in{}),

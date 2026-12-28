@@ -248,6 +248,10 @@ class OneDirectory final : public FileSystem {
       const Header &, Node &, const dcfs::StatfsRequest &) override {
     co_return NotServed();
   }
+  co::Co<absl::Status> Syncfs(const Header &, Node &,
+                              const dcfs::SyncfsRequest &) override {
+    co_return NotServed();
+  }
   co::Co<absl::StatusOr<std::string>> Getxattr(
       const Header &, Node &, const dcfs::GetxattrRequest &) override {
     co_return NotServed();

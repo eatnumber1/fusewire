@@ -89,6 +89,10 @@ class Loopback final : public fusewire::FileSystem {
   co::Co<absl::StatusOr<struct statvfs>> Statfs(
       const Header &header, fusewire::Node &node,
       const dcfs::StatfsRequest &request) override;
+  // Synchronizes the file system that the root of the source is on, not those
+  // that are mounted below it.
+  co::Co<absl::Status> Syncfs(const Header &header, fusewire::Node &node,
+                              const dcfs::SyncfsRequest &request) override;
 
   co::Co<absl::StatusOr<std::string>> Getxattr(
       const Header &header, fusewire::Node &node,

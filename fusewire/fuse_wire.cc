@@ -91,6 +91,10 @@ static_assert(static_cast<uint64_t>(InitFlag::kPassthrough) ==
               FUSE_PASSTHROUGH);
 static_assert(static_cast<uint64_t>(InitFlag::kOverIoUring) ==
               FUSE_OVER_IO_URING);
+// The pinned header is older than the flag.
+#ifdef FUSE_HAS_SYNCFS
+static_assert(static_cast<uint64_t>(InitFlag::kHasSyncfs) == FUSE_HAS_SYNCFS);
+#endif
 
 // fuse_init_in's flags2 and fuse_init_out's are the upper half of the
 // 64-bit flags (FUSE_INIT_EXT's comment in the header).
@@ -506,6 +510,9 @@ absl::StatusOr<RequestBody> DecodeBody(ArgReader &reader, uint32_t opcode) {
       return DecodeSetattr(reader);
     case FUSE_READLINK:
       return RequestBody(ReadlinkRequest{});
+    case FUSE_SYNCFS:
+      RETURN_IF_ERROR(reader.LastStruct<fuse_syncfs_in>().status());
+      return RequestBody(SyncfsRequest{});
     case FUSE_STATFS:
       return RequestBody(StatfsRequest{});
     case FUSE_ACCESS: {

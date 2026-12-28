@@ -154,7 +154,7 @@ absl::StatusOr<dcfs::InitChoice> Loopback::Init(
   // Not READDIRPLUS, which would look up every name of a directory, for
   // attributes that are not kept.
   for (dcfs::InitFlag flag : {kAsyncRead, kBigWrites, kAutoInvalData, kAsyncDio,
-                              kInitExt, kPosixAcl, kDontMask}) {
+                              kInitExt, kPosixAcl, kDontMask, kHasSyncfs}) {
     grants.Grant(flag);
   }
   if (nodes_.Lasting()) grants.Grant(kExportSupport);
@@ -330,6 +330,12 @@ co::Co<absl::StatusOr<struct statvfs>> Loopback::Statfs(
     const Header & /*header*/, fusewire::Node &node,
     const dcfs::StatfsRequest & /*request*/) {
   co_return co_await OnPool([&] { return StatFileSystem(SourceOf(node)); });
+}
+
+co::Co<absl::Status> Loopback::Syncfs(const Header & /*header*/,
+                                      fusewire::Node &node,
+                                      const dcfs::SyncfsRequest & /*request*/) {
+  co_return co_await OnPool([&] { return SyncFileSystem(SourceOf(node)); });
 }
 
 co::Co<absl::StatusOr<std::string>> Loopback::Getxattr(
