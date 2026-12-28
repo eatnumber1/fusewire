@@ -61,6 +61,13 @@ std::string_view OwnerOf(const clang::FieldDecl *absl_nonnull field) {
   return record->getName();
 }
 
+const clang::VarDecl *absl_nullable NamedVariable(
+    const clang::Expr *absl_nonnull e) {
+  const auto *ref = llvm::dyn_cast<clang::DeclRefExpr>(e->IgnoreParenCasts());
+  return ref == nullptr ? nullptr
+                        : llvm::dyn_cast<clang::VarDecl>(ref->getDecl());
+}
+
 const clang::FunctionDecl *absl_nullable CalleeOf(
     const clang::Stmt *absl_nonnull s) {
   const auto *call = llvm::dyn_cast<clang::CallExpr>(s);

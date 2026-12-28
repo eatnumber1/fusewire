@@ -36,7 +36,6 @@ using ::testing::ElementsAre;
 using ::testing::HasSubstr;
 using ::testing::IsEmpty;
 using ::testing::Not;
-using ::testing::SizeIs;
 
 constexpr std::string_view kKernel = R"(
 # 1 "include/uapi/linux/fuse.h"
@@ -57,7 +56,7 @@ size_t strnlen(const char *s, size_t n);
 size_t iov_iter_count(const struct iov_iter *i);
 struct inode *ilookup5(unsigned long id, void *data);
 int is_old(struct inode *inode);
-int raw(void);
+int raw();
 # 1 "fs/fuse/dir.c"
 void fuse_make_bad(struct inode *inode) { is_old(inode); }
 )";
@@ -86,6 +85,13 @@ absl::StatusOr<std::vector<std::string>> RowsOf(
     }
   }
   return rows;
+}
+
+// Whether a function with `body`, that has `o`, a reply, has a row.
+absl::StatusOr<std::vector<std::string>> RowsIn(std::string_view others,
+                                                std::string_view body) {
+  return RowsOf(absl::StrCat(others, "int f(struct fuse_entry_out *o) { ", body,
+                             " return 0; }"));
 }
 
 std::string Row(std::string_view rest) {
@@ -150,7 +156,10 @@ std::string EndsOf(std::string_view before, std::string_view then,
   absl::StatusOr<std::vector<std::string>> rows = RowsOf(absl::StrCat(
       "int f(struct inode *inode) { struct fuse_entry_out outarg; ", before,
       " if (outarg.nodeid == 7) ", then, after, " }"));
-  EXPECT_THAT(rows, IsOkAndHolds(SizeIs(1)));
+  EXPECT_THAT(
+      rows,
+      IsOkAndHolds(
+          Contains(HasSubstr("reply#1 if `outarg.nodeid == 7` ")).Times(1)));
   std::string row = rows->front();
   std::vector<std::string> fields =
       absl::StrSplit(row, absl::MaxSplits(" | ", 1));
@@ -173,7 +182,7 @@ TEST(RepliesTest, AnEndIsWhatEveryPathReturns) {
   EXPECT_EQ(EndsOf("int err = 1;", "return -5;", " return err ? 4 : 3;"),
             "then returns -EIO | else returns 4");
   EXPECT_EQ(EndsOf("", "return raw() ? 4 : 3;", " return -5000;"),
-            "then goes on | else returns -5000");
+            "then returns 3 or 4 | else returns -5000");
   // A condition that is known has one side.
   EXPECT_EQ(EndsOf("int err = 0;", "err = -5;",
                    " if (!err) return 1; if (__builtin_expect(!!err, 0))"
@@ -188,9 +197,27 @@ TEST(RepliesTest, AnEndIsWhatEveryPathReturns) {
             "then goes on | else returns 0");
   EXPECT_EQ(EndsOf("int n = 0;", "{ if (raw()) return -5; return 0; }",
                    " while (raw()) n = 1; return n;"),
-            "then returns -EIO or 0 | else goes on");
+            "then returns -EIO or 0 | else returns 0 or 1");
   EXPECT_EQ(EndsOf("_Bool bad = 4;", "return bad;", " return 0;"),
             "then returns 1 | else returns 0");
+}
+
+// Where both sides may do anything, what tells them apart is an error that one
+// alone returns: file.c's fuse_perform_write.
+TEST(RepliesTest, AnErrorOfOneSideIsSaid) {
+  EXPECT_EQ(EndsOf("long res = raw(); int err; do { err = raw(); ", "err = -5;",
+                   " } while (!err && raw()); if (!res) return err;"
+                   " return res;"),
+            "then returns -EIO or goes on | else goes on");
+  // One that both return, and a constant that is no error.
+  for (std::string_view then : {"raw();", "{ if (raw()) return 3; }"}) {
+    EXPECT_THAT(
+        RowsOf(absl::StrCat("int f(struct fuse_entry_out *o) {"
+                            " if (o->nodeid) ",
+                            then, " if (raw()) return -5; return raw(); }")),
+        IsOkAndHolds(ElementsAre(Row("f asks `o->nodeid`"))))
+        << then;
+  }
 }
 
 // What may change a variable in a way that is not followed makes it unknown.
@@ -219,6 +246,48 @@ TEST(RepliesTest, AnInodeIsBadOnEveryPath) {
   }
 }
 
+// One that returns nothing refuses by the error that it gives another, as
+// file.c's fuse_aio_complete_req does; and by the connection's: inode.c's
+// process_init_reply.
+TEST(RepliesTest, AnErrorThatIsGivenOrKeptIsAnEnd) {
+  constexpr std::string_view kEnd =
+      "struct conn { int conn_error; }; extern struct conn *conn;"
+      "extern void end(struct inode *inode, long pos);"
+      "extern void (*later)(int);"
+      "void f(struct inode *inode, struct fuse_entry_out *o) { long pos = 1;";
+  auto ends = [&](std::string_view then) {
+    return RowsOf(absl::StrCat(kEnd, "if (o->nodeid) { ", then, " } }"));
+  };
+  EXPECT_THAT(ends("pos = -5; end(inode, pos);"),
+              IsOkAndHolds(ElementsAre(
+                  Row("f reply#1 if `o->nodeid` | then goes on, and end is "
+                      "given -EIO | else goes on"))));
+  EXPECT_THAT(ends("conn->conn_error = 1;"),
+              IsOkAndHolds(ElementsAre(
+                  Row("f reply#1 if `o->nodeid` | then goes on, and the "
+                      "connection has an error | else goes on"))));
+  for (std::string_view then :
+       {"end(inode, pos);", "pos = -1; end(inode, pos);",
+        "pos = raw() ? -5 : -12; end(inode, pos);", "later(-5);",
+        "conn->conn_error = 0;", "conn->conn_error = raw();"}) {
+    EXPECT_THAT(ends(then), IsOkAndHolds(ElementsAre(Row("f asks "
+                                                         "`o->nodeid`"))))
+        << then;
+  }
+}
+
+// What no path comes to, or nothing runs, refuses nothing.
+TEST(RepliesTest, AConditionThatIsNotRunIsOnlyListed) {
+  for (std::string_view body :
+       {"int n = 0; if (n) { if (o->nodeid) return -5; }",
+        "int n = 0; if (n) { switch (o->nodeid) { case 1: return -5; } }",
+        "raw(sizeof(({ if (o->nodeid) return -5; 1; })));"}) {
+    EXPECT_THAT(RowsIn("", body),
+                IsOkAndHolds(ElementsAre(Row("f asks `o->nodeid`"))))
+        << body;
+  }
+}
+
 // A function with no value to return only says whether the inode is bad.
 TEST(RepliesTest, AFunctionWithNoValueGoesOn) {
   EXPECT_THAT(
@@ -227,13 +296,6 @@ TEST(RepliesTest, AFunctionWithNoValueGoesOn) {
       IsOkAndHolds(ElementsAre(
           Row("f reply#1 if `o->nodeid` | then goes on, and the inode is bad | "
               "else goes on"))));
-}
-
-// Whether a function with `body`, that has `o`, a reply, has a row.
-absl::StatusOr<std::vector<std::string>> RowsIn(std::string_view others,
-                                                std::string_view body) {
-  return RowsOf(absl::StrCat(others, "int f(struct fuse_entry_out *o) { ", body,
-                             " return 0; }"));
 }
 
 // What the daemon wrote is followed through what is given it.
@@ -338,16 +400,277 @@ TEST(RepliesTest, ARuleThatWasReadIsARow) {
                                        "EIO")));
 }
 
+// What fs/fuse keeps of an answer in a struct of its own for the next request.
+constexpr std::string_view kKept =
+    "struct conn { int no_open; int also; unsigned long id;"
+    " struct inode *root; };"
+    "extern struct conn *conn;"
+    "long PTR_ERR(const void *ptr);"
+    "static struct inode *made(struct fuse_entry_out *o) {"
+    " if (o->nodeid) return ERR_PTR(o->nodeid); return conn->root; }"
+    "static struct inode *again(struct fuse_entry_out *o) {"
+    " return made(o); }"
+    "static struct inode *full(struct fuse_entry_out *o) {"
+    " return ERR_PTR(-12); }"
+    "static void note(void) { conn->no_open = 1; }"
+    "static void note_in(void) { conn->no_open = 1; }"
+    "static void note_deep(void) { note_in(); }"
+    "static void note_any(void) { conn->no_open = 1; }"
+    "void any(void) { note_any(); }"
+    "static void note_later(void) { conn->no_open = 1; }"
+    "void (*const later[])(void) = { note_later };"
+    "void ask_later(void (*end)(void)); void later_too(void)"
+    " { ask_later(note_later); }";
+
+// file.c's `fc->no_open = 1` after an ENOSYS, and fuse_conn's fields that INIT
+// sets.
+TEST(RepliesTest, WhatIsKeptOfAnAnswerIsFollowed) {
+  for (std::string_view keeps :
+       {"if (o->nodeid == 3) conn->no_open = 1;", "conn->no_open = o->nodeid;",
+        "conn->no_open |= o->nodeid == 3;",
+        "if (o->nodeid == 3) conn->no_open++;",
+        "if (o->nodeid == 3) { int *at = &conn->no_open; *at = 1; }",
+        R"(if (o->nodeid == 3) asm("" : "=m"(conn->no_open));)",
+        "if (o->nodeid == 3) *&conn->no_open = 1;",
+        "if (o->nodeid == 3) note();", "if (o->nodeid == 3) note_deep();",
+        "if (raw() && o->nodeid == 3) { if (raw()) conn->no_open = 1; }",
+        "if (o->nodeid) conn->also = 1; if (conn->also) conn->no_open = 1;",
+        // Where that side only refuses: xattr.c's no_removexattr.
+        "if (o->nodeid == 3) { conn->no_open = 1; return -95; }",
+        "int e = o->nodeid; if (e) { conn->no_open = 1; e = -95; } return e;",
+        // An error that a function gives as a pointer: v7.3's fuse_link.
+        "if (PTR_ERR(made(o)) == -38) conn->no_open = 1;",
+        "if (PTR_ERR(again(o)) == -38) conn->no_open = 1;"}) {
+    EXPECT_THAT(
+        RowsIn(absl::StrCat(kKept,
+                            "int next(void) { if (conn->no_open)"
+                            " return -5; return 0; }"),
+               keeps),
+        IsOkAndHolds(Contains(HasSubstr(
+            ":next reply#1 if `conn->no_open` | then returns -EIO | else "
+            "returns 0"))))
+        << keeps;
+  }
+}
+
+// What is stored whatever the daemon says, by who is run at another time too, a
+// value that says nothing of whether it was stored, and what an answer only
+// refuses to come to.
+TEST(RepliesTest, WhatIsKeptOfNoAnswerIsNotFollowed) {
+  for (std::string_view keeps :
+       {"conn->no_open = 1;", "if (raw()) conn->no_open = 1;",
+        "if (o->nodeid == 3) conn->no_open = raw();",
+        "if (o->nodeid == 3) note_any();", "if (o->nodeid == 3) note_later();",
+        "if (o->nodeid == 3) return -5; conn->no_open = 1;",
+        "if (o->nodeid == 3) { struct conn own; own.no_open = 1; }",
+        "if (o->nodeid == 3) conn->root = 0;",
+        "if (PTR_ERR(full(o)) == -38) conn->no_open = 1;",
+        "extern int *at; if (o->nodeid == 3) *at = 1;",
+        "raw(sizeof(({ if (o->nodeid == 3) conn->no_open = 1; 1; })));",
+        "if (o->nodeid == 3) { int n = 0; int *at = &n; *at = 1; }"}) {
+    EXPECT_THAT(RowsIn(absl::StrCat(kKept,
+                                    "int next(void) { if (conn->no_open ||"
+                                    " conn->root) return -5; return 0; }"),
+                       keeps),
+                IsOkAndHolds(Not(Contains(HasSubstr(":next ")))))
+        << keeps;
+  }
+  // What a tracepoint keeps is for who looks on.
+  EXPECT_THAT(
+      RowsIn("\n# 1 \"fs/fuse/fuse_trace.h\"\n"
+             "struct entry { unsigned long id; }; extern struct entry *entry;"
+             "int next(void) { return entry->id ? -5 : 0; }\n"
+             "# 1 \"fs/fuse/dir.c\"\n",
+             "entry->id = o->nodeid;"),
+      IsOkAndHolds(IsEmpty()));
+}
+
+// A struct that a function has one of, or that has such a one in it, is made
+// for one request: file.c's fuse_io_args.
+TEST(RepliesTest, WhatIsKeptForOneRequestIsNot) {
+  EXPECT_THAT(
+      RowsIn("struct part { int done; }; struct whole { struct part part;"
+             " int more; }; extern struct whole *whole;"
+             "int one(void) { struct part part = {0}; return part.done; }"
+             "int next(void) { if (whole->more) return -5; return 0; }",
+             "if (o->nodeid == 3) whole->more = 1;"),
+      IsOkAndHolds(Not(Contains(HasSubstr(":next ")))));
+}
+
+// A condition on what was kept, or on what the kernel has of its own, says
+// where the answer at hand makes it asked: ioctl.c's FUSE_IOCTL_RETRY.
+TEST(RepliesTest, WhereAConditionIsAskedIsSaid) {
+  EXPECT_THAT(
+      RowsIn("",
+             "if (o->nodeid & 1) { if (!raw()) return -5;"
+             " if (raw() == 2) return 3; } else if (raw()) return -12;"),
+      IsOkAndHolds(ElementsAre(
+          Row("f reply#1 if `o->nodeid & 1` | then returns -EIO or 0 or 3 | "
+              "else returns -ENOMEM or 0"),
+          Row("f reply#2 if `!raw()` where `o->nodeid & 1` | then returns -EIO "
+              "| else returns 0 or 3"),
+          Row("f reply#3 if `raw()` where not `o->nodeid & 1` | then returns "
+              "-ENOMEM | else returns 0"))));
+  // The parts of the condition itself are not said.
+  EXPECT_THAT(RowsIn("",
+                     "if (o->nodeid & 1) {"
+                     " if ((raw() == 1 || raw() == 2) && raw()) return -5; }"),
+              IsOkAndHolds(Contains(HasSubstr(
+                  ":f reply#2 if `(raw() == 1 || raw() == 2) && raw()` where "
+                  "`o->nodeid & 1` | then returns -EIO"))));
+  // Of `X && Y`, each part that holds; and not one that a loop asks again.
+  EXPECT_THAT(
+      RowsIn(kKept,
+             "conn->id = o->nodeid; if (o->nodeid == 1 && o->attr.mode) {"
+             " if (conn->id == 2) return -5; }"),
+      IsOkAndHolds(Contains(
+          Row("f reply#2 if `conn->id == 2` where `o->attr.mode`, `o->nodeid "
+              "== 1` | then returns -EIO | else returns 0"))));
+}
+
+// A condition on the answer at hand says so too, of it and of what is kept:
+// dev.c's `nbytes != sizeof(oh)`, and file.c's mapping of a file that was
+// opened with FOPEN_DIRECT_IO.
+TEST(RepliesTest, WhereAConditionOnTheAnswerIsAskedIsSaid) {
+  EXPECT_THAT(
+      RowsIn(kKept,
+             "conn->id = o->nodeid;"
+             " if (conn->id == 2) { if (o->attr.mode) return -5; }"),
+      IsOkAndHolds(Contains(HasSubstr(
+          "if `o->attr.mode` where `conn->id == 2` | then returns -EIO"))));
+  EXPECT_THAT(RowsIn("extern struct fuse_out_header *h;",
+                     "if (h->error) return o->nodeid & 1 ? -5 : 0;"),
+              IsOkAndHolds(Contains(HasSubstr(
+                  "if `o->nodeid & 1` where `h->error` | then returns -EIO"))));
+  // Not of what a path to it goes round: nobody asked it there.
+  EXPECT_THAT(RowsIn("",
+                     "if (!raw()) { if (o->attr.mode) return 7; }"
+                     " if (o->nodeid & 1) return -5;"),
+              IsOkAndHolds(Contains(
+                  HasSubstr("if `o->nodeid & 1` | then returns -EIO"))));
+}
+
+// What is kept makes no rule of a condition that is on no answer.
+TEST(RepliesTest, WhatIsAskedOfTheKernelsOwnForWhatIsKeptHasNoRow) {
+  EXPECT_THAT(RowsIn(kKept,
+                     "conn->id = o->nodeid; if (conn->id == 2) {"
+                     " if (raw()) return -5; }"),
+              IsOkAndHolds(Not(Contains(HasSubstr("raw()")))));
+}
+
+// What refuses on both sides, or on neither, and one that only asks whether
+// there was an error, are none: near each line of fs/fuse is run where some
+// answer was a success.
+TEST(RepliesTest, WhatIsAskedElsewhereHasNoRow) {
+  for (std::string_view body :
+       {"if (o->nodeid & 1) { if (raw()) return -5; return -12; }",
+        "if (o->nodeid & 1) { if (raw()) return 2; }",
+        "int e = raw(); if (o->nodeid & 1) { if (e) return -5; }",
+        "int e = raw(); if (o->nodeid & 1) { if (e < 0) return -5; }",
+        "int e = raw(); if (o->nodeid & 1) { if (!e) return -5; }",
+        "int err = o->nodeid; if (!err) { if (raw() == 3) return -5; }",
+        "while (o->nodeid & 1) raw(); if (raw()) return -5;",
+        "switch (o->nodeid) { case 1: if (raw()) return -5; }"}) {
+    EXPECT_THAT(RowsIn("", body),
+                IsOkAndHolds(Not(Contains(HasSubstr(" where ")))))
+        << body;
+  }
+}
+
+// What a number that the daemon wrote is looked up for: whether there is one.
+TEST(RepliesTest, WhatIsFoundByANumberIsAskedFor) {
+  constexpr std::string_view kOthers =
+      "struct file { int mode; }; struct file *fget(unsigned long fd);"
+      "struct req { struct req *next; unsigned long id; };"
+      "extern struct req *reqs;"
+      "struct conn { struct inode *root; }; extern struct conn *conn;"
+      "void *make(size_t n) __attribute__((alloc_size(1)));"
+      "struct req *made(unsigned long n) __attribute__((malloc));"
+      "static struct req *of(unsigned long id) {"
+      " for (struct req *each = reqs; each; each = each->next) {"
+      "  if (each->id == id) return each; } return 0; }"
+      "static struct req *again(unsigned long id) { return of(id); }";
+  for (std::string_view asks :
+       {"struct inode *i = ilookup5(o->nodeid, 0); if (!i) return -5;",
+        "struct inode *i; i = ilookup5(o->nodeid, 0); if (!i) return -5;",
+        "if (!ilookup5(o->nodeid, 0)) return -5;",
+        "if (!({ struct inode *i = ilookup5(o->nodeid, 0); i; })) return -5;",
+        "struct inode *i = ilookup5(o->nodeid, 0);"
+        " if (i == held || raw()) return -5;",
+        "struct req *r = of(o->nodeid); if (!r) return -5;",
+        "struct req *r = again(o->nodeid); if (!r) return -5;",
+        "struct file *file = fget(o->nodeid); if (file->mode & 1) return -5;",
+        "conn->root = held; if (o->nodeid) conn->root = ilookup5(1, 0);"
+        " struct file *file = fget(o->nodeid); if (!file) return -5;"}) {
+    EXPECT_THAT(
+        RowsIn(absl::StrCat(kOthers, "extern struct inode *held;"), asks),
+        IsOkAndHolds(Contains(HasSubstr(" | then returns -EIO"))))
+        << asks;
+  }
+  // Memory of a size is no answer to who has a number.
+  for (std::string_view asks :
+       {"struct req *r = make(o->nodeid); if (!r) return -5;",
+        "struct req *r = made(o->nodeid); if (!r) return -5;",
+        "struct req *r = reqs; if (!r) return -5;",
+        "if (!({ struct inode *i = ilookup5(1, 0); out: i; })) return -5;",
+        "struct file *file = fget(1); if (file->mode & 1) return -5;"}) {
+    EXPECT_THAT(RowsIn(kOthers, asks), IsOkAndHolds(IsEmpty())) << asks;
+  }
+  // That there was no memory for what was found is no rule.
+  EXPECT_THAT(
+      RowsIn(kOthers,
+             "struct inode *i = ilookup5(o->nodeid, 0); if (!i) return -12;"
+             " if (i) return 0; else return -12;"),
+      IsOkAndHolds(ElementsAre(Row("f asks `!i`"), Row("f asks `i`"))));
+}
+
+// The code of a notification is the error of its header: dev.c's fuse_notify.
+// Clang says that no path goes to the `default` of a `switch` that has each
+// name of its enum, but the daemon may write any number.
+TEST(RepliesTest, ACodeThatNoCaseIsRefused) {
+  constexpr std::string_view kNotify =
+      "enum code { ONE = 1, TWO }; static int notify(enum code code) {"
+      " switch (code) { case ONE: return raw(); case TWO: return 0;"
+      " default: break; } return -22; }";
+  EXPECT_THAT(
+      RowsOf(absl::StrCat(kNotify,
+                          "int f(void) { struct fuse_out_header oh = {0};"
+                          " return notify(oh.error); }")),
+      IsOkAndHolds(ElementsAre(
+          Row("notify reply#1 if `code` | `TWO`: returns 0 | `ONE`: goes on | "
+              "else: returns -EINVAL"))));
+  // An error that a function was given is that of an answer.
+  EXPECT_THAT(RowsOf(absl::StrCat(kNotify,
+                                  "int f(struct fuse_out_header *oh) {"
+                                  " return notify(oh->error); }")),
+              IsOkAndHolds(IsEmpty()));
+}
+
+// get_user's number, of an ioctl on /dev/fuse: there alone.
+TEST(RepliesTest, ANumberOfAnIoctlIsTheDaemons) {
+  constexpr std::string_view kIoctl =
+      "long f(void) { int fd; long err;"
+      " asm(\"call __get_user_4\" : \"=a\"(err), \"=r\"(fd));"
+      " int other; asm(\"nop\" : \"=r\"(other)); if (other == 2) return -22;"
+      " if (fd == 2) return -22; return 0; }";
+  EXPECT_THAT(RowsOf(kIoctl), IsOkAndHolds(IsEmpty()));
+  EXPECT_THAT(
+      RowsOf(absl::StrCat("\n# 1 \"fs/fuse/dev.c\"\n", kIoctl)),
+      IsOkAndHolds(ElementsAre(HasSubstr("f reply#1 if `fd == 2` | then"))));
+}
+
 // What is not followed, each a way for a rule to have no row (design: "The
 // rules of a reply"): reply_rules_read.txt is for these.
 TEST(RepliesTest, TheLimitsOfWhatIsFollowed) {
   constexpr std::string_view kOthers =
-      "struct kept { unsigned long id; }; extern struct kept *kept;"
+      "struct node { int mode; }; struct kept { struct inode *at;"
+      " struct node *node; }; extern struct kept *kept;"
       "struct fuse_arg { unsigned size; }; extern struct fuse_arg *last;"
       "extern long setpos(unsigned long to); extern void put(int *to);";
   for (std::string_view body : {
-           // A value kept in a struct of the kernel's own.
-           "kept->id = o->nodeid; if (kept->id == 1) return -5;",
+           // A pointer kept in a struct of the kernel's own.
+           "kept->at = ilookup5(o->nodeid, 0); if (is_old(kept->at)) return 1;",
+           "kept->node = 0; if (kept->node->mode) return -5;",
            // A helper outside fs/fuse that refuses.
            "return setpos(o->nodeid);",
            // A value stored through a pointer.

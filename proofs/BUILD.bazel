@@ -88,6 +88,7 @@ cc_library(
     hdrs = ["reply_rules_text.h"],
     deps = [
         "@absl//absl/algorithm:container",
+        "@absl//absl/base:nullability",
         "@absl//absl/container:btree",
         "@absl//absl/status",
         "@absl//absl/status:status_macros",

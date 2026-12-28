@@ -30,8 +30,8 @@ namespace {
 constexpr uint64_t kInterruptBit = 1;
 
 // An answer with an error is a header and no more, by the type of what makes
-// it: the kernel asks that where `oh.error` is set (`nbytes != sizeof(oh)`, the
-// table's rule error-is-the-header-alone).
+// it: the kernel asks that where `oh.error` is set (`nbytes != sizeof(oh)`,
+// which proofs/reply_rules_text.cc leaves out).
 static_assert(sizeof(EncodeErrorReply(0, ReplyError::Of<EIO>())) ==
               sizeof(fuse_out_header));
 

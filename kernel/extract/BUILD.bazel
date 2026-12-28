@@ -695,6 +695,47 @@ cc_test(
     ],
 )
 
+# What a function comes to on each side of a condition (outcomes.h).
+cc_library(
+    name = "outcomes_lib",
+    srcs = ["outcomes.cc"],
+    hdrs = ["outcomes.h"],
+    tags = ["clang_libraries"],
+    visibility = ["//visibility:private"],
+    deps = [
+        ":program_lib",
+        "//third_party/clang:analysis",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/base:nullability",
+        "@absl//absl/container:btree",
+        "@absl//absl/container:flat_hash_map",
+        "@absl//absl/container:flat_hash_set",
+        "@absl//absl/strings",
+    ],
+)
+
+# Which values are made of what the daemon wrote (said.h).
+cc_library(
+    name = "said_lib",
+    srcs = ["said.cc"],
+    hdrs = ["said.h"],
+    tags = ["clang_libraries"],
+    visibility = ["//visibility:private"],
+    deps = [
+        ":outcomes_lib",
+        ":program_lib",
+        "//third_party/clang:analysis",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/base:nullability",
+        "@absl//absl/container:btree",
+        "@absl//absl/container:flat_hash_map",
+        "@absl//absl/container:flat_hash_set",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:status",
+    ],
+)
+
 # What the kernel holds the daemon's answers to (replies.h).
 cc_library(
     name = "replies_lib",
@@ -706,8 +747,10 @@ cc_library(
         ":askers_lib",
         ":kinds_lib",
         ":opcodes_lib",
+        ":outcomes_lib",
         ":program_lib",
         ":read_functions_lib",
+        ":said_lib",
         "//third_party/clang:analysis",
         "@absl//absl/algorithm:container",
         "@absl//absl/base:nullability",
