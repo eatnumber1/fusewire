@@ -1387,12 +1387,18 @@ struct WrongOneThread : LeastFiles {
   static constexpr int kOneThread = 1;
 };
 static_assert(!FileSystem<WrongOneThread>);
+struct WorkingFiles : LeastFiles {
+  static co::Co<absl::Status> Work() {
+    co_return bedrock::ErrnoToStatus(EUCLEAN, "a disk's");
+  }
+};
 struct OneThreadFiles : LeastFiles {
   static constexpr bool kOneThread = true;
 };
 
 static_assert(ServesOnly<LeastFiles>({"Lookup", "Getattr"}));
 static_assert(ServesOnly<OneThreadFiles>({"Lookup", "Getattr", "kOneThread"}));
+static_assert(ServesOnly<WorkingFiles>({"Lookup", "Getattr", "Work"}));
 static_assert(!ServesOnly<LeastFiles>({"Lookup", "Getattr", "Open"}));
 static_assert(!ServesOnly<LeastFiles>({"Lookup", "Getattr", "Opne"}));
 static_assert(!ServesOnly<LeastFiles>({"Lookup"}));
@@ -1445,6 +1451,25 @@ TEST(FileSystemServerTest, TheFileSystemSaysWhetherItWantsOneThread) {
   EXPECT_FALSE(FileSystemServer(least, root).one_thread());
   OneThreadFiles one;
   EXPECT_TRUE(FileSystemServer(one, root).one_thread());
+}
+
+// What the work of an `F` ends with, which does not wait.
+template <FileSystem F>
+std::optional<absl::Status> Work() {
+  FakeNode root(FUSE_ROOT_ID);
+  F files;
+  FileSystemServer server(files, root);
+  FakeQueue queue;
+  co::Request<absl::Status> work(queue, server.Work());
+  work.Start();
+  return work.result();
+}
+
+// No proof tried: crux-llvm runs no coroutine.
+TEST(FileSystemServerTest, TheWorkOfTheServerIsThatOfTheFileSystem) {
+  EXPECT_THAT(Work<LeastFiles>(), Optional(IsOk()));
+  EXPECT_THAT(Work<WorkingFiles>(),
+              Optional(ResultOf(&bedrock::StatusToErrno, Eq(EUCLEAN))));
 }
 
 // Serves an `F`, of which the kernel has looked up kNode.

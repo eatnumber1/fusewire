@@ -54,11 +54,11 @@ class RingServer {
   // thread it started on, and must not block it. `pool` carries out what a ring
   // cannot. All of them outlive this.
   //
-  // `on_failure` gets what stopped a queue, or a thread's reading of the device,
-  // after a good Start, while the connection had not ended. Programs would wait
-  // for it for ever, so it ends the connection. It is called on any of the
-  // threads, perhaps on several at once, and perhaps while the connection is
-  // already ending: the kernel may then answer a reply with ENOENT.
+  // `on_failure` gets what stopped a queue, a thread's reading of the device, or
+  // the server's Work, after a good Start, while the connection had not ended.
+  // Programs would wait for it for ever, so it ends the connection. It is
+  // called on any of the threads, perhaps on several at once, or while the
+  // connection is already ending: a reply may then get ENOENT.
   RingServer(const bedrock::FileDescriptor &device, dev_t mount,
              size_t payload_size, RequestServer &server,
              bedrock::BlockingPool &pool,
@@ -108,7 +108,8 @@ class RingServer {
   absl::Status StartThread(std::span<const uint16_t> queues, size_t number,
                            std::optional<int> cpu)
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_);
-  // Waits until each thread has started or failed to: the first failure.
+  // Waits until each thread has started or failed to: the first failure. If
+  // there is none, the server's Work begins.
   absl::Status WaitForStart() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_);
   // What a thread does. Says once, by Started, how its start went.
   void Run(std::span<const uint16_t> queues, size_t number, bool stays)

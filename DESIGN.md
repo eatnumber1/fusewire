@@ -326,6 +326,19 @@ awaits gives `ECANCELED`, and if it returns that, the program gets `EINTR`. A
 cancellation asks for an early end and drops nothing. A change that is made has
 to be answered as made, so what follows it is `co::Shielded`.
 
+### A file system's own work
+
+A file system may have work that no request asks for, such as a sync at times of
+its own choosing, or the end that a signal asks for. It writes that as one
+coroutine, `Work`. The first thread runs it beside its requests from the start
+to the end of the connection. It waits for descriptors through the ring, and for
+requests by a `co::Event`. With `kOneThread` it therefore runs only between the
+steps of requests, and needs no lock. It does not wait until no request is half
+done: one that hangs would then stop it for ever.
+
+What it fails with ends the connection, and `Serve` returns that. dircachefs
+needs this for a cache whose disk has failed.
+
 ### The end
 
 The kernel holds the device open through each slot, so closing it ends nothing.
@@ -333,7 +346,8 @@ An unmount ends the connection, and so does writing to its `abort` file.
 `Connection::Serve` waits for the end, or for its `stop` descriptor, and then
 aborts. A thread that fails aborts too, because programs would wait for its
 queue for ever. The first thread that sees the end has all of them cancel what
-they still serve. `Serve` returns the first failure.
+they still serve, and the file system's `Work`. `Serve` returns the first
+failure. The mount itself stays: only its owner unmounts it.
 
 Only the kernel can end a slot's command. So the threads are joined only once
 the connection has ended or is about to. If a thread's ring itself fails, the
