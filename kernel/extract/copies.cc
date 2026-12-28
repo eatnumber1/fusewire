@@ -393,13 +393,10 @@ bool IsUserCast(const Stmt *absl_nonnull s, const ASTContext &context) {
          !IsUserPointer(cast->getType(), context);
 }
 
-// A store by a user pointer itself.
-bool IsUserStore(const Stmt *absl_nonnull s, const ASTContext &context) {
-  const auto *assign = llvm::dyn_cast<clang::BinaryOperator>(s);
-  if (assign == nullptr || !assign->isAssignmentOp()) {
-    return false;
-  }
-  const Expr *left = assign->getLHS()->IgnoreParens();
+// Whether `lvalue` is what a user pointer itself points to, or a part of it.
+bool IsByUserPointer(const Expr *absl_nonnull lvalue,
+                     const ASTContext &context) {
+  const Expr *left = lvalue->IgnoreParens();
   const Expr *at = left;
   while (const auto *member = llvm::dyn_cast<clang::MemberExpr>(at)) {
     at = member->getBase()->IgnoreParens();
@@ -412,9 +409,24 @@ bool IsUserStore(const Stmt *absl_nonnull s, const ASTContext &context) {
   return at != left && IsUserPointer(at->getType(), context);
 }
 
+// A store by a user pointer itself, of C or of assembly.
+bool IsUserStore(const Stmt *absl_nonnull s, const ASTContext &context) {
+  if (const auto *assembly = llvm::dyn_cast<clang::GCCAsmStmt>(s)) {
+    return absl::c_any_of(assembly->outputs(), [&](const Expr *absl_nonnull e) {
+      return IsByUserPointer(e, context);
+    });
+  }
+  const auto *assign = llvm::dyn_cast<clang::BinaryOperator>(s);
+  return assign != nullptr && assign->isAssignmentOp() &&
+         IsByUserPointer(assign->getLHS(), context);
+}
+
 // Why `s` may store in user memory in a way that no call is read for; empty
 // when it does not.
 std::string_view Unread(const Stmt *absl_nonnull s, const ASTContext &context) {
+  if (IsUserStore(s, context)) {
+    return "a store is by a user pointer itself";
+  }
   if (IsOfGetUser(*s, context)) {
     return "";
   }
@@ -424,10 +436,7 @@ std::string_view Unread(const Stmt *absl_nonnull s, const ASTContext &context) {
   if (IsUserCallByPointer(s, context)) {
     return "a call by a pointer is given user memory";
   }
-  if (IsUserCast(s, context)) {
-    return "a user pointer is made something else";
-  }
-  return IsUserStore(s, context) ? "a store is by a user pointer itself" : "";
+  return IsUserCast(s, context) ? "a user pointer is made something else" : "";
 }
 
 // Whether any function that `unit` declares takes a user pointer.

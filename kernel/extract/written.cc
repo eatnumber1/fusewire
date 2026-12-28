@@ -21,6 +21,7 @@
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/Decl.h"
 #include "clang/AST/Expr.h"
+#include "clang/AST/ParentMapContext.h"
 #include "clang/AST/PrettyPrinter.h"
 #include "clang/AST/Stmt.h"
 #include "clang/Basic/SourceLocation.h"
@@ -109,6 +110,22 @@ std::optional<clang::SourceRange> UseOfMacro(clang::SourceRange tokens,
                  sm.getImmediateExpansionRange(end).getAsRange() == use
              ? std::optional(use)
              : std::nullopt;
+}
+
+// `e` with the parentheses that the macro it is of has around it.
+const Expr &WithItsParentheses(const Expr &e, const ASTContext &context) {
+  const Expr *at = &e;
+  for (;;) {
+    // Clang finds the parents when it is first asked, which changes it.
+    auto parents =
+        context.getTranslationUnitDecl()->getASTContext().getParents(*at);
+    const auto *around =
+        parents.empty() ? nullptr : parents[0].get<clang::ParenExpr>();
+    if (around == nullptr || !around->getLParen().isMacroID()) {
+      return *at;
+    }
+    at = around;
+  }
 }
 
 // Whether `file` is of FUSE's own code.
@@ -233,15 +250,17 @@ void ErrorNames::AddNamed(const absl::btree_set<std::string> &rows,
 }
 
 void AddValues(const Expr &e, const ASTContext &context, Values &values) {
+  const Expr &whole = WithItsParentheses(e, context);
   KeepsNames names(context);
   llvm::raw_null_ostream out;
-  e.printPretty(out, &names, clang::PrintingPolicy(context.getLangOpts()));
+  whole.printPretty(out, &names, clang::PrintingPolicy(context.getLangOpts()));
   values.insert(names.values().begin(), names.values().end());
 }
 
 bool IsInAnothersMacro(const Expr &e, const ASTContext &context) {
+  const Expr &whole = WithItsParentheses(e, context);
   const SourceManager &sm = context.getSourceManager();
-  clang::SourceRange at = PastArguments(e.getSourceRange(), sm);
+  clang::SourceRange at = PastArguments(whole.getSourceRange(), sm);
   while (std::optional<clang::SourceRange> use = UseOfMacro(at, context)) {
     at = PastArguments(*use, sm);
   }
@@ -251,9 +270,10 @@ bool IsInAnothersMacro(const Expr &e, const ASTContext &context) {
 }
 
 std::string WrittenAs(const Expr &e, const ASTContext &context) {
-  std::string written = SourceText(e, context);
+  const Expr &whole = WithItsParentheses(e, context);
+  std::string written = SourceText(whole, context);
   Statements parts;
-  parts.TraverseStmt(&e);
+  parts.TraverseStmt(&whole);
   bool has_macro = false;
   for (const Stmt *s : parts.all) {
     if (llvm::isa<clang::StmtExpr>(s)) {
@@ -261,13 +281,13 @@ std::string WrittenAs(const Expr &e, const ASTContext &context) {
     }
     has_macro = has_macro || s->getBeginLoc().isMacroID();
   }
-  if (!has_macro || IsInAnothersMacro(e, context)) {
+  if (!has_macro || IsInAnothersMacro(whole, context)) {
     return absl::StrCat("`", written, "`");
   }
   std::string expanded;
   llvm::raw_string_ostream out(expanded);
   KeepsNames names(context);
-  e.printPretty(out, &names, clang::PrintingPolicy(context.getLangOpts()));
+  whole.printPretty(out, &names, clang::PrintingPolicy(context.getLangOpts()));
   expanded = OnOneLine(expanded);
   // The names min() and the like make are numbered over the unit.
   return expanded == written || absl::StrContains(expanded, "__UNIQUE_ID")

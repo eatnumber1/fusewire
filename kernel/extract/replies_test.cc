@@ -200,6 +200,19 @@ int fuse_do_getattr(struct inode *inode) {
               "which is `(m & 127) == 8`"))));
 }
 
+// A condition that is all of one macro is said by what that stands for, also
+// where it says when another is asked.
+// No proof: what Clang makes of a macro has no model to prove against. None
+// tried.
+TEST(RepliesTest, AConditionAroundAnotherIsSaidByWhatItsMacroStandsFor) {
+  EXPECT_THAT(RowsIn("#define IS_DIR(m) (((m) & 7) == 4)\n",
+                     "if (IS_DIR(o->attr.mode)) {"
+                     " if (o->nodeid > 9) return -5; }"),
+              IsOkAndHolds(Contains(HasSubstr(
+                  "if `o->nodeid > 9` where `IS_DIR(o->attr.mode)`, which is "
+                  "`(((o->attr.mode) & 7) == 4)` | then"))));
+}
+
 // What an architecture has its own of is written by its name, whatever it is
 // there: the numbers of the errors, the size of a page, and how a bit is
 // tested. A row of its own tells each number. A macro of FUSE's own is said by

@@ -1042,6 +1042,12 @@ TEST(HeapTest, ASizeOfACountThatIsKnownToBeSmallIsTheObjects) {
   add("of_signed_ones",
       absl::StrCat("n = ", MinOf("long", "sign", "num_pages"), ";"), false);
   add("signed_at_last", "n = (int)((unsigned)wide / 1);", false);
+  add("the_lesser_of_changed_ones",
+      "n = ({ u64 ux = num_pages; u64 uy = num_pages; ux = wide; uy = wide; "
+      "ux < uy ? ux : uy; });",
+      false);
+  add("the_lesser_of_kept_ones",
+      "n = ({ static u64 ux = 1; u64 uy = wide; ux < uy ? ux : uy; });", false);
   add("then_grown", absl::StrCat(kPages, "n += wide;"), false);
   add("changed_by_its_address", absl::StrCat(kPages, "find_folio((u64)&n);"),
       false);
