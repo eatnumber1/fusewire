@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # The FUSE layer: it takes the kernel's requests, decodes each with code checked
 # against the kernel's source, hands it to a filesystem and encodes the answer.
+load("@bedrock//bedrock/testonly:work_count_test.bzl", "work_count_test")
 load("@bedrock//tools:style_checks.bzl", "style_findings_here")
 load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
 load("//third_party/linux_uapi:system_header.bzl", "system_header")
@@ -642,6 +643,29 @@ cc_library(
         "@ringwork//ringwork:co",
         "@ringwork//ringwork:event",
         "@ringwork//ringwork:io",
+    ],
+)
+
+work_count_test(
+    name = "request_work_test",
+    srcs = ["request_work_test.cc"],
+    deps = [
+        ":device_messages",
+        ":fuse_wire",
+        ":kernel_holds",
+        ":linux_uapi_fuse",
+        ":node_ref",
+        ":ring_slot",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:backing_syscalls",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+        "@ringwork//ringwork:co",
+        "@ringwork//ringwork/testonly:fake_io",
     ],
 )
 
