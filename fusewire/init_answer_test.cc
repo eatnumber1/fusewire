@@ -18,6 +18,7 @@
 #include "absl/status/status.h"
 #include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
+#include "bedrock/backing_syscalls.h"
 #include "bedrock/fd.h"
 #include "bedrock/status.h"
 #include "bedrock/syscalls.h"
@@ -80,7 +81,8 @@ class AnswerInitTest : public ::testing::Test {
   // The reply, or EAGAIN's status if there is none.
   absl::StatusOr<InitReply> Reply() {
     std::array<char, sizeof(InitReply)> buffer = {};
-    absl::StatusOr<size_t> size = dcfs::ReadFuseDevice(kernel_, buffer);
+    absl::StatusOr<size_t> size =
+        bedrock::BackingRead(kernel_, buffer.data(), buffer.size());
     if (!size.ok()) return size.status();
     EXPECT_EQ(*size, sizeof(InitReply));
     return std::bit_cast<InitReply>(buffer);

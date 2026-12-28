@@ -11,6 +11,7 @@
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "bedrock/fd.h"
+#include "bedrock/unforked_memory.h"
 
 namespace dcfs {
 
@@ -22,8 +23,11 @@ absl::Status WriteFuseDevice(const FileDescriptor &device,
 // Reads one message from `device`, the FUSE device, into `buffer` by one
 // read(2): its size (the kernel hands out a whole message or none:
 // fs/fuse/dev.c:fuse_dev_do_read, Linux v7.3-rc7), or the kernel's errno.
+//
+// In ordinary memory the message could be lost to a fork that another thread
+// makes meanwhile (bedrock/unforked_memory.h).
 absl::StatusOr<size_t> ReadFuseDevice(const FileDescriptor &device,
-                                      std::span<char> buffer);
+                                      UnforkedMemory &buffer);
 
 }  // namespace dcfs
 
