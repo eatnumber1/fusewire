@@ -57,49 +57,17 @@ bool SameEnumerators(const std::vector<Opcode> &a,
   });
 }
 
-// The rows of one value, by kind.
-struct Counts {
-  int derived = 0;
-  int refused = 0;
-  int hand_built = 0;
-};
-
-// The count a row adds to, by what it says of the opcode it names; nullopt
-// for a row that is none of the three kinds.
-std::optional<int Counts::*> CountOf(std::string_view row) {
-  if (absl::StrContains(row, kHandBuiltRow)) {
-    return &Counts::hand_built;
-  }
-  if (KindOf(row) == RowKind::kRefusal) {
-    return &Counts::refused;
-  }
-  if (absl::StrContains(row, " derived | via=")) {
-    return &Counts::derived;
-  }
-  return std::nullopt;
-}
-
-std::string_view StatusOf(const Counts &counts) {
-  int others = counts.refused + counts.hand_built;
-  if (counts.derived > 0) {
-    return others > 0 ? "derived, and other rows name it"
-                      : "derived, no other row names it";
-  }
-  return others > 0 ? "named, but no row derives it" : "no row names it";
-}
-
-// The counts of each declared value, from the rows that name it; fails,
+// How many derived rows name each declared value; fails,
 // naming the row, on one that names a value that is not declared.
-absl::StatusOr<absl::btree_map<int64_t, Counts>> CountRows(
+absl::StatusOr<absl::btree_map<int64_t, int>> CountRows(
     std::string_view kernel, std::span<const Opcode> declared,
     std::span<const std::string> rows) {
-  absl::btree_map<int64_t, Counts> counts;
+  absl::btree_map<int64_t, int> counts;
   for (const Opcode &opcode : declared) {
-    counts[opcode.value] = Counts();
+    counts[opcode.value] = 0;
   }
   for (const std::string &row : rows) {
-    std::optional<int Counts::*> count = CountOf(row);
-    if (!count.has_value()) {
+    if (!absl::StrContains(row, " derived | via=")) {
       continue;
     }
     absl::StatusOr<std::optional<OpField>> field = OpFieldOf(row);
@@ -115,24 +83,22 @@ absl::StatusOr<absl::btree_map<int64_t, Counts>> CountRows(
           absl::StrCat(kernel, ": a row names opcode ", (*field)->value,
                        ", which is not declared by enum fuse_opcode: ", row));
     }
-    ++(found->second.**count);
+    ++found->second;
   }
   return counts;
 }
 
 // The row of `opcode`, with the other enumerators of its value named.
 std::string RowOf(std::string_view kernel, const Opcode &opcode,
-                  std::span<const Opcode> declared, const Counts &counts) {
+                  std::span<const Opcode> declared, int derived) {
   std::vector<std::string_view> same;
   for (const Opcode &other : declared) {
     if (other.value == opcode.value && other.name != opcode.name) {
       same.push_back(other.name);
     }
   }
-  std::string row = absl::StrFormat(
-      "%s op %10d %s | derived=%d refused=%d hand-built=%d | %s", kernel,
-      opcode.value, opcode.name, counts.derived, counts.refused,
-      counts.hand_built, StatusOf(counts));
+  std::string row = absl::StrFormat("%s op %10d %s | derived=%d", kernel,
+                                    opcode.value, opcode.name, derived);
   if (!same.empty()) {
     absl::StrAppend(&row, " | same value as ", absl::StrJoin(same, ", "));
   }
@@ -177,7 +143,7 @@ absl::StatusOr<std::vector<Opcode>> DeclaredOpcodes(
 absl::StatusOr<std::vector<std::string>> OpRows(
     std::string_view kernel, std::span<const Opcode> declared,
     std::span<const std::string> rows) {
-  absl::StatusOr<absl::btree_map<int64_t, Counts>> counts =
+  absl::StatusOr<absl::btree_map<int64_t, int>> counts =
       CountRows(kernel, declared, rows);
   if (!counts.ok()) {
     return counts.status();

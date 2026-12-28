@@ -33,10 +33,8 @@ std::string OpRowsOf(std::string_view kernel, std::string_view ops) {
     std::vector<std::string_view> fields = absl::StrSplit(op, ' ');
     int64_t value = 0;
     EXPECT_TRUE(absl::SimpleAtoi(fields.front(), &value)) << op;
-    absl::StrAppendFormat(&text,
-                          "%s op %10d %s | derived=0 refused=0 hand-built=0 | "
-                          "no row names it\n",
-                          kernel, value, fields.back());
+    absl::StrAppendFormat(&text, "%s op %10d %s | derived=0\n", kernel, value,
+                          fields.back());
   }
   return text;
 }
@@ -115,14 +113,14 @@ INSTANTIATE_TEST_SUITE_P(
     bedrock::CaseName());
 
 // The compare rows are the table's, made by BuildFile from the kernels' rows.
-TEST(OpCompareTest, ATableHasTheCompareRowsAndRefusalsDoNot) {
+TEST(OpCompareTest, ATableHasTheCompareRowsAndConditionsDoNot) {
   std::vector<std::string> texts = {OpRowsOf("6.18.68", "1 FUSE_A"),
                                     OpRowsOf("7.3.9", "1 FUSE_A")};
   std::string table = BuildFile("# header\n", texts, RowKind::kTable);
   EXPECT_NE(table.find("7.3.9 ops compared with 6.18.68 | added: none"),
             std::string::npos)
       << table;
-  EXPECT_EQ(BuildFile("# header\n", texts, RowKind::kRefusal), "# header\n");
+  EXPECT_EQ(BuildFile("# header\n", texts, RowKind::kCondition), "# header\n");
   EXPECT_EQ(KindOf("7.3.9 ops compared with 6.18.68 | added: none | removed: "
                    "none | renamed: none"),
             RowKind::kTable);
@@ -360,9 +358,9 @@ TEST(OpCompareTest, RebuildGivesTheNewTableAndWhatItChanges) {
   EXPECT_NE(table.report.find("kernels dropped from the table: 7.3.9"),
             std::string::npos)
       << table.report;
-  Rebuilt refusals = Rebuild("# refusals\n", texts, RowKind::kRefusal);
-  EXPECT_EQ(refusals.file, "# refusals\n");
-  EXPECT_EQ(refusals.report, "");
+  Rebuilt conditions = Rebuild("# conditions\n", texts, RowKind::kCondition);
+  EXPECT_EQ(conditions.file, "# conditions\n");
+  EXPECT_EQ(conditions.report, "");
 }
 
 TEST(OpCompareTest, ARegenerationOfTheSameKernelsHasNothingToAdd) {

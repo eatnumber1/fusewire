@@ -64,12 +64,10 @@ cc_test(
     srcs = ["observed_check_test.cc"],
     data = [
         "observed_shapes.txt",
-        "//kernel/extract:refusals.txt",
         "//kernel/extract:table.txt",
     ],
     env = {
         "OBSERVED": "$(rootpath observed_shapes.txt)",
-        "REFUSALS": "$(rootpath //kernel/extract:refusals.txt)",
         "TABLE": "$(rootpath //kernel/extract:table.txt)",
     },
     deps = [

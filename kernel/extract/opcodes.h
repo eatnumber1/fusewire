@@ -34,11 +34,9 @@ absl::StatusOr<std::vector<Opcode>> DeclaredOpcodes(
     std::string_view kernel, std::span<clang::ASTContext *const> units);
 
 // One row per declared opcode, from all of the kernel's other rows:
-//   KERNEL op VALUE NAME | derived=D refused=R hand-built=H | STATUS
-// D, R and H count the derived, refused and hand-built rows that name the
-// value in `op=`; STATUS comes from them alone. Fails, naming the row, when
-// one names a value the enum does not declare. The grammar and what each
-// status says are in table.txt's header.
+//   KERNEL op VALUE NAME | derived=D
+// D counts the derived rows that name the value in `op=`. Fails, naming the
+// row, when one names a value the enum does not declare.
 absl::StatusOr<std::vector<std::string>> OpRows(
     std::string_view kernel, std::span<const Opcode> declared,
     std::span<const std::string> rows);

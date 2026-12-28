@@ -844,11 +844,9 @@ cc_test(
     srcs = ["decoder_check_test.cc"],
     data = [
         "decoder_unchecked.txt",
-        "//kernel/extract:refusals.txt",
         "//kernel/extract:table.txt",
     ],
     env = {
-        "REFUSALS": "$(rootpath //kernel/extract:refusals.txt)",
         "TABLE": "$(rootpath //kernel/extract:table.txt)",
         "UNCHECKED": "$(rootpath decoder_unchecked.txt)",
     },

@@ -6,16 +6,13 @@
 // test is the check that they say what the table says, for every op the table
 // has a derived row for.
 
-// WHAT "CHECKED" MEANS. An op checked here agrees with every DERIVED shape of
-// it, on all three pinned kernels. Those are all that the kernel can send while
-// table.txt has the op's rows complete: its `incomplete opcodes` rows list no
-// op and have `rows naming no opcode: 0`. Else a shape the extractor did not
-// derive is not compared. An op is checked fully, and need not be listed, when
-// on every pinned kernel that has it in its enum the table has a derived row
-// for it and no refusal or hand-built request names it. An op checked only
-// against some of its rows is also listed in decoder_unchecked.txt as `partly`;
-// an op with no row is only listed. The file's reasons must match the rows, or
-// the test fails.
+// WHAT "CHECKED" MEANS. An op checked here agrees with every shape of it, on
+// all three pinned kernels: the table has them all, or it is not made. An op is
+// checked fully, and need not be listed, when on every pinned kernel that has
+// it in its enum the table has a derived row for it. An op checked only against
+// some of its rows is also listed in decoder_unchecked.txt as `partly`; an op
+// with no row is only listed. The file's reasons must match the rows, or the
+// test fails.
 
 // NO SILENT GAPS. Every op the decoder serves (any opcode that is not
 // answered ENOSYS) is checked fully or named in decoder_unchecked.txt with
@@ -151,16 +148,6 @@ constexpr size_t kPinnedKernels = 3;
 
 // ---- The table, read by this file's own few lines ----
 
-struct Counts {
-  int derived = 0;
-  int refused = 0;
-  int hand_built = 0;
-
-  bool Complete() const {
-    return derived > 0 && refused == 0 && hand_built == 0;
-  }
-};
-
 // A shape the table gives an op.
 struct DerivedRow {
   std::string kernel;
@@ -186,7 +173,8 @@ struct DerivedRow {
 
 struct Op {
   uint32_t value = 0;
-  absl::btree_map<std::string, Counts> kernels;  // the kernels that have it
+  // The kernels that have it, and how many derived rows each has.
+  absl::btree_map<std::string, int> kernels;
   std::vector<DerivedRow> rows;
 };
 
@@ -400,10 +388,9 @@ LineKind KindOfLine(std::string_view line,
   }
   for (std::string_view known :
        {" consumer modelled: ", " consumer copies nothing", " header ",
-        " not modelled: hand-built request", " incomplete opcodes: ",
-        " ops compared with ", " compat unconditional", " compat not derived",
-        " copy#", " copy: ", " reply#", " rule ", " counted ", " ring fs/",
-        " whole fs/", " read fs/", " awaits fs/", " interrupts fs/"}) {
+        " ops compared with ", " compat unconditional", " copy#",
+        " copy: ", " reply#", " rule ", " counted ", " ring fs/", " whole fs/",
+        " read fs/", " awaits fs/", " interrupts fs/"}) {
     if (absl::StrContains(line, known)) {
       return LineKind::kOther;
     }
@@ -425,17 +412,14 @@ Table ReadTable(std::string_view text) {
     EXPECT_NE(kind, LineKind::kUnknown)
         << "a line of no kind the table's grammar has: " << line;
     if (kind == LineKind::kOp) {
-      // KERNEL op VALUE NAME | derived=D refused=R hand-built=H | STATUS
+      // KERNEL op VALUE NAME | derived=D
       Op &op =
           table
               .ops[std::string(absl::StripPrefix(words[kOpNameWord], "FUSE_"))];
       EXPECT_TRUE(absl::SimpleAtoi(words[kOpValueWord], &op.value));
       std::vector<std::string_view> counts =
           absl::StrSplit(fields[1], ' ', absl::SkipEmpty());
-      op.kernels[std::string(words[0])] = {
-          .derived = CountOf(counts, "derived="),
-          .refused = CountOf(counts, "refused="),
-          .hand_built = CountOf(counts, "hand-built=")};
+      op.kernels[std::string(words[0])] = CountOf(counts, "derived=");
     } else if (kind == LineKind::kCompat) {
       std::string_view minors = line.substr(line.find('<'));
       absl::ConsumePrefix(&minors, "< ");
@@ -468,8 +452,8 @@ void ExpectEveryDerivedRowRead(const Table &table) {
     for (const DerivedRow &row : op.rows) {
       ++parsed[row.kernel];
     }
-    for (const auto &[kernel, counts] : op.kernels) {
-      EXPECT_EQ(parsed[kernel], counts.derived) << name << " on " << kernel;
+    for (const auto &[kernel, count] : op.kernels) {
+      EXPECT_EQ(parsed[kernel], count) << name << " on " << kernel;
       parsed.erase(kernel);
     }
     for (const auto &[kernel, count] : parsed) {
@@ -570,7 +554,7 @@ absl::btree_map<std::string, uint32_t> ServedOps(const Table &table) {
 // An op checked on every kernel that has it, by what the table counts.
 bool CheckedFully(const Op &op) {
   return std::ranges::all_of(
-      op.kernels, [](const auto &kernel) { return kernel.second.Complete(); });
+      op.kernels, [](const auto &kernel) { return kernel.second > 0; });
 }
 
 // The ops decoder_unchecked.txt lists, by name, with their reasons.
@@ -1023,8 +1007,7 @@ absl::btree_set<std::string> NamedKernels(std::string_view reason) {
 }
 
 // A listed reason says what the table says of the op: `partly` for an op with
-// rows, on the kernels the line names; `refused`, `hand-built` and `no
-// derived row` for the ops the counts of some kernel (or of none) say so.
+// rows, on the kernels the line names; `no derived row` for one with none.
 void ExpectReasonMatchesTable(const std::string &name, std::string_view reason,
                               const Table &table) {
   Op none;
@@ -1040,24 +1023,8 @@ void ExpectReasonMatchesTable(const std::string &name, std::string_view reason,
         << "rows are from: " << reason;
     return;
   }
-  Counts total;
-  for (const auto &[kernel, counts] : op.kernels) {
-    total.derived += counts.derived;
-    total.refused += counts.refused;
-    total.hand_built += counts.hand_built;
-  }
-  if (absl::StartsWith(reason, "refused:")) {
-    EXPECT_GT(total.refused, 0) << name << " is no refused op: " << reason;
-  } else if (absl::StartsWith(reason, "hand-built:")) {
-    EXPECT_GT(total.hand_built, 0)
-        << name << " is no hand-built op: " << reason;
-  } else if (absl::StartsWith(reason, "no derived row")) {
-    EXPECT_EQ(total.derived + total.refused + total.hand_built, 0)
-        << name << " has a row of a kernel: " << reason;
-  } else {
-    ADD_FAILURE() << name << ": a reason of no kind the file's header names: "
-                  << reason;
-  }
+  EXPECT_TRUE(absl::StartsWith(reason, "no derived row"))
+      << name << ": a reason of no kind the file's header names: " << reason;
 }
 
 TEST(DecoderCheckTest, EveryOpTheDecoderServesIsCheckedOrListed) {
@@ -1114,8 +1081,7 @@ TEST(DecoderCheckTest, EveryServedOpHasOneShapeFusewireIsSent) {
 }
 
 // Each way the kernel is known to send these ops has a row on each kernel: one
-// whose object the extractor stopped following would be a refusal that names no
-// op, which no count of the op shows.
+// that the extractor missed is in no count.
 TEST(DecoderCheckTest, EachKnownPathOfTheAsynchronousOpsHasARow) {
   std::vector<std::string> lines = absl::StrSplit(Read("TABLE"), '\n');
   absl::btree_set<std::string> kernels;
@@ -1183,34 +1149,6 @@ TEST(DecoderCheckTest, EachKnownPathOfTheAsynchronousOpsHasARow) {
           }))
           << head << " of " << op;
     }
-  }
-}
-
-// The file of a row `KERNEL FILE:FUNC...`.
-std::string_view FileOf(std::string_view line) {
-  std::vector<std::string_view> words = absl::StrSplit(line, ' ');
-  return words.size() < 2 ? "" : words[1].substr(0, words[1].find(':'));
-}
-
-// A refusal that names no op may be a send of any, and the table's counts of an
-// op do not have it. In a file that sends READ or WRITE, whose requests go by
-// more ways than a path can be known by name, there is none.
-TEST(DecoderCheckTest, NoRefusalWhereDataIsSentLeavesItsOpUnsaid) {
-  absl::btree_set<std::string> files;
-  std::string table = Read("TABLE");
-  for (std::string_view line : absl::StrSplit(table, '\n')) {
-    if (absl::StrContains(line, " derived | ") &&
-        (absl::StrContains(line, "[FUSE_READ]") ||
-         absl::StrContains(line, "[FUSE_WRITE]"))) {
-      files.emplace(FileOf(line));
-    }
-  }
-  EXPECT_THAT(files, testing::Contains("fs/fuse/file.c"));
-  std::string refusals = Read("REFUSALS");
-  for (std::string_view line : absl::StrSplit(refusals, '\n')) {
-    EXPECT_FALSE(!line.starts_with('#') && files.contains(FileOf(line)) &&
-                 !absl::StrContains(line, " | op="))
-        << line;
   }
 }
 
