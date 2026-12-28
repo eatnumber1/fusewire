@@ -95,6 +95,7 @@ its `FileSystem`. The code is in three areas:
 | `fusewire/` | The library, its unit tests and its guest tests | Other projects |
 | `kernel/` | What the kernel does: the analysis of its source, and tests of running kernels | Tests and proofs here; dircachefs reads its lists |
 | `proofs/` | Proofs of the decoder and of what the encoders compute | CI |
+| `formal/` | Models of the ring server's concurrency | CI |
 
 ## 4. The wire format
 
@@ -408,12 +409,13 @@ The source says what a kernel can send. Tests in guests say what it does:
 | The proofs can fail | A planted mistake that the tool must find, for each kind | The kinds that were thought of |
 | The ring's splitting is as decoded | `ring_split_test` against the table's `ring` rows | |
 | The ring server works with a real kernel | `ring_connection_test`, `held_nodes_test` in guests with 6.18 and 7.3 | The cases that were written |
+| Threads, slots, interrupts, forgets and the end go right in every order | [Models](/formal/README.md) in TLA+, each shown to find mistakes that are planted | 2 threads, 3 requests; nothing compares a model with the code |
 | The tests reach the code | CI's `coverage`, with a floor that only rises | `fusewire/` only |
 
-The proofs are of functions without threads. **Nothing proves or models the
-concurrency of the ring server**: the order of forgets and replies, the end of a
-connection, and the slots that are added. That rests on review, on guest tests
-of single cases and on the lock annotations that Clang checks.
+The proofs are of functions without threads. **No proof is of the concurrency of
+the ring server.** The models are of its design. That the code does what they
+say rests on review, on guest tests of single cases and on the lock annotations
+that Clang checks.
 
 CI runs everything with the address and undefined-behaviour sanitizers too,
 except the proofs and what needs Clang's libraries. It has no run with the
@@ -514,9 +516,10 @@ the differences that the code shows:
 - **A lost interrupt.** The work on dircachefs reports a fault in the kernel by
   which an interrupt can be lost. The program then waits for the whole of its
   request. No test here shows it.
-- **A model.** The concurrency has none, as section 9 says. The order of
-  lookups, replies and forgets, and the end of a connection, are small enough
-  for one.
+- **Requests that wait though a slot is free.** The models found a case besides
+  those of section 5: the requests that are served all finish in the moment that
+  a slot is added. [formal/README.md](/formal/README.md#what-the-models-found)
+  has it.
 
 ### In the table
 
