@@ -140,10 +140,10 @@ class TestFiles final : public RequestServer {
     co_return sizeof(fuse_attr_out);
   }
 
-  void Forget(std::span<const dcfs::ForgetOne> forgets) override
+  co::Co<absl::Status> Forget(std::span<const dcfs::ForgetOne> forgets) override
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
-    absl::MutexLock lock(mutex_);
-    for (const dcfs::ForgetOne &each : forgets) lookups_ -= each.nlookup;
+    CountForgets(forgets);
+    co_return absl::OkStatus();
   }
 
   bool ForgetsFirst(const RingSlot &) const override { return true; }
@@ -280,6 +280,11 @@ class TestFiles final : public RequestServer {
   void CountLookup() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
     absl::MutexLock lock(mutex_);
     ++lookups_;
+  }
+  void CountForgets(std::span<const dcfs::ForgetOne> forgets)
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    absl::MutexLock lock(mutex_);
+    for (const dcfs::ForgetOne &each : forgets) lookups_ -= each.nlookup;
   }
 
   void CountStuckLookup() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
@@ -763,7 +768,9 @@ class NoServer final : public RequestServer {
   co::Co<absl::StatusOr<size_t>> Serve(RingSlot &) override {
     co_return bedrock::ErrnoToStatus(ENOSYS, "nothing is served");
   }
-  void Forget(std::span<const dcfs::ForgetOne>) override {}
+  co::Co<absl::Status> Forget(std::span<const dcfs::ForgetOne>) override {
+    co_return absl::OkStatus();
+  }
 };
 
 // Has the kernel send `device` a request of OwnRequests, and crashes when it is

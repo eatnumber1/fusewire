@@ -104,8 +104,9 @@ class AfterForgets final : public RequestServer {
 
   [[clang::coro_wrapper]] co::Co<absl::StatusOr<size_t>> Serve(
       RingSlot &slot) override;
-  void Forget(std::span<const dcfs::ForgetOne> forgets) override {
-    server_.Forget(forgets);
+  [[clang::coro_wrapper]] co::Co<absl::Status> Forget(
+      std::span<const dcfs::ForgetOne> forgets) override {
+    return server_.Forget(forgets);
   }
 
  private:

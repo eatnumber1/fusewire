@@ -481,6 +481,22 @@ concept HasReleasedir =
       } -> std::same_as<Done>;
     };
 
+// The kernel holds `nodes` no more. This comes once for a message of the
+// kernel, or for a part of a long one. A request that ForgetsFirst wants after
+// the forgets waits until it has ended, unless the kernel sent the forget as a
+// request of its own. So it must not wait for a request. The thread reads no
+// interrupts meanwhile, so if all threads are here a signal does nothing until
+// one is done. What it fails with is only logged.
+//
+// Another thread may have given the kernel one of them again meanwhile. A node
+// whose number went to another does not come here, nor what is left when the
+// connection ends.
+template <typename F>
+concept HasForgotten = requires(
+    F &files, std::span<const absl_nonnull NodeRef<typename F::Node>> nodes) {
+  { files.Forgotten(nodes) } -> std::same_as<Done>;
+};
+
 // Whether the request of `header` is to be served after every forget that the
 // kernel queued before it (RequestServer::ForgetsFirst). That costs at least
 // one system call. Without it: false.
@@ -545,6 +561,7 @@ concept FileSystem =
       requires HasReaddirplus<F> || !requires { &F::Readdirplus; };
       requires HasFsyncdir<F> || !requires { &F::Fsyncdir; };
       requires HasReleasedir<F> || !requires { &F::Releasedir; };
+      requires HasForgotten<F> || !requires { &F::Forgotten; };
       requires HasForgetsFirst<F> || !requires { &F::ForgetsFirst; };
     };
 
@@ -598,6 +615,7 @@ consteval bool ServesOnly(std::initializer_list<std::string_view> names) {
       {.name = "Readdirplus", .served = HasReaddirplus<F>},
       {.name = "Fsyncdir", .served = HasFsyncdir<F>},
       {.name = "Releasedir", .served = HasReleasedir<F>},
+      {.name = "Forgotten", .served = HasForgotten<F>},
       {.name = "ForgetsFirst", .served = HasForgetsFirst<F>},
   });
   auto is_named = [&names](const Method &method) {

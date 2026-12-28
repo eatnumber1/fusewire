@@ -20,6 +20,7 @@
 namespace fusewire {
 namespace {
 
+using ::testing::ElementsAre;
 using ::testing::Eq;
 using ::testing::IsNull;
 using ::testing::Ne;
@@ -71,13 +72,19 @@ TEST_F(KernelHoldsTest, AForgottenNodeStaysForWhoeverUsesIt) {
 }
 
 TEST_F(KernelHoldsTest, OneMessageForgetsSeveralNodes) {
-  holds_.AddLookup(kId, S_IFREG, MakeNode<Node>());
-  holds_.AddLookup(kId + 1, S_IFREG, MakeNode<Node>());
-  std::vector<dcfs::ForgetOne> forgets = {{.nodeid = kId, .nlookup = 1},
-                                          {.nodeid = kId + 1, .nlookup = 1}};
-  holds_.Forget(forgets);
+  std::vector<NodeRef<Node>> nodes;
+  std::vector<dcfs::ForgetOne> forgets;
+  for (uint64_t id : {kId, kId + 1, kId + 2}) {
+    nodes.push_back(MakeNode<Node>());
+    holds_.AddLookup(id, S_IFREG, nodes.back());
+    forgets.push_back({.nodeid = id, .nlookup = 1});
+  }
+  holds_.AddLookup(kId + 2, S_IFREG, nodes[2]);
+  // One that has a lookup left is not given up.
+  EXPECT_THAT(holds_.Forget(forgets), ElementsAre(nodes[0], nodes[1]));
   EXPECT_THAT(holds_.FindNode(kId), IsNull());
   EXPECT_THAT(holds_.FindNode(kId + 1), IsNull());
+  EXPECT_THAT(holds_.FindNode(kId + 2), NotNull());
 }
 
 TEST_F(KernelHoldsTest, ANewNodeTakesTheNumberOfAnotherAndItsLookups) {

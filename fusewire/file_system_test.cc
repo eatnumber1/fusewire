@@ -28,6 +28,7 @@
 
 #include "absl/base/nullability.h"
 #include "absl/status/status.h"
+#include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_join.h"
@@ -45,10 +46,13 @@
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "ringwork/co.h"
+#include "ringwork/event.h"
 
 namespace fusewire {
 namespace {
 
+using ::absl_testing::IsOk;
+using ::absl_testing::IsOkAndHolds;
 using ::testing::ElementsAre;
 using ::testing::Eq;
 using ::testing::Ge;
@@ -369,6 +373,16 @@ class FakeFileSystem final {
     co_return called;
   }
 
+  co::Co<absl::Status> Forgotten(std::span<const NodeRef<Node>> gone) {
+    std::vector<std::string> about;
+    about.reserve(gone.size());
+    for (const NodeRef<Node> &node : gone) about.push_back(Name(*node));
+    absl::Status called = Called("Forgotten", about);
+    if (go_on == nullptr) co_return called;
+    co_return co_await go_on->Wait();
+  }
+  // What Forgotten waits for, unless null.
+  co::Event *absl_nullable go_on = nullptr;
   static bool ForgetsFirst(const Header &header) {
     return header.opcode == FUSE_GETATTR && header.nodeid == kOther;
   }
@@ -562,8 +576,14 @@ class FileSystemTest : public ::testing::Test {
   int Error() const { return -queue_.reply_header().error; }
   // The kernel's forget, which comes through the device.
   void Forget(uint64_t node, uint64_t lookups) {
-    dcfs::ForgetOne forget = {.nodeid = node, .nlookup = lookups};
-    server_.Forget(std::span(&forget, 1));
+    std::vector<dcfs::ForgetOne> forgets = {
+        {.nodeid = node, .nlookup = lookups}};
+    EXPECT_THAT(Forget(forgets), Optional(IsOk()));
+  }
+  std::optional<absl::Status> Forget(std::span<const dcfs::ForgetOne> forgets) {
+    co::Request<absl::Status> request(queue_, server_.Forget(forgets));
+    request.Start();
+    return request.result();
   }
   // The errno of a request about the node.
   int StatErrno(uint64_t node) {
@@ -838,6 +858,28 @@ TEST_F(FileSystemTest, AnOpenGivesTheNumberOfItsFile) {
   }
 }
 
+// No proof tried: crux-llvm runs no coroutine, and Forgotten is one.
+TEST_F(FileSystemTest, TheFileSystemIsToldOnceOfTheNodesThatAMessageForgets) {
+  Send(FUSE_LOOKUP, "", Name("n"));
+  Send(FUSE_LOOKUP, "", Name("n"));
+  files_.calls.clear();
+  std::vector<dcfs::ForgetOne> forgets = {{.nodeid = kGiven, .nlookup = 1},
+                                          {.nodeid = kNode, .nlookup = 1},
+                                          {.nodeid = kOther, .nlookup = 1}};
+  EXPECT_THAT(Forget(forgets), Optional(IsOk()));
+  EXPECT_THAT(files_.calls, ElementsAre("Forgotten node 5 node 6"));
+  EXPECT_FALSE(files_.nodes.back().expired());
+  // Of no node when none goes.
+  EXPECT_THAT(Forget(std::span(forgets).last(1)), Optional(IsOk()));
+  EXPECT_THAT(files_.calls, SizeIs(1));
+  files_.status = bedrock::ErrnoToStatus(EUCLEAN, "a disk's");
+  EXPECT_THAT(Forget(std::span(forgets).first(1)),
+              Optional(ResultOf(&bedrock::StatusToErrno, Eq(EUCLEAN))));
+  EXPECT_THAT(files_.calls,
+              ElementsAre("Forgotten node 5 node 6", "Forgotten node 7"));
+  EXPECT_TRUE(files_.nodes.back().expired());
+}
+
 // No proof tried: crux-llvm runs no coroutine, and a request comes by one.
 TEST_F(FileSystemTest, TheFileSystemSaysWhetherForgetsComeFirst) {
   StatErrno(kNode);
@@ -1103,7 +1145,8 @@ TEST_F(FileSystemTest, AReleaseGivesTheOpenFileBack) {
   EXPECT_THAT(Error(), Eq(0));
   Send(FUSE_RELEASEDIR, AboutFile<fuse_release_in>(second_file_), "");
   EXPECT_THAT(Error(), Eq(0));
-  EXPECT_THAT(files_.calls, ElementsAre("Release file 1", "Releasedir file 2"));
+  EXPECT_THAT(files_.calls, ElementsAre("Forgotten node 5", "Release file 1",
+                                        "Releasedir file 2"));
 
   Send(FUSE_FSYNC, AboutFile<fuse_fsync_in>(first_file_), "");
   EXPECT_THAT(Error(), Eq(EBADF));
@@ -1112,10 +1155,32 @@ TEST_F(FileSystemTest, AReleaseGivesTheOpenFileBack) {
 // The kernel waits for the reply to it, unlike to one of the device.
 TEST_F(FileSystemTest, AForgetThatComesAsARequestIsAnswered) {
   Send(FUSE_LOOKUP, "", Name("n"));
+  files_.calls.clear();
+  // Its node is gone, though the file system could not do what follows.
+  files_.status = bedrock::ErrnoToStatus(EUCLEAN, "a disk's");
   Send(FUSE_FORGET, ForgetHeader(1), "", kGiven);
   EXPECT_THAT(Error(), Eq(0));
   EXPECT_THAT(queue_.reply(), IsEmpty());
+  EXPECT_THAT(files_.calls, ElementsAre("Forgotten node 7"));
   EXPECT_THAT(StatErrno(kGiven), Eq(ESTALE));
+}
+
+// Nobody sends it again. No proof tried: crux-llvm runs no coroutine.
+TEST_F(FileSystemTest, AForgetThatIsCancelledIsServedToItsEnd) {
+  co::Event go_on;
+  files_.go_on = &go_on;
+  dcfs::DecodedRequest forget = {
+      .header = {.opcode = FUSE_FORGET, .nodeid = kNode},
+      .body = dcfs::ForgetRequest{.nlookup = 1}};
+  co::Request<absl::StatusOr<size_t>> request(queue_,
+                                              server_.Answer(forget, {}));
+  request.Start();
+  request.Cancel();
+  queue_.inbox().FinishAnswered();
+  EXPECT_THAT(request.result(), Eq(std::nullopt));
+  go_on.Set();
+  queue_.inbox().FinishAnswered();
+  EXPECT_THAT(request.result(), Optional(IsOkAndHolds(0)));
 }
 
 TEST_F(FileSystemTest, OnlyAnOperationNobodyServesIsNotAskedForAgain) {
