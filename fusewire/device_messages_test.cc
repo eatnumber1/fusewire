@@ -42,6 +42,7 @@
 #include "ringwork/co.h"
 #include "ringwork/io.h"
 #include "ringwork/testonly/fake_io.h"
+#include "ringwork/turns.h"
 
 namespace fusewire {
 namespace {
@@ -52,6 +53,7 @@ using ::testing::AllOf;
 using ::testing::ElementsAre;
 using ::testing::Eq;
 using ::testing::Gt;
+using ::testing::Le;
 using ::testing::Lt;
 using ::testing::Optional;
 using ::testing::Pair;
@@ -128,7 +130,18 @@ class DeviceMessagesTest : public ::testing::Test {
   std::optional<absl::Status> ServeThoseThere() {
     co::Request<absl::Status> request(io_, messages_.ServeThoseThere(1));
     request.Start();
+    RunAll();
     return request.result();
+  }
+
+  // Goes on until all that is left waits for the kernel or for good.
+  void RunAll() {
+    while (io_.in_flight() > 0 || io_.turns().any_put_off()) RunOnce();
+  }
+  void RunOnce() {
+    if (io_.in_flight() > 0) io_.Finish(0);
+    io_.inbox().FinishAnswered();
+    io_.turns().RunPutOff();
   }
 
   std::vector<uint64_t> interrupted_;
@@ -288,6 +301,96 @@ TEST_F(DeviceMessagesTest, ABatchLetsOthersRunBetweenItsParts) {
   io_.FinishWith(0, -ENOMEM);
   EXPECT_THAT(request.result(),
               Optional(ResultOf(&bedrock::StatusToErrno, Eq(ENOMEM))));
+}
+
+TEST_F(DeviceMessagesTest, ACallerLetsOthersRunBetweenThePartsOfABatch) {
+  SendBatch(kForgetsOfMany);
+  co::Request<absl::Status> caller(io_, messages_.ServeThoseThere(1));
+  caller.Start();
+  size_t part = server_.forgets.size();
+  EXPECT_THAT(part, AllOf(Gt(0), Lt(kForgetsOfMany)));
+  // Nobody else has the rest of the forgets.
+  caller.Cancel();
+  while (server_.forgets.size() < kForgetsOfMany) {
+    size_t before = server_.forgets.size();
+    EXPECT_THAT(caller.result(), Eq(std::nullopt));
+    RunOnce();
+    ASSERT_THAT(server_.forgets.size() - before, AllOf(Gt(0), Le(part)));
+  }
+  EXPECT_THAT(caller.result(), Optional(IsOk()));
+}
+
+TEST_F(DeviceMessagesTest, ACallerLetsOthersRunBetweenMessages) {
+  // chosen: less than it serves in one go, and two of them are more.
+  constexpr uint32_t kForgetsOfSome = 40;
+  constexpr size_t kInOneGo = 64;
+  constexpr uint32_t kBatches = 3;
+  for (uint32_t i = 0; i < kBatches; ++i) SendBatch(kForgetsOfSome);
+  co::Request<absl::Status> caller(io_, messages_.ServeThoseThere(1));
+  caller.Start();
+  EXPECT_THAT(server_.forgets.size(), Eq(kInOneGo));
+  RunAll();
+  EXPECT_THAT(caller.result(), Optional(IsOk()));
+  EXPECT_THAT(server_.forgets.size(), Eq(kBatches * kForgetsOfSome));
+}
+
+TEST_F(DeviceMessagesTest, ACallerWaitsForAnotherOfItsThread) {
+  SendBatch(kForgetsOfMany);
+  SendBatch(kForgetsOfMany);
+  co::Request<absl::Status> first(io_, messages_.ServeThoseThere(1));
+  co::Request<absl::Status> second(io_, messages_.ServeThoseThere(1));
+  co::Request<absl::Status> cancelled(io_, messages_.ServeThoseThere(1));
+  first.Start();
+  size_t of_first = server_.forgets.size();
+  second.Start();
+  cancelled.Start();
+  EXPECT_THAT(server_.forgets.size(), Eq(of_first));
+  cancelled.Cancel();
+  io_.inbox().FinishAnswered();
+  EXPECT_THAT(cancelled.result(),
+              Optional(ResultOf(&bedrock::StatusToErrno, Eq(ECANCELED))));
+  while (server_.forgets.size() < size_t{2} * kForgetsOfMany) {
+    EXPECT_THAT(second.result(), Eq(std::nullopt));
+    RunOnce();
+  }
+  EXPECT_THAT(first.result(), Optional(IsOk()));
+  EXPECT_THAT(second.result(), Optional(IsOk()));
+}
+
+co::Co<unsigned> Same(unsigned value) { co_return value; }
+
+// Hands its thread on `times` times, and then asks for the forgets.
+co::Co<absl::Status> AskLate(DeviceMessages &messages, unsigned times) {
+  for (unsigned i = 0; i < times; ++i) i = co_await Same(i);
+  co_return co_await messages.ServeThoseThere(1);
+}
+// The same, once more.
+co::Co<absl::Status> AskOneLater(DeviceMessages &messages, unsigned times) {
+  co_return co_await AskLate(messages, times);
+}
+
+// Another may begin wherever the turn of the first one ends.
+TEST_F(DeviceMessagesTest, ACallerThatIsPutOffKeepsItsPlace) {
+  for (unsigned times = 0; times <= co::Turns::kHandovers; ++times) {
+    server_.forgets.clear();
+    Send(FUSE_FORGET, Raw(fuse_forget_in{.nlookup = kLookups}));
+    SendBatch(kForgetsOfMany);
+    // Each round of AskLate is two times.
+    co::Request<absl::Status> first(
+        io_, times % 2 == 0 ? AskLate(messages_, times / 2)
+                            : AskOneLater(messages_, times / 2));
+    co::Request<absl::Status> second(io_, messages_.ServeThoseThere(1));
+    first.Start();
+    second.Start();
+    while (server_.forgets.size() <= kForgetsOfMany) {
+      ASSERT_THAT(first.result(), Eq(std::nullopt)) << times;
+      ASSERT_THAT(second.result(), Eq(std::nullopt)) << times;
+      RunOnce();
+    }
+    RunAll();
+    EXPECT_THAT(first.result(), Optional(IsOk()));
+    EXPECT_THAT(second.result(), Optional(IsOk()));
+  }
 }
 
 TEST_F(DeviceMessagesTest, ManyMessagesLetOthersRunBetweenThem) {

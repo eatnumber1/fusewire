@@ -57,6 +57,7 @@ class DeviceMessages {
   co::Co<absl::Status> ServeThoseThere(size_t thread);
 
  private:
+  class UnderWay;
   // What one thread reads with.
   struct Thread;
 
@@ -64,11 +65,12 @@ class DeviceMessages {
   // returned. None when the device has no message.
   absl::StatusOr<std::optional<std::vector<dcfs::ForgetOne>>> Read(
       Thread &thread);
-  // Has Serve's part in one message. `served` counts since the thread's other
-  // coroutines ran. False when the device has no message.
-  co::Co<absl::StatusOr<bool>> ServeOne(Thread &thread, size_t &served);
-  // Has ServeThoseThere's. False when the device has no message.
-  absl::StatusOr<bool> ServeOneThere(Thread &thread);
+  // Serves one message, if the device still has one, and ends `under_way`,
+  // which the caller has begun. `served` counts since the thread's other
+  // coroutines ran, and they run between a few forgets. False when the device
+  // has no message.
+  co::Co<absl::StatusOr<bool>> ServeOne(Thread &thread, UnderWay &under_way,
+                                        size_t &served);
   // What ends when a thread is done with the message that it has read, for the
   // first one from number `reader` on that has one. `reader` is then the number
   // after it. Null when no more has one.

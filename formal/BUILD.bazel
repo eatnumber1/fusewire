@@ -50,6 +50,7 @@ changed_model(
         "do not wait for a reader": "ForgetsServedFirst",
         "drop a cancelled request": "CountsAgree",
         "drop a forget of the ring": "CountsAgree",
+        "read beside another of the thread": "ForgetsServedFirst",
         "take any entry": "CountsAgree",
     }.items()
 ]
