@@ -1187,6 +1187,27 @@ TEST_F(FileSystemTest, ADirectoryPlusStopsAtANameThatTheKernelRefuses) {
   }
 }
 
+// Linux 6.14 refuses it, and would link and forget nothing from it on. A test
+// and no proof, as each here: fusewire has no proof of its coroutines yet.
+TEST_F(FileSystemTest, ADirectoryPlusEndsAtANameThatOnlySomeKernelsTake) {
+  std::string longest(dcfs::kLongestNameEverywhere, 'a');
+  std::string longer(dcfs::kLongestNameEverywhere + 1, 'a');
+  files_.names = {longest, longer, "b"};
+  Send(FUSE_READDIRPLUS, ReadHeader(first_file_, kPayloadSize), "");
+  EXPECT_THAT(Error(), Eq(0));
+  std::string expected(dcfs::DirentWriter::PlusSize(longest.size()) +
+                           dcfs::DirentWriter::PlusSize(longer.size()),
+                       '\0');
+  dcfs::DirentWriter writer(expected);
+  ASSERT_TRUE(writer.AddPlus(longest, Wire(EntryOf(kGiven, S_IFREG)), 1));
+  // The name without a node.
+  ASSERT_TRUE(writer.AddPlus(longer, Wire(EntryOf(0, S_IFREG)), 2));
+  EXPECT_THAT(queue_.reply(), Eq(expected));
+  // Of the first alone.
+  Forget(kGiven, 1);
+  EXPECT_THAT(StatErrno(kGiven), Eq(ESTALE));
+}
+
 TEST_F(FileSystemTest, ADirectorysErrorIsSeenOnlyBeforeItsFirstEntry) {
   files_.status = bedrock::ErrnoToStatus(EUCLEAN, "a disk's");
   Send(FUSE_READDIR, ReadHeader(first_file_, kRoom), "");
