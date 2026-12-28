@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // crux-llvm harness for the header of an answer to a request, for every int
-// that is said to be an errno (FuseRequest::ReplyErrno) and a success with a
+// that is said to be an errno (ReplyError::FromErrno) and a success with a
 // body of any size that `len` can hold: no kernel's fuse_dev_do_write refuses
 // it, by the kernel's own conditions (reply_rules.h, from the table), and it
 // says that errno, or ERANGE for one a kernel would refuse, or EOPNOTSUPP for
@@ -90,11 +90,12 @@ int main() {
   // and the lowest bit an INTERRUPT's.
   //
   // Trusted, not proved: that fusewire answers with the unique of the request
-  // it read, and no INTERRUPT; and that each of its two senders, FuseRequest
-  // (SendBody, SendError) and SessionLoop (INIT, DESTROY, a refused request),
-  // writes the header and the body whose size it encoded, and nothing more.
+  // it read, and no INTERRUPT; that init_answer.cc and device_messages.cc write
+  // the header and the body whose size it encoded, and nothing more; and that
+  // RingSlot::Commit, which fills in a header of its own, gives it these
+  // fields, with an error that the kernels take.
   dcfs::Assume(unique != 0 && (unique & dcfs::kInterruptBit) == 0);
-  // SendBody cuts the size to 32 bits before this. No body comes near: it is no
+  // RingSlot::Commit cuts the size to 32 bits. No body comes near: it is no
   // longer than its request asked for, which is at most max_pages pages (1 MiB,
   // ChooseInit) or XATTR_SIZE_MAX.
   auto body = static_cast<uint32_t>(dcfs::CrucibleInt64("body"));

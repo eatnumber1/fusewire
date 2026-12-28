@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // The list FACT_CASES, which other projects read, has each case of the tests
-// SOURCES and the kernels that they run on: //kernel:fact_cases.txt, and
-// //fusewire:loop_cases.txt.
+// SOURCES and the kernels that they run on: //kernel:fact_cases.txt.
 #include <string>
 #include <string_view>
 #include <vector>

@@ -17,7 +17,6 @@ load("@bazel_skylib//rules:run_binary.bzl", "run_binary")
     visibility = ["//visibility:public"],
 ) for name, repository, directory in [
     ("fuse_h", "linux_uapi_fuse_h", "include"),
-    ("fuse_h_6_12", "linux_uapi_fuse_h_6_12", "kernel_6_12/include"),
     ("fuse_h_6_18", "linux_uapi_fuse_h_6_18", "kernel_6_18/include"),
     ("fuse_h_latest", "linux_uapi_fuse_h_latest", "kernel_latest/include"),
 ]]

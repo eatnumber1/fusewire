@@ -71,8 +71,8 @@ constexpr off_t kOldSize = kFileSize;
 constexpr off_t kNewSize = 12345;
 constexpr size_t kReadSize = 100;
 
-// FUSE_NOTIFY_INVAL_INODE of `node` with a negative offset, as dcfs sends it
-// (SessionLoop::DropAttributes): the kernel's answer to the write.
+// FUSE_NOTIFY_INVAL_INODE of `node` with a negative offset, as fusewire sends it
+// (fusewire::DropAttributes): the kernel's answer to the write.
 absl::Status DropAttributes(const RawFuse &fuse, uint64_t node) {
   WireBytes<kFuseInvalInodeSize> message =
       EncodeInvalInode(node, /*offset=*/-1, /*length=*/0);
