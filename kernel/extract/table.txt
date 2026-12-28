@@ -213,6 +213,27 @@
 # row asks: from 6.18.3 on none is sent for a FUSE_RELEASE once a FUSE_OPEN was
 # answered with ENOSYS (`no_open`), those opened before it included. What is
 # taken for granted is in opens.cc.
+#   RELEASES enosys FILE:FUNC | NAME | sent no more, by STRUCT.FIELD=N |
+#       then sends NAME or NAME, or returns N or N, or goes on | later ... |
+#       set by=FILE:FUNC
+#   RELEASES enosys FILE:FUNC | NAME | sent again | then ...
+#   RELEASES enosys FILE:FUNC | `COND` | after asking `COND` | then `STORE` |
+#       asked by=FILE:FUNC
+#   RELEASES enosys asked by nobody | NAME,NAME | sent again
+# what the kernel makes of ENOSYS as the answer to the request NAME. It keeps
+# that of some, in the field: FUNC asks it before each NAME that it sends, and
+# nobody else sends one. `then` is what each path through FUNC comes to after
+# the ENOSYS, and `later` what it comes to when it finds the field so: the
+# requests that it sends, or else what it returns (-1 is -EPERM), and `goes on`
+# where that is not known, as after an open with no FUSE_OPEN. `A or B` for the
+# field is one of them on each path: before 6.18.63 and 7.3.4 an ENOSYS for a
+# FUSE_COPY_FILE_RANGE_64 may stop FUSE_COPY_FILE_RANGE, where two threads had
+# one at a time. A field that others set too, as `set by` says, is so only from
+# then on. `COND` asks what the daemon wrote and no answer of a request that FUNC
+# sent: that to an INTERRUPT, and the result of an ioctl. The last kind of row
+# has the requests whose answer nobody asks for ENOSYS, also those that have no
+# answer: it is an error like any other, and the next is sent. What is taken for
+# granted is in enosys.cc.
 #   RELEASES FILE:FUNC reply#N if `COND` where WHERE | then END | else END |
 #       for=NAME, NAME
 #   RELEASES FILE:FUNC reply#N holds if `COND` | for=NAME, NAME
@@ -308,6 +329,39 @@ releases 7.4
 6.14- awaits fs/fuse/dev_uring.c:fuse_uring_add_to_pq | reply=yes,no
 6.14- awaits fs/fuse/dev_uring.c:fuse_uring_prepare_send | reply=yes,no
 6.14- counted fs/fuse/file.c:fuse_file_put | count=fuse_file.count | held in=fuse_io_args.ff
+6.14-6.14.8 enosys asked by nobody | FUSE_DESTROY,FUSE_FORGET,FUSE_GETATTR,FUSE_GETLK,FUSE_INIT,FUSE_LINK,FUSE_LOOKUP,FUSE_MKDIR,FUSE_MKNOD,FUSE_NOTIFY_REPLY,FUSE_READ,FUSE_READDIR,FUSE_READDIRPLUS,FUSE_READLINK,FUSE_RELEASE,FUSE_RELEASEDIR,FUSE_RENAME,FUSE_RMDIR,FUSE_SETATTR,FUSE_SETLK,FUSE_SETLKW,FUSE_STATFS,FUSE_SYMLINK,FUSE_UNLINK,FUSE_WRITE | sent again
+6.14.9- enosys asked by nobody | FUSE_DESTROY,FUSE_FORGET,FUSE_GETATTR,FUSE_GETLK,FUSE_INIT,FUSE_LOOKUP,FUSE_MKDIR,FUSE_MKNOD,FUSE_NOTIFY_REPLY,FUSE_READ,FUSE_READDIR,FUSE_READDIRPLUS,FUSE_READLINK,FUSE_RELEASE,FUSE_RELEASEDIR,FUSE_RENAME,FUSE_RMDIR,FUSE_SETATTR,FUSE_SETLK,FUSE_SETLKW,FUSE_STATFS,FUSE_SYMLINK,FUSE_UNLINK,FUSE_WRITE | sent again
+6.14-7.1.13 enosys fs/fuse/dev.c:fuse_dev_do_write | `oh.error == -ENOSYS` | after asking `!oh.unique`, `err`, `oh.unique & FUSE_INT_REQ_BIT`, which is `oh.unique & (1ULL << 0)` | then `fc->no_interrupt = 1` | asked by=fs/fuse/dev.c:request_wait_answer
+7.2- enosys fs/fuse/dev.c:fuse_dev_do_write | `oh.error == -ENOSYS` | after asking `!oh.unique`, `err`, `oh.unique & FUSE_INT_REQ_BIT`, which is `oh.unique & (1ULL << 0)` | then `fch->no_interrupt = 1` | asked by=fs/fuse/dev.c:request_wait_answer
+6.14- enosys fs/fuse/dir.c:fuse_access | FUSE_ACCESS | sent no more, by fuse_conn.no_access=1 | then returns 0 | later returns 0
+6.14- enosys fs/fuse/dir.c:fuse_atomic_open | FUSE_CREATE | sent no more, by fuse_conn.no_create=1 | then sends FUSE_MKNOD | later sends FUSE_MKNOD
+6.14- enosys fs/fuse/dir.c:fuse_dir_fsync | FUSE_FSYNCDIR | sent no more, by fuse_conn.no_fsyncdir=1 | then returns 0 | later returns 0
+6.14.9-6.14.11 enosys fs/fuse/dir.c:fuse_link | FUSE_LINK | sent again | then returns -1
+6.15- enosys fs/fuse/dir.c:fuse_link | FUSE_LINK | sent no more, by fuse_conn.no_link=1 | then returns -1 | later returns -1
+6.14- enosys fs/fuse/dir.c:fuse_rename2 | FUSE_RENAME2 | sent no more, by fuse_conn.no_rename2=1 | then returns -EINVAL | later returns -EINVAL
+6.14- enosys fs/fuse/dir.c:fuse_tmpfile | FUSE_TMPFILE | sent no more, by fuse_conn.no_tmpfile=1 | then returns -EOPNOTSUPP | later returns -EOPNOTSUPP
+6.14- enosys fs/fuse/dir.c:fuse_update_get_attr | FUSE_STATX | sent no more, by fuse_conn.no_statx=1 | then sends FUSE_GETATTR, or returns 0 | later sends FUSE_GETATTR, or returns 0
+6.14- enosys fs/fuse/file.c:__fuse_copy_file_range | FUSE_COPY_FILE_RANGE | sent no more, by fuse_conn.no_copy_file_range=1 | then returns -EOPNOTSUPP | later returns -EOPNOTSUPP
+6.18-6.18.62,6.19-7.3.3 enosys fs/fuse/file.c:__fuse_copy_file_range | FUSE_COPY_FILE_RANGE_64 | sent no more, by fuse_conn.no_copy_file_range=1 or fuse_conn.no_copy_file_range_64=1 | then sends FUSE_COPY_FILE_RANGE, or returns -EOPNOTSUPP | later sends FUSE_COPY_FILE_RANGE, or returns -EOPNOTSUPP
+6.18.63-6.18.71,7.3.4- enosys fs/fuse/file.c:__fuse_copy_file_range | FUSE_COPY_FILE_RANGE_64 | sent no more, by fuse_conn.no_copy_file_range_64=1 | then sends FUSE_COPY_FILE_RANGE | later sends FUSE_COPY_FILE_RANGE
+6.14- enosys fs/fuse/file.c:fuse_bmap | FUSE_BMAP | sent no more, by fuse_conn.no_bmap=1 | then returns 0 | later returns 0
+6.14- enosys fs/fuse/file.c:fuse_file_fallocate | FUSE_FALLOCATE | sent no more, by fuse_conn.no_fallocate=1 | then returns -EOPNOTSUPP | later returns -EOPNOTSUPP
+6.14- enosys fs/fuse/file.c:fuse_file_open | FUSE_OPEN | sent no more, by fuse_conn.no_open=1 | then goes on | later goes on
+6.14- enosys fs/fuse/file.c:fuse_file_open | FUSE_OPENDIR | sent no more, by fuse_conn.no_opendir=1 | then goes on | later goes on
+6.14-7.1.13 enosys fs/fuse/file.c:fuse_file_poll | FUSE_POLL | sent no more, by fuse_conn.no_poll=1 | then returns 325 | later returns 325
+6.14- enosys fs/fuse/file.c:fuse_flush | FUSE_FLUSH | sent no more, by fuse_conn.no_flush=1 | then returns 0 | later returns 0
+6.14- enosys fs/fuse/file.c:fuse_fsync | FUSE_FSYNC | sent no more, by fuse_conn.no_fsync=1 | then returns 0 | later returns 0
+6.14- enosys fs/fuse/file.c:fuse_lseek | FUSE_LSEEK | sent no more, by fuse_conn.no_lseek=1 | then sends FUSE_GETATTR or FUSE_STATX, or goes on | later sends FUSE_GETATTR or FUSE_STATX, or goes on
+6.14-6.17.13 enosys fs/fuse/inode.c:fuse_sync_fs | FUSE_SYNCFS | sent no more, by fuse_conn.sync_fs=0 | then returns 0 | later returns 0
+6.18-7.3.11 enosys fs/fuse/inode.c:fuse_sync_fs | FUSE_SYNCFS | sent no more, by fuse_conn.sync_fs=0 | then returns 0 | later returns 0 | set by=fs/fuse/inode.c:fuse_fill_super_common
+7.4- enosys fs/fuse/inode.c:fuse_sync_fs | FUSE_SYNCFS | sent no more, by fuse_conn.sync_fs=0 | then returns 0 | later returns 0 | set by=fs/fuse/inode.c:fuse_fill_super_common,fs/fuse/inode.c:process_init_reply
+6.14- enosys fs/fuse/ioctl.c:fuse_send_ioctl | FUSE_IOCTL | sent again | then returns -ENOTTY
+6.14- enosys fs/fuse/ioctl.c:fuse_send_ioctl | `outarg->result == -ENOSYS` | after asking `ret >= 0` | then `outarg->result = -ENOTTY`
+7.2- enosys fs/fuse/poll.c:fuse_file_poll | FUSE_POLL | sent no more, by fuse_conn.no_poll=1 | then returns 325 | later returns 325
+6.14- enosys fs/fuse/xattr.c:fuse_getxattr | FUSE_GETXATTR | sent no more, by fuse_conn.no_getxattr=1 | then returns -EOPNOTSUPP | later returns -EOPNOTSUPP
+6.14- enosys fs/fuse/xattr.c:fuse_listxattr | FUSE_LISTXATTR | sent no more, by fuse_conn.no_listxattr=1 | then returns -EOPNOTSUPP | later returns -EOPNOTSUPP
+6.14- enosys fs/fuse/xattr.c:fuse_removexattr | FUSE_REMOVEXATTR | sent no more, by fuse_conn.no_removexattr=1 | then returns -EOPNOTSUPP | later returns -EOPNOTSUPP
+6.14- enosys fs/fuse/xattr.c:fuse_setxattr | FUSE_SETXATTR | sent no more, by fuse_conn.no_setxattr=1 | then returns -EOPNOTSUPP | later returns -EOPNOTSUPP
 6.14- forget fs/fuse/inode.c:fuse_cleanup_submount_lookup | `sl->nodeid` | `1` | after asking `!refcount_dec_and_test(&sl->count)`
 7.3.11- forget fs/fuse/inode.c:fuse_evict_inode | `fi->nodeid` | `fi->nlookup` | after asking `fi->nlookup`
 6.14-7.3.10 forget fs/fuse/inode.c:fuse_evict_inode | `fi->nodeid` | `fi->nlookup` | after asking `fi->nlookup`, `inode->i_sb->s_flags & SB_ACTIVE`, which is `inode->i_sb->s_flags & ((((1UL))) << (30))`

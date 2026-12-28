@@ -203,6 +203,13 @@ class ReplyRunner : public PathRunner {
   virtual bool MustKnowRequest() const { return true; }
   // `request` is sent.
   virtual void Sent(State & /*s*/, const ReplyRequest & /*request*/) {}
+  // The answers of `request`, sent by a call that is given `given`, where who
+  // runs it does not follow what is in a reply.
+  virtual std::optional<Outcomes> Answered(State & /*s*/,
+                                           const ReplyRequest & /*request*/,
+                                           const std::vector<Val> & /*given*/) {
+    return std::nullopt;
+  }
   // The ends of `call`, of `name`, which is given `given`.
   virtual std::optional<Outcomes> Named(
       State & /*s*/, std::string_view /*name*/,
