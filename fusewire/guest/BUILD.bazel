@@ -151,6 +151,7 @@ loop_guest_test(
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock:syscalls_process",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@bedrock//bedrock/testonly:files",
         "@bedrock//bedrock/testonly:process",
         "@bedrock//bedrock/testonly:thread_at_fsuid",
         "@googletest//:gtest_main",

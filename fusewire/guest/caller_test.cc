@@ -10,6 +10,7 @@
 #include <sys/types.h>
 
 #include <array>
+#include <atomic>
 #include <cerrno>
 #include <cstddef>
 #include <cstdint>
@@ -39,6 +40,7 @@
 #include "bedrock/syscalls.h"
 #include "bedrock/syscalls_process.h"
 #include "bedrock/testonly/assert_ok_and_assign.h"
+#include "bedrock/testonly/files.h"
 #include "bedrock/testonly/process.h"
 #include "bedrock/testonly/thread_at_fsuid.h"
 #include "fusewire/fuse_wire.h"
@@ -469,6 +471,32 @@ TEST_F(CallerTest, IsShownAProgramUnlessItIsAKernelThread) {
 TEST_F(CallerTest, AThreadThatSleepsOtherwiseIsInNoChown) {
   IdleThread thread;
   EXPECT_FALSE(CallerOf(thread.id(), 0).IsShownInAChownOfNobodyNew(proc_));
+}
+
+// A caller that has not gone to sleep yet: whether one is met by chance is a
+// race, so this one runs until the test waits for it to sleep.
+TEST_F(CallerTest, AThreadThatStillRunsIsLookedAtOnceItSleeps) {
+  std::string asker =
+      absl::StrCat("/proc/self/task/", syscalls::gettid(), "/syscall");
+  std::promise<pid_t> tid;
+  std::atomic<bool> asking = false;
+  absl::Notification done;
+  auto runs = [&asker] {
+    absl::StatusOr<std::string> call = bedrock::ReadFileToString(asker);
+    return call.ok() && call->starts_with("running");
+  };
+  std::thread thread([&] {
+    tid.set_value(syscalls::gettid());
+    // It may not sleep, so it can wait for nothing by an event.
+    while (!asking || runs()) {
+    }
+    done.WaitForNotification();
+  });
+  Caller caller = CallerOf(tid.get_future().get(), 0);
+  asking = true;
+  EXPECT_FALSE(caller.IsShownInAChownOfNobodyNew(proc_));
+  done.Notify();
+  thread.join();
 }
 
 TEST_F(CallerTest, ReadsTheThreadsMemoryOrNothing) {
