@@ -11,6 +11,7 @@
 #include <span>
 #include <vector>
 
+#include "absl/base/attributes.h"
 #include "absl/base/nullability.h"
 #include "absl/functional/any_invocable.h"
 #include "absl/status/status.h"
@@ -76,10 +77,14 @@ class DeviceMessages {
   // has no message.
   co::Co<absl::StatusOr<bool>> ServeOne(Thread &thread, UnderWay &under_way,
                                         size_t &served);
+  // Waits for the messages that threads have read and not served yet.
+  co::Co<absl::Status> ThoseUnderWayEnd() const;
   // What ends when a thread is done with the message that it has read, for the
   // first one from number `reader` on that has one. `reader` is then the number
   // after it. Null when no more has one.
-  absl_nullable SharedEvent NextUnderWay(size_t &reader) const;
+  // Not in line, because work.txt names it.
+  ABSL_ATTRIBUTE_NOINLINE absl_nullable SharedEvent
+  NextUnderWay(size_t &reader) const;
 
   const bedrock::FileDescriptor &device_;
   const size_t size_;
@@ -92,7 +97,7 @@ class DeviceMessages {
 // `server`, whose requests come after the forgets when it wants that
 // (RequestServer::ForgetsFirst). `thread` is the number that the thread of the
 // requests has in `messages`. `server` and `messages` outlive this.
-class AfterForgets final : public RequestServer {
+class AfterForgets final : public SlotServer {
  public:
   AfterForgets(RequestServer &server, DeviceMessages &messages, size_t thread)
       : server_(server), messages_(messages), thread_(thread) {}
@@ -104,10 +109,6 @@ class AfterForgets final : public RequestServer {
 
   [[clang::coro_wrapper]] co::Co<absl::StatusOr<size_t>> Serve(
       RingSlot &slot) override;
-  [[clang::coro_wrapper]] co::Co<absl::Status> Forget(
-      std::span<const dcfs::ForgetOne> forgets) override {
-    return server_.Forget(forgets);
-  }
 
  private:
   co::Co<absl::StatusOr<size_t>> ServeAfter(RingSlot &slot);

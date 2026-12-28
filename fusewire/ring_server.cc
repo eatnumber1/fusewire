@@ -48,12 +48,36 @@ constexpr unsigned kRingEntries = 256;
 // A slot and the coroutine that serves it.
 struct Served {
   Served(co::Io &io, const bedrock::FileDescriptor &device, uint16_t queue,
-         size_t payload_size, RequestServer &server)
+         size_t payload_size, SlotServer &server)
       : slot(device, queue, payload_size), request(io, slot.Serve(server)) {}
 
   RingSlot slot;
   // Last: its coroutine uses the slot.
   co::Request<absl::Status> request;
+};
+
+// Has `own` answer its requests, and `others` serve the rest. Both outlive
+// this.
+class OwnFirst final : public SlotServer {
+ public:
+  OwnFirst(OwnRequests &own, AfterForgets &others)
+      : own_(own), others_(others) {}
+  OwnFirst(const OwnFirst &) = delete;
+  OwnFirst &operator=(const OwnFirst &) = delete;
+  OwnFirst(OwnFirst &&) = delete;
+  OwnFirst &operator=(OwnFirst &&) = delete;
+  ~OwnFirst() override = default;
+
+  // No coroutine, so that a request costs no other than the server's.
+  [[clang::coro_wrapper]] co::Co<absl::StatusOr<size_t>> Serve(
+      RingSlot &slot) override {
+    return own_.IsOurs(slot.header()) ? OwnRequests::Answer(slot)
+                                      : others_.Serve(slot);
+  }
+
+ private:
+  OwnRequests &own_;
+  AfterForgets &others_;
 };
 
 // The coroutine that reads the device.
@@ -89,7 +113,8 @@ class RingServer::Lane {
       : messages_(messages),
         thread_(thread),
         in_order_(server, messages, thread),
-        requests_(in_order_, mount) {}
+        requests_(mount),
+        server_(requests_, in_order_) {}
 
   // Makes the ring.
   absl::Status Open(bedrock::BlockingPool &pool) {
@@ -225,7 +250,7 @@ class RingServer::Lane {
   void AddSlot(Queue &queue, const bedrock::FileDescriptor &device,
                size_t payload_size) ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
     queue.slots.push_back(std::make_unique<Served>(*ring_, device, queue.number,
-                                                   payload_size, requests_));
+                                                   payload_size, server_));
     {
       absl::MutexLock lock(mutex_);
       slots_.push_back(&queue.slots.back()->slot);
@@ -271,6 +296,7 @@ class RingServer::Lane {
   AfterForgets in_order_;
   // The queues are this thread's, so what it asks for comes to it.
   OwnRequests requests_;
+  OwnFirst server_;
   bedrock::FileDescriptor wake_;
   // What other threads answered.
   co::Inbox inbox_{[this] { Wake(); }};

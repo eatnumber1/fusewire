@@ -23,12 +23,6 @@
 namespace fusewire {
 namespace {
 
-// What nobody reads.
-co::Co<absl::StatusOr<size_t>> Answer(RingSlot &slot) {
-  bedrock::Store(slot.reply_payload(), fuse_statfs_out{});
-  co_return sizeof(fuse_statfs_out);
-}
-
 // Whether a call failed because the connection has ended. The kernel finds no
 // mount of that number then, which is EINVAL, or drops the request.
 bool IsEnd(const absl::Status &called) {
@@ -72,10 +66,10 @@ bool OwnRequests::IsOurs(const fuse_in_header &request) {
   });
 }
 
-// No coroutine, so that a request costs no other than the server's.
-[[clang::coro_wrapper]] co::Co<absl::StatusOr<size_t>> OwnRequests::Serve(
-    RingSlot &slot) {
-  return IsOurs(slot.header()) ? Answer(slot) : server_.Serve(slot);
+co::Co<absl::StatusOr<size_t>> OwnRequests::Answer(RingSlot &slot) {
+  // Nobody reads it.
+  bedrock::Store(slot.reply_payload(), fuse_statfs_out{});
+  co_return sizeof(fuse_statfs_out);
 }
 
 }  // namespace fusewire

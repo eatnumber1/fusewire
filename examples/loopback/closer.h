@@ -2,9 +2,9 @@
 #ifndef EXAMPLES_LOOPBACK_CLOSER_H_
 #define EXAMPLES_LOOPBACK_CLOSER_H_
 
+#include <list>
 #include <memory>
 #include <optional>
-#include <vector>
 
 #include "absl/base/nullability.h"
 #include "absl/base/thread_annotations.h"
@@ -41,11 +41,11 @@ class Closer {
   // What the thread does.
   void Run() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_);
   // Waits for descriptors. None once the end has come and all are closed.
-  std::vector<bedrock::FileDescriptor> Next()
+  std::list<bedrock::FileDescriptor> Next()
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_);
 
   absl::Mutex mutex_;
-  std::vector<bedrock::FileDescriptor> waiting_ ABSL_GUARDED_BY(mutex_);
+  std::list<bedrock::FileDescriptor> waiting_ ABSL_GUARDED_BY(mutex_);
   bool ending_ ABSL_GUARDED_BY(mutex_) = false;
   // Last: it uses the members above until it is joined.
   std::optional<bedrock::Thread> thread_;

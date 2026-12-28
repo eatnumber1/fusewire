@@ -31,8 +31,8 @@
 #include "absl/status/status_macros.h"
 #include "absl/status/statusor.h"
 #include "absl/synchronization/mutex.h"
-#include "bedrock/blocking_pool.h"
 #include "bedrock/fd.h"
+#include "bedrock/not_held.h"
 #include "bedrock/status.h"
 #include "bedrock/syscalls.h"
 #include "bedrock/unforked_memory.h"
@@ -236,19 +236,27 @@ co::Co<absl::Status> DeviceMessages::ServeThoseThere(size_t thread) {
     if (SharedEvent end = own.of_request.Current()) {
       absl::Status ended = co_await end->Wait();
       if (!ended.ok()) co_return ended;
-      continue;
+    } else {
+      // Before the co_await, which may let another of the thread come here.
+      own.of_request.Begin();
+      absl::StatusOr<bool> one = co_await ServeOne(own, own.of_request, served);
+      if (!one.ok()) co_return one.status();
     }
-    // Before the co_await, which may let another of the thread come here.
-    own.of_request.Begin();
-    absl::StatusOr<bool> one = co_await ServeOne(own, own.of_request, served);
-    if (!one.ok()) co_return one.status();
   }
   // Nobody reads one from before the call after this, but somebody may still
   // serve what was read before.
+  co_return co_await ThoseUnderWayEnd();
+}
+
+co::Co<absl::Status> DeviceMessages::ThoseUnderWayEnd() const {
   size_t reader = 0;
-  while (SharedEvent end = NextUnderWay(reader)) {
+  // Not in the condition of the loop: clang would merge the ways out of it, and
+  // the proof that this does bounded work would see a loop without a co_await.
+  SharedEvent end = NextUnderWay(reader);
+  while (end != nullptr) {
     absl::Status ended = co_await end->Wait();
     if (!ended.ok()) co_return ended;
+    end = NextUnderWay(reader);
   }
   co_return absl::OkStatus();
 }

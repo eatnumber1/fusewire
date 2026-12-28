@@ -51,7 +51,8 @@ int NoRing() { return -EOPNOTSUPP; }
 
 }  // namespace
 
-RequestServer::~RequestServer() = default;
+SlotServer::~SlotServer() = default;
+bool RequestServer::ForgetsFirst(const RingSlot &) const { return false; }
 
 RingSlot::RingSlot(const bedrock::FileDescriptor &device, uint16_t queue,
                    size_t payload_size)
@@ -88,7 +89,7 @@ co::Co<absl::Status> RingSlot::ReplyErrno(int error) {
   co_return co_await Commit(-error, 0);
 }
 
-co::Co<absl::Status> RingSlot::Serve(RequestServer &server) {
+co::Co<absl::Status> RingSlot::Serve(SlotServer &server) {
   absl::Status next = co_await Register();
   while (next.ok()) {
     if (header_.opcode == FUSE_NOTIFY_REPLY) {

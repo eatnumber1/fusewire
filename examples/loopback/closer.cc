@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #include "examples/loopback/closer.h"
 
+#include <list>
 #include <memory>
 #include <utility>
-#include <vector>
 
 #include "absl/base/nullability.h"
 #include "absl/base/thread_annotations.h"
@@ -41,7 +41,7 @@ void Closer::Run() {
   }
 }
 
-std::vector<bedrock::FileDescriptor> Closer::Next() {
+std::list<bedrock::FileDescriptor> Closer::Next() {
   absl::MutexLock lock(mutex_);
   auto due = [this]() ABSL_SHARED_LOCKS_REQUIRED(mutex_) {
     return ending_ || !waiting_.empty();
