@@ -37,6 +37,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -713,6 +714,14 @@ absl::Status RecordOnInit(Script &script, bool fails) {
   if (fails) return InternalErrorBuilder() << "on_init failed";
   return absl::OkStatus();
 }
+
+// A server can't leave out the ProcDir: Killed would always say no, unnoticed.
+static_assert(!std::is_constructible_v<SessionLoop, MessageSource &, uint64_t &,
+                                       ReplySink &, RequestHandler &,
+                                       TerminationFlag &>);
+static_assert(std::is_constructible_v<SessionLoop, MessageSource &, uint64_t &,
+                                      ReplySink &, RequestHandler &,
+                                      TerminationFlag &, ProcDir>);
 
 // Runs a SessionLoop over `script`; returns Run()'s result.
 absl::Status RunLoop(Script &script, bool set_callback = true,
