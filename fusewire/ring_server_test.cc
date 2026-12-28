@@ -80,7 +80,9 @@ class CpuRecorder final : public RequestServer {
     served_.Record();
     co_return size_t{0};
   }
-  void Forget(std::span<const dcfs::ForgetOne>) override {}
+  co::Co<absl::Status> Forget(std::span<const dcfs::ForgetOne>) override {
+    co_return absl::OkStatus();
+  }
 
   absl::btree_set<int> WaitFor(size_t count) { return served_.WaitFor(count); }
 
@@ -140,7 +142,9 @@ class InterruptRecorder final : public RequestServer {
     }
     co_return size_t{0};
   }
-  void Forget(std::span<const dcfs::ForgetOne>) override {}
+  co::Co<absl::Status> Forget(std::span<const dcfs::ForgetOne>) override {
+    co_return absl::OkStatus();
+  }
 
   absl::btree_set<int> WaitForCancelled(size_t count) {
     return cancelled_.WaitFor(count);
@@ -180,7 +184,9 @@ class Holder final : public RequestServer {
     if (!waited.ok()) co_return waited;
     co_return size_t{0};
   }
-  void Forget(std::span<const dcfs::ForgetOne>) override {}
+  co::Co<absl::Status> Forget(std::span<const dcfs::ForgetOne>) override {
+    co_return absl::OkStatus();
+  }
 
   void WaitFor(size_t count) ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
     absl::MutexLock lock(mutex_);

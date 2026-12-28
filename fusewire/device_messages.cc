@@ -206,7 +206,11 @@ co::Co<absl::StatusOr<bool>> DeviceMessages::ServeOne(Thread &thread,
   while (true) {
     auto lot =
         forgets.first(std::min(forgets.size(), kForgetsInOneGo - served));
-    if (!lot.empty()) server_.Forget(lot);
+    if (!lot.empty()) {
+      // Shielded, as below.
+      absl::Status told = co_await co::Shielded(server_.Forget(lot));
+      bedrock::LogIfFailed(told, "what follows a forget");
+    }
     served += lot.size();
     forgets = forgets.subspan(lot.size());
     if (forgets.empty() && served < kForgetsInOneGo) co_return true;

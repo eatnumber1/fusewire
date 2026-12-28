@@ -14,6 +14,7 @@
 #include <memory>
 #include <span>
 #include <utility>
+#include <vector>
 
 #include "absl/base/nullability.h"
 #include "absl/synchronization/mutex.h"
@@ -45,10 +46,11 @@ class KernelHolds {
   // count together, because they have only the number. `type` is the file type
   // that the reply gives it, as S_IFREG.
   void AddLookup(uint64_t id, mode_t type, absl_nonnull NodeRef<Node> node);
-  // Takes back lookups, and lets go of each node that has none left. They are
+  // Takes back lookups, and gives up each node that has none left. They are
   // taken one after another: another thread may see one forgotten and the next
-  // not yet, and may add a lookup of a node that this has just let go of.
-  void Forget(std::span<const dcfs::ForgetOne> forgets);
+  // not yet, and may add a lookup of a node that this has just given up.
+  std::vector<absl_nonnull NodeRef<Node>> Forget(
+      std::span<const dcfs::ForgetOne> forgets);
   // The node numbered `id`, or null if the kernel holds none.
   absl_nullable NodeRef<Node> FindNode(uint64_t id) const;
 
@@ -99,12 +101,11 @@ void KernelHolds<Node, OpenFile>::AddLookup(uint64_t id, mode_t type,
 }
 
 template <typename Node, typename OpenFile>
-void KernelHolds<Node, OpenFile>::Forget(
+std::vector<absl_nonnull NodeRef<Node>> KernelHolds<Node, OpenFile>::Forget(
     std::span<const dcfs::ForgetOne> forgets) {
+  std::vector<absl_nonnull NodeRef<Node>> gone;
+  gone.reserve(forgets.size());
   for (const dcfs::ForgetOne &forget : forgets) {
-    // Destroyed after the lock: what a file system does there is its own
-    // affair.
-    absl_nullable NodeRef<Node> gone;
     auto &shard = nodes_.Of(forget.nodeid);
     absl::MutexLock lock(shard.mutex);
     HeldNode *held = shard.value.Find(forget.nodeid);
@@ -113,9 +114,10 @@ void KernelHolds<Node, OpenFile>::Forget(
       held->lookups -= forget.nlookup;
       continue;
     }
-    gone = std::move(held->node);
+    gone.push_back(std::move(held->node));
     shard.value.Take(forget.nodeid);
   }
+  return gone;
 }
 
 template <typename Node, typename OpenFile>

@@ -259,9 +259,16 @@ nothing happened.
 `ForgetsFirst` is asked before each request, with its header. If it says yes,
 the thread first reads and serves every forget that waits on `/dev/fuse`. Then
 it waits until the other threads are done with those that they had read, while
-its other coroutines run. That costs the request at least one system call. So a file system says yes
-only while it has something that a forget would change, and only for an operation
-that would show it.
+its other coroutines run. That costs the request at least one system call. So a
+file system says yes only while it has something that a forget would change, and
+only for an operation that would show it.
+
+`Forgotten` is where a file system does what follows from a forget. It gets the
+nodes that the kernel holds no more, once for each message or for each 64 of a
+long one, so it can deal with them together. It is a coroutine and may wait for
+the disk. "Served", above, includes its end. So it must not wait for a request,
+which may be waiting for it. Without it a node just goes, when its last user has
+let go of it.
 
 ### Who reads `/dev/fuse`
 

@@ -7,6 +7,7 @@
 // nor what a socket gives to a read(2).
 #include "fusewire/device_messages.h"
 
+#include <asm-generic/errno.h>
 #include <fcntl.h>
 #include <linux/fuse.h>
 #include <sys/socket.h>
@@ -26,6 +27,7 @@
 #include <utility>
 #include <vector>
 
+#include "absl/base/nullability.h"
 #include "absl/status/status.h"
 #include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
@@ -40,6 +42,7 @@
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "ringwork/co.h"
+#include "ringwork/event.h"
 #include "ringwork/io.h"
 #include "ringwork/testonly/fake_io.h"
 #include "ringwork/turns.h"
@@ -76,16 +79,23 @@ class ForgetRecorder final : public RequestServer {
   std::vector<std::pair<uint64_t, uint64_t>> forgets;
   // How many requests came.
   int requests = 0;
+  // What it waits for after each part of the forgets, unless null.
+  co::Event *absl_nullable go_on = nullptr;
+  // What it returns if it does not wait.
+  absl::Status status;
 
   bool ForgetsFirst(const RingSlot &) const override { return true; }
   co::Co<absl::StatusOr<size_t>> Serve(RingSlot &) override {
     ++requests;
     co_return bedrock::ErrnoToStatus(ENOSYS, "there is no ring here");
   }
-  void Forget(std::span<const dcfs::ForgetOne> forgotten) override {
+  co::Co<absl::Status> Forget(
+      std::span<const dcfs::ForgetOne> forgotten) override {
     for (const dcfs::ForgetOne &each : forgotten) {
       forgets.emplace_back(each.nodeid, each.nlookup);
     }
+    if (go_on == nullptr) co_return status;
+    co_return co_await go_on->Wait();
   }
 };
 
@@ -293,6 +303,46 @@ TEST_F(DeviceMessagesTest, ACallerWaitsForAMessageThatIsBeingRead) {
   }
 }
 
+// No proof tried, as at the top.
+TEST_F(DeviceMessagesTest, ACallerWaitsForWhatTheServerDoesAfterAForget) {
+  co::Event go_on;
+  server_.go_on = &go_on;
+  Send(FUSE_FORGET, Raw(fuse_forget_in{.nlookup = kLookups}));
+  co::Request<absl::Status> reader(io_, messages_.Serve(0));
+  reader.Start();
+  ASSERT_THAT(server_.forgets, SizeIs(1));
+  co::FakeIo other;
+  co::Request<absl::Status> caller(other, messages_.ServeThoseThere(1));
+  caller.Start();
+  // Nobody else has it.
+  reader.Cancel();
+  io_.inbox().FinishAnswered();
+  EXPECT_THAT(reader.result(), Eq(std::nullopt));
+  EXPECT_THAT(caller.result(), Eq(std::nullopt));
+  go_on.Set();
+  io_.inbox().FinishAnswered();
+  RunAll();
+  other.inbox().FinishAnswered();
+  EXPECT_THAT(caller.result(), Optional(IsOk()));
+  // As it was cancelled, once it waits for the device.
+  EXPECT_THAT(reader.result(),
+              Optional(ResultOf(&bedrock::StatusToErrno, Eq(ECANCELED))));
+}
+
+// No proof tried, as at the top.
+TEST_F(DeviceMessagesTest, AServerThatFailsAfterAForgetGetsTheNext) {
+  server_.status = bedrock::ErrnoToStatus(EUCLEAN, "a disk's");
+  co::Request<absl::Status> reader(io_, messages_.Serve(0));
+  reader.Start();
+  for (size_t forgets : {size_t{1}, size_t{2}}) {
+    Send(FUSE_FORGET, Raw(fuse_forget_in{.nlookup = kLookups}));
+    io_.Finish(0);
+    EXPECT_THAT(server_.forgets, SizeIs(forgets));
+    ASSERT_THAT(io_.in_flight(), Eq(1));
+  }
+  io_.FinishWith(0, -ENOMEM);
+}
+
 TEST_F(DeviceMessagesTest, ABatchLetsOthersRunBetweenItsParts) {
   SendBatch(kForgetsOfMany);
   co::Request<absl::Status> request(io_, messages_.Serve(0));
@@ -406,11 +456,10 @@ TEST_F(DeviceMessagesTest, ManyMessagesLetOthersRunBetweenThem) {
   for (size_t before = 0; server_.forgets.size() < kMany;) {
     ASSERT_THAT(server_.forgets.size(), Gt(before));
     before = server_.forgets.size();
-    ASSERT_THAT(io_.in_flight(), Eq(1));
-    io_.Finish(0);
+    RunOnce();
   }
   kernel_ = bedrock::FileDescriptor();
-  io_.Finish(0);
+  RunAll();
 }
 
 TEST_F(DeviceMessagesTest, ARequestThatBelongsOnARingIsAnsweredEio) {

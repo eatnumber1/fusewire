@@ -195,7 +195,9 @@ class ReadlinkServer final : public RequestServer {
     std::ranges::copy(kTarget, slot.reply_payload().begin());
     co_return kTarget.size();
   }
-  void Forget(std::span<const dcfs::ForgetOne>) override {}
+  co::Co<absl::Status> Forget(std::span<const dcfs::ForgetOne>) override {
+    co_return absl::OkStatus();
+  }
 };
 
 TEST_F(RingSlotTest, ServeRepliesToEachRequestUntilTheConnectionEnds) {
@@ -227,7 +229,9 @@ class WaitingServer final : public RequestServer {
     if (!waited.ok()) co_return waited;
     co_return size_t{0};
   }
-  void Forget(std::span<const dcfs::ForgetOne>) override {}
+  co::Co<absl::Status> Forget(std::span<const dcfs::ForgetOne>) override {
+    co_return absl::OkStatus();
+  }
 
   void GoOn() { go_on_.Set(); }
 
