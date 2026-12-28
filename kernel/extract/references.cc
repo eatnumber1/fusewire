@@ -2,7 +2,6 @@
 #include "kernel/extract/references.h"
 
 #include <algorithm>
-#include <cstddef>
 #include <cstdint>
 #include <iterator>
 #include <memory>
@@ -15,7 +14,6 @@
 
 #include "absl/algorithm/container.h"
 #include "absl/base/nullability.h"
-#include "absl/container/btree_map.h"
 #include "absl/container/btree_set.h"
 #include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
@@ -24,13 +22,12 @@
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/Decl.h"
 #include "clang/AST/Expr.h"
-#include "clang/AST/OperationKinds.h"
 #include "clang/AST/Stmt.h"
 #include "clang/AST/Type.h"
-#include "clang/Analysis/CFG.h"
 #include "kernel/extract/counted_code.h"
 #include "kernel/extract/kinds.h"
 #include "kernel/extract/path_body.h"
+#include "kernel/extract/path_runner.h"
 #include "kernel/extract/path_state.h"
 #include "kernel/extract/program.h"
 #include "llvm/Support/Casting.h"
@@ -54,84 +51,6 @@ constexpr int kMaxTaken = 3;
 // No pointer is longer: a store of fewer bytes changes the one it is in.
 constexpr int64_t kPointerSize = 8;
 
-const Expr *absl_nullable ExprIn(const Stmt *absl_nullable s) {
-  return llvm::dyn_cast_or_null<Expr>(s);
-}
-
-// The expressions whose values are of no more use once `e` has one.
-std::vector<const Expr *> OperandsOf(const Expr *absl_nonnull e) {
-  std::vector<const Expr *> operands;
-  if (const auto *block = llvm::dyn_cast<clang::StmtExpr>(e)) {
-    operands.push_back(LastOf(block));
-  } else if (!llvm::isa<clang::InitListExpr>(e)) {
-    absl::c_transform(e->children(), std::back_inserter(operands), ExprIn);
-  }
-  std::erase(operands, nullptr);
-  return operands;
-}
-
-// Whether `block` ends with what goes its first way where its condition is not
-// 0, and its second where it is.
-bool GoesEitherWay(const clang::CFGBlock &block) {
-  const Stmt *s = block.getTerminatorStmt();
-  const auto *binary = llvm::dyn_cast_or_null<clang::BinaryOperator>(s);
-  return ExprIn(block.getLastCondition()) != nullptr &&
-         block.succ_size() == 2 &&
-         ((binary != nullptr && binary->isLogicalOp()) ||
-          llvm::isa<clang::IfStmt, clang::WhileStmt, clang::ForStmt,
-                    clang::DoStmt, clang::ConditionalOperator>(s));
-}
-
-// The initialiser of what is `at` bytes into a variable that `e` is the one
-// of, and what is left of `at`; null when that is no field of a struct.
-const Expr *absl_nullable InitialiserAt(const Expr *absl_nullable e,
-                                        int64_t at) {
-  while (const auto *list = llvm::dyn_cast_or_null<clang::InitListExpr>(e)) {
-    if (!list->getType()->isStructureType()) {
-      return nullptr;
-    }
-    e = nullptr;
-    unsigned index = 0;
-    for (const clang::FieldDecl *field :
-         list->getType()->getAsRecordDecl()->getDefinition()->fields()) {
-      if (field->isUnnamedBitField()) {
-        continue;
-      }
-      const Expr *init = list->getInit(index++);
-      int64_t start = OffsetOf(field);
-      if (start <= at &&
-          at < start + SizeOf(field->getType(), field->getASTContext())) {
-        e = init;
-        at -= start;
-        break;
-      }
-    }
-  }
-  return e;
-}
-
-// What `address`, in a variable at file scope, has.
-Val LoadStatic(const Val &address) {
-  const auto *var = llvm::dyn_cast<VarDecl>(address.decl);
-  const VarDecl *defined =
-      var == nullptr ? nullptr : var->getInitializingDeclaration();
-  if (defined == nullptr || !var->getType().isConstQualified()) {
-    return {};
-  }
-  const Expr *e = InitialiserAt(defined->getInit(), address.n);
-  if (e == nullptr) {
-    return {};
-  }
-  const Expr *value = e->IgnoreParenCasts();
-  if (const Expr *to = AddressedBy(value)) {
-    value = to->IgnoreParenCasts();
-  }
-  const auto *ref = llvm::dyn_cast<clang::DeclRefExpr>(value);
-  return ref != nullptr && llvm::isa<FunctionDecl>(ref->getDecl())
-             ? Val{.kind = Kind::kStatic, .decl = ref->getDecl()}
-             : Val{};
-}
-
 // Changes what `s` has of one object that a path has no more of.
 void End(Base &object) {
   object.first = 0;
@@ -152,57 +71,6 @@ bool HasReference(const State &s) {
   });
 }
 
-// Where the variable that `e` names is, or what it stands for.
-Val Name(State &s, const clang::DeclRefExpr *absl_nonnull e) {
-  if (const auto *one = llvm::dyn_cast<clang::EnumConstantDecl>(e->getDecl())) {
-    return Val::Int(one->getInitVal().getExtValue());
-  }
-  const auto *var = llvm::dyn_cast<VarDecl>(e->getDecl());
-  return var != nullptr && var->hasLocalStorage()
-             ? Val::At(s.LocalOf(var), 0)
-             : Val{.kind = Kind::kStatic, .decl = e->getDecl()};
-}
-
-// Where the member of a struct that `e` is, is.
-Val Member(const State &s, const clang::MemberExpr *absl_nonnull e) {
-  Val v = s.Get(e->getBase());
-  if (v.kind != Kind::kPointer && v.kind != Kind::kStatic) {
-    return v.kind == Kind::kWithin ? v : Val{};
-  }
-  v.n += OffsetOf(FieldOf(e));
-  return v;
-}
-
-// Puts the value of `e`, no list, in `to`.
-void InitialiseOne(State &s, PathCell to, const Expr *absl_nonnull e) {
-  if (llvm::isa<clang::ImplicitValueInitExpr>(e)) {
-    return;
-  }
-  Val v = s.Get(e);
-  s.frames.back().values.erase(e->IgnoreParens());
-  if (e->getType()->isRecordType() || e->getType()->isArrayType()) {
-    s.bases.at(to.first).zeroed = false;
-    return;
-  }
-  s.cells[to] = v.kind == Kind::kAny ? s.New() : v;
-}
-
-// Whether `a == b`, or `a != b` where not `equal`; not known for some.
-Val Compare(const State &s, const Val &a, const Val &b, bool equal) {
-  if (a.kind == Kind::kInt && b.kind == Kind::kInt) {
-    return Val::Int((a.n == b.n) == equal ? 1 : 0);
-  }
-  if (a.IsZero() || b.IsZero()) {
-    return s.TruthOf(a.IsZero() ? b : a, /*negate=*/equal);
-  }
-  return {};
-}
-
-// Whether `v` leads to memory.
-bool HasBase(const Val &v) {
-  return v.kind == Kind::kPointer || v.kind == Kind::kWithin;
-}
-
 // Whether `field`, at `cell`, may hold a reference that who frees the memory
 // may drop: one that was not yet dropped, in memory that others have.
 bool MayHoldAt(const State &s, PathCell cell, std::string_view field) {
@@ -211,10 +79,10 @@ bool MayHoldAt(const State &s, PathCell cell, std::string_view field) {
                          [&](const PathDebt &d) { return d.cell == cell; });
 }
 
-class Follower {
+class Follower : private PathRunner {
  public:
   Follower(CountedCode code, int max_steps)
-      : code_(std::move(code)), max_steps_(max_steps) {}
+      : PathRunner(max_steps, /*counts=*/false), code_(std::move(code)) {}
   References Follow();
 
  private:
@@ -224,20 +92,17 @@ class Follower {
     bool gave = false;   // it leaves one with its caller
     absl::btree_set<std::string> refused = {};
   };
-  // The end of a path through an expression or a function.
-  struct Outcome {
-    State state;
-    Val returned = {};
-  };
-  using Outcomes = std::vector<Outcome>;
   // Says what is known of what a function is given.
   using Known = absl::FunctionRef<void(State &, const std::vector<Val> &)>;
 
-  const clang::ASTContext &Context() const {
-    return running_.back()->getASTContext();
-  }
-  void Refuse(std::string_view why) {
+  void Refuse(std::string_view why) override {
     refusals_->insert(absl::StrCat(code_.WhereOf(running_.back()), ": ", why));
+  }
+  // Once it is known that it is not alone there is no more to learn: what this
+  // leads to is run again by who follows it (Report).
+  bool Refused() const override { return !refusals_->empty(); }
+  std::string WhereOf(const FunctionDecl *absl_nonnull f) const override {
+    return code_.WhereOf(f);
   }
 
   const Status &StatusOf(const FunctionDecl *absl_nonnull f);
@@ -247,49 +112,42 @@ class Follower {
   bool IsHeld(const Val &v);
   bool IsCarried(const State &s, const Val &v);
   bool Carries(const State &s, const Val &v);
-  void Escape(const Val &v);
+  void Escape(const Val &v) override;
 
-  Outcomes Run(const FunctionDecl *absl_nonnull f,
-               const std::vector<Val> &arguments, State s);
-  std::vector<State> RunBlock(State s, const clang::CFGBlock &block,
-                              const PathBody &body);
-  std::vector<State> Step(State s, const Stmt *absl_nonnull stmt,
-                          const PathBody &body);
-  std::vector<State> StepExpression(State s, const Expr *absl_nonnull e,
-                                    const PathBody &body);
-  void StepAssembly(State &s, const clang::AsmStmt *absl_nonnull assembly);
-
-  Val Evaluate(State &s, const Expr *absl_nonnull e);
-  Val EvaluateOther(State &s, const Expr *absl_nonnull e);
-
-  Val Element(State &s, const clang::ArraySubscriptExpr *absl_nonnull e);
-  Val Unary(State &s, const clang::UnaryOperator *absl_nonnull e);
-  Val Binary(State &s, const clang::BinaryOperator *absl_nonnull e);
-  Val Assign(State &s, const clang::BinaryOperator *absl_nonnull e);
-  Val Cast(State &s, const clang::CastExpr *absl_nonnull e);
-  void Declare(State &s, const VarDecl *absl_nonnull var);
-  void Initialise(State &s, PathCell to, const Expr *absl_nonnull e);
-  void InitialiseField(State &s, PathCell record,
-                       const clang::FieldDecl *absl_nonnull field,
-                       const Expr *absl_nonnull e);
-
-  Val Load(State &s, const Val &address, const Expr *absl_nonnull lvalue);
+  Val Load(State &s, const Val &address,
+           const Expr *absl_nonnull lvalue) override;
   void LoadRecord(const State &s, const Val &address,
                   const Expr *absl_nonnull lvalue);
   void LoadSent(State &s, PathCell cell,
                 const clang::FieldDecl *absl_nonnull field, Base &loaded);
-  // Stores `v`, of `type`, at `address`, `name` of a struct or empty.
   void Store(State &s, const Val &address, Val v, clang::QualType type,
-             const std::string &name);
+             const std::string &name) override;
   void StoreInMemory(State &s, const Val &address, const Val &v,
                      const std::string &name);
   void StoreInFile(State &s, const Val &v);
   void StoreSent(State &s, int object, const Val &v);
   void Hold(State &s, PathCell cell, const Val &v, const std::string &name);
+  void Assigning(State &s, const clang::BinaryOperator *absl_nonnull e,
+                 const Val &v) override {
+    if (code_.GivesFile(e)) {
+      StoreInFile(s, v);
+    }
+  }
+  void Initialised(State &s, PathCell cell, const Val &v,
+                   const std::string &name) override {
+    Hold(s, cell, v, name);
+  }
   void Change(State &s, int sent, bool fills);
   void Settle(State &s);
 
-  Outcomes Call(State s, const CallExpr *absl_nonnull e);
+  Outcomes Call(State s, const CallExpr *absl_nonnull e) override;
+  void Assembly(State &s, const std::vector<Val> &given) override {
+    if (absl::c_any_of(given, [&](const Val &v) { return Carries(s, v); })) {
+      Refuse("it gives a reference to assembly");
+    }
+    CallOther(s, given);
+  }
+  void Cleanup(State &s) override { CallOther(s, {}); }
   std::optional<Outcomes> CallKnown(State &s, std::string_view name,
                                     const CallExpr *absl_nonnull e,
                                     const std::vector<Val> &arguments);
@@ -312,15 +170,11 @@ class Follower {
   CountedCode code_;
   absl::btree_set<std::string> demanded_;  // the holders that were found
   absl::flat_hash_map<const FunctionDecl *, std::unique_ptr<Status>> statuses_;
-  absl::flat_hash_map<const FunctionDecl *, std::unique_ptr<PathBody>> bodies_;
   absl::flat_hash_set<const FunctionDecl *> escaped_;
   absl::btree_set<std::string> refused_;
 
-  // Of the function whose Status is found, and those it calls.
-  std::vector<const FunctionDecl *> running_;
+  // Of the function whose Status is found.
   absl::btree_set<std::string> *absl_nullable refusals_ = nullptr;
-  int steps_ = 0;
-  int max_steps_;
 };
 
 // The functions below call one another: a function is run where another calls
@@ -562,11 +416,11 @@ void Follower::Store(State &s, const Val &address, Val v, clang::QualType type,
   if (!s.IsLocal(address.base)) {
     StoreInMemory(s, address, v, name);
   }
-  int64_t end = address.n + SizeOf(type, Context());
+  int64_t size = SizeOf(type, Context());
   s.EraseCells([&](const auto &cell) {
     return cell.first.first == address.base &&
-           (within || (cell.first.second < end &&
-                       cell.first.second + kPointerSize > address.n));
+           (within ||
+            Overlaps(address.n, size, cell.first.second, kPointerSize));
   });
   if (within || type->isRecordType()) {
     s.bases.at(address.base).zeroed = false;
@@ -590,210 +444,6 @@ void Follower::Settle(State &s) {
     }
   }
   s.stored.clear();
-}
-
-// --- Expressions.
-
-Val Follower::Unary(State &s, const clang::UnaryOperator *absl_nonnull e) {
-  Val v = s.Get(e->getSubExpr());
-  switch (e->getOpcode()) {
-    case clang::UO_AddrOf:
-    case clang::UO_Deref:
-    case clang::UO_Extension:
-    case clang::UO_Plus:
-      return v;
-    case clang::UO_LNot:
-      return s.TruthOf(v, /*negate=*/true);
-    case clang::UO_Minus:
-      return v.kind == Kind::kInt ? Val::Int(-v.n) : Val{};
-    default:
-      if (e->isIncrementDecrementOp()) {
-        Store(s, v, {}, e->getType(), "");
-      }
-      return {};
-  }
-}
-
-Val Follower::Assign(State &s, const clang::BinaryOperator *absl_nonnull e) {
-  Val v = s.Get(e->getRHS());
-  if (v.kind == Kind::kAny) {
-    v = s.New();
-  }
-  if (code_.GivesFile(e)) {
-    StoreInFile(s, v);
-  }
-  const clang::MemberExpr *to = MemberOf(e->getLHS());
-  Store(s, s.Get(e->getLHS()), v, e->getType(),
-        to == nullptr ? "" : NameOfField(FieldOf(to)));
-  return v;
-}
-
-Val Follower::Binary(State &s, const clang::BinaryOperator *absl_nonnull e) {
-  if (e->getOpcode() == clang::BO_Assign) {
-    return Assign(s, e);
-  }
-  Val left = s.Get(e->getLHS());
-  Val right = s.Get(e->getRHS());
-  if (e->isCompoundAssignmentOp()) {
-    Store(s, left, {}, e->getType(), "");
-    return {};
-  }
-  if (e->getOpcode() == clang::BO_Comma) {
-    return right;
-  }
-  if (e->isEqualityOp()) {
-    return Compare(s, left, right, e->getOpcode() == clang::BO_EQ);
-  }
-  if (e->isAdditiveOp() && left.kind == Kind::kPointer &&
-      e->getLHS()->getType()->isPointerType()) {
-    std::optional<int64_t> by = ConstantOf(e->getRHS(), Context());
-    if (!by.has_value()) {
-      return {.kind = Kind::kWithin, .base = left.base};
-    }
-    int64_t size = SizeOf(e->getLHS()->getType()->getPointeeType(), Context());
-    left.n += (e->getOpcode() == clang::BO_Add ? *by : -*by) * size;
-    return left;
-  }
-  Escape(left);
-  Escape(right);
-  return {};
-}
-
-Val Follower::Cast(State &s, const clang::CastExpr *absl_nonnull e) {
-  const Expr *from = e->getSubExpr();
-  Val v = s.Get(from);
-  switch (e->getCastKind()) {
-    case clang::CK_LValueToRValue:
-      return Load(s, v, from);
-    case clang::CK_NullToPointer:
-      return Val::Int(0);
-    case clang::CK_IntegralToBoolean:
-    case clang::CK_PointerToBoolean:
-      return s.TruthOf(v, /*negate=*/false);
-    case clang::CK_IntegralCast:
-      // A narrower one may be 0 where it was not.
-      return v.kind == Kind::kInt || SizeOf(e->getType(), Context()) >=
-                                         SizeOf(from->getType(), Context())
-                 ? v
-                 : Val{};
-    case clang::CK_BitCast:
-    case clang::CK_NoOp:
-    case clang::CK_PointerToIntegral:
-    case clang::CK_IntegralToPointer:
-    case clang::CK_ArrayToPointerDecay:
-    case clang::CK_FunctionToPointerDecay:
-      return v;
-    default:
-      Escape(v);
-      return {};
-  }
-}
-
-Val Follower::Element(State &s,
-                      const clang::ArraySubscriptExpr *absl_nonnull e) {
-  Val v = s.Get(e->getBase());
-  std::optional<int64_t> index = ConstantOf(e->getIdx(), Context());
-  if (v.kind == Kind::kPointer && index.has_value()) {
-    v.n += *index * SizeOf(e->getType(), Context());
-    return v;
-  }
-  Escape(v);
-  return v.base >= 0 ? Val{.kind = Kind::kWithin, .base = v.base} : Val{};
-}
-
-// Of a kind that has no rule: its operands go where they are not followed.
-Val Follower::EvaluateOther(State &s, const Expr *absl_nonnull e) {
-  if (std::optional<int64_t> n = ConstantOf(e, Context())) {
-    return Val::Int(*n);
-  }
-  for (const Stmt *child : e->children()) {
-    if (const Expr *operand = ExprIn(child)) {
-      Escape(s.Get(operand));
-    }
-  }
-  return {};
-}
-
-Val Follower::Evaluate(State &s, const Expr *absl_nonnull e) {
-  if (const auto *ref = llvm::dyn_cast<clang::DeclRefExpr>(e)) {
-    return Name(s, ref);
-  }
-  if (const auto *member = llvm::dyn_cast<clang::MemberExpr>(e)) {
-    return Member(s, member);
-  }
-  if (const auto *element = llvm::dyn_cast<clang::ArraySubscriptExpr>(e)) {
-    return Element(s, element);
-  }
-  if (const auto *unary = llvm::dyn_cast<clang::UnaryOperator>(e)) {
-    return Unary(s, unary);
-  }
-  if (const auto *binary = llvm::dyn_cast<clang::BinaryOperator>(e)) {
-    return Binary(s, binary);
-  }
-  if (const auto *cast = llvm::dyn_cast<clang::CastExpr>(e)) {
-    return Cast(s, cast);
-  }
-  if (const auto *either = llvm::dyn_cast<clang::ConditionalOperator>(e)) {
-    Val v = s.Get(either->getTrueExpr());
-    return v.kind == Kind::kAny ? s.Get(either->getFalseExpr()) : v;
-  }
-  if (const auto *block = llvm::dyn_cast<clang::StmtExpr>(e)) {
-    const Expr *last = LastOf(block);
-    return last == nullptr ? Val{} : s.Get(last);
-  }
-  if (llvm::isa<clang::InitListExpr>(e)) {
-    return {};  // Initialise takes it
-  }
-  return EvaluateOther(s, e);
-}
-
-void Follower::InitialiseField(State &s, PathCell record,
-                               const clang::FieldDecl *absl_nonnull field,
-                               const Expr *absl_nonnull e) {
-  PathCell to = {record.first, record.second + OffsetOf(field)};
-  Initialise(s, to, e);
-  if (auto it = s.cells.find(to); it != s.cells.end()) {
-    Hold(s, to, it->second, NameOfField(field));
-  }
-}
-
-void Follower::Initialise(State &s, PathCell to, const Expr *absl_nonnull e) {
-  const auto *list = llvm::dyn_cast<clang::InitListExpr>(e->IgnoreParens());
-  if (list == nullptr) {
-    InitialiseOne(s, to, e);
-    return;
-  }
-  if (list->getType()->isScalarType()) {
-    InitialiseOne(s, to, list->getInit(0));
-    return;
-  }
-  if (const clang::FieldDecl *field = list->getInitializedFieldInUnion()) {
-    InitialiseField(s, to, field, list->getInit(0));
-    return;
-  }
-  if (const auto *record = list->getType()->getAsRecordDecl()) {
-    unsigned index = 0;
-    for (const clang::FieldDecl *field : record->getDefinition()->fields()) {
-      if (!field->isUnnamedBitField() && index < list->getNumInits()) {
-        InitialiseField(s, to, field, list->getInit(index++));
-      }
-    }
-    return;
-  }
-  for (const Expr *element : list->inits()) {
-    Initialise(s, to, element);
-    to.second += SizeOf(element->getType(), Context());
-  }
-}
-
-void Follower::Declare(State &s, const VarDecl *absl_nonnull var) {
-  // A new one each time (C11 6.2.4p6).
-  s.frames.back().locals.erase(var);
-  int base = s.LocalOf(var);
-  if (var->hasInit()) {
-    s.bases.at(base).zeroed = !var->getType()->isScalarType();
-    Initialise(s, {base, 0}, var->getInit());
-  }
 }
 
 // --- Calls.
@@ -898,32 +548,11 @@ Follower::Outcomes Follower::FinishOpen(State s,
   return out;
 }
 
-// The memory that who is given `arguments` has, where what variables of
-// functions have is no more known.
-absl::btree_set<int> Give(State &s, const std::vector<Val> &arguments) {
-  absl::btree_set<int> given;
-  for (const Val &v : arguments) {
-    if (HasBase(v)) {
-      given.insert(v.base);
-    }
-    for (int base : s.LocalsFrom(v)) {
-      for (const auto &[cell, in] : s.CellsOf(base)) {
-        if (HasBase(in)) {
-          given.insert(in.base);
-        }
-        s.cells.erase(cell);
-      }
-      s.bases.at(base).zeroed = false;
-    }
-  }
-  return given;
-}
-
 // A call of a function that is not followed: it may store in what it is given,
 // and others may run.
 Val Follower::CallOther(State &s, const std::vector<Val> &arguments) {
   Settle(s);
-  for (int base : Give(s, arguments)) {
+  for (int base : s.Give(arguments)) {
     if (int by = s.bases.at(base).sent_by; by >= 0) {
       Change(s, base, /*fills=*/false);
       s.bases.at(by).filled = s.bases.at(by).ended;
@@ -1025,212 +654,6 @@ Follower::Outcomes Follower::Call(State s, const CallExpr *absl_nonnull e) {
   Outcomes out;
   out.push_back({.state = std::move(s), .returned = returned});
   return out;
-}
-
-// --- Functions.
-
-std::vector<State> Follower::StepExpression(State s, const Expr *absl_nonnull e,
-                                            const PathBody &body) {
-  Outcomes outcomes;
-  if (const auto *call = llvm::dyn_cast<CallExpr>(e)) {
-    outcomes = Call(std::move(s), call);
-  } else {
-    Val v = Evaluate(s, e);
-    outcomes.push_back({.state = std::move(s), .returned = v});
-  }
-  std::vector<State> after;
-  for (Outcome &one : outcomes) {
-    auto &values = one.state.frames.back().values;
-    for (const Expr *operand : OperandsOf(e)) {
-      values.erase(operand->IgnoreParens());
-    }
-    values.erase(e);
-    // An arm that has no value is told from the one that was not taken.
-    if (body.arms.contains(e) && one.returned.kind == Kind::kAny) {
-      one.returned = one.state.New();
-    }
-    if (body.used.contains(e) && one.returned.kind != Kind::kAny) {
-      values[e] = one.returned;
-    }
-    after.push_back(std::move(one.state));
-  }
-  return after;
-}
-
-void Follower::StepAssembly(State &s,
-                            const clang::AsmStmt *absl_nonnull assembly) {
-  std::vector<Val> given;
-  for (const Stmt *child : assembly->children()) {
-    if (const Expr *operand = ExprIn(child)) {
-      given.push_back(s.Get(operand));
-      s.frames.back().values.erase(operand->IgnoreParens());
-    }
-  }
-  if (absl::c_any_of(given, [&](const Val &v) { return Carries(s, v); })) {
-    Refuse("it gives a reference to assembly");
-  }
-  CallOther(s, given);
-}
-
-// Runs one element of a block.
-std::vector<State> Follower::Step(State s, const Stmt *absl_nonnull stmt,
-                                  const PathBody &body) {
-  if (const Expr *e = ExprIn(stmt); e != nullptr && e == e->IgnoreParens()) {
-    return StepExpression(std::move(s), e, body);
-  }
-  if (const auto *decls = llvm::dyn_cast<clang::DeclStmt>(stmt)) {
-    for (const clang::Decl *d : decls->decls()) {
-      if (const auto *var = llvm::dyn_cast<VarDecl>(d)) {
-        Declare(s, var);
-      }
-    }
-  } else if (const auto *returns = llvm::dyn_cast<clang::ReturnStmt>(stmt)) {
-    if (const Expr *value = returns->getRetValue()) {
-      s.frames.back().returned = s.Get(value);
-      s.frames.back().values.clear();
-    }
-  } else if (const auto *assembly = llvm::dyn_cast<clang::AsmStmt>(stmt)) {
-    StepAssembly(s, assembly);
-  }
-  std::vector<State> after;
-  after.push_back(std::move(s));
-  return after;
-}
-
-// The states that `s` may be at the end of `block`.
-std::vector<State> Follower::RunBlock(State s, const clang::CFGBlock &block,
-                                      const PathBody &body) {
-  std::vector<State> states;
-  states.push_back(std::move(s));
-  for (const clang::CFGElement &element : block) {
-    std::vector<State> after;
-    for (State &one : states) {
-      if (++steps_ > max_steps_) {
-        Refuse("it has too many paths");
-        return {};
-      }
-      if (auto stmt = element.getAs<clang::CFGStmt>()) {
-        absl::c_move(Step(std::move(one), stmt->getStmt(), body),
-                     std::back_inserter(after));
-        continue;
-      }
-      if (element.getAs<clang::CFGCleanupFunction>()) {
-        CallOther(one, {});
-      }
-      after.push_back(std::move(one));
-    }
-    states = std::move(after);
-  }
-  return states;
-}
-
-// Forgets the variables of the function that runs whose value is of no more
-// use: `live` are the others.
-void Forget(State &s, const absl::flat_hash_set<const VarDecl *> &live) {
-  absl::erase_if(s.frames.back().locals, [&](const auto &local) {
-    return local.first->getType()->isScalarType() &&
-           !live.contains(local.first);
-  });
-}
-
-// Starts `f`, which is given `arguments`.
-void Enter(State &s, const FunctionDecl *absl_nonnull f,
-           const std::vector<Val> &arguments) {
-  s.frames.emplace_back();
-  for (size_t i = 0; i < f->getNumParams(); ++i) {
-    const VarDecl *parameter = f->getParamDecl(static_cast<unsigned>(i));
-    int base = s.LocalOf(parameter);
-    if (!parameter->getType()->isRecordType()) {
-      s.cells[{base, 0}] =
-          arguments[i].kind == Kind::kAny ? s.New() : arguments[i];
-    }
-  }
-}
-
-// Ends the function that runs, and gives what it returns.
-Val Return(State &s) {
-  Val returned = s.frames.back().returned;
-  absl::flat_hash_set<int> gone;
-  for (const auto &[var, base] : s.frames.back().locals) {
-    gone.insert(base);
-  }
-  s.frames.pop_back();
-  s.EraseCells(
-      [&](const auto &cell) { return gone.contains(cell.first.first); });
-  for (auto &[cell, v] : s.cells) {
-    if (gone.contains(v.base)) {
-      v = Val::NonZero();
-    }
-  }
-  return gone.contains(returned.base) ? Val{} : returned;
-}
-
-// Where `s` goes from the end of `block`.
-std::vector<std::pair<State, const clang::CFGBlock *>> Leave(
-    State s, const clang::CFGBlock &block) {
-  std::vector<std::pair<State, const clang::CFGBlock *>> to;
-  Val v;
-  if (const Expr *condition = ExprIn(block.getLastCondition())) {
-    v = s.Get(condition);
-    // `x ?: y` uses it after that.
-    if (!llvm::isa_and_nonnull<clang::BinaryConditionalOperator>(
-            block.getTerminatorStmt())) {
-      s.frames.back().values.erase(condition->IgnoreParens());
-    }
-  }
-  bool either = GoesEitherWay(block);
-  bool first = true;
-  for (const clang::CFGBlock::AdjacentBlock &next : block.succs()) {
-    State taken = s;
-    if (next.getReachableBlock() != nullptr &&
-        (!either || taken.Learn(v, first))) {
-      to.emplace_back(std::move(taken), next.getReachableBlock());
-    }
-    first = false;
-  }
-  return to;
-}
-
-Follower::Outcomes Follower::Run(const FunctionDecl *absl_nonnull f,
-                                 const std::vector<Val> &arguments, State s) {
-  std::unique_ptr<PathBody> &body = bodies_[f];
-  if (body == nullptr) {
-    body = PathBodyOf(f);
-  }
-  const PathBody &code = *body;
-  if (absl::c_linear_search(running_, f) || code.cfg == nullptr) {
-    Refuse(absl::StrCat("it calls ", code_.WhereOf(f),
-                        ", which calls it, or of which Clang builds no CFG"));
-    return {};
-  }
-  running_.push_back(f);
-  Enter(s, f, arguments);
-  Outcomes outcomes;
-  absl::flat_hash_set<std::string> seen;
-  std::vector<std::pair<State, const clang::CFGBlock *>> work;
-  work.emplace_back(std::move(s), &code.cfg->getEntry());
-  // Once it is known that it is not alone there is no more to learn: what this
-  // leads to is run again by who follows it (Report).
-  while (!work.empty() && refusals_->empty()) {
-    auto [state, block] = std::move(work.back());
-    work.pop_back();
-    Forget(state, code.live.at(block));
-    state.Rename();
-    if (!seen.insert(absl::StrCat(block->getBlockID(), " ", state.Key()))
-             .second) {
-      continue;
-    }
-    if (block == &code.cfg->getExit()) {
-      Val returned = Return(state);
-      outcomes.push_back({.state = std::move(state), .returned = returned});
-      continue;
-    }
-    for (State &one : RunBlock(std::move(state), *block, code)) {
-      absl::c_move(Leave(std::move(one), *block), std::back_inserter(work));
-    }
-  }
-  running_.pop_back();
-  return outcomes;
 }
 
 // Runs `f`, of which nothing but what `known` says is known.

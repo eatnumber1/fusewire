@@ -431,16 +431,39 @@ cc_test(
     ],
 )
 
+# Runs the paths through a function on abstract values.
+cc_library(
+    name = "path_runner_lib",
+    srcs = [
+        "path_body.cc",
+        "path_runner.cc",
+        "path_state.cc",
+    ],
+    hdrs = [
+        "path_body.h",
+        "path_runner.h",
+        "path_state.h",
+    ],
+    tags = ["clang_libraries"],
+    visibility = ["//visibility:private"],
+    deps = [
+        ":program_lib",
+        "//third_party/clang:analysis",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/base:nullability",
+        "@absl//absl/container:btree",
+        "@absl//absl/container:flat_hash_map",
+        "@absl//absl/container:flat_hash_set",
+        "@absl//absl/strings",
+    ],
+)
+
 # Whether an object that a count of references sends was always filled by then.
 cc_library(
     name = "references_lib",
     srcs = [
         "counted_code.cc",
         "counted_code.h",
-        "path_body.cc",
-        "path_body.h",
-        "path_state.cc",
-        "path_state.h",
         "references.cc",
     ],
     hdrs = ["references.h"],
@@ -448,6 +471,7 @@ cc_library(
     visibility = ["//visibility:private"],
     deps = [
         ":kinds_lib",
+        ":path_runner_lib",
         ":program_lib",
         "//third_party/clang:analysis",
         "@absl//absl/algorithm:container",
@@ -457,6 +481,43 @@ cc_library(
         "@absl//absl/container:flat_hash_set",
         "@absl//absl/functional:function_ref",
         "@absl//absl/strings",
+    ],
+)
+
+# Where on the io_uring ring each part of a request goes (ring.h).
+cc_library(
+    name = "ring_lib",
+    srcs = ["ring.cc"],
+    hdrs = ["ring.h"],
+    tags = ["clang_libraries"],
+    visibility = ["//visibility:private"],
+    deps = [
+        ":path_runner_lib",
+        ":program_lib",
+        "//third_party/clang:analysis",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/base:nullability",
+        "@absl//absl/container:btree",
+        "@absl//absl/container:flat_hash_set",
+        "@absl//absl/strings",
+    ],
+)
+
+cc_test(
+    name = "ring_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["ring_test.cc"],
+    tags = ["clang_libraries"],
+    deps = [
+        ":analysis_lib",
+        ":ring_lib",
+        "//third_party/clang:analysis",
+        "//third_party/clang:tooling",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
     ],
 )
 
@@ -756,6 +817,7 @@ cc_binary(
         ":inputs_lib",
         ":opcodes_lib",
         ":read_functions_lib",
+        ":ring_lib",
         ":survey_lib",
         ":table_lib",
         # No library that makes system calls: a change of one would run

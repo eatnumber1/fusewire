@@ -2,9 +2,9 @@
 //
 // How a request is split on the ring, for every request that the kernel's
 // source gives. The kernel copies the first argument to `op_in`, without
-// comparing its size with the field's, and the others to the payload
-// (fs/fuse/dev_uring.c: fuse_uring_args_to_ring). So a first argument must be
-// a struct that fits there: were it a string, a server that reads the payload
+// comparing its size with the field's, and the others to the payload: the
+// table's `ring` rows have that. So a first argument must be a struct that fits
+// there: were it a string, a server that reads the payload
 // alone would lose it. Environment: TABLE (kernel/extract/table.txt).
 #include <linux/fuse.h>
 
@@ -29,6 +29,8 @@ constexpr size_t kOpInSize = sizeof(fuse_uring_req_header::op_in);
 // The kernels before 6.14 have no ring.
 constexpr std::string_view kNoRing = "6.12.";
 constexpr int kFewestRows = 50;
+// The kernels of the table that have a ring: 6.18 and 7.3.
+constexpr int kRings = 2;
 
 // Whether the kernel puts the first argument of `in`, a row's arguments, whole
 // into `op_in`: `-` is no argument, `N[text]` is a struct of N bytes.
@@ -60,6 +62,28 @@ std::string_view InOf(std::string_view row) {
   return in[0];
 }
 
+// DecodeRingRequest reads the header from in_out, the struct from op_in and the
+// rest from the payload.
+TEST(RingSplitTest, EachPartIsWhereTheDecoderReadsIt) {
+  absl::StatusOr<std::string> table =
+      bedrock::ReadFileToString(dcfs::RequiredVariable("TABLE"));
+  ASSERT_TRUE(table.ok()) << table.status();
+  int rings = 0;
+  for (std::string_view row : absl::StrSplit(*table, '\n')) {
+    if (absl::StartsWith(row, "#") || !absl::StrContains(row, " ring fs/")) {
+      continue;
+    }
+    ++rings;
+    EXPECT_TRUE(absl::StrContains(
+        row,
+        " | in_out=in.h | op_in=in_args[0], where it has a size | "
+        "payload=in_args[1] and on, the last by pages with in_pages | "
+        "ring_ent_in_out=commit_id:in.h.unique,flags:0 | "))
+        << row;
+  }
+  EXPECT_EQ(rings, kRings);
+}
+
 TEST(RingSplitTest, EveryFirstArgumentIsAStructThatFitsOpIn) {
   absl::StatusOr<std::string> table =
       bedrock::ReadFileToString(dcfs::RequiredVariable("TABLE"));
@@ -81,7 +105,7 @@ TEST(RingSplitTest, EveryFirstArgumentIsAStructThatFitsOpIn) {
     EXPECT_TRUE(FirstFitsOpIn(InOf(row))) << row;
   }
   // Each kernel of the table that has a ring, and not a handful of its rows.
-  EXPECT_EQ(checked.size(), 2);
+  EXPECT_EQ(checked.size(), kRings);
   for (const auto &[kernel, rows] : checked) {
     EXPECT_GT(rows, kFewestRows) << kernel;
   }
