@@ -14,6 +14,20 @@ load("@bedrock//bedrock/proof:crux.bzl", "crux_module", "crux_run")
 load("@bedrock//bedrock/proof:verdict_test.bzl", "plant_source", "verdict_test")
 load("@rules_cc//cc:defs.bzl", "cc_library")
 
+# What fuse_wire.cc includes, and so each copy of it with a break.
+_FUSE_WIRE_DEPS = [
+    "//fusewire:fuse_wire",
+    "//fusewire:linux_uapi_fuse",
+    "@absl//absl/algorithm:container",
+    "@absl//absl/status",
+    "@absl//absl/status:status_macros",
+    "@absl//absl/status:statusor",
+    "@absl//absl/strings",
+    "@absl//absl/time",
+    "@bedrock//bedrock:span_of",
+    "@bedrock//bedrock:status",
+]
+
 def _defines(name_max):
     return ["NAME_MAX_LEN=%d" % name_max]
 
@@ -109,7 +123,7 @@ def canary(
     cc_library(
         name = name + "_plant_lib",
         srcs = [":" + name + "_plant"],
-        deps = ["//fusewire:fuse_wire", "@bedrock//bedrock:status"] + deps,
+        deps = _FUSE_WIRE_DEPS,
     )
     _harness(
         name,

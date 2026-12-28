@@ -23,6 +23,7 @@ kernel_facts_test(
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:files",
         "@bedrock//test/qemu:guest",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -56,6 +57,7 @@ kernel_facts_test(
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:files",
         "@bedrock//test/qemu:guest",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -81,8 +83,10 @@ kernel_facts_test(
         "//fusewire/testonly:fuse_init_offers",
         "//fusewire/testonly:raw_fuse",
         "//kernel/observed",
+        "@absl//absl/base:nullability",
         "@absl//absl/cleanup",
         "@absl//absl/container:btree",
+        "@absl//absl/container:fixed_array",
         "@absl//absl/status",
         "@absl//absl/status:status_macros",
         "@absl//absl/status:status_matchers",
@@ -99,6 +103,7 @@ kernel_facts_test(
         "@bedrock//bedrock/testonly:files",
         "@bedrock//bedrock/testonly:process",
         "@bedrock//test/qemu:guest",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -136,6 +141,7 @@ kernel_facts_test(
         "@bedrock//bedrock/testonly:files",
         "@bedrock//bedrock/testonly:syscalls_extra",
         "@bedrock//test/qemu:guest",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -157,6 +163,7 @@ kernel_facts_test(
         "//fusewire/testonly:raw_fuse",
         "@absl//absl/base:nullability",
         "@absl//absl/cleanup",
+        "@absl//absl/container:fixed_array",
         "@absl//absl/functional:function_ref",
         "@absl//absl/status",
         "@absl//absl/status:status_macros",
@@ -164,6 +171,7 @@ kernel_facts_test(
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
         "@bedrock//bedrock:backing_syscalls",
+        "@bedrock//bedrock:span_of",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock:syscalls_process",
@@ -171,6 +179,7 @@ kernel_facts_test(
         "@bedrock//bedrock/testonly:files",
         "@bedrock//bedrock/testonly:syscalls_extra",
         "@bedrock//test/qemu:guest",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -197,6 +206,7 @@ kernel_facts_test(
         "//fusewire/testonly:fuse_init_offers",
         "//fusewire/testonly:raw_fuse",
         "@absl//absl/algorithm:container",
+        "@absl//absl/base:nullability",
         "@absl//absl/cleanup",
         "@absl//absl/status",
         "@absl//absl/status:status_macros",
@@ -213,6 +223,7 @@ kernel_facts_test(
         "@bedrock//test/qemu:guest",
         "@bedrock//test/qemu:posix_acl",
         "@fsgauntlet//test/qemu:exported_handle",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -235,6 +246,7 @@ kernel_facts_test(
     rootfs = "@fsgauntlet//third_party/debian:rootfs_cthon04",
     deps = [
         "//fusewire:fuse_wire",
+        "//fusewire:linux_uapi_fuse",
         "//fusewire/testonly:raw_fuse",
         "@absl//absl/functional:function_ref",
         "@absl//absl/status",
@@ -245,6 +257,7 @@ kernel_facts_test(
         "@bedrock//bedrock:backing_syscalls",
         "@bedrock//bedrock:proc_status",
         "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:files",
         "@bedrock//test/qemu:guest",
@@ -252,6 +265,7 @@ kernel_facts_test(
         "@fsgauntlet//test/qemu:cthon04_fixture",
         "@fsgauntlet//test/qemu:kernel_facts_nfs_stack",
         "@fsgauntlet//test/qemu:nfs_server",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -296,6 +310,7 @@ kernel_facts_test(
         "@bedrock//bedrock/testonly:files",
         "@bedrock//test/qemu:guest",
         "@bedrock//test/qemu:mem_sampler_lib",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )

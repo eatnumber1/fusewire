@@ -59,6 +59,7 @@ ring_guest_test(
         "@bedrock//bedrock:thread",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
         "@ringwork//ringwork:co",
         "@ringwork//ringwork:event",
@@ -97,6 +98,7 @@ ring_guest_test(
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:files",
         "@fsgauntlet//test/qemu:exported_handle",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
         "@ringwork//ringwork:co",
         "@ringwork//ringwork:pool",
@@ -121,6 +123,7 @@ loop_guest_test(
         "@absl//absl/time",
         "@bedrock//bedrock:span_of",
         "@bedrock//bedrock:status",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -154,6 +157,7 @@ loop_guest_test(
         "@bedrock//bedrock/testonly:files",
         "@bedrock//bedrock/testonly:process",
         "@bedrock//bedrock/testonly:thread_at_fsuid",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -178,6 +182,7 @@ loop_guest_test(
         "@absl//absl/strings",
         "@absl//absl/time",
         "@bedrock//bedrock:status",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )
@@ -226,6 +231,7 @@ loop_guest_test(
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:files",
         "@bedrock//bedrock/testonly:wrapper_calls",
+        "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
 )

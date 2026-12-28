@@ -7,10 +7,6 @@ load("@bedrock//tools:style_checks.bzl", "style_findings_here")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
 load(":asserting.bzl", "with_assertions")
 
-# The headers of Clang come through //third_party/clang, whose targets export
-# none of their own.
-package(features = ["-layering_check"])
-
 exports_files(
     glob(["*.txt"]),
     visibility = ["//visibility:public"],
@@ -88,6 +84,8 @@ cc_test(
         ":inputs_lib",
         "@absl//absl/status",
         "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
         "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
@@ -218,6 +216,8 @@ cc_test(
     deps = [
         ":analysis_fixture",
         ":analysis_lib",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/container:btree",
         "@absl//absl/status:status_matchers",
         "@absl//absl/strings",
         "@googletest//:gtest",
@@ -253,6 +253,7 @@ cc_test(
     tags = ["clang_libraries"],
     deps = [
         ":analysis_fixture",
+        ":analysis_lib",
         "@absl//absl/strings",
         "@googletest//:gtest",
         "@googletest//:gtest_main",
@@ -331,6 +332,7 @@ cc_library(
         "@absl//absl/algorithm:container",
         "@absl//absl/base:nullability",
         "@absl//absl/container:btree",
+        "@absl//absl/container:flat_hash_map",
         "@absl//absl/container:flat_hash_set",
         "@absl//absl/status",
         "@absl//absl/status:status_macros",
@@ -370,6 +372,7 @@ cc_library(
         "//third_party/clang:tooling",
         "@absl//absl/container:btree",
         "@absl//absl/functional:function_ref",
+        "@absl//absl/status",
         "@absl//absl/status:status_macros",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
@@ -892,6 +895,7 @@ cc_library(
         "@absl//absl/status",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
+        "@absl//absl/strings:str_format",
     ],
 )
 
@@ -911,6 +915,7 @@ cc_test(
         "@absl//absl/status:status_matchers",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
+        "@absl//absl/strings:str_format",
         "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
