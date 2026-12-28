@@ -31,7 +31,7 @@ inline constexpr uint32_t kMinimumProtocolMinor = 41;
 // (fs/fuse/dev.c:fuse_dev_do_read, Linux v7.3-rc7), 80 bytes beyond.
 // Pinned: FuseReplyFactsTest.ABufferBelowTheLargestWriteIsEinval
 constexpr size_t ReadBufferSize(size_t page_size) {
-  constexpr size_t kBeyondMaxWrite = 4096;
+  constexpr size_t kBeyondMaxWrite = 4096;  // FUSE_BUFFER_HEADER_SIZE
   return (kMaxWritePages * page_size) + kBeyondMaxWrite;
 }
 

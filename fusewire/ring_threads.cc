@@ -42,12 +42,10 @@ std::vector<RingThread> PlanRingThreads(int possible,
 }
 
 absl::StatusOr<std::vector<RingThread>> RingThreadsHere() {
-  ABSL_ASSIGN_OR_RETURN(
-      std::string possible,
-      bedrock::ReadProcFile("/sys/devices/system/cpu/possible"));
-  ABSL_ASSIGN_OR_RETURN(int count, CountCpus(possible));
-  ABSL_ASSIGN_OR_RETURN(cpu_set_t mask,
-                        bedrock::syscalls::sched_getaffinity(0));
+  ASSIGN_OR_RETURN(std::string possible,
+                   bedrock::ReadProcFile("/sys/devices/system/cpu/possible"));
+  ASSIGN_OR_RETURN(int count, CountCpus(possible));
+  ASSIGN_OR_RETURN(cpu_set_t mask, bedrock::syscalls::sched_getaffinity(0));
   constexpr size_t kBits = std::numeric_limits<uint64_t>::digits;
   // What CPU_ISSET reads: -Wunsafe-buffer-usage refuses that macro.
   auto words = std::bit_cast<std::array<uint64_t, CPU_SETSIZE / kBits>>(mask);

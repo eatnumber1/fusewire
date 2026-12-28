@@ -118,7 +118,7 @@ enum Slot : int {
 constexpr int kTracked = kStage;
 // What kSync is in the run of a funnel member that waits for the reply.
 constexpr int64_t kWaiting = 2;
-constexpr int kInSizes = 4;
+constexpr int kInSizes = 4;  // the elements of in_args (fs/fuse/args.h)
 constexpr int kOutSizes = 2;
 constexpr std::array<std::string_view, kSlots> kSlotNames = {"opcode",
                                                              "in_numargs",
@@ -7057,7 +7057,7 @@ bool IsErrorTest(const FunctionDecl *absl_nonnull f) {
           clang::BuiltinType::ULong)) {
     return false;
   }
-  constexpr uint64_t kMaxErrno = 4095;
+  constexpr uint64_t kMaxErrno = 4095;  // include/linux/err.h, MAX_ERRNO
   const auto *ref = llvm::dyn_cast<clang::DeclRefExpr>(
       compared->getLHS()->IgnoreParenCasts());
   Expr::EvalResult first;

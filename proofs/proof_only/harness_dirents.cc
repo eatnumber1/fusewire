@@ -34,8 +34,8 @@
 namespace dcfs {
 namespace {
 
-constexpr int kTypeShift = 12;  // of S_IFMT, to a DT_ value
-constexpr uint32_t kTypes = 15;
+constexpr int kTypeShift = 12;   // of S_IFMT, to a DT_ value
+constexpr uint32_t kTypes = 15;  // the largest DT_ value of four bits
 #ifdef PLUS
 constexpr size_t kBeforeDirent = sizeof(fuse_entry_out);
 #else
@@ -68,6 +68,7 @@ uint32_t Any32(std::string_view what) {
   return static_cast<uint32_t>(CrucibleInt64(what.data()));
 }
 
+// What is less than a second.
 constexpr size_t kLargestNanoseconds = 999'999'999;
 
 timespec AnyTime() {

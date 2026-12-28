@@ -43,12 +43,12 @@ namespace {
 absl::StatusOr<CapabilitySet> CapabilitiesShown(
     const ProcDir &proc_dir, const absl::StatusOr<ProcCredentials> &proc,
     pid_t pid, uid_t uid, CapabilitySet wanted) {
-  ABSL_RETURN_IF_ERROR(proc.status());
+  RETURN_IF_ERROR(proc.status());
   if (proc->fsuid != uid) return CapabilitySet();
   CapabilitySet shown = CapabilitySet::FromKernel(
       proc->cap_effective.ToKernel() & wanted.ToKernel());
   if (shown.ToKernel() == 0) return shown;
-  ABSL_ASSIGN_OR_RETURN(bool shared, proc_dir.SharesMyUserNamespace(pid));
+  ASSIGN_OR_RETURN(bool shared, proc_dir.SharesMyUserNamespace(pid));
   if (!shared) return CapabilitySet();
   return shown;
 }
@@ -81,8 +81,8 @@ absl::StatusOr<bool> CapFsetidShown(const ProcDir &proc_dir,
                                     pid_t pid, uid_t uid) {
   CapabilitySet fsetid;
   fsetid.Add(CAP_FSETID);
-  ABSL_ASSIGN_OR_RETURN(CapabilitySet shown,
-                        CapabilitiesShown(proc_dir, proc, pid, uid, fsetid));
+  ASSIGN_OR_RETURN(CapabilitySet shown,
+                   CapabilitiesShown(proc_dir, proc, pid, uid, fsetid));
   return shown.Has(CAP_FSETID);
 }
 
@@ -99,16 +99,16 @@ absl::StatusOr<CapabilitySet> NamespacedCapabilitiesShownOver(
     const ProcDir &proc_dir, const absl::StatusOr<ProcCredentials> &proc,
     pid_t pid, uid_t uid, CapabilitySet wanted, uid_t file_uid,
     gid_t file_gid) {
-  ABSL_RETURN_IF_ERROR(proc.status());
+  RETURN_IF_ERROR(proc.status());
   if (proc->fsuid != uid) return CapabilitySet();
   CapabilitySet shown = CapabilitySet::FromKernel(
       proc->cap_effective.ToKernel() & wanted.ToKernel());
   if (shown.ToKernel() == 0) return shown;
-  ABSL_ASSIGN_OR_RETURN(bool shared, proc_dir.SharesMyUserNamespace(pid));
+  ASSIGN_OR_RETURN(bool shared, proc_dir.SharesMyUserNamespace(pid));
   if (shared) return CapabilitySet();
-  ABSL_ASSIGN_OR_RETURN(bool maps_owner, proc_dir.MapsUid(pid, file_uid));
+  ASSIGN_OR_RETURN(bool maps_owner, proc_dir.MapsUid(pid, file_uid));
   if (!maps_owner) return CapabilitySet();
-  ABSL_ASSIGN_OR_RETURN(bool maps_group, proc_dir.MapsGid(pid, file_gid));
+  ASSIGN_OR_RETURN(bool maps_group, proc_dir.MapsGid(pid, file_gid));
   if (maps_group) return shown;
   CapabilitySet of_the_owner_alone;
   if (shown.Has(CAP_FOWNER)) of_the_owner_alone.Add(CAP_FOWNER);
@@ -120,9 +120,9 @@ absl::StatusOr<bool> NamespacedCapFsetidShownOver(
     pid_t pid, uid_t uid, uid_t file_uid, gid_t file_gid) {
   CapabilitySet fsetid;
   fsetid.Add(CAP_FSETID);
-  ABSL_ASSIGN_OR_RETURN(CapabilitySet shown, NamespacedCapabilitiesShownOver(
-                                                 proc_dir, proc, pid, uid,
-                                                 fsetid, file_uid, file_gid));
+  ASSIGN_OR_RETURN(CapabilitySet shown,
+                   NamespacedCapabilitiesShownOver(proc_dir, proc, pid, uid,
+                                                   fsetid, file_uid, file_gid));
   return shown.Has(CAP_FSETID);
 }
 
@@ -193,7 +193,7 @@ absl::Status Caller::ReadMemory(uint64_t address, std::span<char> out) const {
            << "nothing readable at " << address << " in thread " << *pid
            << "'s memory";
   }
-  ABSL_RETURN_IF_ERROR(n.status());
+  RETURN_IF_ERROR(n.status());
   if (*n != out.size()) {
     return bedrock::OutOfRangeErrorBuilder()
            << "only " << *n << " of " << out.size() << " bytes readable at "

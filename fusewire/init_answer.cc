@@ -45,14 +45,14 @@ absl::StatusOr<size_t> AnswerInit(
     absl::FunctionRef<absl::StatusOr<dcfs::InitChoice>(const dcfs::InitOffer &)>
         choose) {
   std::vector<char> message(FUSE_MIN_READ_BUFFER);
-  ABSL_ASSIGN_OR_RETURN(size_t size, dcfs::ReadFuseDevice(device, message));
-  ABSL_ASSIGN_OR_RETURN(
+  ASSIGN_OR_RETURN(size_t size, dcfs::ReadFuseDevice(device, message));
+  ASSIGN_OR_RETURN(
       dcfs::DecodedRequest request,
       dcfs::DecodeDeviceMessage(std::span(message).first(size),
                                 dcfs::SessionState::kAwaitingInit));
   const auto *init = std::get_if<dcfs::InitRequest>(&request.body);
   RET_CHECK(init != nullptr) << "opcode " << request.header.opcode;
-  ABSL_ASSIGN_OR_RETURN(dcfs::InitChoice choice, choose(init->offer));
+  ASSIGN_OR_RETURN(dcfs::InitChoice choice, choose(init->offer));
   choice.grants.Grant(dcfs::InitFlag::kInitExt);
   choice.grants.Grant(dcfs::InitFlag::kParallelDirops);
   if (!choice.grants.Grant(dcfs::InitFlag::kOverIoUring)) {
@@ -66,7 +66,7 @@ absl::StatusOr<size_t> AnswerInit(
   std::array<struct iovec, 2> parts = {
       iovec{.iov_base = header.data(), .iov_len = header.size()},
       iovec{.iov_base = body.data(), .iov_len = body.size()}};
-  ABSL_RETURN_IF_ERROR(dcfs::WriteFuseDevice(device, parts));
+  RETURN_IF_ERROR(dcfs::WriteFuseDevice(device, parts));
   return SlotSize(choice.limits);
 }
 

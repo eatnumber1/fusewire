@@ -25,7 +25,7 @@ namespace {
 constexpr size_t kArguments = 4;  // the program, KIND, the table, the output
 constexpr size_t kKind = 1;
 constexpr size_t kTable = 2;
-constexpr size_t kOutput = 3;
+constexpr size_t kOutput = 3;  // the last of kArguments
 constexpr int kBadRow = 1;
 constexpr int kUsage = 2;
 

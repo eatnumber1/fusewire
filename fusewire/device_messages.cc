@@ -87,7 +87,7 @@ DeviceMessages::DeviceMessages(const bedrock::FileDescriptor &device,
       on_interrupt_(std::move(on_interrupt)) {}
 
 absl::Status DeviceMessages::Open() {
-  ABSL_ASSIGN_OR_RETURN(int flags, bedrock::syscalls::fcntl<F_GETFL>(device_));
+  ASSIGN_OR_RETURN(int flags, bedrock::syscalls::fcntl<F_GETFL>(device_));
   return bedrock::syscalls::fcntl<F_SETFL>(device_, flags | O_NONBLOCK);
 }
 
@@ -106,7 +106,7 @@ co::Co<absl::Status> DeviceMessages::Serve() {
 
 absl::Status DeviceMessages::ServeThoseThere() {
   while (true) {
-    ABSL_ASSIGN_OR_RETURN(bool one, ServeOne());
+    ASSIGN_OR_RETURN(bool one, ServeOne());
     if (!one) return absl::OkStatus();
   }
 }
@@ -119,13 +119,13 @@ absl::StatusOr<bool> DeviceMessages::ServeOne() {
     if (bedrock::StatusToErrno(read.status()) == EAGAIN) return false;
     return read.status();
   }
-  ABSL_RETURN_IF_ERROR(Take(buffer.first(*read)));
+  RETURN_IF_ERROR(Take(buffer.first(*read)));
   return true;
 }
 
 absl::Status DeviceMessages::Take(std::span<const char> message) {
-  ABSL_ASSIGN_OR_RETURN(dcfs::RequestHeader header,
-                        dcfs::DecodeRequestHeader(message));
+  ASSIGN_OR_RETURN(dcfs::RequestHeader header,
+                   dcfs::DecodeRequestHeader(message));
   absl::StatusOr<dcfs::DecodedRequest> decoded =
       dcfs::DecodeDeviceMessage(message, dcfs::SessionState::kInitialized);
   if (!decoded.ok()) {

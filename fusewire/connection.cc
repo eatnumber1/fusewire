@@ -36,18 +36,18 @@ absl::StatusOr<absl_nonnull std::unique_ptr<Connection>> Connection::Start(
         choose,
     RequestServer &server, co::ThreadPool &pool) {
   // AT_STATX_DONT_SYNC sends no request, which nobody would answer yet.
-  ABSL_ASSIGN_OR_RETURN(struct statx root,
-                        bedrock::BackingStatx(bedrock::DirFd::Cwd(), mountpoint,
-                                              AT_STATX_DONT_SYNC, STATX_TYPE));
-  ABSL_ASSIGN_OR_RETURN(ConnectionAbort abort,
-                        ConnectionAbort::Open(root.stx_dev_minor));
+  ASSIGN_OR_RETURN(struct statx root,
+                   bedrock::BackingStatx(bedrock::DirFd::Cwd(), mountpoint,
+                                         AT_STATX_DONT_SYNC, STATX_TYPE));
+  ASSIGN_OR_RETURN(ConnectionAbort abort,
+                   ConnectionAbort::Open(root.stx_dev_minor));
   // From here on its destructor ends the connection.
   auto connection = absl::WrapUnique(new Connection(device, std::move(abort)));
-  ABSL_ASSIGN_OR_RETURN(size_t payload_size, AnswerInit(device, choose));
-  ABSL_ASSIGN_OR_RETURN(std::vector<RingThread> plan, RingThreadsHere());
+  ASSIGN_OR_RETURN(size_t payload_size, AnswerInit(device, choose));
+  ASSIGN_OR_RETURN(std::vector<RingThread> plan, RingThreadsHere());
   connection->threads_.emplace(device, payload_size, server, pool,
                                connection->on_failure_);
-  ABSL_RETURN_IF_ERROR(connection->threads_->Start(plan));
+  RETURN_IF_ERROR(connection->threads_->Start(plan));
   return connection;
 }
 

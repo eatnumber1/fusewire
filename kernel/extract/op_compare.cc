@@ -50,8 +50,8 @@ struct VersionLess {
 constexpr size_t kKernelField = 0;
 constexpr size_t kWordField = 1;
 constexpr size_t kValueField = 2;
-constexpr size_t kNameField = 3;
-constexpr size_t kOpRowFields = 4;
+constexpr size_t kNameField = 3;    // where the row above has NAME
+constexpr size_t kOpRowFields = 4;  // those before the first `|`
 
 // The names of each value of one kernel's op rows.
 using Names = absl::btree_map<int64_t, absl::btree_set<std::string>>;

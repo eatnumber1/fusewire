@@ -38,6 +38,7 @@ using State = PathState;
 using Val = PathValue;
 using Kind = PathValue::Kind;
 
+// As in references.h: one that no kernel comes near.
 constexpr int kMaxSteps = 1'000'000;
 // What the two parameters are called in the names of what they lead to.
 constexpr std::string_view kRequest = "req";

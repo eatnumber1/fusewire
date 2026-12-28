@@ -100,6 +100,11 @@ build --dynamic_mode=off
 # The lint's: the old code is in dcfs, and the new in fusewire.
 build --@bedrock//tools/style_matchers:namespaces=dcfs,fusewire
 
+# The checks of the shared rules, on each target that is built (README.md, "The
+# rules"), and what they let pass.
+build --aspects=@bedrock//checks:defs.bzl%source_checks
+build --@bedrock//checks:exceptions=//:source_checks.txt
+
 test --test_output=errors
 
 # `--config=remote` and `--config=local`.
@@ -107,8 +112,8 @@ import %workspace%/buildbuddy.bazelrc
 
 try-import %workspace%/user.bazelrc
 
-# `bazel coverage //...` measures the code of fusewire/, with clang's own counters
-# (source-based coverage), by the tests on the host and in guests.
+# `bazel coverage //...` measures the code of fusewire/, with clang's own
+# counters (source-based coverage), by the tests on the host and in guests.
 coverage --combined_report=lcov
 coverage --instrumentation_filter=^//fusewire[/:]
 # Without these two Bazel takes the counters for gcov's and finds none.

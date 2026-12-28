@@ -3,6 +3,9 @@
 # For the notices of a release that links fusewire.
 exports_files(["LICENSE"])
 
+# What the checks of the shared rules let pass (.bazelrc).
+exports_files(["source_checks.txt"])
+
 # For //docs/rules:agents.
 exports_files(
     [

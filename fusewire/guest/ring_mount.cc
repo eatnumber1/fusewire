@@ -19,10 +19,10 @@ absl::StatusOr<bedrock::FileDescriptor> OpenDevice() {
 }
 
 absl::StatusOr<std::string> Mount(const bedrock::FileDescriptor &device) {
-  ABSL_ASSIGN_OR_RETURN(std::string mountpoint,
-                        bedrock::MakeTempDirectory(dcfs::TestTmp(), "ring"));
+  ASSIGN_OR_RETURN(std::string mountpoint,
+                   bedrock::MakeTempDirectory(dcfs::TestTmp(), "ring"));
   std::string data = bedrock::FuseMountData(device);
-  ABSL_RETURN_IF_ERROR(
+  RETURN_IF_ERROR(
       bedrock::BackingMount("ring", mountpoint, "fuse", 0, data.c_str()));
   return mountpoint;
 }

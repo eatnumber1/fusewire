@@ -269,7 +269,7 @@ class StatProgram {
   absl::Status Start(const sigset_t &unblocked,
                      std::optional<cpu_set_t> cpus = std::nullopt) {
     unblocked_ = unblocked;
-    ABSL_ASSIGN_OR_RETURN(
+    ASSIGN_OR_RETURN(
         bedrock::Thread thread,
         bedrock::Thread::Start({.name = "program", .affinity = cpus},
                                [this] { Run(); }));
@@ -335,7 +335,7 @@ class RingConnectionTest : public ::testing::Test {
 
   // Has the connection end, as a daemon's signal does.
   absl::Status Stop() {
-    ABSL_RETURN_IF_ERROR(bedrock::syscalls::eventfd_write(stop_, 1));
+    RETURN_IF_ERROR(bedrock::syscalls::eventfd_write(stop_, 1));
     return connection_->Serve(stop_);
   }
 
