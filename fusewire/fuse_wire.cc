@@ -193,6 +193,7 @@ fuse_open_out ToOpenOut(const OpenReply &open) {
   if (open.parallel_direct_writes) {
     out.open_flags |= FOPEN_PARALLEL_DIRECT_WRITES;
   }
+  if (open.keep_listing) out.open_flags |= FOPEN_CACHE_DIR | FOPEN_KEEP_CACHE;
   return out;
 }
 
