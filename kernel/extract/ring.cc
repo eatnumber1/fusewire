@@ -650,27 +650,14 @@ const clang::RecordDecl *absl_nullable ParameterOf(const FuseFunction &f,
   return nullptr;
 }
 
-// The functions that `f` leads to by calls, and itself; the names of those that
-// are not of fs/fuse go in `others`.
-absl::flat_hash_set<const FuseFunction *> LedToBy(
-    const FuseProgram &program, const FuseFunction &f,
-    absl::flat_hash_set<std::string> &others) {
-  absl::flat_hash_set<const FuseFunction *> led = {&f};
-  std::vector<const FuseFunction *> work = {&f};
-  while (!work.empty()) {
-    const FuseFunction &one = *work.back();
-    work.pop_back();
-    for (const clang::Stmt *s : one.stmts) {
+// Whether one of `led` calls the kernel's copy to user memory.
+bool CopiesToUser(const absl::flat_hash_set<const FuseFunction *> &led) {
+  return absl::c_any_of(led, [](const FuseFunction *absl_nonnull f) {
+    return absl::c_any_of(f->stmts, [](const clang::Stmt *absl_nonnull s) {
       const FunctionDecl *callee = CalleeOf(s);
-      const FuseFunction *ours = program.Ours(callee);
-      if (ours != nullptr && led.insert(ours).second) {
-        work.push_back(ours);
-      } else if (callee != nullptr && ours == nullptr) {
-        others.emplace(NameOf(callee));
-      }
-    }
-  }
-  return led;
+      return callee != nullptr && NameOf(callee) == "copy_to_user";
+    });
+  });
 }
 
 // Whether `f` itself has a request's header.
@@ -722,12 +709,9 @@ std::vector<std::string> RingRows(std::string_view kernel,
   // What those that have its header call.
   absl::flat_hash_set<const FuseFunction *> parts;
   for (const auto &f : program.functions()) {
-    absl::flat_hash_set<std::string> others;
-    absl::flat_hash_set<const FuseFunction *> led =
-        LedToBy(program, *f, others);
+    absl::flat_hash_set<const FuseFunction *> led = program.LedToBy(*f);
     if (ParameterOf(*f, "fuse_req") == nullptr ||
-        ParameterOf(*f, "fuse_ring_ent") == nullptr ||
-        !others.contains("copy_to_user")) {
+        ParameterOf(*f, "fuse_ring_ent") == nullptr || !CopiesToUser(led)) {
       continue;
     }
     if (HasHeader(*f)) {

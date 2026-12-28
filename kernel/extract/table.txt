@@ -154,6 +154,17 @@
 # path has a refusal instead. That fuse_copy_fill gives the state the next page
 # that the daemon reads into, or writes from, was read (user_memory_read.txt),
 # and so was the move of a page of a pipe (fuse_try_move_folio).
+#   KERNEL whole fs/fuse/dev.c:fuse_copy_args | WORDS, or fails
+#   KERNEL read FILE:FUNC | in.h | in_args, in order, the last by pages with
+#       in_pages | returns in.h.len, or fails
+# fuse_copy_args copies the bytes of each argument that it is given by those
+# functions, those of a request or of a reply. FUNC, which gives a request to a
+# read of /dev/fuse, copies by it the header and each argument of one request,
+# and returns the length that its header has. Both are derived from each path
+# through it, for each number of arguments, with and without pages
+# (read_request.h); a path that does otherwise makes a refusal of the row. What
+# is no request, an interrupt or a FORGET, has rows of its own. Taken for
+# granted: nobody else changes the request while it is copied.
 #   KERNEL FILE:FUNC reply#N if `COND` | then END | else END | for=NAME, NAME
 #   KERNEL FILE:FUNC reply#N holds if `COND` | for=NAME, NAME
 #   KERNEL rule NAME | FILE:FUNC FILE:FUNC | WORDS
@@ -522,6 +533,7 @@
 6.12.122 op    1048576 CUSE_INIT_BSWAP_RESERVED | derived=0 refused=0 hand-built=0 | no row names it
 6.12.122 op  436207616 FUSE_INIT_BSWAP_RESERVED | derived=0 refused=0 hand-built=0 | no row names it
 6.12.122 ops compared with -: no predecessor
+6.12.122 read fs/fuse/dev.c:fuse_dev_do_read | in.h | in_args, in order, the last by pages with in_pages | returns in.h.len, or fails
 6.12.122 rule answer-to-a-request | fs/fuse/dev.c:fuse_dev_do_write | the unique of an answer is that of a request that was read and is not answered; else the write of it is ENOENT
 6.12.122 rule backing-close-id | fs/fuse/passthrough.c:fuse_backing_close? fs/fuse/backing.c:fuse_backing_close? | FUSE_DEV_IOC_BACKING_CLOSE has an id that BACKING_OPEN gave and no close took; else it is EINVAL or ENOENT
 6.12.122 rule backing-open-depth | fs/fuse/passthrough.c:fuse_backing_open? fs/fuse/backing.c:fuse_backing_open? | the file system of its fd is stacked less deep than the max_stack_depth of the answer to INIT; else it is ELOOP
@@ -552,6 +564,7 @@
 6.12.122 rule readlink-length | fs/fuse/dir.c:fuse_readlink_page? fs/fuse/dir.c:fuse_readlink_folio? | the target READLINK is answered with is shorter than the page or folio it is for; else the answer is refused, and the readlink is EIO
 6.12.122 rule write-count-of-aio | fs/fuse/file.c:fuse_aio_complete_req | a WRITE of an asynchronous direct write is answered with no more bytes than it had; else the write is EIO
 6.12.122 rule write-count-through-the-cache | fs/fuse/file.c:fuse_perform_write | a WRITE of a write through the page cache is answered with all of its bytes; else the write stops there: it is short, or EIO where nothing was written before
+6.12.122 whole fs/fuse/dev.c:fuse_copy_args | the size of each argument at its value, in order, the last by pages with argpages, or fails
 6.12.122 whole fs/fuse/dev.c:fuse_copy_one | all of its bytes, in order, or fails
 6.12.122 whole fs/fuse/dev.c:fuse_copy_page | all of its bytes from its offset, in order, or the pipe is given them, or fails
 6.12.122 whole fs/fuse/dev.c:fuse_copy_pages | of each page, in order, from its offset, its length or what is left, until no byte or page is, or fails
@@ -850,6 +863,7 @@
 6.18.68 op    1048576 CUSE_INIT_BSWAP_RESERVED | derived=0 refused=0 hand-built=0 | no row names it
 6.18.68 op  436207616 FUSE_INIT_BSWAP_RESERVED | derived=0 refused=0 hand-built=0 | no row names it
 6.18.68 ops compared with 6.12.122 | added: FUSE_COPY_FILE_RANGE_64(53) | removed: none | renamed: none
+6.18.68 read fs/fuse/dev.c:fuse_dev_do_read | in.h | in_args, in order, the last by pages with in_pages | returns in.h.len, or fails
 6.18.68 ring fs/fuse/dev_uring.c:fuse_uring_copy_to_ring | in_out=in.h | op_in=in_args[0], where it has a size | payload=in_args[1] and on, the last by pages with in_pages | ring_ent_in_out=commit_id:in.h.unique,flags:0 | zero copy=-
 6.18.68 rule answer-to-a-request | fs/fuse/dev.c:fuse_dev_do_write | the unique of an answer is that of a request that was read and is not answered; else the write of it is ENOENT
 6.18.68 rule backing-close-id | fs/fuse/passthrough.c:fuse_backing_close? fs/fuse/backing.c:fuse_backing_close? | FUSE_DEV_IOC_BACKING_CLOSE has an id that BACKING_OPEN gave and no close took; else it is EINVAL or ENOENT
@@ -881,6 +895,7 @@
 6.18.68 rule readlink-length | fs/fuse/dir.c:fuse_readlink_page? fs/fuse/dir.c:fuse_readlink_folio? | the target READLINK is answered with is shorter than the page or folio it is for; else the answer is refused, and the readlink is EIO
 6.18.68 rule write-count-of-aio | fs/fuse/file.c:fuse_aio_complete_req | a WRITE of an asynchronous direct write is answered with no more bytes than it had; else the write is EIO
 6.18.68 rule write-count-through-the-cache | fs/fuse/file.c:fuse_perform_write | a WRITE of a write through the page cache is answered with all of its bytes; else the write stops there: it is short, or EIO where nothing was written before
+6.18.68 whole fs/fuse/dev.c:fuse_copy_args | the size of each argument at its value, in order, the last by pages with argpages, or fails
 6.18.68 whole fs/fuse/dev.c:fuse_copy_folio | all of its bytes from its offset, in order, or the pipe is given them, or fails
 6.18.68 whole fs/fuse/dev.c:fuse_copy_folios | of each page, in order, from its offset, its length or what is left, until no byte or page is, or fails
 6.18.68 whole fs/fuse/dev.c:fuse_copy_one | all of its bytes, in order, or fails
@@ -1191,6 +1206,7 @@
 7.3.9 op    1048576 CUSE_INIT_BSWAP_RESERVED | derived=0 refused=0 hand-built=0 | no row names it
 7.3.9 op  436207616 FUSE_INIT_BSWAP_RESERVED | derived=0 refused=0 hand-built=0 | no row names it
 7.3.9 ops compared with 6.18.68 | added: none | removed: none | renamed: none
+7.3.9 read fs/fuse/dev.c:fuse_dev_do_read | in.h | in_args, in order, the last by pages with in_pages | returns in.h.len, or fails
 7.3.9 ring fs/fuse/dev_uring.c:fuse_uring_copy_to_ring | in_out=in.h | op_in=in_args[0], where it has a size | payload=in_args[1] and on, the last by pages with in_pages | ring_ent_in_out=commit_id:in.h.unique,flags:0 | zero copy=flags:1, and a registered buffer in the place of the pages
 7.3.9 rule answer-to-a-request | fs/fuse/dev.c:fuse_dev_do_write | the unique of an answer is that of a request that was read and is not answered; else the write of it is ENOENT
 7.3.9 rule backing-close-id | fs/fuse/passthrough.c:fuse_backing_close? fs/fuse/backing.c:fuse_backing_close? | FUSE_DEV_IOC_BACKING_CLOSE has an id that BACKING_OPEN gave and no close took; else it is EINVAL or ENOENT
@@ -1222,6 +1238,7 @@
 7.3.9 rule readlink-length | fs/fuse/dir.c:fuse_readlink_page? fs/fuse/dir.c:fuse_readlink_folio? | the target READLINK is answered with is shorter than the page or folio it is for; else the answer is refused, and the readlink is EIO
 7.3.9 rule write-count-of-aio | fs/fuse/file.c:fuse_aio_complete_req | a WRITE of an asynchronous direct write is answered with no more bytes than it had; else the write is EIO
 7.3.9 rule write-count-through-the-cache | fs/fuse/file.c:fuse_perform_write | a WRITE of a write through the page cache is answered with all of its bytes; else the write stops there: it is short, or EIO where nothing was written before
+7.3.9 whole fs/fuse/dev.c:fuse_copy_args | the size of each argument at its value, in order, the last by pages with argpages, or fails
 7.3.9 whole fs/fuse/dev.c:fuse_copy_folio | all of its bytes from its offset, in order, or the pipe is given them, or fails; skip_folio_copy: none
 7.3.9 whole fs/fuse/dev.c:fuse_copy_folios | of each page, in order, from its offset, its length or what is left, until no byte or page is, or fails
 7.3.9 whole fs/fuse/dev.c:fuse_copy_one | all of its bytes, in order, or fails

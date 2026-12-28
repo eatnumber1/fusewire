@@ -90,7 +90,11 @@ class PathRunner {
                                          const PathValue & /*right*/) {
     return std::nullopt;
   }
-  // The same of an order between numbers that are not both known.
+  // What is left of `v`, a number that is not known, in a type with fewer bits.
+  virtual PathValue Narrowed(PathState & /*s*/, const PathValue & /*v*/) {
+    return {};
+  }
+  // As Added, of an order between numbers that are not both known.
   virtual std::optional<PathValue> Ordered(
       PathState & /*s*/, const clang::BinaryOperator *absl_nonnull /*e*/,
       const PathValue & /*left*/, const PathValue & /*right*/) {

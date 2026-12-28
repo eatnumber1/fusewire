@@ -19,7 +19,6 @@
 #include "absl/base/nullability.h"
 #include "absl/container/btree_map.h"
 #include "absl/container/btree_set.h"
-#include "absl/container/flat_hash_set.h"
 #include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/strip.h"
@@ -659,23 +658,15 @@ Val CopyRunner::CallOther(State &s, const FunctionDecl *absl_nullable callee,
 }
 
 bool CopyRunner::LeadsToACopy(const FuseFunction &f) const {
-  absl::flat_hash_set<const FuseFunction *> seen = {&f};
-  std::vector<const FuseFunction *> work = {&f};
-  while (!work.empty()) {
-    const FuseFunction &one = *work.back();
-    work.pop_back();
-    for (const clang::Stmt *stmt : one.stmts) {
-      const FunctionDecl *callee = CalleeOf(stmt);
-      if (const FuseFunction *ours = program_.Ours(callee)) {
-        if (seen.insert(ours).second) {
-          work.push_back(ours);
-        }
-      } else if (callee != nullptr && IsMemcpy(NameOf(callee))) {
-        return true;
-      }
-    }
-  }
-  return false;
+  return absl::c_any_of(
+      program_.LedToBy(f), [&](const FuseFunction *absl_nonnull one) {
+        return absl::c_any_of(
+            one->stmts, [&](const clang::Stmt *absl_nonnull s) {
+              const FunctionDecl *callee = CalleeOf(s);
+              return callee != nullptr && program_.Ours(callee) == nullptr &&
+                     IsMemcpy(NameOf(callee));
+            });
+      });
 }
 
 CopyRunner::Outcomes CopyRunner::Call(State s, const CallExpr *absl_nonnull e) {

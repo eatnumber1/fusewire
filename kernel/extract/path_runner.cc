@@ -553,7 +553,7 @@ Val PathRunner::Cast(State &s, const clang::CastExpr *absl_nonnull e) {
       return v.kind == Kind::kInt || to_size == from_size ||
                      (to_size > from_size && v.n == 0)
                  ? v
-                 : Val{};
+                 : Narrowed(s, v);
     }
     case clang::CK_BitCast:
     case clang::CK_NoOp:

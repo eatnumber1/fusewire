@@ -100,7 +100,6 @@ absl::StatusOr<ReadFunction> ParseDoes(std::string_view line,
       {"nothing", ReadFunction::Does::kNothing},
       {"copier", ReadFunction::Does::kCopier},
       {"inside", ReadFunction::Does::kInside},
-      {"amount", ReadFunction::Does::kAmount},
       {"rule", ReadFunction::Does::kRule}};
   ReadFunction read;
   auto kind = kinds.find(words[0]);

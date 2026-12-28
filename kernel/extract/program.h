@@ -80,6 +80,9 @@ class FuseProgram {
   // none, or null.
   const FuseFunction *absl_nullable Ours(
       const clang::FunctionDecl *absl_nullable f) const;
+  // The functions that `f` leads to by calls of a name, and itself.
+  absl::flat_hash_set<const FuseFunction *> LedToBy(
+      const FuseFunction &f) const;
 
  private:
   std::string root_;
