@@ -572,18 +572,36 @@ cc_library(
     ],
 )
 
+# What fs/fuse has to do with a count of references.
+cc_library(
+    name = "counted_code_lib",
+    srcs = ["counted_code.cc"],
+    hdrs = ["counted_code.h"],
+    tags = ["clang_libraries"],
+    visibility = ["//visibility:private"],
+    deps = [
+        ":kinds_lib",
+        ":path_runner_lib",
+        ":program_lib",
+        "//third_party/clang:analysis",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/base:nullability",
+        "@absl//absl/container:btree",
+        "@absl//absl/container:flat_hash_map",
+        "@absl//absl/container:flat_hash_set",
+        "@absl//absl/strings",
+    ],
+)
+
 # Whether an object that a count of references sends was always filled by then.
 cc_library(
     name = "references_lib",
-    srcs = [
-        "counted_code.cc",
-        "counted_code.h",
-        "references.cc",
-    ],
+    srcs = ["references.cc"],
     hdrs = ["references.h"],
     tags = ["clang_libraries"],
     visibility = ["//visibility:private"],
     deps = [
+        ":counted_code_lib",
         ":kinds_lib",
         ":path_runner_lib",
         ":program_lib",
@@ -958,6 +976,28 @@ cc_library(
 
 # Which nodes in replies the kernel counts as looked up (lookups.h).
 cc_library(
+    name = "reply_runner_lib",
+    srcs = ["reply_runner.cc"],
+    hdrs = ["reply_runner.h"],
+    tags = ["clang_libraries"],
+    visibility = ["//visibility:private"],
+    deps = [
+        ":opcodes_lib",
+        ":path_runner_lib",
+        ":program_lib",
+        ":written_lib",
+        "//third_party/clang:analysis",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/base:nullability",
+        "@absl//absl/container:btree",
+        "@absl//absl/container:flat_hash_map",
+        "@absl//absl/container:flat_hash_set",
+        "@absl//absl/functional:function_ref",
+        "@absl//absl/strings",
+    ],
+)
+
+cc_library(
     name = "lookups_lib",
     srcs = ["lookups.cc"],
     hdrs = ["lookups.h"],
@@ -969,14 +1009,13 @@ cc_library(
         ":outcomes_lib",
         ":path_runner_lib",
         ":program_lib",
+        ":reply_runner_lib",
         ":written_lib",
         "//third_party/clang:analysis",
         "@absl//absl/algorithm:container",
         "@absl//absl/base:nullability",
         "@absl//absl/container:btree",
-        "@absl//absl/container:flat_hash_map",
         "@absl//absl/container:flat_hash_set",
-        "@absl//absl/functional:function_ref",
         "@absl//absl/strings",
     ],
 )
