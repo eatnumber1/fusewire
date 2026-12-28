@@ -24,7 +24,7 @@ git_override(
 # same goes for it.
 git_override(
     module_name = "ringwork",
-    commit = "09d706763756f5b1d62c5a0f53f93d3f35950341",
+    commit = "0a9db70d7013f89355b04c795049abebd6dea5f3",
     remote = "https://github.com/eatnumber1/ringwork.git",
 )
 
