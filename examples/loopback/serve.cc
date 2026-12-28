@@ -1,22 +1,13 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #include "examples/loopback/serve.h"
 
-// include-cleaner attributes sigset_t to this header, and SIG_BLOCK to
-// <signal.h>, not <csignal>.
-#include <bits/types/sigset_t.h>
 #include <fcntl.h>
-#include <linux/stat.h>
-// NOLINTNEXTLINE(modernize-deprecated-headers): the declarations' header.
-#include <signal.h>
 #include <sys/mount.h>  // IWYU pragma: keep (MS_* macros)
 #include <sys/resource.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
-#include <array>
-#include <cerrno>
 #include <cstddef>
-#include <cstdint>
 #include <cstdlib>
 #include <memory>
 #include <optional>
@@ -24,7 +15,6 @@
 #include <utility>
 
 #include "absl/base/nullability.h"
-#include "absl/cleanup/cleanup.h"
 #include "absl/status/status.h"
 #include "absl/status/status_macros.h"
 #include "absl/status/statusor.h"
@@ -40,12 +30,9 @@
 #include "examples/loopback/mount_request.h"
 #include "examples/loopback/source_handles.h"
 #include "examples/loopback/source_nodes.h"
-#include "fusewire/connection.h"
+#include "examples/serve_mount.h"
 #include "fusewire/file_system.h"
-#include "fusewire/fuse_mount.h"
 #include "fusewire/fuse_wire.h"
-#include "fusewire/kernel_ring.h"
-#include "ringwork/pool.h"
 
 namespace loopback {
 namespace {
@@ -53,31 +40,7 @@ namespace {
 namespace syscalls = ::bedrock::syscalls;
 using ::bedrock::FileDescriptor;
 
-// The call of mount(2) that `request` is, with the options `data`.
-absl::Status CallMount(const MountRequest &request, const std::string &data) {
-  return syscalls::mount(request.name.c_str(), request.mountpoint,
-                         "fuse.loopback", request.flags, data.c_str());
-}
-
-// The id of the mount at `mountpoint`, which no later mount gets, unlike its
-// device number. It sends no request to a file system there, which may be
-// served by nobody.
-absl::StatusOr<uint64_t> MountAt(const std::string &mountpoint) {
-  ASSIGN_OR_RETURN(struct statx root,
-                   syscalls::statx(bedrock::DirFd::kCwd, mountpoint,
-                                   AT_STATX_DONT_SYNC, STATX_MNT_ID_UNIQUE));
-  return root.stx_mnt_id;
-}
-
-// Mounts the file system of `device`, and gives the mount's id.
-absl::StatusOr<uint64_t> Mount(const MountRequest &request,
-                               const FileDescriptor &device) {
-  std::array<std::string, 2> options = {"default_permissions", "allow_other"};
-  RETURN_IF_ERROR(CallMount(
-      request, dcfs::FuseMountData(options, syscalls::FuseDeviceOption(device),
-                                   syscalls::getuid(), syscalls::getgid())));
-  return MountAt(request.mountpoint);
-}
+constexpr char kType[] = "fuse.loopback";
 
 // Leaves the terminal and the standard streams of whoever started the program:
 // they may wait for the streams' end.
@@ -114,8 +77,9 @@ absl::StatusOr<FileDescriptor> GoToBackground() {
       });
 }
 
-// Lets the process that waits in GoToBackground end.
-absl::Status TellServed(const FileDescriptor &parent) {
+// Lets the process that waits in GoToBackground end. `parent` is the socket to
+// it.
+absl::Status TellServed(FileDescriptor parent) {
   RETURN_IF_ERROR(LeaveCaller());
   // It may have been killed meanwhile, which is no reason to stop.
   constexpr char kServed = 1;
@@ -139,31 +103,6 @@ absl::Status RaiseFileLimit() {
                              {.rlim_cur = files, .rlim_max = files});
 }
 
-// Blocks the termination signals, for the threads that start later too, and
-// gives a descriptor that is readable once one has come.
-absl::StatusOr<FileDescriptor> BlockTerminationSignals() {
-  sigset_t signals = {};
-  for (int signal : {SIGHUP, SIGINT, SIGTERM}) {
-    absl::StatusOr<syscalls::SignalHandler> handler =
-        syscalls::sigaction_handler(signal);
-    RETURN_IF_ERROR(handler.status());
-    // One that the caller had this program ignore, as nohup(1) does, stays
-    // ignored. The kernel keeps a blocked one all the same.
-    if (*handler != SIG_IGN) sigaddset(&signals, signal);
-  }
-  RETURN_IF_ERROR(syscalls::pthread_sigmask(SIG_BLOCK, signals));
-  return syscalls::signalfd(signals);
-}
-
-// Unmounts the mount `served`, which is served no longer, unless its unmount
-// was the end: what is mounted there now is not ours. Whoever has a file open
-// in it gets ENOTCONN.
-absl::Status Unmount(const MountRequest &request, uint64_t served) {
-  ASSIGN_OR_RETURN(uint64_t mounted, MountAt(request.mountpoint));
-  if (mounted != served) return absl::OkStatus();
-  return syscalls::umount2(request.mountpoint, MNT_DETACH);
-}
-
 // Serves `source` through `device`, which is not mounted yet. `parent`, if
 // there is one, is the socket of GoToBackground.
 absl::Status ServeSource(const MountRequest &request,
@@ -171,7 +110,7 @@ absl::Status ServeSource(const MountRequest &request,
                          std::optional<SourceHandles> handles,
                          std::optional<FileDescriptor> parent) {
   RETURN_IF_ERROR(RaiseFileLimit());
-  ASSIGN_OR_RETURN(FileDescriptor stop, BlockTerminationSignals());
+  ASSIGN_OR_RETURN(FileDescriptor stop, examples::BlockTerminationSignals());
   ASSIGN_OR_RETURN(absl_nonnull std::unique_ptr<Closer> closer,
                    Closer::Create());
   ASSIGN_OR_RETURN(
@@ -179,43 +118,32 @@ absl::Status ServeSource(const MountRequest &request,
       SourceNodes::Of(std::move(source), std::move(handles), *closer));
   Loopback file_system(*nodes, *closer);
   fusewire::FileSystemServer server(file_system, nodes->root());
-  // chosen: more than the CPUs of a small machine, because the calls mostly
-  // wait for the source's disk, and few enough to cost nothing when idle.
-  constexpr size_t kPoolThreads = 16;
-  ASSIGN_OR_RETURN(
-      absl_nonnull std::unique_ptr<co::ThreadPool> pool,
-      co::ThreadPool::Create({.name = "source", .threads = kPoolThreads}));
-
-  ASSIGN_OR_RETURN(uint64_t served, Mount(request, device));
-  absl::Cleanup unmount = [&request, served] {
-    bedrock::LogIfFailed(Unmount(request, served), "the unmount");
-  };
-  ASSIGN_OR_RETURN(
-      absl_nonnull std::unique_ptr<fusewire::Connection> connection,
-      fusewire::Connection::Start(
-          device, request.mountpoint,
-          [&file_system](const dcfs::InitOffer &offer) {
-            return file_system.Init(offer);
-          },
-          server, *pool));
-  if (parent.has_value()) {
-    RETURN_IF_ERROR(TellServed(*parent));
-    parent.reset();
-  }
-  return connection->Serve(stop);
+  return examples::ServeMount(
+      {.name = request.name,
+       .type = kType,
+       .mountpoint = request.mountpoint,
+       .flags = request.flags},
+      device, stop,
+      [&file_system](const dcfs::InitOffer &offer) {
+        return file_system.Init(offer);
+      },
+      server,
+      [&parent] {
+        return parent.has_value() ? TellServed(*std::exchange(parent, {}))
+                                  : absl::OkStatus();
+      });
 }
 
 }  // namespace
 
 absl::Status Serve(const MountRequest &request) {
   if ((request.flags & MS_REMOUNT) != 0) {
-    return CallMount(request, /*data=*/"");
+    return syscalls::mount(request.name.c_str(), request.mountpoint, kType,
+                           request.flags, /*data=*/"");
   }
   // What can be wrong with the request or the machine comes first, where the
   // caller sees it at once.
-  ASSIGN_OR_RETURN(FileDescriptor device,
-                   syscalls::open(dcfs::kFuseDevice, O_RDWR | O_CLOEXEC));
-  RETURN_IF_ERROR(fusewire::RequireKernelRing());
+  ASSIGN_OR_RETURN(FileDescriptor device, examples::OpenFuseDevice());
   ASSIGN_OR_RETURN(
       FileDescriptor source,
       syscalls::open(request.source, O_PATH | O_DIRECTORY | O_CLOEXEC));
