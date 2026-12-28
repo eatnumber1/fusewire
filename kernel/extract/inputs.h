@@ -16,9 +16,20 @@ namespace dcfs {
 // The lines of `text` that are not blank and not `#` comments, stripped.
 std::vector<std::string> ListLines(std::string_view text);
 
-// The compiler arguments of `V=1`'s command for the file whose path ends in
-// `source` in `log`: the command's words without the compiler, the
-// compile-only, output and dependency-file arguments, and the source.
+// A command that compiles one source, as `make V=1` prints it.
+struct CompileCommand {
+  std::string line;
+  std::string source;
+  // Its words without the compiler, the compile-only, output and
+  // dependency-file arguments, and the source.
+  std::vector<std::string> arguments = {};
+};
+
+// Each line of `log` that is one, of the clang compiler.
+std::vector<CompileCommand> CompileCommands(std::string_view log);
+
+// The arguments of the command for the file whose path ends in `source` in
+// `log`.
 absl::StatusOr<std::vector<std::string>> CompileArguments(
     std::string_view log, std::string_view source);
 

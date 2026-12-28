@@ -54,11 +54,15 @@
 #include "clang/Basic/SourceManager.h"
 #include "clang/Basic/Specifiers.h"
 #include "clang/Frontend/ASTUnit.h"
+#include "clang/Serialization/PCHContainerOperations.h"
+#include "clang/Tooling/ArgumentsAdjusters.h"
 #include "clang/Tooling/Tooling.h"
 #include "kernel/extract/kinds.h"
+#include "llvm/ADT/IntrusiveRefCntPtr.h"
 #include "llvm/ADT/SmallString.h"
 #include "llvm/Support/Casting.h"
 #include "llvm/Support/Path.h"
+#include "llvm/Support/VirtualFileSystem.h"
 
 namespace dcfs {
 namespace {
@@ -9963,7 +9967,8 @@ absl::StatusOr<std::vector<std::string>> KernelRows(
 
 absl::StatusOr<std::unique_ptr<clang::ASTUnit>> ParseUnit(
     std::string_view code, const std::vector<std::string> &arguments,
-    std::string_view file_name) {
+    std::string_view file_name,
+    llvm::IntrusiveRefCntPtr<llvm::vfs::FileSystem> files) {
   // The last word on warnings: only an attribute Clang does not know, which it
   // leaves out of the tree, is one, and it is an error. `-w` would hide it
   // whatever came after (DiagnosticIDs.cpp, IgnoreAllWarnings).
@@ -9971,7 +9976,12 @@ absl::StatusOr<std::unique_ptr<clang::ASTUnit>> ParseUnit(
   checked.insert(checked.end(),
                  {"-Wno-everything", "-Werror=unknown-attributes"});
   std::unique_ptr<clang::ASTUnit> unit =
-      clang::tooling::buildASTFromCodeWithArgs(code, checked, file_name);
+      clang::tooling::buildASTFromCodeWithArgs(
+          code, checked, file_name, "clang-tool",
+          std::make_shared<clang::PCHContainerOperations>(),
+          clang::tooling::getClangStripDependencyFileAdjuster(),
+          /*VirtualMappedFiles=*/{}, /*DiagConsumer=*/nullptr,
+          std::move(files));
   if (unit == nullptr || unit->getDiagnostics().hasErrorOccurred()) {
     return absl::InvalidArgumentError(
         absl::StrCat("Clang could not parse ", file_name));

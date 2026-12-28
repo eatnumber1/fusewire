@@ -60,6 +60,95 @@ cc_library(
     ],
 )
 
+# Many files as one: a kernel's sources, from the action that prepares its tree
+# to the one that analyses them.
+cc_library(
+    name = "bundle_lib",
+    srcs = ["bundle.cc"],
+    hdrs = ["bundle.h"],
+    visibility = ["//visibility:private"],
+    deps = [
+        "@absl//absl/container:btree",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:status",
+    ],
+)
+
+cc_test(
+    name = "bundle_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["bundle_test.cc"],
+    deps = [
+        ":bundle_lib",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
+# What the analysis reads of a kernel's prepared tree.
+cc_library(
+    name = "gather_lib",
+    srcs = ["gather.cc"],
+    hdrs = ["gather.h"],
+    tags = ["clang_libraries"],
+    visibility = ["//visibility:private"],
+    deps = [
+        "//third_party/clang:tooling",
+        ":bundle_lib",
+        ":inputs_lib",
+        "@absl//absl/base:nullability",
+        "@absl//absl/container:btree",
+        "@absl//absl/status",
+        "@absl//absl/status:status_macros",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:status",
+    ],
+)
+
+cc_test(
+    name = "gather_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["gather_test.cc"],
+    tags = ["clang_libraries"],
+    deps = [
+        "//third_party/clang:tooling",
+        ":bundle_lib",
+        ":gather_lib",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
+# Run by the actions of //kernel/rows, with no runfiles beside it.
+cc_binary(
+    name = "bundle",
+    testonly = True,
+    srcs = ["bundle_main.cc"],
+    linkstatic = True,
+    tags = ["clang_libraries"],
+    visibility = ["//kernel/rows:__pkg__"],
+    deps = [
+        "//third_party/clang:tooling",
+        ":bundle_lib",
+        ":gather_lib",
+        "@absl//absl/base:nullability",
+        "@absl//absl/status",
+        "@absl//absl/status:status_macros",
+        "@absl//absl/strings:str_format",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+    ],
+)
+
 # The compile commands of the kernel's own build and the check that every
 # source of fs/fuse is analysed or listed as excluded (inputs.h).
 cc_library(
@@ -68,6 +157,7 @@ cc_library(
     hdrs = ["inputs.h"],
     visibility = ["//visibility:private"],
     deps = [
+        "@absl//absl/algorithm:container",
         "@absl//absl/container:btree",
         "@absl//absl/status",
         "@absl//absl/status:statusor",
@@ -1003,7 +1093,7 @@ cc_binary(
     name = "fuse_extract",
     testonly = True,
     srcs = ["extract_main.cc"],
-    # Run by the rows genrules (through fuse_extract_asserted), with no
+    # Run by the actions of //kernel/rows (through fuse_extract_asserted), with no
     # runfiles or shared library beside it.
     linkstatic = True,
     tags = ["clang_libraries"],
@@ -1011,9 +1101,11 @@ cc_binary(
     deps = [
         ":analysis_lib",
         ":answers_lib",
+        ":bundle_lib",
         ":copies_lib",
         ":copy_whole_lib",
         ":counts_lib",
+        ":gather_lib",
         ":replies_lib",
         ":header_fields_lib",
         ":inputs_lib",
