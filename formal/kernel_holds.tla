@@ -5,7 +5,7 @@
 (* replies go one way and forgets another.  README.md says what is         *)
 (* modelled and what is not.                                               *)
 (*                                                                         *)
-(* The server: fusewire/kernel_holds.cc, file_system.cc and                *)
+(* The server: fusewire/kernel_holds.h, file_system_server.h and           *)
 (* device_messages.cc.  The kernel: fs/fuse/dir.c, inode.c, readdir.c and  *)
 (* dev.c, Linux v6.18.                                                     *)
 (*                                                                         *)

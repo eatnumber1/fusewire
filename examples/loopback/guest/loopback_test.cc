@@ -598,6 +598,23 @@ TEST_F(LoopbackTest, AMappingOfAFileOpenedToAppendWritesInPlace) {
   EXPECT_THAT(ReadFileToString(Source("file")), IsOkAndHolds("mapped+end"));
 }
 
+// The end of the mapping would write it back too (fs/fuse/file.c:
+// fuse_vma_close, Linux v6.18), so the mapping is still there.
+TEST_F(LoopbackTest, ACloseWritesBackWhatAMappingChanged) {
+  ASSERT_THAT(WriteFile(Source("file"), "before"), IsOk());
+  ASSERT_OK_AND_ASSIGN(FileDescriptor file,
+                       syscalls::open(Mount("file"), O_RDWR));
+  ASSERT_OK_AND_ASSIGN(
+      void *mapped,
+      syscalls::mmap(nullptr, 6, PROT_READ | PROT_WRITE, MAP_SHARED, file, 0));
+  absl::Cleanup unmap = [mapped] {
+    EXPECT_THAT(syscalls::munmap(mapped, 6), IsOk());
+  };
+  std::ranges::copy(std::string_view("mapped"), static_cast<char *>(mapped));
+  ASSERT_THAT(file.Close(), IsOk());
+  EXPECT_THAT(ReadFileToString(Source("file")), IsOkAndHolds("mapped"));
+}
+
 TEST_F(LoopbackTest, ADirectoryIsSynchronized) {
   ASSERT_OK_AND_ASSIGN(FileDescriptor directory,
                        syscalls::open(Mount(""), O_RDONLY | O_DIRECTORY));

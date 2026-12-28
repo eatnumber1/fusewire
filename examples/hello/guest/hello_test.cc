@@ -86,11 +86,13 @@ TEST_F(HelloTest, NoOtherNameIsThere) {
               StatusIs(absl::StatusCode::kNotFound));
 }
 
-TEST_F(HelloTest, WhatIsNotServedSaysSo) {
+// The file system has neither an lseek nor a statfs.
+TEST_F(HelloTest, TheKernelDoesWithoutWhatIsNotServed) {
   ASSERT_OK_AND_ASSIGN(bedrock::FileDescriptor file,
                        syscalls::open(greeting_, O_RDONLY));
-  absl::Status hole = syscalls::lseek(file, 0, SEEK_HOLE).status();
-  EXPECT_EQ(bedrock::StatusToErrno(hole), EINVAL) << hole;
+  ASSERT_OK_AND_ASSIGN(struct stat st, syscalls::stat(greeting_));
+  // Its only hole is at its end.
+  EXPECT_THAT(syscalls::lseek(file, 0, SEEK_HOLE), IsOkAndHolds(st.st_size));
   ASSERT_OK_AND_ASSIGN(struct statvfs stats, syscalls::fstatvfs(file));
   EXPECT_EQ(stats.f_namemax, NAME_MAX);
 }

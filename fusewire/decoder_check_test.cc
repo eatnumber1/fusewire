@@ -60,9 +60,9 @@
 // REPLIES. For an op whose derived row gives a reply size, the encoder fusewire
 // replies with has exactly that size (a compile-time constant of its return
 // type, compared with the row here). An op whose reply is no body (`out=-`)
-// is answered with a header alone by fusewire/file_system.cc, which this test
-// does not read. Whether a request waits for a reply at all (`noreply`) is what
-// AwaitsReply says of its op.
+// is answered with a header alone by fusewire/file_system_server.h, which this
+// test does not read. Whether a request waits for a reply at all (`noreply`) is
+// what AwaitsReply says of its op.
 #include <linux/fuse.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>

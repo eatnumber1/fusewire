@@ -13,7 +13,7 @@
 #include "bedrock/span_of.h"
 #include "examples/hello/hello.h"
 #include "examples/serve_mount.h"
-#include "fusewire/file_system.h"
+#include "fusewire/file_system_server.h"
 
 namespace {
 

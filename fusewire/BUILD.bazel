@@ -9,7 +9,7 @@ load("//third_party/linux_uapi:system_header.bzl", "system_header")
 # for each canary.
 exports_files(
     [
-        "file_system.cc",
+        "file_system_server.h",
         "fuse_wire.cc",
     ],
     visibility = ["//visibility:public"],
@@ -492,7 +492,6 @@ cc_test(
 # The nodes and open files that the kernel holds, each kept until it lets go.
 cc_library(
     name = "kernel_holds",
-    srcs = ["kernel_holds.cc"],
     hdrs = ["kernel_holds.h"],
     visibility = ["//visibility:public"],
     deps = [
@@ -521,25 +520,53 @@ cc_test(
     ],
 )
 
-# A file system as a class of coroutines, and what has it answer requests.
+# What a file system is: a class of coroutines, one for each request.
 cc_library(
     name = "file_system",
-    srcs = ["file_system.cc"],
     hdrs = ["file_system.h"],
     visibility = ["//visibility:public"],
     deps = [
         ":fuse_wire",
+        "@absl//absl/base:nullability",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/time",
+        "@ringwork//ringwork:co",
+    ],
+)
+
+cc_library(
+    name = "replies",
+    srcs = ["replies.cc"],
+    hdrs = ["replies.h"],
+    visibility = ["//visibility:private"],
+    deps = [
+        ":file_system",
+        ":fuse_wire",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@absl//absl/types:optional_ref",
+        "@bedrock//bedrock:status",
+    ],
+)
+
+# Has a file system answer the requests of a connection.
+cc_library(
+    name = "file_system_server",
+    hdrs = ["file_system_server.h"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":file_system",
+        ":fuse_wire",
         ":kernel_holds",
         ":linux_uapi_fuse",
+        ":replies",
         ":ring_slot",
         "@absl//absl/base:nullability",
-        "@absl//absl/functional:overload",
         "@absl//absl/status",
         "@absl//absl/status:status_macros",
         "@absl//absl/status:statusor",
-        "@absl//absl/strings",
-        "@absl//absl/time",
-        "@absl//absl/types:optional_ref",
         "@bedrock//bedrock:status",
         "@ringwork//ringwork:co",
     ],
@@ -552,9 +579,10 @@ cc_test(
     srcs = ["file_system_test.cc"],
     deps = [
         ":file_system",
+        ":file_system_server",
         ":fuse_wire",
-        ":kernel_holds",
         ":linux_uapi_fuse",
+        ":replies",
         ":ring_slot",
         "//fusewire/testonly:fake_queue",
         "@absl//absl/base:nullability",
