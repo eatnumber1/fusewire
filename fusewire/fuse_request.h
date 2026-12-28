@@ -13,7 +13,6 @@
 #include <span>
 #include <string>
 #include <string_view>
-#include <utility>
 
 #include "absl/log/check.h"
 #include "absl/log/log.h"
@@ -22,8 +21,8 @@
 #include "absl/time/time.h"
 #include "bedrock/capability_set.h"
 #include "bedrock/credentials.h"
-#include "bedrock/proc_status.h"
 #include "bedrock/status.h"
+#include "fusewire/caller.h"
 #include "fusewire/fuse_wire.h"
 #include "fusewire/init_choice.h"
 #include "fusewire/proc_dir.h"
@@ -130,103 +129,37 @@ class FuseRequest {
   // The node the request is for: the directory, of one that names something.
   int64_t nodeid() const { return static_cast<int64_t>(header_.nodeid); }
 
-  // The caller's filesystem identity: the uid/gid the kernel sent with the
-  // request (its header), and the calling thread's supplementary groups
-  // (ProcDir::ReadCredentials through `proc`, the daemon's /proc, from
-  // <tid>/task/<tid>/status -- the kernel does not send them). If they cannot
-  // be read (the caller already exited) or the request names no thread (a
-  // caller in a pid namespace the daemon cannot see, for which the kernel sends
-  // pid 0), the result has NO supplementary groups: never more than the caller
-  // has, at worst a spurious EACCES for access granted only through one of
-  // them; likewise for its capabilities (Credentials::capabilities). Does not
-  // consume the request; must be called before a Reply*.
+  // Who sent the request (fusewire/caller.h). Those that give a status fail
+  // after a Reply*, when the thread has gone on; the others must be called
+  // before it too. None consumes the request.
   absl::StatusOr<Credentials> Caller(const ProcDir &proc) const;
-
-  // Caller, with root's capabilities read from /proc too, as any other
-  // caller's are (Caller asks for none of root's but CAP_SYS_RESOURCE: its
-  // calls keep the daemon's), for FilesystemIoctlFd, whose one check is the
-  // caller's capability. Where /proc cannot vouch, none. Does not consume
-  // the request; must be called before a Reply*.
   absl::StatusOr<Credentials> CallerWithItsCapabilities(
       const ProcDir &proc) const;
-
-  // Whether the caller holds CAP_FSETID, as far as /proc can vouch for it:
-  // its status file shows the capability for the request's uid, and its
-  // user namespace is dcfs's (ProcDir::SharesMyUserNamespace through `proc`,
-  // which needs ptrace access to the caller). Anything else, unreadable
-  // included (logged), is false: the safe side for what it decides, a write's
-  // removal of setuid and setgid (DirCacheFS::Setattr), and whether a chown
-  // or an access ACL's set runs with CAP_FSETID
-  // (Credentials::cap_fsetid_wrt_inode). Does not consume
-  // the request; must be called before a Reply*.
   absl::StatusOr<bool> CallerHasCapFsetid(const ProcDir &proc) const;
-
-  // The thread that sent the request, or 0: the header's pid (CallerPid).
-  uint32_t caller_thread() const { return header_.pid; }
-  uint32_t opcode() const { return header_.opcode; }
-
-  // Whether `proc` shows that a thread of a program sent the request: no
-  // kernel thread, as nfsd's are. False where it cannot say.
-  bool CallerIsShownAProgram(const ProcDir &proc) const;
-
-  // The filesystem uid that the request came with, in the init user namespace.
-  uid_t caller_uid() const { return header_.uid; }
-
-  // Whether the caller holds CAP_FSETID in a user namespace of its own, not
-  // dcfs's, that maps an inode's owner `file_uid` and group `file_gid`: what
-  // the kernel's capable_wrt_inode_uidgid counts beyond CallerHasCapFsetid's
-  // init-namespace capability, as `proc` shows it. False for a caller in dcfs's
-  // namespace, one outside its pid namespace, or an unreadable /proc (logged,
-  // the safe side). Does not consume the request; must be called before a
-  // Reply*.
   absl::StatusOr<bool> CallerHasNamespacedCapFsetidOver(const ProcDir &proc,
                                                         uid_t file_uid,
                                                         gid_t file_gid) const;
-
-  // Whether `proc` shows that the caller holds `capability` nowhere that counts
-  // over an inode of owner `file_uid` and group `file_gid`: not in dcfs's user
-  // namespace, nor in one of its own that maps them (for CAP_FOWNER, the owner)
-  // (NamespacedCapabilitiesShownOver). False, unlike those above,
-  // wherever /proc does not show the request's own credentials: a caller in
-  // another pid namespace, or a task acting with others', as overlayfs does
-  // with its mounter's. False too where the caller's mount table lists an
-  // overlayfs with an id map (Linux 7.3), or cannot be read: such an overlayfs
-  // asks the caller about an owner it has mapped, lets it through, and sends
-  // the caller's own task here, where the inode's owner is another.
-  bool CallerIsShownWithout(const ProcDir &proc, int capability, uid_t file_uid,
-                            gid_t file_gid) const;
-
-  // Whether `proc` shows that the caller's effective set lacks `capability`,
-  // whatever user namespace it is of. False where /proc does not show the
-  // request's own credentials, as for CallerIsShownWithout.
-  bool CallerIsShownWithoutAnywhere(const ProcDir &proc, int capability) const;
-
-  // Whether `proc` shows that the request is of a chown(2), or one of its
-  // family, that names neither an owner nor a group
-  // (ProcDir::IsInAChownOfNobodyNew): what tells its SETATTR from the one that
-  // the kernel sends before a write. False where `proc` cannot say (logged): a
-  // caller outside dcfs's pid namespace, or one that a security module hides.
-  // Does not consume the request; must be called before a Reply*, since the
-  // caller leaves its call then.
-  bool CallerIsShownInAChownOfNobodyNew(const ProcDir &proc) const;
-
-  // CAP_FOWNER and CAP_FSETID, as far as the caller holds them in a user
-  // namespace of its own, not dcfs's, that maps an inode's owner `file_uid`,
-  // and for CAP_FSETID its group `file_gid`: for a chmod, what the kernel
-  // counts beyond Caller()'s capabilities. None where /proc cannot say.
-  CapabilitySet CallerModeCapabilitiesOver(const ProcDir &proc, uid_t file_uid,
-                                           gid_t file_gid) const;
-
-  // F1442: `out.size()` bytes at `address` in the memory of the requesting
-  // thread, with syscalls::process_vm_readv (which reads only what the
-  // thread may), for an ioctl whose argument FUSE sends as a pointer alone.
-  // The thread waits for the reply (fs/fuse/dev.c:request_wait_answer, Linux
-  // v7.3-rc7), so its memory is the call's. OUT_OF_RANGE where it does not
-  // hold all of `out` there (EFAULT, a short count); else the read's error
-  // (ESRCH, EPERM, ENOSYS). The request must name a thread (not pid 0).
-  // Does not consume the request; must be called before a Reply*.
-  // Pinned: FuseShutdownFactsTest.TheServerGetsOnlyThePointerAndReadsTheFlagThere
   absl::Status ReadCallerMemory(uint64_t address, std::span<char> out) const;
+  uint32_t caller_thread() const { return caller_.thread(); }
+  uid_t caller_uid() const { return caller_.uid(); }
+  bool CallerIsShownAProgram(const ProcDir &proc) const {
+    return caller_.IsShownAProgram(proc);
+  }
+  bool CallerIsShownWithout(const ProcDir &proc, int capability, uid_t file_uid,
+                            gid_t file_gid) const {
+    return caller_.IsShownWithout(proc, capability, file_uid, file_gid);
+  }
+  bool CallerIsShownWithoutAnywhere(const ProcDir &proc, int capability) const {
+    return caller_.IsShownWithoutAnywhere(proc, capability);
+  }
+  bool CallerIsShownInAChownOfNobodyNew(const ProcDir &proc) const {
+    return caller_.IsShownInAChownOfNobodyNew(proc);
+  }
+  CapabilitySet CallerModeCapabilitiesOver(const ProcDir &proc, uid_t file_uid,
+                                           gid_t file_gid) const {
+    return caller_.ModeCapabilitiesOver(proc, file_uid, file_gid);
+  }
+  uint32_t opcode() const { return header_.opcode; }
 
   // Replies with `entry`.
   absl::Status ReplyEntry(const EntryReply &entry);
@@ -297,12 +230,6 @@ class FuseRequest {
   void ReplyFailureAndLogIfNotOk(const absl::Status &status);
 
  private:
-  // CallerHasCapFsetid, or with `over_owner_group` set, the namespaced
-  // variant over that owner and group; the one place either is logged.
-  absl::StatusOr<bool> CallerCapFsetid(
-      const ProcDir &proc,
-      std::optional<std::pair<uid_t, gid_t>> over_owner_group) const;
-
   // Sends `body`, a reply's body as fuse_wire encodes it, after its header
   // (EncodeReplyHeader), and spends the request. `what` names the reply in
   // the status of a failed send.
@@ -313,29 +240,15 @@ class FuseRequest {
   // (ReplyOutcomeToStatus), `what` naming the reply.
   absl::Status Send(std::span<const struct iovec> parts, std::string_view what);
 
-  // What `proc` says of `pid`, the thread that sent the request
-  // (ProcDir::ReadCredentials), read at the first call and kept: Caller and
-  // CallerHasCapFsetid answer from one read of one task, with no window
-  // between two reads in which its tid could name another.
-  const absl::StatusOr<ProcCredentials> &CallerProcCredentials(
-      const ProcDir &proc, pid_t pid) const;
-
-  // Caller and CallerWithItsCapabilities: `root_too` reads root's
-  // capabilities as well.
-  absl::StatusOr<Credentials> CallerShowing(const ProcDir &proc,
-                                            bool root_too) const;
-
   ReplySink &sink_;
   RequestHeader header_;
-  // The umask the request carries (MKNOD, MKDIR, CREATE, TMPFILE), else 0.
-  uint32_t umask_ = 0;
+  // With the umask that a MKNOD, MKDIR, CREATE or TMPFILE carries.
+  fusewire::Caller caller_;
   // A copy's reply width (CopyFileRangeRequest::width); none for any other
   // request.
   std::optional<CopyWidth> copy_width_;
   bool replied_ = false;
   int errno_sent_ = 0;
-  mutable std::optional<absl::StatusOr<ProcCredentials>>
-      caller_proc_credentials_;
 };
 
 }  // namespace dcfs

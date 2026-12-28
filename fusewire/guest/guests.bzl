@@ -28,8 +28,9 @@ _LIMITS = {
     "ring_connection_test": ("short", 5, 6.6, 7.0, "2026-12-27", "asan"),
 }
 
-# The same, with the median, and measured in dircachefs.
+# The same, with the median, and measured in dircachefs but for caller_test.
 _LOOP_LIMITS = {
+    "caller_test": ("short", 5, 6.0, 7.4, "2026-12-28", "plain"),
     "fuse_request_channel_test": ("short", 131, 3.6, 9.8, "2026-12-19", "plain"),
     "fuse_request_test": ("short", 132, 3.95, 10.8, "2026-12-19", "plain"),
     "session_loop_test": ("short", 102, 4.0, 14.1, "2026-12-19", "plain"),

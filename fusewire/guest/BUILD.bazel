@@ -73,36 +73,58 @@ loop_guest_test(
     ],
 )
 
+# Who sent a request, by the real /proc of threads that the test makes: that
+# takes root. On 6.12 too, for FuseRequest.
+loop_guest_test(
+    name = "caller_test",
+    size = "small",
+    srcs = ["caller_test.cc"],
+    deps = [
+        "//fusewire:caller",
+        "//fusewire:fuse_wire",
+        "//fusewire:proc_dir",
+        "@absl//absl/base:log_severity",
+        "@absl//absl/log:log_entry",
+        "@absl//absl/log:log_sink",
+        "@absl//absl/log:log_sink_registry",
+        "@absl//absl/status",
+        "@absl//absl/status:status_macros",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@absl//absl/synchronization",
+        "@bedrock//bedrock:backing_syscalls",
+        "@bedrock//bedrock:capability_set",
+        "@bedrock//bedrock:credentials",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock:syscalls_process",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@bedrock//bedrock/testonly:process",
+        "@bedrock//bedrock/testonly:thread_at_fsuid",
+        "@googletest//:gtest_main",
+    ],
+)
+
 # FuseRequest over a fake device whose write of a reply fails with a chosen
-# errno, and its caller's credentials from the request's header and /proc
-# (fuse_request_channel_test.cc).
+# errno (fuse_request_channel_test.cc).
 loop_guest_test(
     name = "fuse_request_channel_test",
     size = "small",
     srcs = ["fuse_request_channel_test.cc"],
     deps = [
-        "//fusewire:proc_dir",
-        "@bedrock//bedrock:capability_set",
-        "@bedrock//bedrock:credentials",
         "//fusewire:fuse_request",
         "//fusewire:fuse_wire",
         "//fusewire:linux_uapi_fuse",
-        "@bedrock//bedrock:status",
-        "@bedrock//bedrock:syscalls",
-        "@bedrock//bedrock:backing_syscalls",
-        "@bedrock//bedrock/testonly:assert_ok_and_assign",
-        "@bedrock//bedrock/testonly:files",
-        "@bedrock//bedrock/testonly:process",
-        "@bedrock//bedrock/testonly:thread_at_fsuid",
+        "@absl//absl/base:log_severity",
         "@absl//absl/base:nullability",
-        "@absl//absl/functional:any_invocable",
+        "@absl//absl/log:log_entry",
         "@absl//absl/log:log_sink",
         "@absl//absl/log:log_sink_registry",
-        "@absl//absl/strings",
-        "@absl//absl/synchronization",
-        "@absl//absl/time",
         "@absl//absl/status",
         "@absl//absl/status:status_matchers",
+        "@absl//absl/strings",
+        "@absl//absl/time",
+        "@bedrock//bedrock:status",
         "@googletest//:gtest_main",
     ],
 )

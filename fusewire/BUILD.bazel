@@ -28,15 +28,14 @@ cc_library(
     srcs = ["fuse_request.cc"],
     visibility = ["//visibility:public"],
     deps = [
+      ":init_choice",
+      ":fuse_wire",
+      ":caller",
       ":proc_dir",
       "@bedrock//bedrock:capability_set",
       "@bedrock//bedrock:credentials",
-      ":init_choice",
-      ":fuse_wire",
-      "@bedrock//bedrock:proc_status",
       "@bedrock//bedrock:ret_check",
       "@bedrock//bedrock:status",
-      "@bedrock//bedrock:syscalls",
       "@absl//absl/container:fixed_array",
       "@absl//absl/container:flat_hash_set",
       "@absl//absl/log",
@@ -325,6 +324,28 @@ cc_test(
     deps = [
         ":fuse_device_test_lib",
         "@googletest//:gtest_main",
+    ],
+)
+
+# Who sent a request: its caller's credentials, from the header and /proc.
+cc_library(
+    name = "caller",
+    srcs = ["caller.cc"],
+    hdrs = ["caller.h"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":fuse_wire",
+        ":proc_dir",
+        "@bedrock//bedrock:capability_set",
+        "@bedrock//bedrock:credentials",
+        "@bedrock//bedrock:proc_status",
+        "@bedrock//bedrock:ret_check",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@absl//absl/log",
+        "@absl//absl/status",
+        "@absl//absl/status:status_macros",
+        "@absl//absl/status:statusor",
     ],
 )
 
