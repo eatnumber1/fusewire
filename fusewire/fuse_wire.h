@@ -196,6 +196,17 @@ struct OpenReply {
   // by side, but for those with O_APPEND and while the file is mapped shared or
   // has an open without `direct_io` (FOPEN_PARALLEL_DIRECT_WRITES).
   bool parallel_direct_writes = false;
+  // For OPENDIR alone: in the reply to an OPEN or a CREATE it would make the
+  // kernel keep the file's old pages. The kernel keeps the directory's listing
+  // from the replies to this open, and serves reads from it once it is whole,
+  // with no request (FOPEN_CACHE_DIR, and FOPEN_KEEP_CACHE, or the open drops
+  // the listing). At offset 0 it drops a whole listing if it changed the
+  // directory itself since, or if the mtime that it has is another; it asks for
+  // a new one first only with FUSE_AUTO_INVAL_DATA
+  // (fs/fuse/readdir.c:fuse_readdir_cached, Linux v6.18). Any other drop is the
+  // server's part, by EncodeInvalInode with an offset of 0:
+  // formal/kept_listing.tla of dircachefs has when.
+  bool keep_listing = false;
 };
 
 WireBytes<kFuseOpenOutSize> EncodeOpen(const OpenReply &open);

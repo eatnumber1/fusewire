@@ -33,6 +33,8 @@ void CheckOpen() {
   if (open.direct_io) flags |= FOPEN_DIRECT_IO;
   open.parallel_direct_writes = (CrucibleInt8("parallel") & 1) != 0;
   if (open.parallel_direct_writes) flags |= FOPEN_PARALLEL_DIRECT_WRITES;
+  open.keep_listing = (CrucibleInt8("keep_listing") & 1) != 0;
+  if (open.keep_listing) flags |= FOPEN_CACHE_DIR | FOPEN_KEEP_CACHE;
   auto out = Load<fuse_open_out>(EncodeOpen(open));
   Check(out.fh == open.fh, "fh");
   Check(out.open_flags == flags, "open-flags");

@@ -409,7 +409,8 @@ class FakeFileSystem final {
     FakeOpened open = {.backing_id = kCount,
                        .no_flush = true,
                        .direct_io = true,
-                       .parallel_direct_writes = true};
+                       .parallel_direct_writes = true,
+                       .keep_listing = true};
     if (!gives_null) open.file = std::make_unique<FakeFile>(++files);
     return open;
   }
@@ -452,7 +453,8 @@ dcfs::OpenReply OpenOf(uint64_t handle) {
           .backing_id = kCount,
           .no_flush = true,
           .direct_io = true,
-          .parallel_direct_writes = true};
+          .parallel_direct_writes = true,
+          .keep_listing = true};
 }
 std::string OpenBytes(uint64_t handle) {
   return Text(dcfs::EncodeOpen(OpenOf(handle)));
