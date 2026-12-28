@@ -50,8 +50,8 @@ The file system says what its files are, and nothing about the protocol.
 
 The library has one server, `Connection`, which serves over io_uring and reads
 `/dev/fuse` only for what the kernel does not send on a ring. It has a thread
-for each CPU and is tested on Linux 6.18 and 7.3. Only the examples and the
-tests here use it yet.
+for each CPU and is tested on Linux 6.14 to 6.18 and 7.3. Only the examples and
+the tests here use it yet.
 
 An older server, which carried every request over `/dev/fuse`, was removed on
 2026-12-28 ([section 7](#7-the-server-that-was-removed)). dircachefs still uses
@@ -402,7 +402,7 @@ The source says what a kernel can send. Tests in guests say what it does:
 | Reply headers, INIT and directory entries are what the kernels take | Proofs of the encoders | A field that is only copied is a unit test's |
 | The proofs can fail | A planted mistake that the tool must find, for each kind | The kinds that were thought of |
 | The ring's splitting is as decoded | `ring_split_test` against the table's `ring` rows | |
-| The ring server works with a real kernel | `ring_connection_test`, `held_nodes_test` in guests with 6.18 and 7.3 | The cases that were written |
+| The ring server works with a real kernel | `ring_connection_test`, `held_nodes_test` in guests with 6.14 to 6.18 and 7.3 | The cases that were written |
 | Threads, slots, interrupts, forgets and the end go right in every order | [Models](/formal/README.md) in TLA+, each shown to find mistakes that are planted | 2 threads, 3 requests; nothing compares a model with the code |
 | The tests reach the code | CI's `coverage`, with a floor that only rises | `fusewire/` only |
 
@@ -450,10 +450,11 @@ work.
 ### Kernels
 
 6.12.122, 6.18.68 and 7.3.9 are analysed and tested. The ring exists from 6.14
-on. 6.18 is the oldest kernel that it is tested on, and becomes the minimum when
-dircachefs moves to the ring (russ's choice, 2026-12-27; dircachefs's row
-F1431). The library no longer supports 6.12. The table and the tests of the
-kernels still cover it.
+on, and is also tested on the last release of 6.14, 6.15, 6.16 and 6.17. 6.18
+becomes the minimum when dircachefs moves to the ring (russ's choice,
+2026-12-27; dircachefs's row F1431), or 6.14 if the tables of 6.14 to 6.17 show
+that they can be supported (russ, 2026-12-28). The library no longer supports
+6.12. The table and the tests of the kernels still cover it.
 
 To add a kernel or move to a later release:
 

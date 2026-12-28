@@ -8,12 +8,16 @@ load("@fsgauntlet//test/qemu:qemu_cc_test.bzl", "qemu_cc_test")
 # The kernels that have FUSE over io_uring: the name of each in bedrock
 # (//test/env:kernel_NAME), and what the name of a test on it ends in.
 _KERNELS = {
+    "6_14": "_6_14",
+    "6_15": "_6_15",
+    "6_16": "_6_16",
+    "6_17": "_6_17",
     "6_18": "",
     "latest": "_latest",
 }
 
 # As in //kernel/facts:guests.bzl, but with the mean for the median. Measured
-# here on 4 CPUs without KVM, on both kernels.
+# here on 4 CPUs without KVM, on 6.18 and latest.
 _LIMITS = {
     "caller_test": ("short", 5, 6.0, 7.4, "2026-12-28", "plain"),
     "held_nodes_test": ("short", 5, 6.6, 11.1, "2026-12-28", "asan"),
@@ -33,7 +37,7 @@ _NO_DAEMON = guest_filesystem(
 )
 
 def ring_guest_test(name, **kwargs):
-    """Declares `name` on Linux 6.18 and `name`_latest.
+    """Declares `name` on Linux 6.18, and `name`_SUFFIX on _KERNELS' others.
 
     Args:
         name: of the test on 6.18. It has a row in _LIMITS.
