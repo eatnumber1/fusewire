@@ -9,6 +9,7 @@
 #include <string_view>
 #include <vector>
 
+#include "absl/status/statusor.h"
 #include "kernel/extract/analysis.h"
 
 namespace dcfs {
@@ -123,6 +124,13 @@ std::vector<std::string> RowsOfFiles(std::vector<SourceFile> files);
 // The rows of `code` after the prelude, which has no row of its own: it has
 // no local struct fuse_args and sends nothing from a non-parameter.
 std::vector<std::string> RowsOf(std::string_view code);
+
+// The rows of `files`, each parsed with `arguments` and no prelude, for the
+// kernel `k` with `root` stripped from the file names.
+absl::StatusOr<std::vector<std::string>> RowsOfUnits(
+    const std::vector<SourceFile> &files,
+    const std::vector<std::string> &arguments, std::string_view root,
+    const SliceOptions &options);
 
 }  // namespace dcfs
 

@@ -23,7 +23,6 @@
 #include "absl/status/status.h"
 #include "absl/status/status_macros.h"
 #include "absl/status/statusor.h"
-#include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_join.h"
 #include "bedrock/status.h"
@@ -362,11 +361,10 @@ bool FilledByCopies(const Expr *absl_nonnull e, const Function &f) {
 
 // ---- User memory that is written by no call that is read ----
 
-// Assembly that is given user memory, but get_user's.
+// Assembly that is given user memory.
 bool IsUserAssembly(const Stmt *absl_nonnull s, const ASTContext &context) {
   const auto *assembly = llvm::dyn_cast<clang::GCCAsmStmt>(s);
-  if (assembly == nullptr ||
-      absl::StrContains(assembly->getAsmString(), "__get_user_")) {
+  if (assembly == nullptr) {
     return false;
   }
   Statements operands;
@@ -417,6 +415,9 @@ bool IsUserStore(const Stmt *absl_nonnull s, const ASTContext &context) {
 // Why `s` may store in user memory in a way that no call is read for; empty
 // when it does not.
 std::string_view Unread(const Stmt *absl_nonnull s, const ASTContext &context) {
+  if (IsOfGetUser(*s, context)) {
+    return "";
+  }
   if (IsUserAssembly(s, context)) {
     return "assembly is given user memory";
   }
@@ -1080,7 +1081,7 @@ void Copies::SettleCopies() {
 }
 
 // The functions outside fs/fuse that `f` gives what leads to user memory, but
-// those that only read (CopiesNothing).
+// those that only read (CopiesNothing) and what get_user is made of.
 absl::btree_set<std::string> Copies::GivenTo(const Function &f) const {
   const ASTContext &context = f.decl->getASTContext();
   // By its parameters' types, and by a user pointer that one of another type,
@@ -1094,7 +1095,8 @@ absl::btree_set<std::string> Copies::GivenTo(const Function &f) const {
   absl::btree_set<std::string> names;
   for (const Stmt *s : f.stmts) {
     const FunctionDecl *callee = CalleeOf(s);
-    if (callee == nullptr || program_.Ours(callee) != nullptr) {
+    if (callee == nullptr || program_.Ours(callee) != nullptr ||
+        IsOfGetUser(*s, context)) {
       continue;
     }
     if ((absl::c_any_of(callee->parameters(), takes) ||

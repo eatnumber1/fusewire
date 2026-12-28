@@ -30,7 +30,8 @@ constexpr char kLog[] =
     "  clang -Wp,-MMD,fs/fuse/.file.o.d -nostdinc -I/s/include -D__KERNEL__ "
     "-DKBUILD_BASENAME='\"file\"' -c -o fs/fuse/file.o /s/fs/fuse/file.c\n"
     "  clang -Wp,-MMD,fs/fuse/.readdir.o.d -nostdinc -I/s/include -D__KERNEL__ "
-    "-DKBUILD_MODFILE='\"fs/fuse/fuse\"' -Os -c -o fs/fuse/readdir.o "
+    "-DKBUILD_MODFILE='\"fs/fuse/fuse\"' -ffreestanding -Os -c -o "
+    "fs/fuse/readdir.o "
     "/s/fs/fuse/readdir.c\n"
     "it's not a command\n";
 

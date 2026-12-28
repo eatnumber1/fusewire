@@ -763,7 +763,11 @@ TEST(CopiesTest, AStoreThatIsNoCallIsRefused) {
   auto control = [](std::string_view use) {
     return RowsWith(
         {.others = absl::StrCat(
-             "struct pair { int a, b; };"
+             "\n#define get_user(n, p) "
+             "asm(\"load\" : \"=r\"(n) : \"r\"(mask(p)))\n"
+             "#define fetch(n, p) asm(\"load\" : \"=r\"(n) : \"r\"(p))\n"
+             "extern int __user *mask(int __user *p); struct pair { int a, b; "
+             "};"
              "static long control(unsigned cmd, unsigned long arg) {"
              " int __user *p = (int __user *)arg;"
              " struct pair __user *q = (struct pair __user *)arg; int n = 0; ",
@@ -771,7 +775,7 @@ TEST(CopiesTest, AStoreThatIsNoCallIsRefused) {
          .operations = ".unlocked_ioctl = control,"});
   };
   for (std::string_view use :
-       {R"(asm("call __get_user_%c1" : "=r"(n) : "i"(4), "0"(p));)",
+       {"get_user(n, p);", "if (n == 0) get_user(n, (p + 1));",
         R"(asm("" : : "r"(n));)", "bool there = p; n = there;",
         "p = (int __user *)(const int __user *)p;",
         "extern void (*hook)(int); hook(n);", "struct pair own; own.b = 1;"}) {
@@ -779,7 +783,7 @@ TEST(CopiesTest, AStoreThatIsNoCallIsRefused) {
         << use;
   }
   for (std::string_view use :
-       {R"(asm("call __put_user_4" : : "a"(n), "c"(p));)",
+       {R"(asm("call __put_user_4" : : "a"(n), "c"(p));)", "fetch(n, p);",
         R"(asm("" : "=m"(*p));)", "*p = 1;", "p[1] = 1;", "q->b = 1;",
         "q[1].b = 1;", "void *same = (void *)p;",
         "extern void (*hook)(int __user *); hook(p);"}) {

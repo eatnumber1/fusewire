@@ -71,6 +71,16 @@ class WholeTreeVisitor : public clang::ConstDynamicRecursiveASTVisitor {
 // The source text of `s`, on one line: a row is one.
 std::string SourceText(const clang::Stmt &s, const clang::ASTContext &context);
 
+// The name of the macro, as the code that is analysed writes it, that `s` is of
+// the expansion of; empty for none.
+std::string MacroAround(const clang::Stmt &s, const clang::ASTContext &context);
+
+// Whether `s` is of the expansion of get_user or __get_user. Each architecture
+// writes them for itself, by assembly, functions and casts of its own; that
+// they read user memory, store what is there, and write none is taken for
+// granted, as include/asm-generic/uaccess.h documents them.
+bool IsOfGetUser(const clang::Stmt &s, const clang::ASTContext &context);
+
 // The tables of kinds.cc.
 const ListedKinds &EngineKinds();
 

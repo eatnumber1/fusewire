@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #include "kernel/extract/analysis_fixture.h"
 
+#include <memory>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
+#include "clang/AST/ASTContext.h"
+#include "clang/Frontend/ASTUnit.h"
 #include "kernel/extract/analysis.h"
 
 namespace dcfs {
@@ -52,6 +56,24 @@ std::vector<std::string> RowsOfFiles(std::vector<SourceFile> files) {
 std::vector<std::string> RowsOf(std::string_view code) {
   return RowsOfFiles(
       {{.name = "fs/fuse/fixture.c", .code = std::string(code)}});
+}
+
+absl::StatusOr<std::vector<std::string>> RowsOfUnits(
+    const std::vector<SourceFile> &files,
+    const std::vector<std::string> &arguments, std::string_view root,
+    const SliceOptions &options) {
+  std::vector<std::unique_ptr<clang::ASTUnit>> units;
+  std::vector<clang::ASTContext *> contexts;
+  for (const SourceFile &file : files) {
+    absl::StatusOr<std::unique_ptr<clang::ASTUnit>> unit =
+        ParseUnit(file.code, arguments, file.name);
+    if (!unit.ok()) {
+      return unit.status();
+    }
+    contexts.push_back(&(*unit)->getASTContext());
+    units.push_back(*std::move(unit));
+  }
+  return KernelRows("k", contexts, root, options);
 }
 
 }  // namespace dcfs
