@@ -401,7 +401,7 @@ LineKind KindOfLine(std::string_view line,
        {" consumer modelled: ", " consumer copies nothing", " header ",
         " compat unconditional", " copy#", " copy: ", " reply#", " rule ",
         " counted ", " ring fs/", " whole fs/", " read fs/", " awaits fs/",
-        " interrupts fs/"}) {
+        " interrupts fs/", " value "}) {
     if (absl::StrContains(line, known)) {
       return LineKind::kOther;
     }

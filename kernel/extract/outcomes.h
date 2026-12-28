@@ -23,11 +23,9 @@
 #include "clang/Analysis/Analyses/Dominators.h"
 #include "clang/Analysis/CFG.h"
 #include "kernel/extract/program.h"
+#include "kernel/extract/written.h"
 
 namespace dcfs {
-
-// `n`, or the name of the error that it is: `-EIO`.
-std::string NumberText(int64_t n);
 
 // What the paths from somewhere come to.
 struct Outcome {
@@ -48,7 +46,9 @@ struct Outcome {
 // The paths of one function, and what each comes to.
 class Paths {
  public:
-  explicit Paths(const FuseFunction &f);
+  Paths(const FuseFunction &f, const ErrorNames &errors);
+
+  const ErrorNames &errors() const { return errors_; }
 
   // What every path comes to that goes from the condition of `branch`, an `if`
   // or a `?:`, as it is `holds`; none where no path does.
@@ -142,6 +142,7 @@ class Paths {
                                    unsigned edge) const;
   bool IsPast(const clang::CFGBlock &block, const clang::CFGBlock &to) const;
 
+  const ErrorNames &errors_;
   const clang::ASTContext &context_;
   bool returns_nothing_;
   // Clang builds one for every function of C it can read (CFG.cpp, badCFG).

@@ -26,8 +26,10 @@
 #include "clang/AST/OperationKinds.h"
 #include "clang/AST/Stmt.h"
 #include "clang/AST/Type.h"
+#include "kernel/extract/kinds.h"
 #include "kernel/extract/outcomes.h"
 #include "kernel/extract/program.h"
+#include "kernel/extract/written.h"
 #include "llvm/Support/Casting.h"
 
 namespace dcfs {
@@ -220,10 +222,38 @@ bool IsNotifyCode(const Expr *absl_nonnull e) {
          NamedVariable(member->getBase()) != nullptr;
 }
 
+// The field that `s` is an exchange of: xchg, cmpxchg and their like declare a
+// pointer to it (include/linux/atomic/atomic-instrumented.h), and then do what
+// each architecture does, by assembly or by a function; null for none.
+const clang::FieldDecl *absl_nullable ExchangedBy(const Stmt *absl_nonnull s,
+                                                  const ASTContext &context) {
+  const auto *declared = llvm::dyn_cast<clang::DeclStmt>(s);
+  const auto *pointer =
+      declared == nullptr || !declared->isSingleDecl()
+          ? nullptr
+          : llvm::dyn_cast<VarDecl>(declared->getSingleDecl());
+  if (pointer == nullptr || pointer->getName() != "__ai_ptr" ||
+      !pointer->hasInit() ||
+      !absl::StrContains(MacroAround(*s, context), "xchg")) {
+    return nullptr;
+  }
+  const auto *address = llvm::dyn_cast<clang::UnaryOperator>(
+      pointer->getInit()->IgnoreParenCasts());
+  return address == nullptr || address->getOpcode() != clang::UO_AddrOf
+             ? nullptr
+             : FieldAt(address->getSubExpr());
+}
+
 // Whether `s` stores a number that is always the same, or counts by one: what
 // it stores in says that it was run. A pointer, a time or a version is what it
-// is by itself. An exchange counts too: a pointer is there from then on.
-bool SaysItRan(const Stmt *absl_nonnull s, const ASTContext &context) {
+// is by itself, also when it is stored by assembly, as smp_store_release of
+// some architectures does. An exchange counts too: a pointer is there from then
+// on.
+bool SaysItRan(const Stmt *absl_nonnull s, const clang::FieldDecl &field,
+               const ASTContext &context) {
+  if (llvm::isa<clang::GCCAsmStmt>(s)) {
+    return !field.getType()->isPointerType();
+  }
   const auto *assign = llvm::dyn_cast<clang::BinaryOperator>(s);
   return assign == nullptr || (!assign->getRHS()->getType()->isPointerType() &&
                                assign->getRHS()->isEvaluatable(context));
@@ -239,8 +269,11 @@ bool IsOfTheVfs(const clang::FieldDecl *absl_nonnull field) {
 
 }  // namespace
 
-Said::Said(const FuseProgram &program, absl::flat_hash_set<std::string> records)
-    : program_(program), records_(std::move(records)) {
+Said::Said(const FuseProgram &program, absl::flat_hash_set<std::string> records,
+           ErrorNames errors)
+    : program_(program),
+      records_(std::move(records)),
+      errors_(std::move(errors)) {
   absl::flat_hash_set<const FuseFunction *> handed;
   for (const auto &f : program_.functions()) {
     NoteCalls(f->stmts, f.get(), handed);
@@ -316,7 +349,7 @@ std::vector<Paths::Side> Said::Around(const Stmt *absl_nonnull branch,
 const Paths &Said::PathsOf(const FuseFunction &f) {
   std::unique_ptr<Paths> &paths = paths_[&f];
   if (paths == nullptr) {
-    paths = std::make_unique<Paths>(f);
+    paths = std::make_unique<Paths>(f, errors_);
   }
   return *paths;
 }
@@ -469,7 +502,12 @@ bool Said::IsOfOneRequest(const clang::RecordDecl *absl_nonnull record) const {
 bool Said::Keep(const Stmt *absl_nonnull s, const FuseFunction &f) {
   const auto *assign = llvm::dyn_cast<clang::BinaryOperator>(s);
   bool grew = false;
-  for (const clang::FieldDecl *field : StoredBy(s)) {
+  const ASTContext &context = f.decl->getASTContext();
+  std::vector<const clang::FieldDecl *> stored = StoredBy(s);
+  if (const clang::FieldDecl *exchanged = ExchangedBy(s, context)) {
+    stored.push_back(exchanged);
+  }
+  for (const clang::FieldDecl *field : stored) {
     std::string name = NameOfField(field);
     bool own = absl::StartsWith(program_.FileOf(field), "fs/fuse/");
     if (records_.contains(std::string(OwnerOf(field))) ||
@@ -479,7 +517,7 @@ bool Said::Keep(const Stmt *absl_nonnull s, const FuseFunction &f) {
     }
     bool says = assign != nullptr && MayCarry(field->getType()) &&
                 Look(assign->getRHS(), f, /*for_flow=*/true);
-    if (says || (own && SaysItRan(s, f.decl->getASTContext()) &&
+    if (says || (own && SaysItRan(s, *field, context) &&
                  !IsOfOneRequest(field->getParent()) && IsUnder(s, f))) {
       kept_.insert(std::move(name));
       grew = true;
@@ -695,7 +733,7 @@ bool Said::GiveBy(const Stmt *absl_nonnull s, const FuseFunction &f) {
 bool Said::GiveNumber(const Stmt *absl_nonnull s, const FuseFunction &f) {
   const auto *assembly = llvm::dyn_cast<clang::GCCAsmStmt>(s);
   if (assembly == nullptr || !absl::StartsWith(f.where, kDevice) ||
-      !absl::StrContains(assembly->getAsmString(), "__get_user_")) {
+      !IsOfGetUser(*assembly, f.decl->getASTContext())) {
     return false;
   }
   bool grew = false;

@@ -21,10 +21,11 @@ namespace dcfs {
 // A row for each condition whose sides come to different ends, the Nth of its
 // function, and for each function that says whether something holds of what the
 // daemon wrote; a row (kAskedRow) for each other condition; and one for each
-// rule of `read`, which a person read. table.txt says how they read. `requests`
-// and `opcodes` say whose answer a condition is about (askers.h). Fails on a
-// struct of the kernel's include/uapi/linux/fuse.h whose name does not say who
-// writes it, and that said.cc does not list.
+// rule of `read`, which a person read; and one for each name in them that each
+// architecture has a value of its own for (written.h). table.txt says how they
+// read. `requests` and `opcodes` say whose answer a condition is about
+// (askers.h). Fails on a struct of the kernel's include/uapi/linux/fuse.h whose
+// name does not say who writes it, and that said.cc does not list.
 absl::StatusOr<std::vector<std::string>> ReplyRows(
     std::string_view kernel, std::span<clang::ASTContext *const> units,
     std::string_view root, const ReadFunctions &read,

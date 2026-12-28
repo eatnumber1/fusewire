@@ -15,6 +15,7 @@
 #include "absl/status/status.h"
 #include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
+#include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_split.h"
 #include "absl/strings/substitute.h"
@@ -25,6 +26,9 @@
 #include "kernel/extract/analysis.h"
 #include "kernel/extract/opcodes.h"
 #include "kernel/extract/read_functions.h"
+#include "llvm/ADT/IntrusiveRefCntPtr.h"
+#include "llvm/Support/MemoryBuffer.h"
+#include "llvm/Support/VirtualFileSystem.h"
 
 namespace dcfs {
 namespace {
@@ -62,12 +66,73 @@ int raw();
 void fuse_make_bad(struct inode *inode) { is_old(inode); }
 )";
 
+// What each architecture has its own of: of x86-64 and of MIPS (v7.4).
+struct Architecture {
+  std::string_view errors;
+  std::string_view page_shift;
+  std::string_view warns_again;
+};
+constexpr Architecture kX86 = {
+    .errors =
+        "#define EOPNOTSUPP\t95 /* not supported */\n"
+        "#define ENOSYS 38\n#define EWOULDBLOCK EAGAIN\n",
+    .page_shift = "12",
+    .warns_again = ""};
+constexpr Architecture kMips = {
+    .errors = "#define ENOSYS 89\n#define EOPNOTSUPP 122\n",
+    .page_shift = "14",
+    .warns_again = "if (ret) raw()"};
+
+// The files of a kernel for it.
+llvm::IntrusiveRefCntPtr<llvm::vfs::FileSystem> FilesOf(
+    const Architecture &architecture) {
+  auto files = llvm::makeIntrusiveRefCnt<llvm::vfs::InMemoryFileSystem>();
+  auto add = [&](std::string_view path, const std::string &text) {
+    files->addFile(path, /*ModificationTime=*/0,
+                   llvm::MemoryBuffer::getMemBufferCopy(text));
+  };
+  add("/include/uapi/asm-generic/errno-base.h",
+      "#define EPERM 1 /* Operation not permitted */\n#define ENOENT 2\n"
+      "#define EIO 5\n#define ENOMEM 12\n#define EFAULT 14\n"
+      "#define EINVAL 22\n");
+  add("/arch/any/include/uapi/asm/errno.h",
+      absl::StrCat("#include </include/uapi/asm-generic/errno-base.h>\n",
+                   architecture.errors));
+  add("/include/generated/autoconf.h",
+      absl::StrCat("#define CONFIG_PAGE_SHIFT ", architecture.page_shift,
+                   "\n#define AGAIN(ret) ", architecture.warns_again, "\n"));
+  add("/include/vdso/page.h",
+      "#define PAGE_SIZE ((1UL) << CONFIG_PAGE_SHIFT)\n"
+      "#define PAGE_MASK (~(PAGE_SIZE - 1))\n"
+      "#define ROUND(n, d) (((n) + (d) - 1) / (d))\n"
+      "#define DIV_ROUND_UP ROUND\n"
+      "#define WARN_ON(x) ({ int ret = !!(x); if ((ret) != 0) raw(); "
+      "AGAIN(ret); ret; "
+      "})\n");
+  add("/include/asm-generic/bitops.h",
+      "int arch_test_bit(int nr, const unsigned long *addr);\n");
+  add("/include/linux/bitops.h",
+      "#define bitop(op, nr, addr) ((nr) > 4 ? raw() : op(nr, addr))\n"
+      "#define test_bit(nr, addr) bitop(arch_test_bit, nr, addr)\n"
+      "#define same_page(a) ((a) / PAGE_SIZE == 0)\n");
+  return files;
+}
+constexpr std::string_view kIncludes = R"(
+#include </arch/any/include/uapi/asm/errno.h>
+#include </include/generated/autoconf.h>
+#include </include/vdso/page.h>
+#include </include/asm-generic/bitops.h>
+#include </include/linux/bitops.h>
+)";
+
 // The rows of `code`, whole.
 absl::StatusOr<std::vector<std::string>> WholeRowsOf(
     std::string_view code, const ReadFunctions &read,
-    const std::vector<std::string> &requests) {
+    const std::vector<std::string> &requests,
+    const Architecture &architecture = kX86) {
   absl::StatusOr<std::unique_ptr<clang::ASTUnit>> unit =
-      ParseUnit(absl::StrCat(kKernel, code), {"-std=gnu11"}, "fs/fuse/dir.c");
+      ParseUnit(absl::StrCat(kIncludes, kKernel, code), {"-std=gnu11"},
+                "fs/fuse/dir.c", FilesOf(architecture));
   EXPECT_THAT(unit, IsOk());
   std::vector<clang::ASTContext *> contexts = {&(*unit)->getASTContext()};
   std::vector<Opcode> opcodes = {
@@ -75,11 +140,15 @@ absl::StatusOr<std::vector<std::string>> WholeRowsOf(
   return ReplyRows("k", contexts, "", read, requests, opcodes);
 }
 
-// The same without whose answer each is about.
+// The same without the values of an architecture, and whose answer each is
+// about.
 absl::StatusOr<std::vector<std::string>> RowsOf(
     std::string_view code, const ReadFunctions &read = {}) {
   absl::StatusOr<std::vector<std::string>> rows = WholeRowsOf(code, read, {});
   if (rows.ok()) {
+    std::erase_if(*rows, [](std::string_view row) {
+      return absl::StartsWith(row, "k value ");
+    });
     for (std::string &row : *rows) {
       std::vector<std::string> parts = absl::StrSplit(row, " | for=");
       row = parts.front();
@@ -131,6 +200,58 @@ int fuse_do_getattr(struct inode *inode) {
               "which is `(m & 127) == 8`"))));
 }
 
+// What an architecture has its own of is written by its name, whatever it is
+// there: the numbers of the errors, the size of a page, and how a bit is
+// tested. A row of its own tells each number. A macro of FUSE's own is said by
+// what it stands for.
+// No proof: what Clang makes of a macro has no model to prove against. None
+// tried.
+TEST(RepliesTest, TheRowsAreAlikeOnEachArchitecture) {
+  constexpr std::string_view kCode = R"(
+# 1 "include/uapi/linux/fuse.h"
+#define FUSE_NOT_HERE ENOSYS
+#define FUSE_MANY (4 * 2)
+# 1 "fs/fuse/dir.c"
+int refuses(struct fuse_entry_out *o, int err) {
+  if (o->nodeid == PAGE_SIZE) return -EOPNOTSUPP;
+  if (o->nodeid & ~PAGE_MASK) return -EIO;
+  if (o->nodeid && err == -FUSE_NOT_HERE) return -ENOSYS;
+  if (test_bit(3, &o->nodeid)) return -EINVAL;
+  if (o->nodeid > FUSE_MANY) return -EPERM;
+  if (DIV_ROUND_UP(o->nodeid, PAGE_SIZE) > 9) return -EIO;
+  WARN_ON(o->nodeid == 7);
+  if (o->nodeid && same_page(9)) return -EIO;
+  return 0;
+})";
+  auto rows_on = [&](const Architecture &architecture,
+                     const std::vector<std::string> &values) {
+    std::vector<testing::Matcher<std::string>> rows = {
+        HasSubstr("asks `WARN_ON(o->nodeid == 7)`"),
+        HasSubstr("asks `o->nodeid && same_page(9)`"),
+        HasSubstr("reply#1 if `o->nodeid == PAGE_SIZE` | then returns "
+                  "-EOPNOTSUPP | "),
+        HasSubstr("reply#2 if `o->nodeid & ~PAGE_MASK` | then returns -EIO | "),
+        HasSubstr("reply#3 if `o->nodeid && err == -FUSE_NOT_HERE`, which is "
+                  "`o->nodeid && err == -ENOSYS` | then returns -ENOSYS | "),
+        HasSubstr("reply#4 if `test_bit(3, &o->nodeid)` | then returns "
+                  "-EINVAL "),
+        HasSubstr("reply#5 if `o->nodeid > FUSE_MANY`, which is `o->nodeid > "
+                  "(4 * 2)` | then returns -1 | "),
+        HasSubstr("reply#6 if `DIV_ROUND_UP(o->nodeid, PAGE_SIZE) > 9`, which "
+                  "is `(((o->nodeid) + (PAGE_SIZE) - 1) / (PAGE_SIZE)) > 9` "),
+    };
+    for (const std::string &value : values) {
+      rows.emplace_back(testing::StrEq(absl::StrCat("k value ", value)));
+    }
+    EXPECT_THAT(WholeRowsOf(kCode, {}, {}, architecture),
+                IsOkAndHolds(testing::ElementsAreArray(rows)));
+  };
+  rows_on(kX86, {"EINVAL | 22", "EIO | 5", "ENOSYS | 38", "EOPNOTSUPP | 95",
+                 "PAGE_MASK | 18446744073709547520", "PAGE_SIZE | 4096"});
+  rows_on(kMips, {"EINVAL | 22", "EIO | 5", "ENOSYS | 89", "EOPNOTSUPP | 122",
+                  "PAGE_MASK | 18446744073709535232", "PAGE_SIZE | 16384"});
+}
+
 // What says how much there is, and not whether, is no predicate.
 TEST(RepliesTest, AFunctionThatSaysWhetherIsAPredicate) {
   EXPECT_THAT(
@@ -143,10 +264,10 @@ TEST(RepliesTest, ARuleSaysWhoseAnswerItIsAbout) {
   EXPECT_THAT(
       WholeRowsOf(
           "int f(struct fuse_entry_out *o) {"
-          " if (o->nodeid) return -5; return 0; }",
+          " if (o->nodeid) return 7; return 0; }",
           {}, {"k fs/fuse/dir.c:f#1 derived | via=g | op=3[GETATTR] | in="}),
       IsOkAndHolds(ElementsAre(
-          Row("f reply#1 if `o->nodeid` | then returns -EIO | else returns 0"
+          Row("f reply#1 if `o->nodeid` | then returns 7 | else returns 0"
               " | for=FUSE_GETATTR"))));
 }
 
@@ -454,6 +575,40 @@ TEST(RepliesTest, WhatIsKeptOfAnAnswerIsFollowed) {
   }
 }
 
+// The backing file of an inode (fuse_i.h's fuse_inode_backing_set), which an
+// exchange puts there: by assembly on x86-64, by a function on arm64. A pointer
+// that is stored, by assembly on arm64 and by an assignment on x86-64, says
+// nothing by being there.
+// No proof: what the analysis makes of C has no model to prove against. None
+// tried.
+TEST(RepliesTest, AnExchangeIsKeptAndAStoreIsNotOnEachArchitecture) {
+  constexpr std::string_view kMacros = R"(
+#define xchg(ptr, v) ({ __typeof__(ptr) __ai_ptr = (ptr); CHANGE(v); })
+#define smp_store_release(p, v) do { __typeof__(p) __p = (p); STORE(v); } while (0)
+extern struct node { struct inode *root; } *node;
+long arch_xchg(unsigned long v, void *at);
+int next(void) { if (node->root) return -5; return 0; }
+)";
+  constexpr std::string_view kByAssembly =
+      "#define CHANGE(v) asm(\"xchg\" : \"+m\"(*__ai_ptr) : \"r\"(v))\n"
+      "#define STORE(v) *__p = (v)\n";
+  constexpr std::string_view kByFunction =
+      "#define CHANGE(v) arch_xchg((unsigned long)(v), __ai_ptr)\n"
+      "#define STORE(v) asm(\"stlr\" : \"=Q\"(*__p) : \"r\"(v))\n";
+  for (std::string_view how : {kByAssembly, kByFunction}) {
+    std::string others = absl::StrCat("\n", how, kMacros);
+    EXPECT_THAT(RowsIn(others, "if (o->nodeid == 3) xchg(&node->root, 0);"),
+                IsOkAndHolds(Contains(
+                    HasSubstr(":next reply#1 if `node->root` | then "))))
+        << how;
+    EXPECT_THAT(
+        RowsIn(others,
+               "if (o->nodeid == 3) smp_store_release(&node->root, 0);"),
+        IsOkAndHolds(Not(Contains(HasSubstr(":next ")))))
+        << how;
+  }
+}
+
 // What is stored whatever the daemon says, by who is run at another time too, a
 // value that says nothing of whether it was stored, and what an answer only
 // refuses to come to.
@@ -650,8 +805,8 @@ TEST(RepliesTest, ACodeThatNoCaseIsRefused) {
 // get_user's number, of an ioctl on /dev/fuse: there alone.
 TEST(RepliesTest, ANumberOfAnIoctlIsTheDaemons) {
   constexpr std::string_view kIoctl =
-      "long f(void) { int fd; long err;"
-      " asm(\"call __get_user_4\" : \"=a\"(err), \"=r\"(fd));"
+      "\n#define get_user(n) asm(\"load\" : \"=a\"(err), \"=r\"(n))\n"
+      "long f(void) { int fd; long err; get_user(fd);"
       " int other; asm(\"nop\" : \"=r\"(other)); if (other == 2) return -22;"
       " if (fd == 2) return -22; return 0; }";
   EXPECT_THAT(RowsOf(kIoctl), IsOkAndHolds(IsEmpty()));
