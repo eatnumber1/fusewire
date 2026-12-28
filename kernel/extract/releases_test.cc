@@ -112,7 +112,7 @@ TEST(ReleasesTest, AFileThatIsNotMergedIsRefused) {
   for (std::string_view bad :
        {// The releases.
         "releases 6.15 6.14\n", "releases 6.14 6.14\n", "releases 6.14  6.15\n",
-        "releases x\n",
+        "releases x\n", "releases 6.14\n6.14- a\nreleases 6.15\n",
         // A row's.
         "6.14 a\n", "releases 6.14\n6.15 a\n", "releases 6.14\nx a\n",
         "releases 6.14 6.15 7.0\n6.15-6.14 a\n",
