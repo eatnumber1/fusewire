@@ -143,8 +143,17 @@
 # (can_zero_copy_req) is not said, nor what payload_sz and offset are. Taken for
 # granted: nobody else changes a request or an entry while it is copied, and an
 # entry has no zero copy of an earlier request then. That fuse_copy_one and
-# fuse_copy_folios (fuse_copy_pages) copy what they are given, or fail, was read
-# (user_memory_read.txt).
+# fuse_copy_folios (fuse_copy_pages) copy what they are given, or fail, is in
+# the `whole` rows.
+#   KERNEL whole FILE:FUNC | WORDS, or fails[; skip_folio_copy: none]
+# FUNC copies all of the bytes that it is told to between a copy state and the
+# kernel's memory, each into the room that the state's page has left, or fails,
+# as is derived from each path through it, to the daemon and from it
+# (copy_whole.h). WORDS say which bytes, and `skip_folio_copy: none` that it
+# copies none where the state says so. Such a function that may do otherwise on a
+# path has a refusal instead. That fuse_copy_fill gives the state the next page
+# that the daemon reads into, or writes from, was read (user_memory_read.txt),
+# and so was the move of a page of a pipe (fuse_try_move_folio).
 #   KERNEL FILE:FUNC reply#N if `COND` | then END | else END | for=NAME, NAME
 #   KERNEL FILE:FUNC reply#N holds if `COND` | for=NAME, NAME
 #   KERNEL rule NAME | FILE:FUNC FILE:FUNC | WORDS
@@ -543,6 +552,9 @@
 6.12.122 rule readlink-length | fs/fuse/dir.c:fuse_readlink_page? fs/fuse/dir.c:fuse_readlink_folio? | the target READLINK is answered with is shorter than the page or folio it is for; else the answer is refused, and the readlink is EIO
 6.12.122 rule write-count-of-aio | fs/fuse/file.c:fuse_aio_complete_req | a WRITE of an asynchronous direct write is answered with no more bytes than it had; else the write is EIO
 6.12.122 rule write-count-through-the-cache | fs/fuse/file.c:fuse_perform_write | a WRITE of a write through the page cache is answered with all of its bytes; else the write stops there: it is short, or EIO where nothing was written before
+6.12.122 whole fs/fuse/dev.c:fuse_copy_one | all of its bytes, in order, or fails
+6.12.122 whole fs/fuse/dev.c:fuse_copy_page | all of its bytes from its offset, in order, or the pipe is given them, or fails
+6.12.122 whole fs/fuse/dev.c:fuse_copy_pages | of each page, in order, from its offset, its length or what is left, until no byte or page is, or fails
 6.18.68 counted fs/fuse/file.c:fuse_file_put | count=fuse_file.count | held in=fuse_io_args.ff
 6.18.68 fs/fuse/acl.c:__fuse_get_acl reply#1 if `(size == 0) || (size == -ENODATA) || (size == -EOPNOTSUPP && fc->no_getxattr)`, which is `(size == 0) || (size == -61) || (size == -95 && fc->no_getxattr)` | then returns 0 | else goes on | for=FUSE_GETXATTR, fuse_common_inode_operations.get_acl, fuse_common_inode_operations.get_inode_acl, fuse_dir_inode_operations.get_acl, fuse_dir_inode_operations.get_inode_acl
 6.18.68 fs/fuse/acl.c:__fuse_get_acl reply#2 if `size == -ERANGE`, which is `size == -34` | then returns -E2BIG | else goes on | for=FUSE_GETXATTR, fuse_common_inode_operations.get_acl, fuse_common_inode_operations.get_inode_acl, fuse_dir_inode_operations.get_acl, fuse_dir_inode_operations.get_inode_acl
@@ -869,6 +881,9 @@
 6.18.68 rule readlink-length | fs/fuse/dir.c:fuse_readlink_page? fs/fuse/dir.c:fuse_readlink_folio? | the target READLINK is answered with is shorter than the page or folio it is for; else the answer is refused, and the readlink is EIO
 6.18.68 rule write-count-of-aio | fs/fuse/file.c:fuse_aio_complete_req | a WRITE of an asynchronous direct write is answered with no more bytes than it had; else the write is EIO
 6.18.68 rule write-count-through-the-cache | fs/fuse/file.c:fuse_perform_write | a WRITE of a write through the page cache is answered with all of its bytes; else the write stops there: it is short, or EIO where nothing was written before
+6.18.68 whole fs/fuse/dev.c:fuse_copy_folio | all of its bytes from its offset, in order, or the pipe is given them, or fails
+6.18.68 whole fs/fuse/dev.c:fuse_copy_folios | of each page, in order, from its offset, its length or what is left, until no byte or page is, or fails
+6.18.68 whole fs/fuse/dev.c:fuse_copy_one | all of its bytes, in order, or fails
 7.3.9 counted fs/fuse/file.c:fuse_file_put | count=fuse_file.count | held in=fuse_io_args.ff
 7.3.9 fs/fuse/acl.c:__fuse_get_acl reply#1 if `(size == 0) || (size == -ENODATA) || (size == -EOPNOTSUPP && fc->no_getxattr)`, which is `(size == 0) || (size == -61) || (size == -95 && fc->no_getxattr)` | then returns 0 | else goes on | for=FUSE_GETXATTR, fuse_common_inode_operations.get_acl, fuse_common_inode_operations.get_inode_acl, fuse_dir_inode_operations.get_acl, fuse_dir_inode_operations.get_inode_acl
 7.3.9 fs/fuse/acl.c:__fuse_get_acl reply#2 if `size == -ERANGE`, which is `size == -34` | then returns -E2BIG | else goes on | for=FUSE_GETXATTR, fuse_common_inode_operations.get_acl, fuse_common_inode_operations.get_inode_acl, fuse_dir_inode_operations.get_acl, fuse_dir_inode_operations.get_inode_acl
@@ -1207,3 +1222,6 @@
 7.3.9 rule readlink-length | fs/fuse/dir.c:fuse_readlink_page? fs/fuse/dir.c:fuse_readlink_folio? | the target READLINK is answered with is shorter than the page or folio it is for; else the answer is refused, and the readlink is EIO
 7.3.9 rule write-count-of-aio | fs/fuse/file.c:fuse_aio_complete_req | a WRITE of an asynchronous direct write is answered with no more bytes than it had; else the write is EIO
 7.3.9 rule write-count-through-the-cache | fs/fuse/file.c:fuse_perform_write | a WRITE of a write through the page cache is answered with all of its bytes; else the write stops there: it is short, or EIO where nothing was written before
+7.3.9 whole fs/fuse/dev.c:fuse_copy_folio | all of its bytes from its offset, in order, or the pipe is given them, or fails; skip_folio_copy: none
+7.3.9 whole fs/fuse/dev.c:fuse_copy_folios | of each page, in order, from its offset, its length or what is left, until no byte or page is, or fails
+7.3.9 whole fs/fuse/dev.c:fuse_copy_one | all of its bytes, in order, or fails

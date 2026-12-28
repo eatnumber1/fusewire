@@ -35,6 +35,7 @@
 #include "clang/Frontend/ASTUnit.h"
 #include "kernel/extract/analysis.h"
 #include "kernel/extract/copies.h"
+#include "kernel/extract/copy_whole.h"
 #include "kernel/extract/counts.h"
 #include "kernel/extract/inputs.h"
 #include "kernel/extract/opcodes.h"
@@ -215,6 +216,9 @@ absl::StatusOr<std::vector<std::string>> Run(const Flags &flags) {
       hand_built.emplace(where.substr(0, where.find('#')));
     }
   }
+  dcfs::WholeCopies whole =
+      dcfs::FollowWholeCopies(flags.kernel, contexts, flags.root);
+  read.insert(whole.functions.begin(), whole.functions.end());
   ASSIGN_OR_RETURN(
       std::vector<std::string> copies,
       dcfs::CopyRows(flags.kernel, contexts, flags.root, hand_built, read));
@@ -234,8 +238,9 @@ absl::StatusOr<std::vector<std::string>> Run(const Flags &flags) {
   for (std::vector<std::string> more :
        {dcfs::ConsumerRows(flags.kernel, contexts, flags.root, Modelled()),
         dcfs::CompatRows(flags.kernel, contexts, flags.root, kCompatStage),
-        dcfs::RingRows(flags.kernel, contexts, flags.root), std::move(by_hand),
-        std::move(copies), std::move(replies)}) {
+        dcfs::RingRows(flags.kernel, contexts, flags.root),
+        std::move(whole.rows), std::move(by_hand), std::move(copies),
+        std::move(replies)}) {
     rows.insert(rows.end(), more.begin(), more.end());
   }
   // The incomplete row and the opcode rows are both made from the rows so

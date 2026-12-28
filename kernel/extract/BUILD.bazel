@@ -454,6 +454,7 @@ cc_library(
         "@absl//absl/container:btree",
         "@absl//absl/container:flat_hash_map",
         "@absl//absl/container:flat_hash_set",
+        "@absl//absl/functional:function_ref",
         "@absl//absl/strings",
     ],
 )
@@ -518,6 +519,45 @@ cc_test(
         "@absl//absl/strings",
         "@googletest//:gtest",
         "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "copy_whole_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["copy_whole_test.cc"],
+    tags = ["clang_libraries"],
+    deps = [
+        ":analysis_lib",
+        ":copy_whole_lib",
+        ":read_functions_lib",
+        "//third_party/clang:analysis",
+        "//third_party/clang:tooling",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
+# Whether fuse_copy_one copies all it is told to (copy_whole.h).
+cc_library(
+    name = "copy_whole_lib",
+    srcs = ["copy_whole.cc"],
+    hdrs = ["copy_whole.h"],
+    tags = ["clang_libraries"],
+    visibility = ["//visibility:private"],
+    deps = [
+        ":path_runner_lib",
+        ":program_lib",
+        ":read_functions_lib",
+        "//third_party/clang:analysis",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/base:nullability",
+        "@absl//absl/container:btree",
+        "@absl//absl/container:flat_hash_set",
+        "@absl//absl/strings",
     ],
 )
 
@@ -812,6 +852,7 @@ cc_binary(
     deps = [
         ":analysis_lib",
         ":copies_lib",
+        ":copy_whole_lib",
         ":counts_lib",
         ":replies_lib",
         ":inputs_lib",

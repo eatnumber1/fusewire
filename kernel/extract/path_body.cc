@@ -6,9 +6,11 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
+#include "absl/algorithm/container.h"
 #include "absl/base/nullability.h"
 #include "absl/container/flat_hash_set.h"
 #include "absl/strings/str_cat.h"
@@ -243,6 +245,19 @@ bool Overlaps(int64_t to, int64_t size, int64_t place, int64_t pointer) {
   }
   int64_t at = place >= kBitPlaces ? place % kBitPlaces : place;
   return at < to + size && at + pointer > to;
+}
+
+const clang::FieldDecl *absl_nullable FieldNamed(
+    const clang::RecordDecl *absl_nullable record, std::string_view name) {
+  if (record == nullptr || record->getDefinition() == nullptr) {
+    return nullptr;
+  }
+  auto fields = record->getDefinition()->fields();
+  auto it =
+      absl::c_find_if(fields, [&](const clang::FieldDecl *absl_nonnull f) {
+        return std::string_view(f->getName()) == name;
+      });
+  return it == fields.end() ? nullptr : *it;
 }
 
 std::string NameOfField(const clang::FieldDecl *absl_nonnull field) {

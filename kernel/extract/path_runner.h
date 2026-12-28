@@ -81,6 +81,24 @@ class PathRunner {
   virtual void Initialised(PathState & /*s*/, PathCell /*cell*/,
                            const PathValue & /*v*/,
                            const std::string & /*name*/) {}
+  // What `left` and `right` come to by `op`, an addition or a subtraction of
+  // numbers or of bytes, for who knows more of it than numbers; nothing where
+  // that is no more.
+  virtual std::optional<PathValue> Added(PathState & /*s*/,
+                                         clang::BinaryOperatorKind /*op*/,
+                                         const PathValue & /*left*/,
+                                         const PathValue & /*right*/) {
+    return std::nullopt;
+  }
+  // The same of an order between numbers that are not both known.
+  virtual std::optional<PathValue> Ordered(
+      PathState & /*s*/, const clang::BinaryOperator *absl_nonnull /*e*/,
+      const PathValue & /*left*/, const PathValue & /*right*/) {
+    return std::nullopt;
+  }
+  // A path goes on where `v` is not 0, or is.
+  virtual void Learned(PathState & /*s*/, const PathValue & /*v*/,
+                       bool /*nonzero*/) {}
   // `v` goes where it is not followed.
   virtual void Escape(const PathValue & /*v*/) {}
 
@@ -120,6 +138,10 @@ class PathRunner {
                        const PathValue &address, const PathValue &more);
   PathValue Past(const clang::BinaryOperator *absl_nonnull e, PathValue left,
                  const PathValue &right) const;
+  std::optional<PathValue> Additive(PathState &s,
+                                    const clang::BinaryOperator *absl_nonnull e,
+                                    const PathValue &left,
+                                    const PathValue &right);
   PathValue Binary(PathState &s, const clang::BinaryOperator *absl_nonnull e);
   PathValue Assign(PathState &s, const clang::BinaryOperator *absl_nonnull e);
   PathValue Cast(PathState &s, const clang::CastExpr *absl_nonnull e);
