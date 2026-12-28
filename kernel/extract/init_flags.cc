@@ -224,14 +224,11 @@ class Slice {
       return variables_.contains(var);
     }
     if (lvalue->getType()->isRecordType()) {
-      return absl::c_any_of(
-          RecordOf(lvalue->getType())->getDefinition()->fields(),
-          [&](const clang::FieldDecl *absl_nonnull field) {
-            return names_.contains(NameOfField(field));
-          });
+      return HasOneOf(*RecordOf(lvalue->getType()));
     }
-    if (std::string name = NameOfLvalue(lvalue); !name.empty()) {
-      return names_.contains(name);
+    if (const clang::MemberExpr *member = MemberOf(lvalue)) {
+      return names_.contains(NameOfField(FieldOf(member))) ||
+             SharesUnion(*member);
     }
     const auto *at = llvm::dyn_cast<clang::UnaryOperator>(lvalue);
     const auto *parameter =
@@ -242,7 +239,38 @@ class Slice {
     return parameter == nullptr ? addressed_ : given_.contains(parameter);
   }
 
+  // Whether what is stored in `member` is also in a field that matters: both
+  // are in one union.
+  bool SharesUnion(const clang::MemberExpr &member) const {
+    for (const clang::MemberExpr *at = &member; at != nullptr;
+         at = at->isArrow() ? nullptr : MemberOf(at->getBase())) {
+      const clang::RecordDecl *of = FieldOf(at)->getParent();
+      if (of->isUnion() && HasOneOf(*of)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
  private:
+  // Whether a field that matters is in a `record`, or in a struct in it.
+  bool HasOneOf(const clang::RecordDecl &record) const {
+    std::vector<const clang::RecordDecl *> work = {&record};
+    while (!work.empty()) {
+      const clang::RecordDecl *one = work.back()->getDefinition();
+      work.pop_back();
+      for (const clang::FieldDecl *field : one->fields()) {
+        if (names_.contains(NameOfField(field))) {
+          return true;
+        }
+        clang::QualType type(field->getType()->getBaseElementTypeUnsafe(), 0);
+        if (type->isRecordType()) {
+          work.push_back(RecordOf(type));
+        }
+      }
+    }
+    return false;
+  }
   size_t Size() const {
     return parts_.size() + names_.size() + variables_.size() + does_.size() +
            returns_.size() + given_.size() + (addressed_ ? 1 : 0);
@@ -536,6 +564,10 @@ class InitRunner : public PathRunner {
 Val InitRunner::Load(State &s, const Val &address,
                      const Expr *absl_nonnull lvalue) {
   if (IsLocal(s, address)) {
+    // What it has now was not followed (StoreOwn).
+    if (IsVariable(lvalue) && !slice_.HasVariable(NamedVariable(lvalue))) {
+      return s.New();
+    }
     Val v = address.kind == Kind::kPointer
                 ? s.Held({address.base, address.n}, WidthOf(lvalue, Context()))
                       .value_or(Val{})
@@ -603,6 +635,10 @@ void InitRunner::Store(State &s, const Val &address, Val v,
   if (!slice_.HasField(name)) {
     return;
   }
+  if (slice_.SharesUnion(*MemberOf(Bare(lvalue)))) {
+    Refuse(absl::StrCat("it stores in a union: ", name));
+    return;
+  }
   std::string text = TextOf(s, v);
   PathLog log = LogOf(s);
   std::string has = absl::StrCat(kHas, name, kHas);
@@ -645,6 +681,15 @@ InitRunner::Outcomes InitRunner::Call(State s, const CallExpr *absl_nonnull e) {
     returned = given.front();
   } else if (callee != nullptr && ours == nullptr && slice_.Has(e)) {
     returned = Made(s, NameOf(callee), given, e);
+  }
+  for (const Expr *one : e->arguments()) {
+    const Expr *to = AddressedBy(one->IgnoreParenCasts());
+    std::string name = to == nullptr ? "" : NameOfLvalue(Bare(to));
+    if (ours == nullptr && slice_.HasField(name) &&
+        !one->getType()->getPointeeType().isConstQualified()) {
+      Refuse(absl::StrCat("it gives `", name, "` to ",
+                          SourceText(*e->getCallee(), Context())));
+    }
   }
   Give(s, given);
   if (returned.kind == Kind::kAny) {
