@@ -400,10 +400,10 @@ LineKind KindOfLine(std::string_view line,
   }
   for (std::string_view known :
        {" consumer modelled: ", " consumer not modelled",
-        " not modelled: hand-built request",
-        " incomplete opcodes: ", " ops compared with ", " compat unconditional",
-        " compat not derived", " copy#", " copy: ", " reply#", " rule ",
-        " counted ", " ring fs/", " whole fs/", " read fs/"}) {
+        " not modelled: hand-built request", " incomplete opcodes: ",
+        " ops compared with ", " compat unconditional", " compat not derived",
+        " copy#", " copy: ", " reply#", " rule ", " counted ", " ring fs/",
+        " whole fs/", " read fs/", " awaits fs/", " interrupts fs/"}) {
     if (absl::StrContains(line, known)) {
       return LineKind::kOther;
     }

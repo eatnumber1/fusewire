@@ -34,6 +34,7 @@
 #include "clang/AST/ASTContext.h"
 #include "clang/Frontend/ASTUnit.h"
 #include "kernel/extract/analysis.h"
+#include "kernel/extract/answers.h"
 #include "kernel/extract/copies.h"
 #include "kernel/extract/copy_whole.h"
 #include "kernel/extract/counts.h"
@@ -245,6 +246,7 @@ absl::StatusOr<std::vector<std::string>> Run(const Flags &flags) {
         std::move(by_hand), std::move(copies), std::move(replies)}) {
     rows.insert(rows.end(), more.begin(), more.end());
   }
+  rows = dcfs::WithAnswers(flags.kernel, contexts, flags.root, std::move(rows));
   // The incomplete row and the opcode rows are both made from the rows so
   // far, so that they agree.
   ASSIGN_OR_RETURN(std::vector<std::string> opcode_rows,
