@@ -10,12 +10,14 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
 #include "absl/algorithm/container.h"
 #include "absl/base/nullability.h"
 #include "absl/container/btree_map.h"
+#include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
 #include "absl/functional/function_ref.h"
 #include "absl/strings/str_cat.h"
@@ -197,10 +199,11 @@ Val Fitted(const Val &v, const clang::FieldDecl *absl_nonnull field) {
   // The top bit of a signed one is its sign.
   unsigned bits = field->getBitWidthValue() -
                   (field->getType()->isSignedIntegerType() ? 1 : 0);
-  return v.kind == Kind::kInt && v.n >= 0 &&
-                 llvm::isUIntN(bits, static_cast<uint64_t>(v.n))
-             ? v
-             : Val{};
+  bool fits = v.kind == Kind::kTruth
+                  ? bits > 0
+                  : v.kind == Kind::kInt && v.n >= 0 &&
+                        llvm::isUIntN(bits, static_cast<uint64_t>(v.n));
+  return fits ? v : Val{};
 }
 // The same of what `lvalue` is.
 Val Fitted(const Val &v, const Expr *absl_nonnull lvalue) {
@@ -363,6 +366,45 @@ std::vector<std::pair<State, const clang::CFGBlock *>> Leave(
   return to;
 }
 
+// Where the paths through a function come by, each a block and a state there.
+class Rounds {
+ public:
+  // A path comes to `where` from `from`; whether it is the first there.
+  std::pair<int, bool> Come(int from, const std::string &where) {
+    auto [it, is_new] =
+        numbers_.try_emplace(where, static_cast<int>(from_.size()));
+    if (is_new) {
+      from_.emplace_back();
+    }
+    if (from >= 0) {
+      from_.at(static_cast<size_t>(it->second)).push_back(from);
+    }
+    return {it->second, is_new};
+  }
+  // A path ends at `at`.
+  void End(int at) { ends_.push_back(at); }
+  // Whether some path goes on to an end from each place.
+  bool AllEnd() const {
+    absl::flat_hash_set<int> good(ends_.begin(), ends_.end());
+    std::vector<int> work = ends_;
+    while (!work.empty()) {
+      int at = work.back();
+      work.pop_back();
+      for (int from : from_.at(static_cast<size_t>(at))) {
+        if (good.insert(from).second) {
+          work.push_back(from);
+        }
+      }
+    }
+    return good.size() == from_.size();
+  }
+
+ private:
+  absl::flat_hash_map<std::string, int> numbers_;
+  std::vector<std::vector<int>> from_;  // where paths come to each from
+  std::vector<int> ends_;
+};
+
 }  // namespace
 
 // What `address`, in a variable at file scope, has.
@@ -474,6 +516,7 @@ Val PathRunner::AssignMore(State &s,
           Added(s, op, before, more)
               .value_or(Settled(Sum(before, by, e->getType()), e->getType()));
     }
+    after = Changed(s, e, after, before, more);
     after = Fitted(InType(after, e->getType(), Context()), e->getLHS());
   }
   Store(s, address, after, e->getLHS());
@@ -766,7 +809,7 @@ void PathRunner::StepAssembly(State &s,
       s.frames.back().values.erase(operand->IgnoreParens());
     }
   }
-  Assembly(s, given);
+  AssemblyOf(s, *assembly, given);
 }
 
 // Runs one element of a block.
@@ -821,6 +864,25 @@ std::vector<State> PathRunner::RunBlock(State s, const clang::CFGBlock &block,
   return states;
 }
 
+// The blocks that `s` goes on to from `block`, and what it is there; none where
+// the path ends there, or what it learned cannot be.
+std::vector<std::pair<State, const clang::CFGBlock *>> PathRunner::After(
+    State s, const clang::CFGBlock &block, const PathBody &body) {
+  std::vector<std::pair<State, const clang::CFGBlock *>> next;
+  std::vector<State> after = RunBlock(std::move(s), block, body);
+  if (block.hasNoReturnElement()) {
+    return next;  // the CFG goes on to the exit, and the path does not
+  }
+  auto learned = [&](State &taken, const Val &v, bool nonzero) {
+    Learned(taken, v, nonzero);
+  };
+  for (State &one : after) {
+    absl::c_move(Leave(std::move(one), block, Context(), learned),
+                 std::back_inserter(next));
+  }
+  return next;
+}
+
 PathRunner::Outcomes PathRunner::Run(const FunctionDecl *absl_nonnull f,
                                      const std::vector<Val> &arguments,
                                      State s) {
@@ -837,30 +899,36 @@ PathRunner::Outcomes PathRunner::Run(const FunctionDecl *absl_nonnull f,
   running_.push_back(f);
   Enter(s, f, arguments);
   Outcomes outcomes;
-  absl::flat_hash_set<std::string> seen;
-  std::vector<std::pair<State, const clang::CFGBlock *>> work;
-  work.emplace_back(std::move(s), &code.cfg->getEntry());
-  auto learned = [&](State &taken, const Val &v, bool nonzero) {
-    Learned(taken, v, nonzero);
-  };
+  Rounds rounds;
+  // With where each comes from, of `rounds`.
+  std::vector<std::tuple<State, const clang::CFGBlock *, int>> work;
+  work.emplace_back(std::move(s), &code.cfg->getEntry(), -1);
   while (!work.empty() && !Refused()) {
-    auto [state, block] = std::move(work.back());
+    auto [state, block, from] = std::move(work.back());
     work.pop_back();
     Forget(state, code.live.at(block));
     state.Rename();
-    if (!seen.insert(absl::StrCat(block->getBlockID(), " ", state.Key()))
-             .second) {
+    auto [at, is_new] =
+        rounds.Come(from, absl::StrCat(block->getBlockID(), " ", state.Key()));
+    if (!is_new) {
       continue;
     }
     if (block == &code.cfg->getExit()) {
       Val returned = Return(state);
       outcomes.push_back({.state = std::move(state), .returned = returned});
+      rounds.End(at);
       continue;
     }
-    for (State &one : RunBlock(std::move(state), *block, code)) {
-      absl::c_move(Leave(std::move(one), *block, Context(), learned),
-                   std::back_inserter(work));
+    auto after = After(std::move(state), *block, code);
+    if (after.empty()) {
+      rounds.End(at);
     }
+    for (auto &[taken, next] : after) {
+      work.emplace_back(std::move(taken), next, at);
+    }
+  }
+  if (!Refused() && !rounds.AllEnd()) {
+    Refuse("it has a loop that no path leaves");
   }
   running_.pop_back();
   return outcomes;

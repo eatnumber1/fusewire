@@ -595,9 +595,7 @@ class EnosysTable {
   // The row of `asks`, which asks a field of what the daemon wrote for ENOSYS.
   std::string RowOfField(const FuseFunction &f,
                          const BinaryOperator &asks) const;
-  // The functions that look at the field `name`, and those that set it without
-  // an ENOSYS.
-  Names LookersAt(std::string_view name) const;
+  // The functions that set the field `name` without an ENOSYS.
   Names SettersOf(std::string_view name) const;
   // The functions that name `where`.
   Names Naming(std::string_view where) const;
@@ -615,26 +613,6 @@ class EnosysTable {
   ReplyFunctions known_;
   Fields fields_;
 };
-
-Names EnosysTable::LookersAt(std::string_view name) const {
-  Names lookers;
-  for (const auto &f : program_.functions()) {
-    absl::flat_hash_set<const Expr *> set;
-    for (const Stmt *s : f->stmts) {
-      if (const BinaryOperator *store = AssignmentOf(s)) {
-        set.insert(store->getLHS()->IgnoreParens());
-      }
-    }
-    if (absl::c_any_of(f->stmts, [&](const Stmt *absl_nonnull s) {
-          const auto *member = llvm::dyn_cast<clang::MemberExpr>(s);
-          return member != nullptr && !set.contains(member) &&
-                 NameOfField(FieldOf(member)) == name;
-        })) {
-      lookers.insert(f->where);
-    }
-  }
-  return lookers;
-}
 
 Names EnosysTable::SettersOf(std::string_view name) const {
   Names setters;
@@ -770,7 +748,7 @@ std::string EnosysTable::RowOfField(const FuseFunction &f,
     }
     stores.insert(WrittenAs(*store, context));
     if (std::string name = NameStoredIn(s); IsOfConnection(name)) {
-      lookers.merge(LookersAt(name));
+      lookers.merge(LookersAt(program_, name));
     }
     for (const Expr *each : paths.Deciding(s)) {
       if (each != &asks) {

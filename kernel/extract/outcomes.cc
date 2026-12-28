@@ -603,26 +603,44 @@ bool Paths::IsPast(const clang::CFGBlock &block,
   return refuses;
 }
 
-std::vector<const Expr *> Paths::Deciding(const Stmt *absl_nonnull s) const {
-  auto at = blocks_.find(s);
-  if (at == blocks_.end()) {
-    return {};
-  }
-  std::vector<const Expr *> conditions;
+std::vector<clang::CFGBlock *> Paths::Decide(
+    clang::CFGBlock *absl_nonnull block) const {
+  std::vector<clang::CFGBlock *> all;
   absl::flat_hash_set<clang::CFGBlock *> seen;
-  std::vector<clang::CFGBlock *> work = {at->second};
+  std::vector<clang::CFGBlock *> work = {block};
   while (!work.empty()) {
-    clang::CFGBlock *block = work.back();
+    clang::CFGBlock *at = work.back();
     work.pop_back();
-    for (clang::CFGBlock *decides : depends_.getControlDependencies(block)) {
+    for (clang::CFGBlock *decides : depends_.getControlDependencies(at)) {
       if (!seen.insert(decides).second) {
         continue;
       }
       work.push_back(decides);
-      const Expr *condition = decides->getLastCondition();
-      if (condition != nullptr && !IsPast(*decides, *at->second)) {
-        conditions.push_back(condition);
+      if (decides->getLastCondition() != nullptr) {
+        all.push_back(decides);
       }
+    }
+  }
+  return all;
+}
+
+std::vector<const Expr *> Paths::Deciding(const Stmt *absl_nonnull s) const {
+  std::vector<const Expr *> conditions;
+  if (auto at = blocks_.find(s); at != blocks_.end()) {
+    for (const clang::CFGBlock *decides : Decide(at->second)) {
+      if (!IsPast(*decides, *at->second)) {
+        conditions.push_back(decides->getLastCondition());
+      }
+    }
+  }
+  return conditions;
+}
+
+std::vector<const Expr *> Paths::DecidingAll(const Stmt *absl_nonnull s) const {
+  std::vector<const Expr *> conditions;
+  if (auto at = blocks_.find(s); at != blocks_.end()) {
+    for (const clang::CFGBlock *decides : Decide(at->second)) {
+      conditions.push_back(decides->getLastCondition());
     }
   }
   return conditions;
