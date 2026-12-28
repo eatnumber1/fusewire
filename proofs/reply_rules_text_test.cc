@@ -4,6 +4,8 @@
 
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 #include "absl/status/status.h"
 #include "absl/status/status_matchers.h"
@@ -15,7 +17,6 @@
 namespace dcfs {
 namespace {
 
-using ::absl_testing::IsOk;
 using ::absl_testing::IsOkAndHolds;
 using ::absl_testing::StatusIs;
 using ::testing::AllOf;
@@ -29,25 +30,39 @@ std::string Row(std::string_view kernel, std::string_view rest) {
                       "\n");
 }
 
-std::string Rule(std::string_view kernel, std::string_view name) {
-  return absl::StrCat(kernel, " rule ", name,
-                      " | fs/fuse/dev.c:fuse_dev_do_write f.c:g? | words\n");
-}
-
 // The condition of the answers to an INTERRUPT.
 std::string OfInterrupts(std::string_view kernel) {
   return Row(
       kernel,
-      absl::StrCat("4 if `nbytes != sizeof(struct fuse_out_header)`", kEnds));
+      absl::StrCat("4 if `nbytes != sizeof(struct fuse_out_header)` where "
+                   "`oh.unique & FUSE_INT_REQ_BIT`, which is `oh.unique & "
+                   "(1ULL << 0)`, not "
+                   "`!oh.unique`",
+                   kEnds));
 }
 
 // The rows a kernel must have beside its conditions of every answer.
 std::string KernelRows(std::string_view kernel) {
-  return absl::StrCat(kernel, " op  3 FUSE_GETATTR | derived=1\n",
-                      OfInterrupts(kernel), Rule(kernel, "notify-code"),
-                      Rule(kernel, "answer-to-a-request"),
-                      Rule(kernel, "error-is-the-header-alone"),
-                      Rule(kernel, "notify-after-init"));
+  constexpr std::string_view kGone = " | then returns -ENOENT | else goes on";
+  constexpr std::string_view kOfAnswers =
+      "not `!oh.unique`, not `oh.unique & FUSE_INT_REQ_BIT`, which is "
+      "`oh.unique & (1ULL << 0)`";
+  return absl::StrCat(
+      kernel, " op  3 FUSE_GETATTR | derived=1\n", OfInterrupts(kernel),
+      Row(kernel,
+          "5 if `fpq->connected` where not `!oh.unique` | then goes on "
+          "| else returns -ENOENT"),
+      Row(kernel, absl::StrCat("6 if `!req` where not `!oh.unique`", kGone)),
+      Row(kernel,
+          absl::StrCat("7 if `oh.error` where ", kOfAnswers,
+                       " | then returns -EINVAL or -ENOENT or 0 or goes on "
+                       "| else goes on")),
+      Row(kernel, absl::StrCat("8 if `nbytes != sizeof(oh)` where `oh.error`, ",
+                               kOfAnswers,
+                               " | then returns -EINVAL or -ENOENT | else goes "
+                               "on | for=write")),
+      Row(kernel,
+          absl::StrCat("9 if `!fpq->connected` where ", kOfAnswers, kGone)));
 }
 
 std::string Length(std::string_view kernel) {
@@ -59,8 +74,9 @@ TEST(ReplyRulesTextTest, EachConditionOfAnyKernelIsInTheHeaderOnce) {
       "# fs/fuse/dev.c:fuse_dev_do_write reply#N: a comment\n",
       KernelRows("6.12"), Length("6.12"), KernelRows("7.3"), Length("7.3"),
       Row("7.3", absl::StrCat("2 if `oh.error <= -ERESTARTSYS`, which is "
-                              "`oh.error <= -512`",
+                              "`oh.error <= -512` where not `!oh.unique`",
                               kEnds)),
+      Row("7.3", absl::StrCat("3 if `!ready` where `!oh.unique`", kEnds)),
       "7.3 rule other | fs/fuse/dir.c:other | words\n",
       "7.3 fs/fuse/dev.c:fuse_dev_do_write other#1 | words\n",
       "7.3 fs/fuse/dir.c:other reply#1 if `x` | then returns 0 | else goes "
@@ -77,17 +93,16 @@ TEST(ReplyRulesTextTest, TheOneConditionOfAnInterruptsAnswerIsLeftOut) {
               IsOkAndHolds(HasSubstr("bool, 1> WriteRefusals(")));
   EXPECT_THAT(ReplyRulesHeader(absl::StrCat(known, OfInterrupts("7.3"))),
               StatusIs(absl::StatusCode::kInvalidArgument,
-                       HasSubstr("7.3 has 2 conditions")));
+                       HasSubstr("7.3 has not each condition once")));
   EXPECT_THAT(
       ReplyRulesHeader(absl::StrReplaceAll(known, {{OfInterrupts("7.3"), ""}})),
       StatusIs(absl::StatusCode::kInvalidArgument,
-               HasSubstr("7.3 has 0 conditions")));
+               HasSubstr("7.3 has not each condition once")));
 }
 
 TEST(ReplyRulesTextTest, ARowOfAnotherFormIsAnError) {
   for (std::string_view rest :
        {"1 holds if `x` | then returns -EINVAL | else goes on",
-        "1 if `x` | then returns -EIO | else goes on",
         "1 if `x`, or `y` | then returns -EINVAL | else goes on",
         "1 if x | then returns -EINVAL | else goes on"}) {
     EXPECT_THAT(
@@ -108,18 +123,50 @@ TEST(ReplyRulesTextTest, AKernelWithoutConditionsIsAnError) {
       StatusIs(absl::StatusCode::kInvalidArgument, HasSubstr("no kernel")));
 }
 
-TEST(ReplyRulesTextTest, AnotherRuleThatAPersonReadIsAnError) {
-  std::string known = absl::StrCat(KernelRows("7.3"), Length("7.3"));
-  EXPECT_THAT(ReplyRulesHeader(known), IsOk());
-  for (const std::string &table :
-       {absl::StrCat(known, Rule("7.3", "a-fifth")),
-        absl::StrCat("7.3 op  3 FUSE_GETATTR | derived=1\n", Length("7.3"),
-                     OfInterrupts("7.3"), Rule("7.3", "notify-code"))}) {
-    EXPECT_THAT(ReplyRulesHeader(table),
-                StatusIs(absl::StatusCode::kInvalidArgument,
-                         HasSubstr("7.3 has other rules")))
-        << table;
+// A refusal by another error, or of only some answers.
+TEST(ReplyRulesTextTest, ARuleTheProofWasNotWrittenForIsAnError) {
+  for (std::string_view rest :
+       {"1 if `x` | then returns -EIO | else goes on",
+        "1 if `x` | then goes on | else returns -EINVAL",
+        "1 if `x` where `y` | then returns -EINVAL | else goes on",
+        "1 if `x` where not `y` | then returns -EINVAL | else goes on",
+        "1 if `x` | then returns -EINVAL | else returns 0"}) {
+    EXPECT_THAT(
+        ReplyRulesHeader(absl::StrCat(KernelRows("7.3"), Row("7.3", rest))),
+        StatusIs(absl::StatusCode::kInvalidArgument,
+                 HasSubstr("was not written for")))
+        << rest;
   }
+}
+
+// One that is known asks it of other answers, or comes to something else.
+TEST(ReplyRulesTextTest, AKnownRuleThatIsNotAsItWasIsAnError) {
+  std::string known = absl::StrCat(KernelRows("7.3"), Length("7.3"));
+  for (const auto &[was, is] :
+       std::vector<std::pair<std::string_view, std::string_view>>{
+           {"`!req` where not `!oh.unique`", "`!req` where `oh.error`"},
+           {"`!req` where not `!oh.unique`", "`!req`"},
+           {"`!req` where not `!oh.unique` | then returns -ENOENT",
+            "`!req` where not `!oh.unique` | then returns -EINVAL"},
+           {"where `oh.error`, not", "where not"},
+           {"| then returns -EINVAL or -ENOENT or 0 or goes on | else goes on",
+            "| then goes on | else returns -EINVAL or -ENOENT or 0 or goes "
+            "on"}}) {
+    ASSERT_THAT(known, HasSubstr(was));
+    EXPECT_THAT(ReplyRulesHeader(absl::StrReplaceAll(known, {{was, is}})),
+                StatusIs(absl::StatusCode::kInvalidArgument,
+                         HasSubstr("7.3 ")))
+        << is;
+  }
+}
+
+TEST(ReplyRulesTextTest, ARuleThatAPersonReadIsAnError) {
+  EXPECT_THAT(
+      ReplyRulesHeader(absl::StrCat(
+          KernelRows("7.3"), Length("7.3"),
+          "7.3 rule a-rule | f.c:g? fs/fuse/dev.c:fuse_dev_do_write | w\n")),
+      StatusIs(absl::StatusCode::kInvalidArgument,
+               HasSubstr("that a person read")));
 }
 
 }  // namespace

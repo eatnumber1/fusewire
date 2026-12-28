@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //
 // What the kernel holds the daemon's answers to: every condition in fs/fuse on
-// what the daemon wrote, and what follows from it (design: "The rules of a
-// reply").
+// what the daemon wrote (said.h), or that is asked only where one says so, and
+// what follows from it (outcomes.h; design: "The rules of a reply").
 #ifndef KERNEL_EXTRACT_REPLIES_H_
 #define KERNEL_EXTRACT_REPLIES_H_
 
@@ -24,7 +24,7 @@ namespace dcfs {
 // rule of `read`, which a person read. table.txt says how they read. `requests`
 // and `opcodes` say whose answer a condition is about (askers.h). Fails on a
 // struct of the kernel's include/uapi/linux/fuse.h whose name does not say who
-// writes it, and that replies.cc does not list.
+// writes it, and that said.cc does not list.
 absl::StatusOr<std::vector<std::string>> ReplyRows(
     std::string_view kernel, std::span<clang::ASTContext *const> units,
     std::string_view root, const ReadFunctions &read,
