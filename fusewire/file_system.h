@@ -154,6 +154,10 @@ using CreatedReply = Reply<Created<typename F::Node, typename F::OpenFile>>;
 
 // Names in the directory `node`.
 //
+// The kernel's lookup of a node counts (LookupsOf) as soon as the method that
+// gives the node has ended, or has yielded it: no other coroutine of the thread
+// runs in between.
+//
 // An NFS server asks for "..", and never for ".", which is LookupId's.
 template <typename F>
 concept HasLookup = requires(Call<F, dcfs::LookupRequest> call) {

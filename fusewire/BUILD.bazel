@@ -624,6 +624,8 @@ cc_test(
         "@googletest//:gtest_main",
         "@ringwork//ringwork:co",
         "@ringwork//ringwork:event",
+        "@ringwork//ringwork:status_macros",
+        "@ringwork//ringwork:turns",
     ],
 )
 
