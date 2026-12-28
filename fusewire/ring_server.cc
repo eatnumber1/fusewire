@@ -8,10 +8,12 @@
 #include <cerrno>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <memory>
 #include <optional>
 #include <span>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "absl/algorithm/container.h"
@@ -47,23 +49,12 @@ namespace {
 // wait their turn (co::Ring::Create).
 constexpr unsigned kRingEntries = 256;
 
-// A slot and the coroutine that serves it.
-struct Served {
-  Served(co::Io &io, const bedrock::FileDescriptor &device, uint16_t queue,
-         size_t payload_size, SlotServer &server)
-      : slot(device, queue, payload_size), request(io, slot.Serve(server)) {}
-
-  RingSlot slot;
-  // Last: its coroutine uses the slot.
-  co::Request<absl::Status> request;
-};
-
-// Has `own` answer its requests, and `others` serve the rest. Both outlive
-// this.
+// Has `own` answer its requests of one queue, and `others` serve the rest. Sets
+// `none_free` when all slots of the queue serve one. All three outlive this.
 class OwnFirst final : public SlotServer {
  public:
-  OwnFirst(OwnRequests &own, AfterForgets &others)
-      : own_(own), others_(others) {}
+  OwnFirst(OwnRequests &own, AfterForgets &others, bool &none_free)
+      : own_(own), others_(others), none_free_(none_free) {}
   OwnFirst(const OwnFirst &) = delete;
   OwnFirst &operator=(const OwnFirst &) = delete;
   OwnFirst(OwnFirst &&) = delete;
@@ -73,13 +64,24 @@ class OwnFirst final : public SlotServer {
   // No coroutine, so that a request costs no other than the server's.
   [[clang::coro_wrapper]] co::Co<absl::StatusOr<size_t>> Serve(
       RingSlot &slot) override {
+    ++serving_;
+    if (AllServe()) none_free_ = true;
     return own_.IsOurs(slot.header()) ? OwnRequests::Answer(slot)
                                       : others_.Serve(slot);
   }
+  void Served() override { --serving_; }
+
+  // The queue has a slot more.
+  void AddSlot() { ++slots_; }
+  // Whether no slot is free.
+  bool AllServe() const { return serving_ == slots_; }
 
  private:
   OwnRequests &own_;
   AfterForgets &others_;
+  bool &none_free_;
+  size_t slots_ = 0;
+  size_t serving_ = 0;
 };
 
 // The coroutine that reads the device.
@@ -103,7 +105,57 @@ bool IsEnd(const absl::Status &ended) {
   int error = bedrock::StatusToErrno(ended);
   return error == ENOTCONN || error == ECONNABORTED || error == ENODEV;
 }
-bool IsFailure(const absl::Status &ended) { return !IsEnd(ended); }
+
+// How the slots of a thread ended that have.
+class SlotEnds {
+ public:
+  // The thread has a slot more.
+  void AddSlot() { ++running_; }
+  // One has ended with `status`.
+  void Add(const absl::Status &status) {
+    --running_;
+    first_.Update(status);
+    if (IsEnd(status)) {
+      met_the_end_ = true;
+    } else {
+      failure_.Update(status);
+    }
+  }
+
+  // The first one's status. OK while none has ended.
+  const absl::Status &first() const { return first_; }
+  // The first one's that was not the connection's end. OK while there is none.
+  const absl::Status &failure() const { return failure_; }
+  // Whether one met the connection's end.
+  bool met_the_end() const { return met_the_end_; }
+  // Whether all have ended.
+  bool all() const { return running_ == 0; }
+
+ private:
+  size_t running_ = 0;
+  absl::Status first_;
+  absl::Status failure_;
+  bool met_the_end_ = false;
+};
+
+// Serves the requests that `slot` gets, and tells `ends` of its end.
+co::Co<std::monostate> ServeSlot(RingSlot &slot, SlotServer &server,
+                                 SlotEnds &ends) {
+  ends.Add(co_await slot.Serve(server));
+  co_return std::monostate();
+}
+
+// A slot and the coroutine that serves it. `server` and `ends` outlive it.
+struct Served {
+  Served(co::Io &io, const bedrock::FileDescriptor &device, uint16_t queue,
+         size_t payload_size, SlotServer &server, SlotEnds &ends)
+      : slot(device, queue, payload_size),
+        request(io, ServeSlot(slot, server, ends)) {}
+
+  RingSlot slot;
+  // Last: its coroutine uses the slot.
+  co::Request<std::monostate> request;
+};
 
 // Tells `on_failure` of `failure`, if it is one and none was `reported`.
 void ReportOnce(absl::FunctionRef<void(const absl::Status &)> on_failure,
@@ -123,8 +175,7 @@ class RingServer::Lane {
         thread_(thread),
         stays_(stays),
         in_order_(server, messages, thread),
-        requests_(mount),
-        server_(requests_, in_order_) {}
+        requests_(mount) {}
 
   // Makes the ring.
   absl::Status Open(bedrock::BlockingPool &pool) {
@@ -139,7 +190,7 @@ class RingServer::Lane {
   // Hands the kernel the first slots of `queue`, with the next RunOnce.
   void Add(const bedrock::FileDescriptor &device, uint16_t queue,
            size_t payload_size) ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
-    Queue &added = queues_.emplace_back(Queue{.number = queue});
+    Queue &added = queues_.emplace_back(queue, requests_, in_order_, look_);
     for (size_t i = 0; i < kSlotsOfQueue; ++i) {
       AddSlot(added, device, payload_size);
     }
@@ -148,13 +199,13 @@ class RingServer::Lane {
   // Gives each queue whose slots all serve a request one more. After RunOnce.
   void AddFreeSlots(const bedrock::FileDescriptor &device, size_t payload_size)
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
-    if (CancelsAll()) return;
+    if (!look_ || CancelsAll()) return;
+    look_ = false;
     for (Queue &queue : queues_) {
-      if (absl::c_all_of(queue.slots, [](const std::unique_ptr<Served> &slot) {
-            return slot->slot.serving();
-          })) {
+      if (queue.server.AllServe()) {
         AddSlot(queue, device, payload_size);
         queue.added = true;
+        look_ = true;
         // The next RunOnce hands it over and returns.
         Wake();
       } else if (std::exchange(queue.added, false)) {
@@ -234,16 +285,8 @@ class RingServer::Lane {
     if (work_.has_value()) work_->request.Cancel();
   }
 
-  // How the slots ended that have: the first one's status that `counts`.
-  absl::Status Ended(absl::FunctionRef<bool(const absl::Status &)> counts) {
-    for (const Queue &queue : queues_) {
-      for (const std::unique_ptr<Served> &slot : queue.slots) {
-        std::optional<absl::Status> &ended = slot->request.result();
-        if (ended.has_value() && counts(*ended)) return *ended;
-      }
-    }
-    return absl::OkStatus();
-  }
+  // How the slots ended that have.
+  const SlotEnds &ends() const { return ends_; }
   // What stopped the reader of the device, if that was not the connection's
   // end.
   absl::Status ReaderFailed() {
@@ -260,33 +303,36 @@ class RingServer::Lane {
     return ended;
   }
   // Whether a slot or the reader has met the connection's end.
-  bool MetTheEnd() { return !Ended(&IsEnd).ok() || IsEnd(ReaderEnded()); }
+  bool MetTheEnd() { return ends_.met_the_end() || IsEnd(ReaderEnded()); }
   bool AllEnded() {
     if (reader_.has_value() && !reader_->request.result().has_value()) {
       return false;
     }
     if (work_.has_value() && !work_->request.result().has_value()) return false;
-    return absl::c_all_of(queues_, [](const Queue &queue) {
-      return absl::c_all_of(queue.slots,
-                            [](const std::unique_ptr<Served> &slot) {
-                              return slot->request.result().has_value();
-                            });
-    });
+    return ends_.all();
   }
 
  private:
   // One of the kernel's queues, and its slots.
   struct Queue {
+    // The last three are OwnFirst's.
+    Queue(uint16_t queue, OwnRequests &own, AfterForgets &others,
+          bool &none_free)
+        : number(queue), server(own, others, none_free) {}
+
     uint16_t number;
-    std::vector<std::unique_ptr<Served>> slots = {};
+    OwnFirst server;
+    std::vector<std::unique_ptr<Served>> slots;
     // Whether it has a slot more, and TakeWaiting has not followed.
     bool added = false;
   };
 
   void AddSlot(Queue &queue, const bedrock::FileDescriptor &device,
                size_t payload_size) ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
-    queue.slots.push_back(std::make_unique<Served>(*ring_, device, queue.number,
-                                                   payload_size, server_));
+    queue.slots.push_back(std::make_unique<Served>(
+        *ring_, device, queue.number, payload_size, queue.server, ends_));
+    queue.server.AddSlot();
+    ends_.AddSlot();
     {
       absl::MutexLock lock(mutex_);
       slots_.push_back(&queue.slots.back()->slot);
@@ -334,14 +380,18 @@ class RingServer::Lane {
   AfterForgets in_order_;
   // The queues are this thread's, so what it asks for comes to it.
   OwnRequests requests_;
-  OwnFirst server_;
   bedrock::FileDescriptor wake_;
   // What other threads answered.
   co::Inbox inbox_{[this] { Wake(); }};
   // Set by Open.
   std::optional<co::PoolIo> blocking_;
   absl_nullable std::unique_ptr<co::Ring> ring_;
-  std::vector<Queue> queues_;
+  SlotEnds ends_;
+  // Whether AddFreeSlots has to look at the queues: a slot was the last free
+  // one, or was added.
+  bool look_ = false;
+  // Each stays where it is, for its slots know its server.
+  std::deque<Queue> queues_;
   // How often TakeWaiting has asked.
   uint64_t taken_ = 0;
   std::optional<Reader> reader_;
@@ -447,8 +497,7 @@ void RingServer::Run(std::span<const uint16_t> queues, size_t number,
   // handed all of them over.
   lane->Wake();
   absl::Status ran = lane->RunOnce();
-  absl::Status started =
-      ran.ok() ? lane->Ended([](const absl::Status &) { return true; }) : ran;
+  absl::Status started = ran.ok() ? lane->ends().first() : ran;
   Started(started);
 
   // Its end is no failure of the start, which is about the queues.
@@ -472,7 +521,7 @@ absl::Status RingServer::RunToEnd(Lane &lane, bool reported) {
   while (true) {
     lane.HandleInterrupts();
     lane.StartWorkIfAsked(server_);
-    ReportOnce(on_failure_, lane.Ended(&IsFailure), reported);
+    ReportOnce(on_failure_, lane.ends().failure(), reported);
     ReportOnce(on_failure_, lane.ReaderFailed(), reader_reported);
     ReportOnce(on_failure_, lane.WorkFailed(), work_reported);
     if (lane.MetTheEnd() && !std::exchange(ended, true)) CancelAll();

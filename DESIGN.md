@@ -624,10 +624,9 @@ the differences that the code shows:
   every slot of every thread, and reads up to 64 interrupts before its other
   requests get a turn. `work.txt` takes that for granted. An index of the
   requests has to find one that its slot's thread has not seen yet, so it needs
-  a change of the model too. A thread also looks at each of its own slots
-  whenever it has run what was ready (`Lane::Ended`, `Lane::AddFreeSlots`) and
-  for each interrupt (`Lane::HandleInterrupts`). Those are in no coroutine, so
-  `bounded_work_test` does not see them.
+  a change of the model too. A thread also looks at each of its own slots for
+  each interrupt (`Lane::HandleInterrupts`). That is in no coroutine, so
+  `bounded_work_test` does not see it.
 - **A lost interrupt.** The work on dircachefs reports a fault in the kernel by
   which an interrupt can be lost. The program then waits for the whole of its
   request. No test here shows it.

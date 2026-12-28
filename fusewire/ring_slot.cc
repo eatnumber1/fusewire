@@ -102,6 +102,7 @@ co::Co<absl::Status> RingSlot::Serve(SlotServer &server) {
     absl::StatusOr<size_t> size =
         co_await co::Cancellable(*serving_, server.Serve(*this));
     serving_.reset();
+    server.Served();
     if (size.ok()) {
       next = co_await Reply(*size);
     } else {
