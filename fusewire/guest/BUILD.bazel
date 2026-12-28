@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 load("@bedrock//tools:style_checks.bzl", "style_findings_here")
-load("@rules_cc//cc:defs.bzl", "cc_test")
+load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
 load(":guests.bzl", "LOOP_SERIES", "loop_guest_test", "ring_guest_test")
 
 package(default_testonly = 1)
@@ -11,6 +11,20 @@ LOOP_TESTS = [
     "session_loop_test.cc",
 ]
 
+cc_library(
+    name = "ring_mount",
+    srcs = ["ring_mount.cc"],
+    hdrs = ["ring_mount.h"],
+    deps = [
+        "@absl//absl/status:status_macros",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:backing_syscalls",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock/testonly:files",
+        "@bedrock//test/qemu:guest",
+    ],
+)
+
 # A mount that the ring's threads serve, from its INIT to its end.
 ring_guest_test(
     name = "ring_connection_test",
@@ -19,6 +33,7 @@ ring_guest_test(
     # More than one ring thread.
     cpus = 4,
     deps = [
+        ":ring_mount",
         "//fusewire:connection",
         "//fusewire:fuse_wire",
         "//fusewire:init_choice",
@@ -44,10 +59,46 @@ ring_guest_test(
         "@bedrock//bedrock:thread",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:files",
-        "@bedrock//test/qemu:guest",
         "@googletest//:gtest_main",
         "@ringwork//ringwork:co",
         "@ringwork//ringwork:event",
+        "@ringwork//ringwork:pool",
+    ],
+)
+
+# The nodes and open files that a FileSystemServer keeps for the kernel.
+ring_guest_test(
+    name = "held_nodes_test",
+    size = "small",
+    srcs = ["held_nodes_test.cc"],
+    # More than one ring thread.
+    cpus = 4,
+    deps = [
+        ":ring_mount",
+        "//fusewire:connection",
+        "//fusewire:file_system",
+        "//fusewire:fuse_wire",
+        "//fusewire:init_choice",
+        "//fusewire:kernel_holds",
+        "//fusewire:kernel_ring",
+        "//fusewire:linux_uapi_fuse",
+        "@absl//absl/base:core_headers",
+        "@absl//absl/base:nullability",
+        "@absl//absl/container:btree",
+        "@absl//absl/container:flat_hash_map",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@absl//absl/synchronization",
+        "@bedrock//bedrock:backing_syscalls",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@bedrock//bedrock/testonly:files",
+        "@fsgauntlet//test/qemu:exported_handle",
+        "@googletest//:gtest_main",
+        "@ringwork//ringwork:co",
         "@ringwork//ringwork:pool",
     ],
 )

@@ -43,6 +43,7 @@
 #include "bedrock/thread.h"
 #include "fusewire/connection.h"
 #include "fusewire/fuse_wire.h"
+#include "fusewire/guest/ring_mount.h"
 #include "fusewire/init_choice.h"
 #include "fusewire/kernel_ring.h"
 #include "fusewire/notices.h"
@@ -54,7 +55,6 @@
 #include "ringwork/co.h"
 #include "ringwork/event.h"
 #include "ringwork/pool.h"
-#include "test/qemu/guest/guest.h"
 
 namespace fusewire {
 namespace {
@@ -302,20 +302,6 @@ class StatProgram {
 absl::StatusOr<dcfs::InitChoice> GrantNothingMore(
     const dcfs::InitOffer &offer) {
   return dcfs::InitChoice{.grants = dcfs::InitGrants(offer), .limits = {}};
-}
-
-absl::StatusOr<bedrock::FileDescriptor> OpenDevice() {
-  return bedrock::BackingOpenat(bedrock::DirFd::Cwd(), "/dev/fuse", O_RDWR);
-}
-
-// Mounts the file system of `device` at a new directory, which it returns.
-absl::StatusOr<std::string> Mount(const bedrock::FileDescriptor &device) {
-  ABSL_ASSIGN_OR_RETURN(std::string mountpoint,
-                        bedrock::MakeTempDirectory(dcfs::TestTmp(), "ring"));
-  std::string data = bedrock::FuseMountData(device);
-  ABSL_RETURN_IF_ERROR(
-      bedrock::BackingMount("ring", mountpoint, "fuse", 0, data.c_str()));
-  return mountpoint;
 }
 
 class RingConnectionTest : public ::testing::Test {

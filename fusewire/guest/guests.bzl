@@ -25,6 +25,7 @@ LOOP_SERIES = sorted([
 # As in //kernel/facts:guests.bzl, but with the mean for the median. Measured
 # here on 4 CPUs without KVM, on both kernels.
 _LIMITS = {
+    "held_nodes_test": ("short", 5, 6.6, 11.1, "2026-12-28", "asan"),
     "ring_connection_test": ("short", 5, 6.6, 7.0, "2026-12-27", "asan"),
 }
 
