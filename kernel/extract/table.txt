@@ -255,6 +255,31 @@
 # `error` for a request that failed, and nothing is sent after it; each other
 # field is as `sets` says only for an answer that it takes. What is taken for
 # granted is in init_flags.cc.
+#   RELEASES locks FILE:FUNC | waits for FUSE_X | holds LOCK and LOCK or LOCK
+#   RELEASES locks FILE:FUNC | queues FUSE_X | holds nothing or LOCK
+#   RELEASES locks FILE:FUNC | takes LOCK | holds nothing or LOCK
+#   RELEASES locks FILE:FUNC | is given LOCK
+#   RELEASES locks FILE:FUNC | leaves LOCK
+#   RELEASES locks FILE:FUNC for FUSE_NOTIFY_X | ...
+# the locks of FUNC, which the rest of the kernel calls, or which runs for the
+# notification. A server that makes the kernel take one of them (by a
+# notification, or by a call of its own on its own files) must not wait for that
+# before it has answered a request that is waited for with the lock held.
+# `waits for`: who has the locks sends a FUSE_X and sleeps until its answer is
+# there. `queues`: it does not wait for the answer; but it may wait until fewer
+# requests than max_background are unanswered. `takes`: it waits for LOCK; one
+# that it only tries has no row. `holds`: each set of locks that a path may have
+# then, `nothing` for none. A path may have fewer than it says: which paths there
+# are is not always known, nor always that a folio is unlocked again.
+# LOCK is the field that is the lock (of an inode_lock inode.i_rwsem, of a
+# folio_lock folio.flags), `of` the struct that it is in: a parameter of FUNC and
+# the fields that lead there from it, or else `EXPRESSION in FUNC`, as the
+# function that takes it writes it; `shared` for a reader's. `is given`: whoever
+# calls FUNC has it for it. `leaves`: a path returns with it.
+# These are only the locks that fs/fuse takes itself. What the rest of the kernel
+# holds when it calls FUNC is not there, as the inode_lock of the directory of a
+# FUSE_CREATE; nor what it takes when fs/fuse calls it, as the folios that
+# FUSE_NOTIFY_INVAL_INODE has to lock. What is taken for granted is in locks.cc.
 #   RELEASES FILE:FUNC reply#N if `COND` where WHERE | then END | else END |
 #       for=NAME, NAME
 #   RELEASES FILE:FUNC reply#N holds if `COND` | for=NAME, NAME
@@ -1386,6 +1411,341 @@ releases 7.4
 6.14-7.3.11 init sets fs/fuse/inode.c:process_init_reply | super_block.s_stack_depth=fuse_init_out.max_stack_depth | if !FUSE_WRITEBACK_CACHE && FUSE_INIT_EXT && FUSE_PASSTHROUGH && fuse_init_out.max_stack_depth && fuse_init_out.max_stack_depth <= FILESYSTEM_MAX_STACK_DEPTH && fuse_init_out.minor >= 6
 6.14- init sets fs/fuse/inode.c:process_init_reply | super_block.s_time_gran=fuse_init_out.time_gran | if fuse_init_out.minor >= 6 && fuse_init_out.time_gran && fuse_init_out.time_gran <= 1000000000
 6.14- interrupts fs/fuse/dev.c:fuse_dev_queue_interrupt | awaited | waited for in fs/fuse/dev.c:request_wait_answer
+6.14- locks fs/fuse/acl.c:fuse_get_acl | waits for FUSE_GETXATTR | holds nothing
+6.14- locks fs/fuse/acl.c:fuse_get_inode_acl | waits for FUSE_GETXATTR | holds nothing
+6.14- locks fs/fuse/acl.c:fuse_set_acl | waits for FUSE_REMOVEXATTR | holds nothing
+6.14- locks fs/fuse/acl.c:fuse_set_acl | waits for FUSE_SETXATTR | holds nothing
+6.14- locks fs/fuse/control.c:fuse_conn_abort_write | takes fuse_mutex | holds nothing
+6.14- locks fs/fuse/control.c:fuse_conn_congestion_threshold_read | takes fuse_mutex | holds nothing
+6.14- locks fs/fuse/control.c:fuse_conn_congestion_threshold_write | takes fuse_mutex | holds nothing
+6.14- locks fs/fuse/control.c:fuse_conn_max_background_read | takes fuse_mutex | holds nothing
+6.14- locks fs/fuse/control.c:fuse_conn_max_background_write | takes fuse_mutex | holds nothing
+6.14- locks fs/fuse/control.c:fuse_conn_waiting_read | takes fuse_mutex | holds nothing
+6.14- locks fs/fuse/control.c:fuse_ctl_fill_super | takes fuse_mutex | holds nothing
+6.14- locks fs/fuse/control.c:fuse_ctl_get_tree | leaves super_block.s_umount of fsc->root->d_sb
+6.14- locks fs/fuse/control.c:fuse_ctl_get_tree | takes super_block.s_umount of fsc->root->d_sb | holds nothing
+6.14- locks fs/fuse/control.c:fuse_ctl_kill_sb | is given super_block.s_umount of sb
+6.14- locks fs/fuse/control.c:fuse_ctl_kill_sb | takes fuse_mutex | holds super_block.s_umount of sb
+6.14-7.1.13 locks fs/fuse/dev.c:fuse_dev_ioctl | takes fuse_mutex | holds nothing
+6.14- locks fs/fuse/dev.c:fuse_dev_read | takes folio.flags of cs->pg in fuse_copy_finish | holds nothing
+6.14- locks fs/fuse/dev.c:fuse_dev_splice_read | takes folio.flags of cs->pg in fuse_copy_finish | holds nothing
+6.14- locks fs/fuse/dev.c:fuse_dev_splice_write | takes folio.flags of cs->pg in fuse_copy_finish | holds nothing
+6.14- locks fs/fuse/dev.c:fuse_dev_splice_write | takes pipe_inode_info.mutex of pipe | holds nothing
+6.14- locks fs/fuse/dev.c:fuse_dev_write | takes folio.flags of cs->pg in fuse_copy_finish | holds nothing
+6.14-7.1.13 locks fs/fuse/dev.c:fuse_notify_delete for FUSE_NOTIFY_DELETE | takes folio.flags of cs->pg | holds nothing
+6.19-7.1.3 locks fs/fuse/dev.c:fuse_notify_delete for FUSE_NOTIFY_DELETE | takes inode.i_rwsem of d_inode(entry) in fuse_reverse_inval_entry | holds inode.i_rwsem of dir->d_inode in fuse_reverse_inval_entry and shared fuse_conn.killsb of fc
+6.14-6.18.71,7.1.4-7.1.13 locks fs/fuse/dev.c:fuse_notify_delete for FUSE_NOTIFY_DELETE | takes inode.i_rwsem of d_inode(entry) in fuse_reverse_inval_entry | holds inode.i_rwsem of parent in fuse_reverse_inval_entry and shared fuse_conn.killsb of fc
+6.19-7.1.3 locks fs/fuse/dev.c:fuse_notify_delete for FUSE_NOTIFY_DELETE | takes inode.i_rwsem of dir->d_inode in fuse_reverse_inval_entry | holds shared fuse_conn.killsb of fc
+6.14-6.18.71,7.1.4-7.1.13 locks fs/fuse/dev.c:fuse_notify_delete for FUSE_NOTIFY_DELETE | takes inode.i_rwsem of parent in fuse_reverse_inval_entry | holds shared fuse_conn.killsb of fc
+6.14-7.1.13 locks fs/fuse/dev.c:fuse_notify_delete for FUSE_NOTIFY_DELETE | takes shared fuse_conn.killsb of fc | holds nothing
+6.14-7.1.13 locks fs/fuse/dev.c:fuse_notify_inval_entry for FUSE_NOTIFY_INVAL_ENTRY | takes folio.flags of cs->pg | holds nothing
+6.19-7.1.3 locks fs/fuse/dev.c:fuse_notify_inval_entry for FUSE_NOTIFY_INVAL_ENTRY | takes inode.i_rwsem of dir->d_inode in fuse_reverse_inval_entry | holds shared fuse_conn.killsb of fc
+6.14-6.18.71,7.1.4-7.1.13 locks fs/fuse/dev.c:fuse_notify_inval_entry for FUSE_NOTIFY_INVAL_ENTRY | takes inode.i_rwsem of parent in fuse_reverse_inval_entry | holds shared fuse_conn.killsb of fc
+6.14-7.1.13 locks fs/fuse/dev.c:fuse_notify_inval_entry for FUSE_NOTIFY_INVAL_ENTRY | takes shared fuse_conn.killsb of fc | holds nothing
+6.14-7.1.13 locks fs/fuse/dev.c:fuse_notify_inval_inode for FUSE_NOTIFY_INVAL_INODE | takes folio.flags of cs->pg | holds nothing
+6.14-7.1.13 locks fs/fuse/dev.c:fuse_notify_inval_inode for FUSE_NOTIFY_INVAL_INODE | takes shared fuse_conn.killsb of fc | holds nothing
+6.14-7.1.13 locks fs/fuse/dev.c:fuse_notify_poll for FUSE_NOTIFY_POLL | takes folio.flags of cs->pg | holds nothing
+6.18-7.1.13 locks fs/fuse/dev.c:fuse_notify_prune for FUSE_NOTIFY_PRUNE | takes folio.flags of cs->pg | holds nothing
+6.18-7.1.13 locks fs/fuse/dev.c:fuse_notify_prune for FUSE_NOTIFY_PRUNE | takes shared fuse_conn.killsb of fc | holds nothing
+6.14-7.1.13 locks fs/fuse/dev.c:fuse_notify_retrieve for FUSE_NOTIFY_RETRIEVE | queues FUSE_NOTIFY_REPLY | holds shared fuse_conn.killsb of fc
+6.14-7.1.13 locks fs/fuse/dev.c:fuse_notify_retrieve for FUSE_NOTIFY_RETRIEVE | takes folio.flags of cs->pg | holds nothing
+6.14-7.1.13 locks fs/fuse/dev.c:fuse_notify_retrieve for FUSE_NOTIFY_RETRIEVE | takes shared fuse_conn.killsb of fc | holds nothing
+6.16-7.0.14 locks fs/fuse/dev.c:fuse_notify_store for FUSE_NOTIFY_STORE | takes folio.flags of a folio of the cache | holds folio.flags of a folio of the cache and shared fuse_conn.killsb of fc or shared fuse_conn.killsb of fc
+6.14-6.15.11,7.1-7.1.13 locks fs/fuse/dev.c:fuse_notify_store for FUSE_NOTIFY_STORE | takes folio.flags of a folio of the cache | holds shared fuse_conn.killsb of fc
+6.14-6.15.11,6.18-7.1.13 locks fs/fuse/dev.c:fuse_notify_store for FUSE_NOTIFY_STORE | takes folio.flags of cs->pg | holds nothing or folio.flags of a folio of the cache and shared fuse_conn.killsb of fc
+6.16-6.17.13 locks fs/fuse/dev.c:fuse_notify_store for FUSE_NOTIFY_STORE | takes folio.flags of cs->pg | holds nothing or folio.flags of a folio of the cache or folio.flags of a folio of the cache and shared fuse_conn.killsb of fc
+6.14-7.1.13 locks fs/fuse/dev.c:fuse_notify_store for FUSE_NOTIFY_STORE | takes shared fuse_conn.killsb of fc | holds nothing
+6.14- locks fs/fuse/dev_uring.c:fuse_uring_cmd | takes folio.flags of cs->pg in fuse_copy_finish | holds nothing
+6.14- locks fs/fuse/dev_uring.c:fuse_uring_send_in_task | takes folio.flags of cs->pg in fuse_copy_finish | holds nothing
+6.14- locks fs/fuse/dir.c:fuse_atomic_open | takes fuse_inode.mutex of dir | holds nothing
+6.14- locks fs/fuse/dir.c:fuse_atomic_open | waits for FUSE_CREATE | holds nothing
+6.14- locks fs/fuse/dir.c:fuse_atomic_open | waits for FUSE_LOOKUP | holds nothing or fuse_inode.mutex of dir
+6.14- locks fs/fuse/dir.c:fuse_atomic_open | waits for FUSE_MKNOD | holds nothing
+6.14- locks fs/fuse/dir.c:fuse_atomic_open | waits for FUSE_RELEASE | holds nothing
+6.14- locks fs/fuse/dir.c:fuse_atomic_open | waits for FUSE_RELEASEDIR | holds nothing
+6.14- locks fs/fuse/dir.c:fuse_create | waits for FUSE_MKNOD | holds nothing
+6.14- locks fs/fuse/dir.c:fuse_dentry_revalidate | waits for FUSE_LOOKUP | holds nothing
+6.14- locks fs/fuse/dir.c:fuse_dir_compat_ioctl | waits for FUSE_IOCTL | holds nothing
+6.14- locks fs/fuse/dir.c:fuse_dir_fsync | takes inode.i_rwsem of file->f_inode | holds nothing
+6.14- locks fs/fuse/dir.c:fuse_dir_fsync | waits for FUSE_FSYNCDIR | holds inode.i_rwsem of file->f_inode
+6.14- locks fs/fuse/dir.c:fuse_dir_ioctl | waits for FUSE_IOCTL | holds nothing
+6.14- locks fs/fuse/dir.c:fuse_dir_open | waits for FUSE_OPENDIR | holds nothing
+6.14- locks fs/fuse/dir.c:fuse_dir_release | queues FUSE_RELEASE | holds nothing
+6.14- locks fs/fuse/dir.c:fuse_dir_release | queues FUSE_RELEASEDIR | holds nothing
+6.14-6.17.3 locks fs/fuse/dir.c:fuse_dir_release | waits for FUSE_RELEASE | holds nothing
+6.14-6.17.3 locks fs/fuse/dir.c:fuse_dir_release | waits for FUSE_RELEASEDIR | holds nothing
+6.19- locks fs/fuse/dir.c:fuse_epoch_work | takes shared fuse_conn.killsb of work | holds nothing
+6.14- locks fs/fuse/dir.c:fuse_get_link | waits for FUSE_READLINK | holds nothing
+6.14- locks fs/fuse/dir.c:fuse_getattr | waits for FUSE_GETATTR | holds nothing
+6.14- locks fs/fuse/dir.c:fuse_getattr | waits for FUSE_STATX | holds nothing
+6.14- locks fs/fuse/dir.c:fuse_link | waits for FUSE_LINK | holds nothing
+6.14- locks fs/fuse/dir.c:fuse_lookup | takes fuse_inode.mutex of dir | holds nothing
+6.14- locks fs/fuse/dir.c:fuse_lookup | waits for FUSE_LOOKUP | holds nothing or fuse_inode.mutex of dir
+6.14- locks fs/fuse/dir.c:fuse_mkdir | waits for FUSE_MKDIR | holds nothing
+6.14- locks fs/fuse/dir.c:fuse_mknod | waits for FUSE_MKNOD | holds nothing
+6.14- locks fs/fuse/dir.c:fuse_permission | waits for FUSE_ACCESS | holds nothing
+6.14- locks fs/fuse/dir.c:fuse_permission | waits for FUSE_GETATTR | holds nothing
+6.14- locks fs/fuse/dir.c:fuse_rename2 | waits for FUSE_RENAME | holds nothing
+6.14- locks fs/fuse/dir.c:fuse_rename2 | waits for FUSE_RENAME2 | holds nothing
+6.14- locks fs/fuse/dir.c:fuse_rmdir | waits for FUSE_RMDIR | holds nothing
+6.14-7.3.11 locks fs/fuse/dir.c:fuse_setattr | queues FUSE_RELEASE | holds nothing
+7.4- locks fs/fuse/dir.c:fuse_setattr | queues FUSE_RELEASE | holds nothing or address_space.invalidate_lock of entry->d_inode->i_mapping
+6.14-7.3.11 locks fs/fuse/dir.c:fuse_setattr | queues FUSE_RELEASEDIR | holds nothing
+7.4- locks fs/fuse/dir.c:fuse_setattr | queues FUSE_RELEASEDIR | holds nothing or address_space.invalidate_lock of entry->d_inode->i_mapping
+6.14-7.3.11 locks fs/fuse/dir.c:fuse_setattr | queues FUSE_WRITE | holds nothing
+7.4- locks fs/fuse/dir.c:fuse_setattr | queues FUSE_WRITE | holds nothing or address_space.invalidate_lock of entry->d_inode->i_mapping
+7.4- locks fs/fuse/dir.c:fuse_setattr | takes address_space.invalidate_lock of entry->d_inode->i_mapping | holds nothing
+6.14- locks fs/fuse/dir.c:fuse_setattr | waits for FUSE_GETATTR | holds nothing
+6.14-7.3.11 locks fs/fuse/dir.c:fuse_setattr | waits for FUSE_SETATTR | holds nothing
+7.4- locks fs/fuse/dir.c:fuse_setattr | waits for FUSE_SETATTR | holds nothing or address_space.invalidate_lock of entry->d_inode->i_mapping
+6.14- locks fs/fuse/dir.c:fuse_symlink | waits for FUSE_SYMLINK | holds nothing
+6.14- locks fs/fuse/dir.c:fuse_symlink_read_folio | is given folio.flags of folio
+6.14- locks fs/fuse/dir.c:fuse_symlink_read_folio | waits for FUSE_READLINK | holds folio.flags of folio
+6.14- locks fs/fuse/dir.c:fuse_tmpfile | waits for FUSE_RELEASE | holds nothing
+6.14- locks fs/fuse/dir.c:fuse_tmpfile | waits for FUSE_RELEASEDIR | holds nothing
+6.14- locks fs/fuse/dir.c:fuse_tmpfile | waits for FUSE_TMPFILE | holds nothing
+6.14- locks fs/fuse/dir.c:fuse_unlink | waits for FUSE_UNLINK | holds nothing
+6.14- locks fs/fuse/file.c:fuse_aio_complete_req | takes folio.flags of ap->folios[i] in fuse_release_user_pages | holds nothing
+6.14- locks fs/fuse/file.c:fuse_bmap | waits for FUSE_BMAP | holds nothing
+6.14- locks fs/fuse/file.c:fuse_copy_file_range | queues FUSE_RELEASE | holds inode.i_rwsem of dst_file->f_inode or inode.i_rwsem of src_file->f_inode
+6.14- locks fs/fuse/file.c:fuse_copy_file_range | queues FUSE_RELEASEDIR | holds inode.i_rwsem of dst_file->f_inode or inode.i_rwsem of src_file->f_inode
+6.14- locks fs/fuse/file.c:fuse_copy_file_range | queues FUSE_WRITE | holds inode.i_rwsem of dst_file->f_inode or inode.i_rwsem of src_file->f_inode
+6.14- locks fs/fuse/file.c:fuse_copy_file_range | takes inode.i_rwsem of dst_file->f_inode | holds nothing
+6.14- locks fs/fuse/file.c:fuse_copy_file_range | takes inode.i_rwsem of src_file->f_inode | holds nothing
+6.14- locks fs/fuse/file.c:fuse_copy_file_range | waits for FUSE_COPY_FILE_RANGE | holds inode.i_rwsem of dst_file->f_inode
+6.18- locks fs/fuse/file.c:fuse_copy_file_range | waits for FUSE_COPY_FILE_RANGE_64 | holds inode.i_rwsem of dst_file->f_inode
+6.14- locks fs/fuse/file.c:fuse_direct_IO | queues FUSE_READ | holds nothing
+7.4- locks fs/fuse/file.c:fuse_direct_IO | queues FUSE_RELEASE | holds nothing or address_space.invalidate_lock of mapping in fuse_do_setattr or inode.i_rwsem of inode in fuse_do_direct_io
+6.14-7.3.11 locks fs/fuse/file.c:fuse_direct_IO | queues FUSE_RELEASE | holds nothing or inode.i_rwsem of inode in fuse_direct_io
+7.4- locks fs/fuse/file.c:fuse_direct_IO | queues FUSE_RELEASEDIR | holds nothing or address_space.invalidate_lock of mapping in fuse_do_setattr or inode.i_rwsem of inode in fuse_do_direct_io
+6.14-7.3.11 locks fs/fuse/file.c:fuse_direct_IO | queues FUSE_RELEASEDIR | holds nothing or inode.i_rwsem of inode in fuse_direct_io
+7.4- locks fs/fuse/file.c:fuse_direct_IO | queues FUSE_WRITE | holds nothing or address_space.invalidate_lock of mapping in fuse_do_setattr or inode.i_rwsem of inode in fuse_do_direct_io
+6.14-7.3.11 locks fs/fuse/file.c:fuse_direct_IO | queues FUSE_WRITE | holds nothing or inode.i_rwsem of inode in fuse_direct_io
+7.4- locks fs/fuse/file.c:fuse_direct_IO | takes address_space.invalidate_lock of mapping in fuse_do_setattr | holds nothing
+6.14- locks fs/fuse/file.c:fuse_direct_IO | takes folio.flags of ap->folios[i] in fuse_release_user_pages | holds nothing
+6.14-7.3.11 locks fs/fuse/file.c:fuse_direct_IO | takes inode.i_rwsem of inode in fuse_direct_io | holds nothing
+7.4- locks fs/fuse/file.c:fuse_direct_IO | takes inode.i_rwsem of inode in fuse_do_direct_io | holds nothing
+6.14- locks fs/fuse/file.c:fuse_direct_IO | waits for FUSE_READ | holds nothing
+6.14-7.3.11 locks fs/fuse/file.c:fuse_direct_IO | waits for FUSE_SETATTR | holds nothing
+7.4- locks fs/fuse/file.c:fuse_direct_IO | waits for FUSE_SETATTR | holds nothing or address_space.invalidate_lock of mapping in fuse_do_setattr
+6.14- locks fs/fuse/file.c:fuse_direct_IO | waits for FUSE_WRITE | holds nothing
+6.14-7.3.11 locks fs/fuse/file.c:fuse_direct_io | queues FUSE_READ | holds nothing
+6.14-7.3.11 locks fs/fuse/file.c:fuse_direct_io | queues FUSE_RELEASE | holds nothing or inode.i_rwsem of io->iocb->ki_filp->f_inode
+6.14-7.3.11 locks fs/fuse/file.c:fuse_direct_io | queues FUSE_RELEASEDIR | holds nothing or inode.i_rwsem of io->iocb->ki_filp->f_inode
+6.14-7.3.11 locks fs/fuse/file.c:fuse_direct_io | queues FUSE_WRITE | holds nothing or inode.i_rwsem of io->iocb->ki_filp->f_inode
+6.14-7.3.11 locks fs/fuse/file.c:fuse_direct_io | takes folio.flags of ap->folios[i] in fuse_release_user_pages | holds nothing
+6.14-7.3.11 locks fs/fuse/file.c:fuse_direct_io | takes inode.i_rwsem of io->iocb->ki_filp->f_inode | holds nothing
+6.14-7.3.11 locks fs/fuse/file.c:fuse_direct_io | waits for FUSE_READ | holds nothing
+6.14-7.3.11 locks fs/fuse/file.c:fuse_direct_io | waits for FUSE_WRITE | holds nothing
+7.4- locks fs/fuse/file.c:fuse_do_direct_io | queues FUSE_READ | holds nothing
+7.4- locks fs/fuse/file.c:fuse_do_direct_io | queues FUSE_RELEASE | holds nothing or inode.i_rwsem of io->iocb->ki_filp->f_inode
+7.4- locks fs/fuse/file.c:fuse_do_direct_io | queues FUSE_RELEASEDIR | holds nothing or inode.i_rwsem of io->iocb->ki_filp->f_inode
+7.4- locks fs/fuse/file.c:fuse_do_direct_io | queues FUSE_WRITE | holds nothing or inode.i_rwsem of io->iocb->ki_filp->f_inode
+7.4- locks fs/fuse/file.c:fuse_do_direct_io | takes folio.flags of ap->folios[i] in fuse_release_user_pages | holds nothing
+7.4- locks fs/fuse/file.c:fuse_do_direct_io | takes inode.i_rwsem of io->iocb->ki_filp->f_inode | holds nothing
+7.4- locks fs/fuse/file.c:fuse_do_direct_io | waits for FUSE_READ | holds nothing
+7.4- locks fs/fuse/file.c:fuse_do_direct_io | waits for FUSE_WRITE | holds nothing
+6.14- locks fs/fuse/file.c:fuse_do_open | waits for FUSE_OPEN | holds nothing
+6.14- locks fs/fuse/file.c:fuse_do_open | waits for FUSE_OPENDIR | holds nothing
+6.14- locks fs/fuse/file.c:fuse_file_fallocate | queues FUSE_RELEASE | holds address_space.invalidate_lock of file->f_inode->i_mapping and inode.i_rwsem of file->f_inode or inode.i_rwsem of file->f_inode
+6.14- locks fs/fuse/file.c:fuse_file_fallocate | queues FUSE_RELEASEDIR | holds address_space.invalidate_lock of file->f_inode->i_mapping and inode.i_rwsem of file->f_inode or inode.i_rwsem of file->f_inode
+6.14- locks fs/fuse/file.c:fuse_file_fallocate | queues FUSE_WRITE | holds address_space.invalidate_lock of file->f_inode->i_mapping and inode.i_rwsem of file->f_inode or inode.i_rwsem of file->f_inode
+6.14- locks fs/fuse/file.c:fuse_file_fallocate | takes address_space.invalidate_lock of file->f_inode->i_mapping | holds inode.i_rwsem of file->f_inode
+6.14- locks fs/fuse/file.c:fuse_file_fallocate | takes inode.i_rwsem of file->f_inode | holds nothing
+6.14- locks fs/fuse/file.c:fuse_file_fallocate | waits for FUSE_FALLOCATE | holds address_space.invalidate_lock of file->f_inode->i_mapping and inode.i_rwsem of file->f_inode or inode.i_rwsem of file->f_inode
+6.14- locks fs/fuse/file.c:fuse_file_flock | waits for FUSE_SETLK | holds nothing
+6.14- locks fs/fuse/file.c:fuse_file_flock | waits for FUSE_SETLKW | holds nothing
+6.14- locks fs/fuse/file.c:fuse_file_llseek | takes inode.i_rwsem of file->f_inode | holds nothing
+6.14- locks fs/fuse/file.c:fuse_file_llseek | waits for FUSE_GETATTR | holds inode.i_rwsem of file->f_inode
+6.14- locks fs/fuse/file.c:fuse_file_llseek | waits for FUSE_LSEEK | holds inode.i_rwsem of file->f_inode
+6.14- locks fs/fuse/file.c:fuse_file_llseek | waits for FUSE_STATX | holds inode.i_rwsem of file->f_inode
+6.14- locks fs/fuse/file.c:fuse_file_lock | waits for FUSE_GETLK | holds nothing
+6.14- locks fs/fuse/file.c:fuse_file_lock | waits for FUSE_SETLK | holds nothing
+6.14- locks fs/fuse/file.c:fuse_file_lock | waits for FUSE_SETLKW | holds nothing
+6.14-7.1.13 locks fs/fuse/file.c:fuse_file_poll | waits for FUSE_POLL | holds nothing
+6.14- locks fs/fuse/file.c:fuse_file_read_iter | queues FUSE_READ | holds nothing
+6.14-7.3.11 locks fs/fuse/file.c:fuse_file_read_iter | queues FUSE_RELEASE | holds inode.i_rwsem of inode in fuse_direct_io or inode.i_rwsem of iocb->ki_filp->f_inode
+7.4- locks fs/fuse/file.c:fuse_file_read_iter | queues FUSE_RELEASE | holds inode.i_rwsem of inode in fuse_do_direct_io or inode.i_rwsem of iocb->ki_filp->f_inode
+6.14-7.3.11 locks fs/fuse/file.c:fuse_file_read_iter | queues FUSE_RELEASEDIR | holds inode.i_rwsem of inode in fuse_direct_io or inode.i_rwsem of iocb->ki_filp->f_inode
+7.4- locks fs/fuse/file.c:fuse_file_read_iter | queues FUSE_RELEASEDIR | holds inode.i_rwsem of inode in fuse_do_direct_io or inode.i_rwsem of iocb->ki_filp->f_inode
+6.14-7.3.11 locks fs/fuse/file.c:fuse_file_read_iter | queues FUSE_WRITE | holds inode.i_rwsem of inode in fuse_direct_io or inode.i_rwsem of iocb->ki_filp->f_inode
+7.4- locks fs/fuse/file.c:fuse_file_read_iter | queues FUSE_WRITE | holds inode.i_rwsem of inode in fuse_do_direct_io or inode.i_rwsem of iocb->ki_filp->f_inode
+6.14- locks fs/fuse/file.c:fuse_file_read_iter | takes folio.flags of ap->folios[i] in fuse_release_user_pages | holds nothing
+6.14-7.3.11 locks fs/fuse/file.c:fuse_file_read_iter | takes inode.i_rwsem of inode in fuse_direct_io | holds nothing
+7.4- locks fs/fuse/file.c:fuse_file_read_iter | takes inode.i_rwsem of inode in fuse_do_direct_io | holds nothing
+6.14- locks fs/fuse/file.c:fuse_file_read_iter | takes inode.i_rwsem of iocb->ki_filp->f_inode | holds nothing
+7.4- locks fs/fuse/file.c:fuse_file_read_iter | takes shared inode.i_rwsem of iocb->ki_filp->f_inode | holds nothing
+6.14- locks fs/fuse/file.c:fuse_file_read_iter | waits for FUSE_GETATTR | holds nothing
+6.14- locks fs/fuse/file.c:fuse_file_read_iter | waits for FUSE_READ | holds nothing
+6.14- locks fs/fuse/file.c:fuse_file_read_iter | waits for FUSE_STATX | holds nothing
+7.4- locks fs/fuse/file.c:fuse_file_write_iter | queues FUSE_RELEASE | holds address_space.invalidate_lock of mapping in fuse_do_setattr and inode.i_rwsem of iocb->ki_filp->f_inode or inode.i_rwsem of iocb->ki_filp->f_inode or shared inode.i_rwsem of iocb->ki_filp->f_inode
+6.14-7.3.11 locks fs/fuse/file.c:fuse_file_write_iter | queues FUSE_RELEASE | holds inode.i_rwsem of iocb->ki_filp->f_inode or shared inode.i_rwsem of iocb->ki_filp->f_inode
+7.4- locks fs/fuse/file.c:fuse_file_write_iter | queues FUSE_RELEASEDIR | holds address_space.invalidate_lock of mapping in fuse_do_setattr and inode.i_rwsem of iocb->ki_filp->f_inode or inode.i_rwsem of iocb->ki_filp->f_inode or shared inode.i_rwsem of iocb->ki_filp->f_inode
+6.14-7.3.11 locks fs/fuse/file.c:fuse_file_write_iter | queues FUSE_RELEASEDIR | holds inode.i_rwsem of iocb->ki_filp->f_inode or shared inode.i_rwsem of iocb->ki_filp->f_inode
+7.4- locks fs/fuse/file.c:fuse_file_write_iter | queues FUSE_WRITE | holds address_space.invalidate_lock of mapping in fuse_do_setattr and inode.i_rwsem of iocb->ki_filp->f_inode or inode.i_rwsem of iocb->ki_filp->f_inode or shared inode.i_rwsem of iocb->ki_filp->f_inode
+6.14-7.3.11 locks fs/fuse/file.c:fuse_file_write_iter | queues FUSE_WRITE | holds inode.i_rwsem of iocb->ki_filp->f_inode or shared inode.i_rwsem of iocb->ki_filp->f_inode
+7.4- locks fs/fuse/file.c:fuse_file_write_iter | takes address_space.invalidate_lock of mapping in fuse_do_setattr | holds inode.i_rwsem of iocb->ki_filp->f_inode
+6.14- locks fs/fuse/file.c:fuse_file_write_iter | takes folio.flags of a folio of the cache | holds folio.flags of a folio of the cache and inode.i_rwsem of iocb->ki_filp->f_inode or inode.i_rwsem of iocb->ki_filp->f_inode
+6.14- locks fs/fuse/file.c:fuse_file_write_iter | takes folio.flags of ap->folios[i] in fuse_release_user_pages | holds inode.i_rwsem of iocb->ki_filp->f_inode or shared inode.i_rwsem of iocb->ki_filp->f_inode
+6.14- locks fs/fuse/file.c:fuse_file_write_iter | takes inode.i_rwsem of iocb->ki_filp->f_inode | holds nothing
+6.14- locks fs/fuse/file.c:fuse_file_write_iter | takes shared inode.i_rwsem of iocb->ki_filp->f_inode | holds nothing
+6.14- locks fs/fuse/file.c:fuse_file_write_iter | waits for FUSE_GETATTR | holds nothing
+7.4- locks fs/fuse/file.c:fuse_file_write_iter | waits for FUSE_SETATTR | holds address_space.invalidate_lock of mapping in fuse_do_setattr and inode.i_rwsem of iocb->ki_filp->f_inode or inode.i_rwsem of iocb->ki_filp->f_inode
+6.18.69-6.18.71,7.3.10-7.3.11 locks fs/fuse/file.c:fuse_file_write_iter | waits for FUSE_SETATTR | holds inode.i_rwsem of iocb->ki_filp->f_inode
+6.14-6.18.68,6.19-7.3.9 locks fs/fuse/file.c:fuse_file_write_iter | waits for FUSE_SETATTR | holds inode.i_rwsem of iocb->ki_filp->f_inode or shared inode.i_rwsem of iocb->ki_filp->f_inode
+6.14- locks fs/fuse/file.c:fuse_file_write_iter | waits for FUSE_STATX | holds nothing
+6.14- locks fs/fuse/file.c:fuse_file_write_iter | waits for FUSE_WRITE | holds folio.flags of a folio of the cache and inode.i_rwsem of iocb->ki_filp->f_inode or inode.i_rwsem of iocb->ki_filp->f_inode or shared inode.i_rwsem of iocb->ki_filp->f_inode
+6.14-6.15.11 locks fs/fuse/file.c:fuse_flush | queues FUSE_RELEASE | holds inode.i_rwsem of file->f_inode
+6.14-6.15.11 locks fs/fuse/file.c:fuse_flush | queues FUSE_RELEASEDIR | holds inode.i_rwsem of file->f_inode
+6.14-6.15.11 locks fs/fuse/file.c:fuse_flush | queues FUSE_WRITE | holds inode.i_rwsem of file->f_inode
+6.14-6.15.11 locks fs/fuse/file.c:fuse_flush | takes inode.i_rwsem of file->f_inode | holds nothing
+6.14- locks fs/fuse/file.c:fuse_flush | waits for FUSE_FLUSH | holds nothing
+6.14- locks fs/fuse/file.c:fuse_fsync | queues FUSE_RELEASE | holds inode.i_rwsem of file->f_inode
+6.14- locks fs/fuse/file.c:fuse_fsync | queues FUSE_RELEASEDIR | holds inode.i_rwsem of file->f_inode
+6.14- locks fs/fuse/file.c:fuse_fsync | queues FUSE_WRITE | holds inode.i_rwsem of file->f_inode
+6.14- locks fs/fuse/file.c:fuse_fsync | takes inode.i_rwsem of file->f_inode | holds nothing
+6.14- locks fs/fuse/file.c:fuse_fsync | waits for FUSE_FSYNC | holds inode.i_rwsem of file->f_inode
+6.17- locks fs/fuse/file.c:fuse_iomap_read_folio_range | waits for FUSE_READ | holds nothing
+6.19- locks fs/fuse/file.c:fuse_iomap_read_folio_range_async | queues FUSE_READ | holds nothing
+6.19- locks fs/fuse/file.c:fuse_iomap_read_folio_range_async | queues FUSE_RELEASE | holds nothing
+6.19- locks fs/fuse/file.c:fuse_iomap_read_folio_range_async | queues FUSE_RELEASEDIR | holds nothing
+6.19- locks fs/fuse/file.c:fuse_iomap_read_folio_range_async | waits for FUSE_READ | holds nothing
+6.19-7.0.14 locks fs/fuse/file.c:fuse_iomap_read_submit | queues FUSE_READ | holds nothing
+6.19-7.0.14 locks fs/fuse/file.c:fuse_iomap_read_submit | queues FUSE_RELEASE | holds nothing
+6.19-7.0.14 locks fs/fuse/file.c:fuse_iomap_read_submit | queues FUSE_RELEASEDIR | holds nothing
+6.19-7.0.14 locks fs/fuse/file.c:fuse_iomap_read_submit | waits for FUSE_READ | holds nothing
+7.1-7.1.13 locks fs/fuse/file.c:fuse_iomap_submit_read | queues FUSE_READ | holds nothing
+7.1-7.1.13 locks fs/fuse/file.c:fuse_iomap_submit_read | queues FUSE_RELEASE | holds nothing
+7.1-7.1.13 locks fs/fuse/file.c:fuse_iomap_submit_read | queues FUSE_RELEASEDIR | holds nothing
+7.1-7.1.13 locks fs/fuse/file.c:fuse_iomap_submit_read | waits for FUSE_READ | holds nothing
+6.17- locks fs/fuse/file.c:fuse_iomap_writeback_range | queues FUSE_RELEASE | holds nothing
+6.17- locks fs/fuse/file.c:fuse_iomap_writeback_range | queues FUSE_RELEASEDIR | holds nothing
+6.17- locks fs/fuse/file.c:fuse_iomap_writeback_range | queues FUSE_WRITE | holds nothing
+6.17- locks fs/fuse/file.c:fuse_iomap_writeback_submit | queues FUSE_RELEASE | holds nothing
+6.17- locks fs/fuse/file.c:fuse_iomap_writeback_submit | queues FUSE_RELEASEDIR | holds nothing
+6.17- locks fs/fuse/file.c:fuse_iomap_writeback_submit | queues FUSE_WRITE | holds nothing
+6.14- locks fs/fuse/file.c:fuse_launder_folio | queues FUSE_RELEASE | holds nothing
+6.14- locks fs/fuse/file.c:fuse_launder_folio | queues FUSE_RELEASEDIR | holds nothing
+6.14- locks fs/fuse/file.c:fuse_launder_folio | queues FUSE_WRITE | holds nothing
+6.14-6.18.48,6.19-7.1.12,7.2-7.2.2 locks fs/fuse/file.c:fuse_open | leaves address_space.invalidate_lock of inode->i_mapping
+6.14- locks fs/fuse/file.c:fuse_open | queues FUSE_RELEASE | holds address_space.invalidate_lock of inode->i_mapping and inode.i_rwsem of inode or inode.i_rwsem of inode
+6.14- locks fs/fuse/file.c:fuse_open | queues FUSE_RELEASEDIR | holds address_space.invalidate_lock of inode->i_mapping and inode.i_rwsem of inode or inode.i_rwsem of inode
+6.14- locks fs/fuse/file.c:fuse_open | queues FUSE_WRITE | holds address_space.invalidate_lock of inode->i_mapping and inode.i_rwsem of inode or inode.i_rwsem of inode
+6.14- locks fs/fuse/file.c:fuse_open | takes address_space.invalidate_lock of inode->i_mapping | holds inode.i_rwsem of inode
+6.14- locks fs/fuse/file.c:fuse_open | takes inode.i_rwsem of inode | holds nothing
+6.14- locks fs/fuse/file.c:fuse_open | waits for FUSE_OPEN | holds nothing or address_space.invalidate_lock of inode->i_mapping and inode.i_rwsem of inode or inode.i_rwsem of inode
+6.14- locks fs/fuse/file.c:fuse_open | waits for FUSE_RELEASE | holds nothing or address_space.invalidate_lock of inode->i_mapping and inode.i_rwsem of inode or inode.i_rwsem of inode
+6.14- locks fs/fuse/file.c:fuse_open | waits for FUSE_RELEASEDIR | holds nothing or address_space.invalidate_lock of inode->i_mapping and inode.i_rwsem of inode or inode.i_rwsem of inode
+6.14- locks fs/fuse/file.c:fuse_page_mkwrite | takes folio.flags of folio in fuse_page_mkwrite | holds nothing
+6.14-6.18.71 locks fs/fuse/file.c:fuse_read_folio | is given folio.flags of folio
+6.14-6.18.71 locks fs/fuse/file.c:fuse_read_folio | waits for FUSE_READ | holds folio.flags of folio
+6.14-6.18.71,7.2- locks fs/fuse/file.c:fuse_readahead | queues FUSE_READ | holds nothing
+6.14-6.18.71,7.2- locks fs/fuse/file.c:fuse_readahead | queues FUSE_RELEASE | holds nothing
+6.14-6.18.71,7.2- locks fs/fuse/file.c:fuse_readahead | queues FUSE_RELEASEDIR | holds nothing
+6.14-6.18.71,7.2- locks fs/fuse/file.c:fuse_readahead | waits for FUSE_READ | holds nothing
+6.14- locks fs/fuse/file.c:fuse_readpages_end | queues FUSE_RELEASE | holds nothing
+6.14- locks fs/fuse/file.c:fuse_readpages_end | queues FUSE_RELEASEDIR | holds nothing
+6.14- locks fs/fuse/file.c:fuse_release | queues FUSE_RELEASE | holds nothing
+6.14- locks fs/fuse/file.c:fuse_release | queues FUSE_RELEASEDIR | holds nothing
+6.14-6.17.3 locks fs/fuse/file.c:fuse_release | waits for FUSE_RELEASE | holds nothing
+6.14-6.17.3 locks fs/fuse/file.c:fuse_release | waits for FUSE_RELEASEDIR | holds nothing
+6.14- locks fs/fuse/file.c:fuse_splice_write | takes inode.i_rwsem of out->f_inode | holds nothing
+6.14- locks fs/fuse/file.c:fuse_sync_release | waits for FUSE_RELEASE | holds nothing
+6.14- locks fs/fuse/file.c:fuse_sync_release | waits for FUSE_RELEASEDIR | holds nothing
+6.14-6.16.12 locks fs/fuse/file.c:fuse_write_begin | takes folio.flags of a folio of the cache | holds nothing
+6.14-6.16.12 locks fs/fuse/file.c:fuse_write_begin | waits for FUSE_READ | holds folio.flags of a folio of the cache
+6.14- locks fs/fuse/file.c:fuse_write_inode | queues FUSE_RELEASE | holds nothing
+6.14- locks fs/fuse/file.c:fuse_write_inode | queues FUSE_RELEASEDIR | holds nothing
+6.14- locks fs/fuse/file.c:fuse_write_inode | waits for FUSE_SETATTR | holds nothing
+6.14- locks fs/fuse/file.c:fuse_writepage_end | queues FUSE_RELEASE | holds nothing
+6.14- locks fs/fuse/file.c:fuse_writepage_end | queues FUSE_RELEASEDIR | holds nothing
+6.14-6.15.11 locks fs/fuse/file.c:fuse_writepage_end | queues FUSE_WRITE | holds nothing
+6.14-6.16.12 locks fs/fuse/file.c:fuse_writepages | queues FUSE_RELEASE | holds nothing
+6.14-6.16.12 locks fs/fuse/file.c:fuse_writepages | queues FUSE_RELEASEDIR | holds nothing
+6.14-6.16.12 locks fs/fuse/file.c:fuse_writepages | queues FUSE_WRITE | holds nothing
+6.14-6.16.12 locks fs/fuse/file.c:fuse_writepages_fill | is given folio.flags of folio
+6.14-6.16.12 locks fs/fuse/file.c:fuse_writepages_fill | queues FUSE_RELEASE | holds folio.flags of folio
+6.14-6.16.12 locks fs/fuse/file.c:fuse_writepages_fill | queues FUSE_RELEASEDIR | holds folio.flags of folio
+6.14-6.16.12 locks fs/fuse/file.c:fuse_writepages_fill | queues FUSE_WRITE | holds folio.flags of folio
+6.14- locks fs/fuse/inode.c:fuse_conn_destroy | takes fuse_mutex | holds nothing
+6.14- locks fs/fuse/inode.c:fuse_conn_destroy | waits for FUSE_DESTROY | holds nothing
+6.14- locks fs/fuse/inode.c:fuse_fh_to_dentry | waits for FUSE_LOOKUP | holds nothing
+6.14- locks fs/fuse/inode.c:fuse_fh_to_parent | waits for FUSE_LOOKUP | holds nothing
+6.14- locks fs/fuse/inode.c:fuse_fill_super | queues FUSE_INIT | holds nothing
+6.14- locks fs/fuse/inode.c:fuse_fill_super | takes fuse_mutex | holds nothing
+6.18- locks fs/fuse/inode.c:fuse_fill_super | waits for FUSE_INIT | holds nothing
+6.14- locks fs/fuse/inode.c:fuse_fill_super_common | takes fuse_mutex | holds nothing
+6.14- locks fs/fuse/inode.c:fuse_get_parent | waits for FUSE_LOOKUP | holds nothing
+6.14- locks fs/fuse/inode.c:fuse_get_tree | leaves super_block.s_umount of a super block of sget_fc
+6.14- locks fs/fuse/inode.c:fuse_get_tree | leaves super_block.s_umount of fsc->root->d_sb
+6.14- locks fs/fuse/inode.c:fuse_get_tree | takes super_block.s_umount of a super block of sget_fc | holds nothing
+6.14- locks fs/fuse/inode.c:fuse_get_tree | takes super_block.s_umount of fsc->root->d_sb | holds nothing
+6.14- locks fs/fuse/inode.c:fuse_get_tree_submount | leaves super_block.s_umount of a super block of sget_fc
+6.14- locks fs/fuse/inode.c:fuse_get_tree_submount | takes fuse_conn.killsb of fsc->fs_private->i_sb->s_fs_info->fc | holds super_block.s_umount of a super block of sget_fc
+6.14- locks fs/fuse/inode.c:fuse_get_tree_submount | takes super_block.s_umount of a super block of sget_fc | holds nothing
+6.14- locks fs/fuse/inode.c:fuse_kill_sb_anon | is given super_block.s_umount of sb
+6.14- locks fs/fuse/inode.c:fuse_kill_sb_anon | takes fuse_conn.killsb of sb->s_fs_info->fc | holds super_block.s_umount of sb
+6.14- locks fs/fuse/inode.c:fuse_kill_sb_anon | takes fuse_mutex | holds super_block.s_umount of sb
+6.14- locks fs/fuse/inode.c:fuse_kill_sb_anon | waits for FUSE_DESTROY | holds super_block.s_umount of sb
+6.14- locks fs/fuse/inode.c:fuse_kill_sb_blk | is given super_block.s_umount of sb
+6.14- locks fs/fuse/inode.c:fuse_kill_sb_blk | takes fuse_conn.killsb of sb->s_fs_info->fc | holds super_block.s_umount of sb
+6.14- locks fs/fuse/inode.c:fuse_kill_sb_blk | takes fuse_mutex | holds super_block.s_umount of sb
+6.14- locks fs/fuse/inode.c:fuse_kill_sb_blk | waits for FUSE_DESTROY | holds super_block.s_umount of sb
+6.14- locks fs/fuse/inode.c:fuse_mount_remove | takes fuse_conn.killsb of fm->fc | holds nothing
+6.14- locks fs/fuse/inode.c:fuse_send_init | queues FUSE_INIT | holds nothing
+6.18- locks fs/fuse/inode.c:fuse_send_init | waits for FUSE_INIT | holds nothing
+6.14- locks fs/fuse/inode.c:fuse_statfs | waits for FUSE_STATFS | holds nothing
+6.14- locks fs/fuse/inode.c:fuse_sync_fs | waits for FUSE_SYNCFS | holds nothing
+6.14- locks fs/fuse/ioctl.c:fuse_do_ioctl | waits for FUSE_IOCTL | holds nothing
+6.14- locks fs/fuse/ioctl.c:fuse_file_compat_ioctl | waits for FUSE_IOCTL | holds nothing
+6.14- locks fs/fuse/ioctl.c:fuse_file_ioctl | waits for FUSE_IOCTL | holds nothing
+6.14- locks fs/fuse/ioctl.c:fuse_fileattr_get | queues FUSE_RELEASE | holds nothing
+6.14- locks fs/fuse/ioctl.c:fuse_fileattr_get | queues FUSE_RELEASEDIR | holds nothing
+6.14- locks fs/fuse/ioctl.c:fuse_fileattr_get | waits for FUSE_IOCTL | holds nothing
+6.14- locks fs/fuse/ioctl.c:fuse_fileattr_get | waits for FUSE_OPEN | holds nothing
+6.14- locks fs/fuse/ioctl.c:fuse_fileattr_get | waits for FUSE_OPENDIR | holds nothing
+6.14-6.17.3 locks fs/fuse/ioctl.c:fuse_fileattr_get | waits for FUSE_RELEASE | holds nothing
+6.14-6.17.3 locks fs/fuse/ioctl.c:fuse_fileattr_get | waits for FUSE_RELEASEDIR | holds nothing
+6.14- locks fs/fuse/ioctl.c:fuse_fileattr_set | queues FUSE_RELEASE | holds nothing
+6.14- locks fs/fuse/ioctl.c:fuse_fileattr_set | queues FUSE_RELEASEDIR | holds nothing
+6.14- locks fs/fuse/ioctl.c:fuse_fileattr_set | waits for FUSE_IOCTL | holds nothing
+6.14- locks fs/fuse/ioctl.c:fuse_fileattr_set | waits for FUSE_OPEN | holds nothing
+6.14- locks fs/fuse/ioctl.c:fuse_fileattr_set | waits for FUSE_OPENDIR | holds nothing
+6.14-6.17.3 locks fs/fuse/ioctl.c:fuse_fileattr_set | waits for FUSE_RELEASE | holds nothing
+6.14-6.17.3 locks fs/fuse/ioctl.c:fuse_fileattr_set | waits for FUSE_RELEASEDIR | holds nothing
+7.4- locks fs/fuse/notify.c:fuse_notify_backing_remove for FUSE_NOTIFY_BACKING_REMOVE | takes folio.flags of cs->pg | holds nothing
+7.2- locks fs/fuse/notify.c:fuse_notify_delete for FUSE_NOTIFY_DELETE | takes folio.flags of cs->pg | holds nothing
+7.2- locks fs/fuse/notify.c:fuse_notify_delete for FUSE_NOTIFY_DELETE | takes inode.i_rwsem of d_inode(entry) in fuse_reverse_inval_entry | holds inode.i_rwsem of parent in fuse_reverse_inval_entry and shared fuse_conn.killsb of fc
+7.2- locks fs/fuse/notify.c:fuse_notify_delete for FUSE_NOTIFY_DELETE | takes inode.i_rwsem of parent in fuse_reverse_inval_entry | holds shared fuse_conn.killsb of fc
+7.2- locks fs/fuse/notify.c:fuse_notify_delete for FUSE_NOTIFY_DELETE | takes shared fuse_conn.killsb of fc | holds nothing
+7.2- locks fs/fuse/notify.c:fuse_notify_inval_entry for FUSE_NOTIFY_INVAL_ENTRY | takes folio.flags of cs->pg | holds nothing
+7.2- locks fs/fuse/notify.c:fuse_notify_inval_entry for FUSE_NOTIFY_INVAL_ENTRY | takes inode.i_rwsem of parent in fuse_reverse_inval_entry | holds shared fuse_conn.killsb of fc
+7.2- locks fs/fuse/notify.c:fuse_notify_inval_entry for FUSE_NOTIFY_INVAL_ENTRY | takes shared fuse_conn.killsb of fc | holds nothing
+7.2- locks fs/fuse/notify.c:fuse_notify_inval_inode for FUSE_NOTIFY_INVAL_INODE | takes folio.flags of cs->pg | holds nothing
+7.2- locks fs/fuse/notify.c:fuse_notify_inval_inode for FUSE_NOTIFY_INVAL_INODE | takes shared fuse_conn.killsb of fc | holds nothing
+7.4- locks fs/fuse/notify.c:fuse_notify_map for FUSE_NOTIFY_BACKING_MAP | takes folio.flags of cs->pg | holds nothing
+7.2- locks fs/fuse/notify.c:fuse_notify_poll for FUSE_NOTIFY_POLL | takes folio.flags of cs->pg | holds nothing
+7.2- locks fs/fuse/notify.c:fuse_notify_prune for FUSE_NOTIFY_PRUNE | takes folio.flags of cs->pg | holds nothing
+7.2- locks fs/fuse/notify.c:fuse_notify_prune for FUSE_NOTIFY_PRUNE | takes shared fuse_conn.killsb of fc | holds nothing
+7.2- locks fs/fuse/notify.c:fuse_notify_retrieve for FUSE_NOTIFY_RETRIEVE | queues FUSE_NOTIFY_REPLY | holds shared fuse_conn.killsb of fc
+7.2- locks fs/fuse/notify.c:fuse_notify_retrieve for FUSE_NOTIFY_RETRIEVE | takes folio.flags of cs->pg | holds nothing
+7.2- locks fs/fuse/notify.c:fuse_notify_retrieve for FUSE_NOTIFY_RETRIEVE | takes shared fuse_conn.killsb of fc | holds nothing
+7.4- locks fs/fuse/notify.c:fuse_notify_store for FUSE_NOTIFY_STORE | takes folio.flags of a folio of the cache | holds folio.flags of a folio of the cache and shared fuse_conn.killsb of fc or shared fuse_conn.killsb of fc
+7.2-7.3.11 locks fs/fuse/notify.c:fuse_notify_store for FUSE_NOTIFY_STORE | takes folio.flags of a folio of the cache | holds shared fuse_conn.killsb of fc
+7.2- locks fs/fuse/notify.c:fuse_notify_store for FUSE_NOTIFY_STORE | takes folio.flags of cs->pg | holds nothing or folio.flags of a folio of the cache and shared fuse_conn.killsb of fc
+7.2- locks fs/fuse/notify.c:fuse_notify_store for FUSE_NOTIFY_STORE | takes shared fuse_conn.killsb of fc | holds nothing
+7.2- locks fs/fuse/poll.c:fuse_file_poll | waits for FUSE_POLL | holds nothing
+6.14- locks fs/fuse/readdir.c:fuse_readdir | takes folio.flags of a folio of the cache | holds nothing
+6.14- locks fs/fuse/readdir.c:fuse_readdir | takes fuse_inode.mutex of file->f_inode | holds nothing
+6.14- locks fs/fuse/readdir.c:fuse_readdir | waits for FUSE_FORGET | holds nothing
+6.14- locks fs/fuse/readdir.c:fuse_readdir | waits for FUSE_GETATTR | holds nothing
+6.14- locks fs/fuse/readdir.c:fuse_readdir | waits for FUSE_READDIR | holds nothing or fuse_inode.mutex of file->f_inode
+6.14- locks fs/fuse/readdir.c:fuse_readdir | waits for FUSE_READDIRPLUS | holds nothing or fuse_inode.mutex of file->f_inode
+6.14- locks fs/fuse/readdir.c:fuse_readdir | waits for FUSE_STATX | holds nothing
+6.14- locks fs/fuse/xattr.c:fuse_listxattr | waits for FUSE_LISTXATTR | holds nothing
+6.14- locks fs/fuse/xattr.c:fuse_xattr_get | waits for FUSE_GETXATTR | holds nothing
+6.14- locks fs/fuse/xattr.c:fuse_xattr_set | waits for FUSE_REMOVEXATTR | holds nothing
+6.14- locks fs/fuse/xattr.c:fuse_xattr_set | waits for FUSE_SETXATTR | holds nothing
 6.14- lookup fs/fuse/dir.c:create_new_entry | one; none if `(outarg.attr.mode ^ mode) & S_IFMT`, which is `(outarg.attr.mode ^ mode) & 61440`; none if `fuse_invalid_attr(&outarg.attr)`; none if `invalid_nodeid(outarg.nodeid)` | forgets=queue | for=FUSE_LINK, FUSE_MKDIR, FUSE_MKNOD, FUSE_SYMLINK
 6.14- lookup fs/fuse/dir.c:fuse_create_open | one; none if `fuse_invalid_attr(&outentry.attr)`; none if `invalid_nodeid(outentry.nodeid)`; none if not `S_ISREG(outentry.attr.mode)`, which is `(((outentry.attr.mode) & 61440) == 32768)` | forgets=queue | for=FUSE_CREATE, FUSE_TMPFILE
 6.14- lookup fs/fuse/dir.c:fuse_dentry_revalidate | one; none if not `outarg.nodeid` | forgets=queue | for=FUSE_LOOKUP

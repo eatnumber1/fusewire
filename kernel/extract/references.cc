@@ -148,7 +148,9 @@ class Follower : private PathRunner {
     }
     CallOther(s, given);
   }
-  void Cleanup(State &s) override { CallOther(s, {}); }
+  void Cleanup(State &s, const clang::VarDecl & /*var*/) override {
+    CallOther(s, {});
+  }
   std::optional<Outcomes> CallKnown(State &s, std::string_view name,
                                     const CallExpr *absl_nonnull e,
                                     const std::vector<Val> &arguments);

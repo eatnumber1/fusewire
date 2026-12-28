@@ -254,7 +254,7 @@ class FlagRunner : private PathRunner {
   void Assembly(State &s, const std::vector<Val> &given) override {
     s.Give(given);
   }
-  void Cleanup(State & /*s*/) override {}
+  void Cleanup(State & /*s*/, const clang::VarDecl & /*var*/) override {}
 
   // Whether what `f` calls may turn on, or do, what is looked for.
   bool Matters(const FuseFunction &f);

@@ -290,6 +290,7 @@ class EnosysRunner : public ReplyRunner {
   // Of what a function that it calls sends, the rows of requests say who does.
   bool MustKnowRequest() const override { return running_.size() == 1; }
   std::optional<Outcomes> Answered(State &s, const ReplyRequest &request,
+                                   const CallExpr *absl_nonnull call,
                                    const std::vector<Val> &given) override;
   std::optional<Outcomes> Named(State &s, std::string_view name,
                                 const CallExpr *absl_nonnull call,
@@ -335,7 +336,8 @@ bool EnosysRunner::Stored(State &s, const Val & /*address*/, const Val &v,
 }
 
 std::optional<EnosysRunner::Outcomes> EnosysRunner::Answered(
-    State &s, const ReplyRequest &request, const std::vector<Val> &given) {
+    State &s, const ReplyRequest &request,
+    const CallExpr *absl_nonnull /*call*/, const std::vector<Val> &given) {
   std::string_view opcode = known().OpcodeOf(request.Held(s, "opcode"));
   if (opcode.empty()) {
     opcode = kUnknown;

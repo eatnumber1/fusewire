@@ -176,7 +176,9 @@ class RingRunner : private PathRunner {
   void Assembly(State &s, const std::vector<Val> &given) override {
     CallOther(s, "assembly", given);
   }
-  void Cleanup(State &s) override { CallOther(s, "", {}); }
+  void Cleanup(State &s, const clang::VarDecl & /*var*/) override {
+    CallOther(s, "", {});
+  }
 
   // Some other function, or assembly, `name`, that is given `given`, runs.
   Val CallOther(State &s, std::string_view name, const std::vector<Val> &given);

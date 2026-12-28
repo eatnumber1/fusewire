@@ -601,6 +601,10 @@ Val PathRunner::Operation(State &s, const clang::BinaryOperator *absl_nonnull e,
   if (counts_ && e->isRelationalOp()) {
     return Ordered(s, e, left, right).value_or(Order(s, e, left, right));
   }
+  if (counts_ && e->getOpcode() == clang::BO_And && left.kind == Kind::kInt &&
+      right.kind == Kind::kInt) {
+    return Val::Int(left.n & right.n);
+  }
   if (std::optional<int64_t> n = ConstantOf(e, Context())) {
     return Val::Int(*n);
   }
@@ -854,8 +858,8 @@ std::vector<State> PathRunner::RunBlock(State s, const clang::CFGBlock &block,
                      std::back_inserter(after));
         continue;
       }
-      if (element.getAs<clang::CFGCleanupFunction>()) {
-        Cleanup(one);
+      if (auto cleanup = element.getAs<clang::CFGCleanupFunction>()) {
+        Cleanup(one, *cleanup->getVarDecl());
       }
       after.push_back(std::move(one));
     }

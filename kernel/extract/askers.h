@@ -35,6 +35,10 @@ class Askers {
   // function on the way, or a request's opcode is not known.
   absl::btree_set<std::string> For(const std::string &where) const;
 
+  // The notifications that `where` is the case of, and the entries it is in
+  // tables of functions.
+  absl::btree_set<std::string> EntriesOf(const std::string &where) const;
+
  private:
   using Names = absl::btree_map<std::string, absl::btree_set<std::string>>;
 
