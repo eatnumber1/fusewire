@@ -892,7 +892,17 @@ class RawFuse {
     void operator()(const StatxRequest &) {
       s.Fail(h.unique, ReplyError::Of<ENOSYS>());
     }
-    // The kernel asks no more.
+    // INIT's reply grants no locks.
+    void operator()(const GetlkRequest &) {
+      s.Fail(h.unique, ReplyError::Of<ENOSYS>());
+    }
+    void operator()(const SetlkRequest &) {
+      s.Fail(h.unique, ReplyError::Of<ENOSYS>());
+    }
+    // The kernel asks no more, for this and the next.
+    void operator()(const PollRequest &) {
+      s.Fail(h.unique, ReplyError::Of<ENOSYS>());
+    }
     void operator()(const SyncfsRequest &) {
       s.Fail(h.unique, ReplyError::Of<ENOSYS>());
     }

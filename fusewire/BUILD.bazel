@@ -5,10 +5,11 @@ load("@bedrock//tools:style_checks.bzl", "style_findings_here")
 load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
 load("//third_party/linux_uapi:system_header.bzl", "system_header")
 
-# The sources that dircachefs proves, copied with one break planted for each
-# canary.
+# The sources that the proofs here and in dircachefs copy with one break planted
+# for each canary.
 exports_files(
     [
+        "file_system.cc",
         "fuse_wire.cc",
     ],
     visibility = ["//visibility:public"],
@@ -41,6 +42,7 @@ cc_library(
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
         "@absl//absl/time",
+        "@absl//absl/types:optional_ref",
         "@bedrock//bedrock:span_of",
         "@bedrock//bedrock:status",
     ],
@@ -537,6 +539,7 @@ cc_library(
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
         "@absl//absl/time",
+        "@absl//absl/types:optional_ref",
         "@bedrock//bedrock:status",
         "@ringwork//ringwork:co",
     ],

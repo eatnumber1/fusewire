@@ -43,7 +43,7 @@ constexpr size_t kSetxattrFlagsAt = sizeof(uint32_t);
 // one breaks the build here (its binding has one name too few), and each field
 // no request holds is named `dropped_` with the reason beside it. A field that
 // only some ops drop (a flag word's other bits; RELEASEDIR's lock_owner, which
-// goes with FUSE_FLOCK_LOCKS) is read by the others and named plain.
+// is of no lock) is read by the others and named plain.
 template <typename... T>
 void Used(const T &...) {}
 
@@ -77,8 +77,9 @@ inline void NameEveryField(const fuse_statx_in &fields) {
   Used(getattr_flags, dropped_reserved, fh, sx_flags, sx_mask);
   Used(fields.reserved);
 }
-// dropped_lock_owner: whose locks a truncate meets; fusewire keeps none
-// (FUSE_POSIX_LOCKS is not granted). The paddings and unused are unused.
+// dropped_lock_owner: whose locks do not refuse a truncate, where others'
+// would: only mandatory locks do, and Linux has none since 5.15 (fs/locks.c).
+// The paddings and unused are unused.
 inline void NameEveryField(const fuse_setattr_in &fields) {
   const auto &[valid, dropped_padding, fh, size, dropped_lock_owner, atime,
                mtime, ctime, atimensec, mtimensec, ctimensec, mode,
@@ -134,7 +135,7 @@ inline void NameEveryField(const fuse_open_in &fields) {
   Used(fields.open_flags);
 }
 // dropped_read_flags: its one flag says lock_owner is set; dropped_lock_owner:
-// fusewire keeps no locks (FUSE_POSIX_LOCKS is not granted). Of READDIR and
+// as SETATTR's. Of READDIR and
 // READDIRPLUS `flags` is dropped too: a directory's open flags change no
 // reading of it, fusewire has them from OPENDIR (READ reads it).
 inline void NameEveryField(const fuse_read_in &fields) {
@@ -145,8 +146,10 @@ inline void NameEveryField(const fuse_read_in &fields) {
   Used(fields.read_flags, fields.lock_owner, fields.padding);
 }
 // Of RELEASEDIR `release_flags` and `lock_owner` are dropped: the one the
-// kernel sets is of an flock(2) the server keeps (FUSE_FLOCK_LOCKS is not
-// granted), and lock_owner is that flock's owner. RELEASE reads both.
+// kernel sets is of an flock(2) the server keeps, and lock_owner is that
+// flock's owner. The kernel keeps those of a directory itself
+// (fs/fuse/dir.c:fuse_dir_operations has no flock, Linux v7.3.9). RELEASE
+// reads both.
 inline void NameEveryField(const fuse_release_in &fields) {
   const auto &[fh, flags, release_flags, lock_owner] = fields;
   Used(fh, flags, release_flags, lock_owner);
@@ -156,13 +159,25 @@ inline void NameEveryField(const fuse_fsync_in &fields) {
   Used(fh, fsync_flags, dropped_padding);
   Used(fields.padding);
 }
+inline void NameEveryField(const fuse_file_lock &fields) {
+  const auto &[start, end, type, pid] = fields;
+  Used(start, end, type, pid);
+}
+inline void NameEveryField(const fuse_lk_in &fields) {
+  const auto &[fh, owner, lk, lk_flags, dropped_padding] = fields;  // padding
+  Used(fh, owner, lk, lk_flags, dropped_padding);
+  Used(fields.padding);
+}
+inline void NameEveryField(const fuse_poll_in &fields) {
+  const auto &[fh, kh, flags, events] = fields;
+  Used(fh, kh, flags, events);
+}
 inline void NameEveryField(const fuse_flush_in &fields) {
   const auto &[fh, dropped_unused, dropped_padding, lock_owner] = fields;
   Used(fh, dropped_unused, dropped_padding, lock_owner);
   Used(fields.unused, fields.padding);
 }
-// dropped_lock_owner: fusewire keeps no locks (FUSE_POSIX_LOCKS is not
-// granted).
+// dropped_lock_owner: as SETATTR's.
 inline void NameEveryField(const fuse_write_in &fields) {
   const auto &[fh, offset, size, write_flags, dropped_lock_owner, flags,
                dropped_padding] = fields;
@@ -278,6 +293,10 @@ static_assert(kFuseReleasedirShape0.size() == 1 &&
 static_assert(kFuseFsyncShapes == 1);
 static_assert(kFuseFsyncdirShapes == 1);
 static_assert(kFuseFlushShapes == 1);
+static_assert(kFuseGetlkShapes == 1);
+static_assert(kFuseSetlkShapes == 1);
+static_assert(kFuseSetlkwShapes == 1);
+static_assert(kFusePollShapes == 1);
 static_assert(kFuseIoctlShapes == 2);
 static_assert(kFuseIoctlShape0.size() == 1 && kFuseIoctlShape1.size() == 2 &&
               kFuseIoctlShape0[0].kind == kFuseIoctlShape1[0].kind &&
@@ -363,6 +382,14 @@ constexpr std::span<const RowItem> Row(uint32_t op) {
       return kFuseFsyncShape0;
     case FUSE_FSYNCDIR:
       return kFuseFsyncdirShape0;
+    case FUSE_GETLK:
+      return kFuseGetlkShape0;
+    case FUSE_SETLK:
+      return kFuseSetlkShape0;
+    case FUSE_SETLKW:
+      return kFuseSetlkwShape0;
+    case FUSE_POLL:
+      return kFusePollShape0;
     case FUSE_FLUSH:
       return kFuseFlushShape0;
     case FUSE_IOCTL:
@@ -803,6 +830,65 @@ void CheckOp(Checker check, OpTag<FUSE_FSYNCDIR>, const RequestBody &body,
   auto in = At<fuse_fsync_in>(args, layout[0].offset);
   check(fh == in.fh, "fh");
   check(datasync == ((in.fsync_flags & FUSE_FSYNC_FDATASYNC) != 0), "datasync");
+}
+
+template <typename Checker>
+void CheckLock(Checker check, const FileLock &lock, const fuse_file_lock &in) {
+  const auto &[start, end, type, pid] = lock;
+  check(start == in.start, "lock.start");
+  check(end == in.end, "lock.end");
+  check(type == in.type, "lock.type");
+  check(pid == in.pid, "lock.pid");
+}
+
+template <typename Checker>
+void CheckOp(Checker check, OpTag<FUSE_GETLK>, const RequestBody &body,
+             std::span<const char> args, const RowLayout &layout) {
+  const auto *r = std::get_if<GetlkRequest>(&body);
+  check(r != nullptr, "type");
+  const auto &[fh, owner, lock] = *r;
+  auto in = At<fuse_lk_in>(args, layout[0].offset);
+  check(fh == in.fh, "fh");
+  check(owner == in.owner, "owner");
+  CheckLock(check, lock, in.lk);
+}
+
+template <typename Checker>
+void CheckSetlk(Checker check, const RequestBody &body, const fuse_lk_in &in,
+                bool waits) {
+  const auto *r = std::get_if<SetlkRequest>(&body);
+  check(r != nullptr, "type");
+  const auto &[fh, owner, lock, flock, wait] = *r;
+  check(fh == in.fh, "fh");
+  check(owner == in.owner, "owner");
+  CheckLock(check, lock, in.lk);
+  check(flock == ((in.lk_flags & FUSE_LK_FLOCK) != 0), "flock");
+  check(wait == waits, "wait");
+}
+
+template <typename Checker>
+void CheckOp(Checker check, OpTag<FUSE_SETLK>, const RequestBody &body,
+             std::span<const char> args, const RowLayout &layout) {
+  CheckSetlk(check, body, At<fuse_lk_in>(args, layout[0].offset), false);
+}
+
+template <typename Checker>
+void CheckOp(Checker check, OpTag<FUSE_SETLKW>, const RequestBody &body,
+             std::span<const char> args, const RowLayout &layout) {
+  CheckSetlk(check, body, At<fuse_lk_in>(args, layout[0].offset), true);
+}
+
+template <typename Checker>
+void CheckOp(Checker check, OpTag<FUSE_POLL>, const RequestBody &body,
+             std::span<const char> args, const RowLayout &layout) {
+  const auto *r = std::get_if<PollRequest>(&body);
+  check(r != nullptr, "type");
+  const auto &[fh, kernel_handle, events, waits] = *r;
+  auto in = At<fuse_poll_in>(args, layout[0].offset);
+  check(fh == in.fh, "fh");
+  check(kernel_handle == in.kh, "kernel_handle");
+  check(events == in.events, "events");
+  check(waits == ((in.flags & FUSE_POLL_SCHEDULE_NOTIFY) != 0), "waits");
 }
 
 template <typename Checker>

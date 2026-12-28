@@ -9,6 +9,7 @@
 #include <sched.h>
 // NOLINTNEXTLINE(modernize-deprecated-headers): the declarations' header.
 #include <signal.h>
+#include <sys/poll.h>
 #include <sys/stat.h>
 
 #include <cerrno>
@@ -83,7 +84,8 @@ constexpr std::string_view kStuckLookup = "lookup";
 // A name whose lookup blocks its ring thread, which a server must not do.
 constexpr std::string_view kBlockName = "block";
 
-// Answers a stat of the files. The kernel may keep nothing of the first two.
+// Answers a stat of the files, and a poll of the first. The kernel may keep
+// nothing of the first two.
 class ThreeFiles final : public RequestServer {
  public:
   co::Co<absl::StatusOr<size_t>> Serve(RingSlot &slot) override
@@ -109,20 +111,22 @@ class ThreeFiles final : public RequestServer {
       bedrock::Store(slot.reply_payload(), entry);
       co_return sizeof(entry);
     }
+    if (slot.header().opcode == FUSE_POLL) {
+      fuse_poll_out poll = {};
+      poll.revents = EventsFor(bedrock::Load<fuse_poll_in>(slot.op_header()));
+      bedrock::Store(slot.reply_payload(), poll);
+      co_return sizeof(poll);
+    }
     if (slot.header().opcode != FUSE_GETATTR) {
-      co_return bedrock::ErrnoToStatus(ENOSYS, "only stat is served");
+      co_return bedrock::ErrnoToStatus(ENOSYS, "stat and poll are served");
     }
     uint64_t node = slot.header().nodeid;
     if (node == kStuck) {
       absl::Status waited = co_await never_.Wait();
       if (!waited.ok()) co_return waited;
     }
-    fuse_attr_out attr = {};
-    attr.attr_valid = node == kKept ? kKeptFor : 0;
-    attr.attr.ino = node;
-    attr.attr.mode = node == FUSE_ROOT_ID ? S_IFDIR : S_IFREG;
-    bedrock::Store(slot.reply_payload(), attr);
-    co_return sizeof(attr);
+    bedrock::Store(slot.reply_payload(), AttributesOf(node));
+    co_return sizeof(fuse_attr_out);
   }
 
   void Forget(std::span<const dcfs::ForgetOne> forgets) override
@@ -162,6 +166,18 @@ class ThreeFiles final : public RequestServer {
     };
     mutex_.Await(absl::Condition(&enough));
   }
+  // Waits for a poll by a program that waits, and gives the kernel's handle of
+  // the open file.
+  uint64_t WaitUntilPolled() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    absl::MutexLock lock(mutex_);
+    mutex_.Await(absl::Condition(&polled_));
+    return poll_handle_;
+  }
+  // Has the first file be readable.
+  void MakeReadable() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    absl::MutexLock lock(mutex_);
+    readable_ = true;
+  }
   // How many lookups the kernel has not forgotten.
   uint64_t lookups() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
     absl::MutexLock lock(mutex_);
@@ -182,6 +198,13 @@ class ThreeFiles final : public RequestServer {
     if (name == kStuckName) return kStuck;
     return name == kKeptName ? kKept : 0;
   }
+  static fuse_attr_out AttributesOf(uint64_t node) {
+    fuse_attr_out attr = {};
+    attr.attr_valid = node == kKept ? kKeptFor : 0;
+    attr.attr.ino = node;
+    attr.attr.mode = node == FUSE_ROOT_ID ? S_IFDIR : S_IFREG;
+    return attr;
+  }
   void Record(const fuse_in_header &header)
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
     absl::MutexLock lock(mutex_);
@@ -189,6 +212,15 @@ class ThreeFiles final : public RequestServer {
     if (header.opcode == FUSE_GETATTR && header.nodeid == kStuck) {
       ++stuck_stats_;
     }
+  }
+  uint32_t EventsFor(const fuse_poll_in &poll)
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    absl::MutexLock lock(mutex_);
+    if ((poll.flags & FUSE_POLL_SCHEDULE_NOTIFY) != 0) {
+      polled_ = true;
+      poll_handle_ = poll.kh;
+    }
+    return readable_ ? POLLIN : 0;
   }
   void BlockThread() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
     absl::MutexLock lock(mutex_);
@@ -215,6 +247,9 @@ class ThreeFiles final : public RequestServer {
   int stuck_stats_ ABSL_GUARDED_BY(mutex_) = 0;
   bool blocked_ ABSL_GUARDED_BY(mutex_) = false;
   int stuck_lookups_ ABSL_GUARDED_BY(mutex_) = 0;
+  bool polled_ ABSL_GUARDED_BY(mutex_) = false;
+  uint64_t poll_handle_ ABSL_GUARDED_BY(mutex_) = 0;
+  bool readable_ ABSL_GUARDED_BY(mutex_) = false;
 };
 
 // The errno of a stat of `path`, or 0.
@@ -295,6 +330,34 @@ class StatProgram {
   Gate *const absl_nullable gate_;
   sigset_t unblocked_ = {};
   int errno_ = -1;
+  // Last: it uses the members above.
+  std::optional<bedrock::Thread> thread_;
+};
+
+// A program that polls `file`, which outlives it, until that can be read, on a
+// thread of its own.
+class PollProgram {
+ public:
+  explicit PollProgram(const bedrock::FileDescriptor &file) : file_(file) {}
+
+  absl::Status Start() {
+    ASSIGN_OR_RETURN(bedrock::Thread thread,
+                     bedrock::Thread::Start({.name = "program"}, [this] {
+                       events_ = bedrock::syscalls::poll(file_, POLLIN,
+                                                         /*timeout_ms=*/-1);
+                     }));
+    thread_.emplace(std::move(thread));
+    return absl::OkStatus();
+  }
+  // Waits for its end, and gives what poll said.
+  absl::StatusOr<int16_t> Events() {
+    thread_.reset();
+    return events_;
+  }
+
+ private:
+  const bedrock::FileDescriptor &file_;
+  absl::StatusOr<int16_t> events_ = 0;
   // Last: it uses the members above.
   std::optional<bedrock::Thread> thread_;
 };
@@ -435,6 +498,27 @@ TEST_F(RingConnectionTest, DroppedAttributesAreAskedForAgain) {
   EXPECT_THAT(DropAttributes(device_, kFile), IsOk());
   bedrock::FileDescriptor none;
   EXPECT_THAT(bedrock::GetErrnoFromStatus(DropAttributes(none, kKept)),
+              IsOkAndHolds(EBADF));
+}
+
+// Not a proof, because the kernel is what waits and wakes. //proofs has what
+// POLL's request, answer and wakeup say.
+TEST_F(RingConnectionTest, AProgramThatPollsWaitsUntilItIsWoken) {
+  ASSERT_OK_AND_ASSIGN(bedrock::FileDescriptor file,
+                       bedrock::syscalls::open(Path(kFileName), O_RDONLY));
+  EXPECT_THAT(bedrock::syscalls::poll(file, POLLIN, /*timeout_ms=*/0),
+              IsOkAndHolds(0));
+  PollProgram program(file);
+  ASSERT_THAT(program.Start(), IsOk());
+  uint64_t handle = files_.WaitUntilPolled();
+  files_.MakeReadable();
+  EXPECT_THAT(WakePollers(device_, handle), IsOk());
+  EXPECT_THAT(program.Events(), IsOkAndHolds(POLLIN));
+
+  // Of no open file.
+  EXPECT_THAT(WakePollers(device_, handle + 1), IsOk());
+  bedrock::FileDescriptor none;
+  EXPECT_THAT(bedrock::GetErrnoFromStatus(WakePollers(none, handle)),
               IsOkAndHolds(EBADF));
 }
 

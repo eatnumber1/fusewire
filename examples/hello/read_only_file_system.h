@@ -7,6 +7,7 @@
 #include <cerrno>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 
 #include "absl/base/nullability.h"
@@ -150,6 +151,23 @@ class ReadOnlyFileSystem : public fusewire::FileSystem {
                                absl_nonnull std::unique_ptr<fusewire::OpenFile>,
                                const dcfs::ReleaseRequest &) override {
     co_return absl::OkStatus();
+  }
+  // Locks do not come here unless the answer to INIT grants them. The kernel
+  // keeps them itself.
+  co::Co<absl::StatusOr<std::optional<dcfs::FileLock>>> Getlk(
+      const Header &, fusewire::OpenFile &,
+      const dcfs::GetlkRequest &) override {
+    co_return Refused(EOPNOTSUPP);
+  }
+  co::Co<absl::Status> Setlk(const Header &, fusewire::OpenFile &,
+                             const dcfs::SetlkRequest &) override {
+    co_return Refused(EOPNOTSUPP);
+  }
+  // Every file is always ready.
+  bool Polls() const override { return false; }
+  co::Co<absl::StatusOr<uint32_t>> Poll(const Header &, fusewire::OpenFile &,
+                                        const dcfs::PollRequest &) override {
+    co_return Refused(EOPNOTSUPP);
   }
   co::Generator<fusewire::DirEntryPlus> Readdirplus(
       const Header &, fusewire::OpenFile &,

@@ -24,6 +24,7 @@ _FUSE_WIRE_DEPS = [
     "@absl//absl/status:statusor",
     "@absl//absl/strings",
     "@absl//absl/time",
+    "@absl//absl/types:optional_ref",
     "@bedrock//bedrock:span_of",
     "@bedrock//bedrock:status",
 ]

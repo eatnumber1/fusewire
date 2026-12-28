@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -296,6 +297,19 @@ class OneDirectory final : public FileSystem {
   }
   co::Co<absl::Status> Fsync(const Header &, OpenFile &,
                              const dcfs::FsyncRequest &) override {
+    co_return NotServed();
+  }
+  co::Co<absl::StatusOr<std::optional<dcfs::FileLock>>> Getlk(
+      const Header &, OpenFile &, const dcfs::GetlkRequest &) override {
+    co_return NotServed();
+  }
+  co::Co<absl::Status> Setlk(const Header &, OpenFile &,
+                             const dcfs::SetlkRequest &) override {
+    co_return NotServed();
+  }
+  bool Polls() const override { return false; }
+  co::Co<absl::StatusOr<uint32_t>> Poll(const Header &, OpenFile &,
+                                        const dcfs::PollRequest &) override {
     co_return NotServed();
   }
   co::Generator<DirEntry> Readdir(const Header &, OpenFile &,

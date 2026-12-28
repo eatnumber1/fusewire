@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # A file system that serves an existing directory: the example of one on
 # fusewire, for the suites of fsgauntlet and for benchmarks. testonly: no
-# package ships it. Its tests are in //examples/loopback/guest, whose rules come
-# from a dev dependency, so another module cannot load that package.
+# package ships it. The tests that mount it are in //examples/loopback/guest,
+# whose rules come from a dev dependency, so another module cannot load that
+# package.
 load("@bedrock//tools:style_checks.bzl", "style_findings_here")
-load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
+load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
 
 package(default_testonly = 1)
 
@@ -44,12 +45,12 @@ cc_library(
         "closer.cc",
         "loopback.cc",
         "source_calls.cc",
-        "source_calls.h",
         "source_nodes.cc",
     ],
     hdrs = [
         "closer.h",
         "loopback.h",
+        "source_calls.h",
         "source_nodes.h",
     ],
     visibility = ["//visibility:public"],
@@ -110,6 +111,23 @@ cc_binary(
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock:syscalls_process",
+    ],
+)
+
+cc_test(
+    name = "source_calls_test",
+    size = "small",
+    srcs = ["source_calls_test.cc"],
+    deps = [
+        ":file_system",
+        "@absl//absl/base:nullability",
+        "@absl//absl/cleanup",
+        "@absl//absl/status:status_matchers",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
     ],
 )
 
