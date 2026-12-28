@@ -29,7 +29,6 @@
 #include "bedrock/status.h"
 #include "bedrock/syscalls.h"
 #include "examples/loopback/source_nodes.h"
-#include "fusewire/file_system.h"
 #include "fusewire/fuse_wire.h"
 
 namespace loopback {
@@ -40,7 +39,6 @@ using ::bedrock::DirFd;
 using ::bedrock::FileDescriptor;
 using ::bedrock::ProcFdPath;
 using ::dcfs::RequestHeader;
-using ::fusewire::Entry;
 
 // Runs `create` with the caller's umask, user and group, so that what it makes
 // belongs to the caller. The kernel has checked the caller's permission already

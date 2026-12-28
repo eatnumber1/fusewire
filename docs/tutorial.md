@@ -1,12 +1,7 @@
 # Write a file system with fusewire
 
-> **The interface is about to change.** A file system will satisfy a C++ concept
-> instead of deriving from `fusewire::FileSystem` and overriding its virtual
-> methods. This page shows what works today, and will be rewritten with that
-> change.
-
 This tutorial writes a file system with one file in it, `greeting`, and mounts
-it. The class takes about 150 lines. You need C++ and Bazel, but no knowledge of
+it. The code takes about 200 lines. You need C++ and Bazel, but no knowledge of
 FUSE.
 
 The finished code is in [`//examples/hello`](/examples/hello/hello.cc), and a
@@ -51,11 +46,11 @@ request, such as "what is `greeting` in this directory?" or "read 4096 bytes of
 this file". fusewire receives it and calls a method of your class. What the
 method returns is the answer.
 
-Your class derives from [`fusewire::FileSystem`](/fusewire/file_system.h), which
-has a method for each request. Most of them are about changing files, so this
-tutorial's class derives from
-[`ReadOnlyFileSystem`](/examples/hello/read_only_file_system.h) instead. That
-refuses the changes and leaves six methods to write:
+Your class derives from nothing. fusewire finds its methods by their names when
+it is compiled, and [`file_system.h`](/fusewire/file_system.h) has the name,
+the arguments and the result of each. Only `Lookup` and `Getattr` must be there.
+For any other that you leave out, the kernel gets a sensible answer: a file
+system without `Write` cannot be written to. This tutorial's class has six:
 
 | Method | The kernel asks |
 | --- | --- |
@@ -66,15 +61,26 @@ refuses the changes and leaves six methods to write:
 
 ## Nodes
 
-A **node** is what your file system knows about one file or directory. You
-define it by deriving from `fusewire::Node`. Here nothing changes, so a
-file's attributes are all there is to know:
+A **node** is what your file system knows about one file or directory. Its type
+is up to you. Here nothing changes, so a file's attributes are all there is to
+know:
 
 ```cpp
-struct HelloNode final : fusewire::Node {
+struct HelloNode final {
   explicit HelloNode(const struct stat &st) : attr(st) {}
   const struct stat attr;
 };
+```
+
+The class says which type it is, and does the same for its
+[open files](#reading-the-file):
+
+```cpp
+class Hello final {
+ public:
+  using Node = HelloNode;
+  using OpenFile = HelloFile;
+  using Header = fusewire::Header;
 ```
 
 Each node also has a number, which the kernel calls it by. You choose the
@@ -95,14 +101,14 @@ the root:
 
 ```cpp
 co::Co<absl::StatusOr<Entry>> Hello::Lookup(
-    const Header & /*header*/, fusewire::Node & /*parent*/,
+    const Header & /*header*/, HelloNode & /*parent*/,
     const dcfs::LookupRequest &request) {
   if (request.name != kName) {
     co_return bedrock::ErrnoToStatus(ENOENT, request.name);
   }
   co_return Entry{.id = kGreetingId,
                   .node = greeting_,
-                  .attr = AttrOf(*greeting_),
+                  .attr = greeting_->attr,
                   .entry_timeout = kKept,
                   .attr_timeout = kKept};
 }
@@ -128,18 +134,10 @@ look inside:
 
 ```cpp
 co::Co<absl::StatusOr<AttrReply>> Hello::Getattr(
-    const Header & /*header*/, fusewire::Node &node,
-    fusewire::OpenFile *absl_nullable /*file*/,
+    const Header & /*header*/, HelloNode &node,
+    HelloFile *absl_nullable /*file*/,
     const dcfs::GetattrRequest & /*request*/) {
-  co_return AttrReply{.attr = AttrOf(node), .timeout = kKept};
-}
-```
-
-`AttrOf` turns the `fusewire::Node` back into the `HelloNode` that it is:
-
-```cpp
-const struct stat &AttrOf(const fusewire::Node &node) {
-  return dynamic_cast<const HelloNode &>(node).attr;
+  co_return AttrReply{.attr = node.attr, .timeout = kKept};
 }
 ```
 
@@ -153,7 +151,7 @@ of its own, so it is the place for a file descriptor or a buffer. Here it holds
 the text:
 
 ```cpp
-struct HelloFile final : fusewire::OpenFile {
+struct HelloFile final {
   explicit HelloFile(std::string_view data) : text(data) {}
   const std::string text;
 };
@@ -163,10 +161,10 @@ struct HelloFile final : fusewire::OpenFile {
 
 ```cpp
 co::Co<absl::StatusOr<size_t>> Hello::Read(const Header & /*header*/,
-                                           fusewire::OpenFile &file,
+                                           HelloFile &file,
                                            const dcfs::ReadRequest &request,
                                            std::span<char> out) {
-  std::string_view text = dynamic_cast<const HelloFile &>(file).text;
+  std::string_view text = file.text;
   text.remove_prefix(std::min<size_t>(request.offset, text.size()));
   co_return text.copy(out.data(), out.size());
 }
@@ -195,6 +193,17 @@ the file.
 The kernel reads a large directory in several requests. `next_offset` is your
 mark for "after this entry". The kernel sends it back as `request.offset`, and 0
 the first time.
+
+## A method with a mistake in it
+
+If a method has a wrong argument or result, the program does not compile, and
+the compiler says which one it is. A misspelt name is different: to fusewire the
+method is not there. So say which methods you mean to have:
+
+```cpp
+static_assert(fusewire::ServesOnly<Hello>({"Lookup", "Getattr", "Open", "Read",
+                                           "Opendir", "Readdir"}));
+```
 
 ## Serving it
 
@@ -274,9 +283,9 @@ register_toolchains("@llvm_toolchain//:all")
 ```
 
 Copy `.bazelversion` too. Then copy `serve_mount.cc` and `serve_mount.h` into a
-directory `examples`, and `hello.cc`, `hello.h`, `main.cc` and both
-`read_only_file_system` files into `examples/hello`. The `BUILD.bazel` files here
-are for this repository. Yours is this one, in `examples`:
+directory `examples`, and `hello.cc`, `hello.h` and `main.cc` into
+`examples/hello`. The `BUILD.bazel` files here are for this repository. Yours is
+this one, in `examples`:
 
 ```starlark
 load("@rules_cc//cc:defs.bzl", "cc_binary")
@@ -287,8 +296,6 @@ cc_binary(
         "hello/hello.cc",
         "hello/hello.h",
         "hello/main.cc",
-        "hello/read_only_file_system.cc",
-        "hello/read_only_file_system.h",
         "serve_mount.cc",
         "serve_mount.h",
     ],
@@ -301,20 +308,20 @@ cc_binary(
         "@absl//absl/status:statusor",
         "@absl//absl/strings:str_format",
         "@absl//absl/time",
+        "@bedrock//bedrock:blocking_pool",
         "@bedrock//bedrock:span_of",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
         "@fusewire//fusewire:connection",
         "@fusewire//fusewire:file_system",
+        "@fusewire//fusewire:file_system_server",
         "@fusewire//fusewire:fuse_mount",
         "@fusewire//fusewire:fuse_wire",
         "@fusewire//fusewire:init_choice",
-        "@fusewire//fusewire:kernel_holds",
         "@fusewire//fusewire:kernel_ring",
         "@fusewire//fusewire:linux_uapi_fuse",
         "@fusewire//fusewire:ring_slot",
         "@ringwork//ringwork:co",
-        "@ringwork//ringwork:pool",
     ],
 )
 ```
@@ -324,8 +331,8 @@ cc_binary(
 1. Add a second file. `Lookup`, `Open` and `Readdir` each have to tell the two
    apart, and `Open` can do so by its node.
 2. Let root write to the file. The text moves to the node, with a lock, because
-   every open has to see the same one, and the open file points to the node.
-   Override `Write` and `Setattr`, have `Lookup` and `Getattr` give the text's
+   every open has to see the same one, and the open file points to the node. Add
+   `Write`, `Setattr` and `Fsync`, have `Lookup` and `Getattr` give the text's
    size at that moment, and take `MS_RDONLY` out of `main.cc`. Other users can
    write only if the mode lets them.
 3. Let files be made and deleted, with `Create` and `Unlink`.

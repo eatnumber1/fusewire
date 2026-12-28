@@ -28,6 +28,9 @@ using ::testing::NotNull;
 // chosen: any number but the root's.
 constexpr uint64_t kId = 5;
 
+struct Node {};
+struct OpenFile {};
+
 class KernelHoldsTest : public testing::Test {
  protected:
   void Forget(uint64_t id, uint64_t lookups) {
@@ -36,7 +39,7 @@ class KernelHoldsTest : public testing::Test {
   }
 
   absl_nonnull std::shared_ptr<Node> root_ = std::make_shared<Node>();
-  KernelHolds holds_{root_};
+  KernelHolds<Node, OpenFile> holds_{root_};
 };
 
 TEST_F(KernelHoldsTest, ANodeStaysUntilItsLastLookupIsForgotten) {

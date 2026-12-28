@@ -114,8 +114,7 @@ growth is refused, because the two cannot be told apart.
 `kFlockLocks`); otherwise it keeps the locks itself, at no cost here. It sends
 `SYNCFS` only for `kHasSyncfs`, which Linux 7.4 honours for a server of
 `/dev/fuse`. `POLL` has no flag: the kernel asks until the answer is `ENOSYS`,
-which it gets the first time if the file system says that it does not poll
-(`FileSystem::Polls`).
+which it gets the first time if the file system has no method `Poll`.
 
 **Opcodes that are not served.** `BMAP` and unknown opcodes decode to
 `UnsupportedRequest`, which is answered `ENOSYS`. The kernel then stops asking
@@ -335,19 +334,42 @@ read, and the requests of the thread wait for that. So the destructor of a
 
 ## 6. The interface of a file system
 
-`FileSystem` has one coroutine for each operation. The result is the reply, and
-an error status is the program's errno. A directory read is a generator, which
+`FileSystem` is a concept: a file system is any class whose public methods have
+the names, arguments and results that `file_system.h` gives. Each method is a
+coroutine for one operation. Its result is the reply, and an error status is the
+program's errno. A directory read is a generator, which
 stops when the reply is full.
 
 ```c++
 co::Co<absl::StatusOr<size_t>> Read(const Header &header, OpenFile &file,
                                     const dcfs::ReadRequest &request,
-                                    std::span<char> out) override;
+                                    std::span<char> out);
 ```
 
-Every method is pure virtual. A file system that lacks an operation says so, and
-an operation that the library gains later is a compile error and no silent
-default.
+`Node` and `OpenFile` are types of the file system's own, which its methods get
+as they are, with no cast.
+
+russ, 2026-12-28: "Is it reasonable to use concepts instead of interfaces?"
+There were virtual methods before, all pure. What the concept gives:
+
+- **A missing operation costs nothing.** Only `Lookup` and `Getattr` must be
+  there. For each other the server knows, when it is compiled, what the kernel
+  is to hear. Where that is `ENOSYS` the kernel asks once and never again, which
+  a virtual method that refuses cannot bring about: its `ENOSYS` may be a disk's
+  own, and becomes `EOPNOTSUPP`.
+- **The library can gain an operation** without a change of any file system.
+- **A mistake is still an error.** A method with a wrong argument or result does
+  not compile. A misspelt name is taken for no method, so a file system lists
+  what it means to have: `static_assert(ServesOnly<Hello>({"Lookup", ...}))`.
+- **One file system can wrap another** as a template of it, whose methods each
+  have a `requires` for the wrapped one's.
+
+The call itself gains little: on the example loopback the two were the same
+within the noise (4 CPUs, Linux 6.18). There is no adapter for a file system
+that is chosen as the program runs, since a daemon is written for one. A program
+that needs it makes a file system that passes the calls on. One virtual call for
+each request is left, that of `RingServer` to its `RequestServer`, so that the
+ring server is no template.
 
 The methods run on all threads at once, so shared state in a file system needs
 its own locks. Lookups in one directory run at the same time too.

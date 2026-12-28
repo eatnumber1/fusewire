@@ -22,7 +22,6 @@
 #include "bedrock/syscalls.h"
 #include "examples/loopback/closer.h"
 #include "examples/loopback/source_handles.h"
-#include "fusewire/file_system.h"
 
 namespace loopback {
 namespace {
@@ -69,7 +68,7 @@ absl_nullable std::shared_ptr<SourceNode> SourceNodes::Find(
   return known == by_identity_.end() ? nullptr : known->second.lock();
 }
 
-absl::StatusOr<fusewire::Entry> SourceNodes::Enter(FileDescriptor fd) {
+absl::StatusOr<Entry> SourceNodes::Enter(FileDescriptor fd) {
   ASSIGN_OR_RETURN(struct stat st, syscalls::fstat(fd));
   Identity identity = IdentityOf(st);
   // `fd` keeps the inode number from another object meanwhile.
@@ -84,7 +83,7 @@ absl::StatusOr<fusewire::Entry> SourceNodes::Enter(FileDescriptor fd) {
   return EntryOf(std::move(node), st);
 }
 
-absl::StatusOr<fusewire::Entry> SourceNodes::EnterId(uint64_t id) {
+absl::StatusOr<Entry> SourceNodes::EnterId(uint64_t id) {
   if (!handles_) return bedrock::ErrnoToStatus(ESTALE, "a node with no handle");
   ASSIGN_OR_RETURN(FileDescriptor fd, handles_->Open(id));
   // Of a directory the kernel asks next what is above it, and opens it only
@@ -120,8 +119,8 @@ void SourceNodes::Drop(const Identity &identity, FileDescriptor fd) {
   closer_.Close(std::move(fd));
 }
 
-fusewire::Entry EntryOf(absl_nonnull std::shared_ptr<SourceNode> node,
-                        const struct stat &st) {
+Entry EntryOf(absl_nonnull std::shared_ptr<SourceNode> node,
+              const struct stat &st) {
   uint64_t id = node->id();
   uint64_t generation = node->generation();
   // No timeouts: the source can change without the kernel hearing of it.

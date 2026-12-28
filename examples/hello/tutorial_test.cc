@@ -18,7 +18,7 @@ namespace {
 
 TEST(TutorialTest, ShowsTheCodeOfTheExample) {
   std::string code;
-  for (std::string_view name : {"hello.cc", "main.cc"}) {
+  for (std::string_view name : {"hello.h", "hello.cc", "main.cc"}) {
     ASSERT_OK_AND_ASSIGN(
         std::string text,
         bedrock::ReadFileToString(absl::StrCat("examples/hello/", name)));

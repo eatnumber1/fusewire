@@ -20,7 +20,6 @@
 #include "examples/loopback/closer.h"
 #include "examples/loopback/source_handles.h"
 #include "fusewire/file_system.h"
-#include "fusewire/kernel_holds.h"
 #include "ringwork/inbox.h"
 
 namespace loopback {
@@ -36,11 +35,14 @@ inline Identity IdentityOf(const struct stat &st) {
 }
 
 class SourceNodes;
+class SourceNode;
+
+using Entry = fusewire::Entry<SourceNode>;
 
 // What the kernel knows an object of the source by. The O_PATH descriptor
 // keeps the object's inode number from being given to another one for as long
 // as the kernel may name it.
-class SourceNode final : public fusewire::Node {
+class SourceNode final {
  public:
   SourceNode(SourceNodes &nodes, bedrock::FileDescriptor fd, Identity identity,
              uint64_t id, uint32_t generation)
@@ -53,7 +55,7 @@ class SourceNode final : public fusewire::Node {
   SourceNode &operator=(const SourceNode &) = delete;
   SourceNode(SourceNode &&) = delete;
   SourceNode &operator=(SourceNode &&) = delete;
-  ~SourceNode() override;
+  ~SourceNode();
 
   const bedrock::FileDescriptor &fd() const { return fd_; }
   const Identity &identity() const { return identity_; }
@@ -102,11 +104,11 @@ class SourceNodes {
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_);
 
   // The entry of the object behind the O_PATH descriptor `fd`. It may block.
-  absl::StatusOr<fusewire::Entry> Enter(bedrock::FileDescriptor fd)
+  absl::StatusOr<Entry> Enter(bedrock::FileDescriptor fd)
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_);
   // The entry of the object numbered `id`, which the kernel may not know. It
   // may block.
-  absl::StatusOr<fusewire::Entry> EnterId(uint64_t id)
+  absl::StatusOr<Entry> EnterId(uint64_t id)
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_);
 
  private:
@@ -145,8 +147,8 @@ class SourceNodes {
 };
 
 // The entry that names `node`, whose attributes are `st`.
-fusewire::Entry EntryOf(absl_nonnull std::shared_ptr<SourceNode> node,
-                        const struct stat &st);
+Entry EntryOf(absl_nonnull std::shared_ptr<SourceNode> node,
+              const struct stat &st);
 
 }  // namespace loopback
 

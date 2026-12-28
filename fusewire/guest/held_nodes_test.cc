@@ -5,15 +5,12 @@
 #include <linux/fuse.h>
 #include <linux/stat.h>
 #include <sys/stat.h>
-#include <sys/statvfs.h>
 #include <sys/types.h>
 
 #include <cerrno>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
-#include <optional>
-#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -38,10 +35,10 @@
 #include "bedrock/testonly/files.h"
 #include "fusewire/connection.h"
 #include "fusewire/file_system.h"
+#include "fusewire/file_system_server.h"
 #include "fusewire/fuse_wire.h"
 #include "fusewire/guest/ring_mount.h"
 #include "fusewire/init_choice.h"
-#include "fusewire/kernel_holds.h"
 #include "fusewire/kernel_ring.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
@@ -93,15 +90,19 @@ class Counted {
   Count &count_;
 };
 
-struct CountedNode final : Node {
+struct CountedNode final {
   CountedNode(uint64_t number, Count &nodes) : id(number), counted(nodes) {}
   const uint64_t id;
   const Counted counted;
 };
-struct CountedFile final : OpenFile {
+struct CountedFile final {
   explicit CountedFile(Count &files) : counted(files) {}
   const Counted counted;
 };
+
+using CountedEntry = Entry<CountedNode>;
+using CountedOpened = Opened<CountedFile>;
+using CountedCreated = Created<CountedNode, CountedFile>;
 
 // A name in the root whose attributes no kernel takes.
 constexpr std::string_view kBadName = "bad";
@@ -109,13 +110,12 @@ constexpr std::string_view kBadName = "bad";
 // When each file here was made.
 constexpr absl::Time kBirth = absl::FromUnixNanos(1'700'000'000'000'000'001);
 
-absl::Status NotServed() {
-  return bedrock::ErrnoToStatus(EOPNOTSUPP, "not served here");
-}
-
 // One directory of empty files, of which the kernel may keep nothing.
-class OneDirectory final : public FileSystem {
+class OneDirectory final {
  public:
+  using Node = CountedNode;
+  using OpenFile = CountedFile;
+
   // Of the nodes and open files that the kernel holds, without the root.
   Count nodes;
   Count files;
@@ -126,199 +126,82 @@ class OneDirectory final : public FileSystem {
     New(name, type);
   }
 
-  co::Co<absl::StatusOr<Entry>> Lookup(
-      const Header &, Node &, const dcfs::LookupRequest &request) override
+  co::Co<absl::StatusOr<CountedEntry>> Lookup(
+      const Header &, Node &, const dcfs::LookupRequest &request)
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
     co_return Find(request.name);
   }
-  co::Co<absl::StatusOr<Entry>> LookupId(const Header &, uint64_t id) override
+  co::Co<absl::StatusOr<CountedEntry>> LookupId(const Header &, uint64_t id)
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
     co_return FindId(id);
   }
-  co::Co<absl::StatusOr<Entry>> Mknod(
-      const Header &, Node &, const dcfs::MknodRequest &request) override
+  co::Co<absl::StatusOr<CountedEntry>> Mknod(const Header &, Node &,
+                                             const dcfs::MknodRequest &request)
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
     co_return New(request.name, request.mode & S_IFMT);
   }
-  co::Co<absl::StatusOr<Entry>> Mkdir(
-      const Header &, Node &, const dcfs::MkdirRequest &request) override
+  co::Co<absl::StatusOr<CountedEntry>> Mkdir(const Header &, Node &,
+                                             const dcfs::MkdirRequest &request)
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
     co_return New(request.name, S_IFDIR);
   }
-  co::Co<absl::StatusOr<Entry>> Symlink(
-      const Header &, Node &, const dcfs::SymlinkRequest &request) override
+  co::Co<absl::StatusOr<CountedEntry>> Symlink(
+      const Header &, Node &, const dcfs::SymlinkRequest &request)
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
     co_return New(request.name, S_IFLNK);
   }
-  co::Co<absl::StatusOr<Entry>> Link(const Header &, Node &node, Node &,
-                                     const dcfs::LinkRequest &request) override
+  co::Co<absl::StatusOr<CountedEntry>> Link(const Header &, Node &node, Node &,
+                                            const dcfs::LinkRequest &request)
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
-    uint64_t id = dynamic_cast<CountedNode &>(node).id;
+    uint64_t id = node.id;
     AddName(request.newname, id);
     co_return FindId(id);
   }
-  co::Co<absl::StatusOr<AttrReply>> Getattr(
-      const Header &header, Node &, OpenFile *absl_nullable,
-      const dcfs::GetattrRequest &) override
+  co::Co<absl::StatusOr<AttrReply>> Getattr(const Header &header, Node &,
+                                            OpenFile *absl_nullable,
+                                            const dcfs::GetattrRequest &)
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
     co_return AttrReply{.attr = Attributes(header.nodeid), .timeout = {}};
   }
   co::Co<absl::StatusOr<StatxReply>> Statx(const Header &header, Node &,
                                            OpenFile *absl_nullable,
-                                           const dcfs::StatxRequest &) override
+                                           const dcfs::StatxRequest &)
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
     co_return StatxReply{
         .attr = Attributes(header.nodeid), .birth_time = kBirth, .timeout = {}};
   }
-  co::Co<absl::StatusOr<Opened>> Open(const Header &, Node &,
-                                      const dcfs::OpenRequest &) override {
+  co::Co<absl::StatusOr<CountedOpened>> Open(const Header &, Node &,
+                                             const dcfs::OpenRequest &) {
     co_return NewFile();
   }
-  co::Co<absl::StatusOr<Opened>> Opendir(
-      const Header &, Node &, const dcfs::OpendirRequest &) override {
+  co::Co<absl::StatusOr<CountedOpened>> Opendir(const Header &, Node &,
+                                                const dcfs::OpendirRequest &) {
     co_return NewFile();
   }
-  co::Co<absl::StatusOr<Created>> Create(
-      const Header &, Node &, const dcfs::CreateRequest &request) override
+  co::Co<absl::StatusOr<CountedCreated>> Create(
+      const Header &, Node &, const dcfs::CreateRequest &request)
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
-    co_return Created{.entry = New(request.name, S_IFREG), .open = NewFile()};
+    co_return CountedCreated{.entry = New(request.name, S_IFREG),
+                             .open = NewFile()};
   }
-  co::Co<absl::StatusOr<Created>> Tmpfile(const Header &, Node &,
-                                          const dcfs::TmpfileRequest &) override
+  co::Co<absl::StatusOr<CountedCreated>> Tmpfile(const Header &, Node &,
+                                                 const dcfs::TmpfileRequest &)
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
-    co_return Created{.entry = New("", S_IFREG), .open = NewFile()};
+    co_return CountedCreated{.entry = New("", S_IFREG), .open = NewFile()};
   }
-  co::Co<absl::Status> Flush(const Header &, OpenFile &,
-                             const dcfs::FlushRequest &) override {
-    co_return absl::OkStatus();
-  }
-  co::Co<absl::Status> Release(const Header &,
-                               absl_nonnull std::unique_ptr<OpenFile>,
-                               const dcfs::ReleaseRequest &) override {
-    co_return absl::OkStatus();
-  }
-  co::Co<absl::Status> Releasedir(const Header &,
-                                  absl_nonnull std::unique_ptr<OpenFile>,
-                                  const dcfs::ReleasedirRequest &) override {
-    co_return absl::OkStatus();
-  }
-  co::Generator<DirEntryPlus> Readdirplus(
-      const Header &, OpenFile &,
-      const dcfs::ReaddirplusRequest &request) override
+  co::Generator<DirEntryPlus<CountedNode>> Readdirplus(
+      const Header &, OpenFile &, const dcfs::ReaddirplusRequest &request)
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
     std::vector<std::pair<std::string, uint64_t>> names = Names();
     for (uint64_t i = request.offset; i < names.size(); ++i) {
       const auto &[name, id] = names[i];
-      absl::StatusOr<Entry> entry = FindId(id);
+      absl::StatusOr<CountedEntry> entry = FindId(id);
       if (!entry.ok()) co_return entry.status();
       if (name == kBadName) entry->attr.st_mode = 0;
-      co_yield DirEntryPlus{
+      co_yield DirEntryPlus<CountedNode>{
           .name = name, .entry = *std::move(entry), .next_offset = i + 1};
     }
     co_return absl::OkStatus();
-  }
-  bool ForgetsFirst() const override { return false; }
-
-  // No test here asks for the rest.
-  co::Co<absl::Status> Unlink(const Header &, Node &,
-                              const dcfs::UnlinkRequest &) override {
-    co_return NotServed();
-  }
-  co::Co<absl::Status> Rmdir(const Header &, Node &,
-                             const dcfs::RmdirRequest &) override {
-    co_return NotServed();
-  }
-  co::Co<absl::Status> Rename(const Header &, Node &, Node &,
-                              const dcfs::RenameRequest &) override {
-    co_return NotServed();
-  }
-  co::Co<absl::StatusOr<AttrReply>> Setattr(
-      const Header &, Node &, OpenFile *absl_nullable,
-      const dcfs::SetattrRequest &) override {
-    co_return NotServed();
-  }
-  co::Co<absl::StatusOr<std::string>> Readlink(
-      const Header &, Node &, const dcfs::ReadlinkRequest &) override {
-    co_return NotServed();
-  }
-  co::Co<absl::Status> Access(const Header &, Node &,
-                              const dcfs::AccessRequest &) override {
-    co_return NotServed();
-  }
-  co::Co<absl::StatusOr<struct statvfs>> Statfs(
-      const Header &, Node &, const dcfs::StatfsRequest &) override {
-    co_return NotServed();
-  }
-  co::Co<absl::Status> Syncfs(const Header &, Node &,
-                              const dcfs::SyncfsRequest &) override {
-    co_return NotServed();
-  }
-  co::Co<absl::StatusOr<std::string>> Getxattr(
-      const Header &, Node &, const dcfs::GetxattrRequest &) override {
-    co_return NotServed();
-  }
-  co::Co<absl::StatusOr<std::string>> Listxattr(
-      const Header &, Node &, const dcfs::ListxattrRequest &) override {
-    co_return NotServed();
-  }
-  co::Co<absl::Status> Setxattr(const Header &, Node &,
-                                const dcfs::SetxattrRequest &) override {
-    co_return NotServed();
-  }
-  co::Co<absl::Status> Removexattr(const Header &, Node &,
-                                   const dcfs::RemovexattrRequest &) override {
-    co_return NotServed();
-  }
-  co::Co<absl::StatusOr<size_t>> Read(const Header &, OpenFile &,
-                                      const dcfs::ReadRequest &,
-                                      std::span<char>) override {
-    co_return NotServed();
-  }
-  co::Co<absl::StatusOr<uint32_t>> Write(const Header &, OpenFile &,
-                                         const dcfs::WriteRequest &) override {
-    co_return NotServed();
-  }
-  co::Co<absl::StatusOr<uint64_t>> CopyFileRange(
-      const Header &, OpenFile &, OpenFile &,
-      const dcfs::CopyFileRangeRequest &) override {
-    co_return NotServed();
-  }
-  co::Co<absl::StatusOr<int64_t>> Lseek(const Header &, OpenFile &,
-                                        const dcfs::LseekRequest &) override {
-    co_return NotServed();
-  }
-  co::Co<absl::StatusOr<IoctlReply>> Ioctl(
-      const Header &, OpenFile &, const dcfs::FuseIoctlRequest &) override {
-    co_return NotServed();
-  }
-  co::Co<absl::Status> Fallocate(const Header &, OpenFile &,
-                                 const dcfs::FallocateRequest &) override {
-    co_return NotServed();
-  }
-  co::Co<absl::Status> Fsync(const Header &, OpenFile &,
-                             const dcfs::FsyncRequest &) override {
-    co_return NotServed();
-  }
-  co::Co<absl::StatusOr<std::optional<dcfs::FileLock>>> Getlk(
-      const Header &, OpenFile &, const dcfs::GetlkRequest &) override {
-    co_return NotServed();
-  }
-  co::Co<absl::Status> Setlk(const Header &, OpenFile &,
-                             const dcfs::SetlkRequest &) override {
-    co_return NotServed();
-  }
-  bool Polls() const override { return false; }
-  co::Co<absl::StatusOr<uint32_t>> Poll(const Header &, OpenFile &,
-                                        const dcfs::PollRequest &) override {
-    co_return NotServed();
-  }
-  co::Generator<DirEntry> Readdir(const Header &, OpenFile &,
-                                  const dcfs::ReaddirRequest &) override {
-    co_return NotServed();
-  }
-  co::Co<absl::Status> Fsyncdir(const Header &, OpenFile &,
-                                const dcfs::FsyncdirRequest &) override {
-    co_return NotServed();
   }
 
  private:
@@ -331,16 +214,16 @@ class OneDirectory final : public FileSystem {
     attr.st_mode = (id == FUSE_ROOT_ID ? S_IFDIR : types_.at(id)) | S_IRWXU;
     return attr;
   }
-  absl::StatusOr<Entry> FindId(uint64_t id)
+  absl::StatusOr<CountedEntry> FindId(uint64_t id)
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
-    return Entry{.id = id,
-                 .node = std::make_shared<CountedNode>(id, nodes),
-                 .generation = 0,
-                 .attr = Attributes(id),
-                 .entry_timeout = {},
-                 .attr_timeout = {}};
+    return CountedEntry{.id = id,
+                        .node = std::make_shared<CountedNode>(id, nodes),
+                        .generation = 0,
+                        .attr = Attributes(id),
+                        .entry_timeout = {},
+                        .attr_timeout = {}};
   }
-  absl::StatusOr<Entry> Find(std::string_view name)
+  absl::StatusOr<CountedEntry> Find(std::string_view name)
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
     uint64_t id = 0;
     {
@@ -357,7 +240,7 @@ class OneDirectory final : public FileSystem {
     names_.emplace(name, id);
   }
   // A new file with that name, or with none if it is empty.
-  Entry New(std::string_view name, mode_t type)
+  CountedEntry New(std::string_view name, mode_t type)
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
     uint64_t id = 0;
     {
@@ -368,7 +251,9 @@ class OneDirectory final : public FileSystem {
     }
     return *FindId(id);
   }
-  Opened NewFile() { return {.file = std::make_unique<CountedFile>(files)}; }
+  CountedOpened NewFile() {
+    return {.file = std::make_unique<CountedFile>(files)};
+  }
   std::vector<std::pair<std::string, uint64_t>> Names()
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
     absl::MutexLock lock(mutex_);
@@ -394,8 +279,6 @@ absl::StatusOr<dcfs::InitChoice> GrantReaddirplusAndExport(
 absl::Status DropCaches() {
   return bedrock::WriteStringToFile("/proc/sys/vm/drop_caches", "2");
 }
-
-struct RootNode final : Node {};
 
 class HeldNodesTest : public ::testing::Test {
  protected:
@@ -434,7 +317,9 @@ class HeldNodesTest : public ::testing::Test {
   bedrock::FileDescriptor device_;
   bedrock::FileDescriptor stop_;
   OneDirectory files_;
-  FileSystemServer server_{files_, std::make_shared<RootNode>()};
+  Count roots_;
+  FileSystemServer<OneDirectory> server_{
+      files_, std::make_shared<CountedNode>(FUSE_ROOT_ID, roots_)};
   absl_nullable std::unique_ptr<bedrock::BlockingPool> pool_;
   absl_nullable std::unique_ptr<Connection> connection_;
 };

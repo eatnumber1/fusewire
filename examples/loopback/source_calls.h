@@ -35,25 +35,26 @@ int SourceFlags(uint32_t flags);
 
 // What `name` leads to in `parent`. The kernel asks for ".." only to use a file
 // handle.
-absl::StatusOr<fusewire::Entry> LookUpName(SourceNodes &nodes,
-                                           const SourceNode &parent,
-                                           std::string_view name);
+absl::StatusOr<Entry> LookUpName(SourceNodes &nodes, const SourceNode &parent,
+                                 std::string_view name);
 
 // New objects. Each belongs to the caller, or to the group of a setgid
 // directory.
-absl::StatusOr<fusewire::Entry> MakeDirectory(
-    SourceNodes &nodes, const dcfs::RequestHeader &caller,
-    const SourceNode &parent, const dcfs::MkdirRequest &request);
-absl::StatusOr<fusewire::Entry> MakeNode(SourceNodes &nodes,
-                                         const dcfs::RequestHeader &caller,
-                                         const SourceNode &parent,
-                                         const dcfs::MknodRequest &request);
-absl::StatusOr<fusewire::Entry> MakeSymlink(
-    SourceNodes &nodes, const dcfs::RequestHeader &caller,
-    const SourceNode &parent, const dcfs::SymlinkRequest &request);
+absl::StatusOr<Entry> MakeDirectory(SourceNodes &nodes,
+                                    const dcfs::RequestHeader &caller,
+                                    const SourceNode &parent,
+                                    const dcfs::MkdirRequest &request);
+absl::StatusOr<Entry> MakeNode(SourceNodes &nodes,
+                               const dcfs::RequestHeader &caller,
+                               const SourceNode &parent,
+                               const dcfs::MknodRequest &request);
+absl::StatusOr<Entry> MakeSymlink(SourceNodes &nodes,
+                                  const dcfs::RequestHeader &caller,
+                                  const SourceNode &parent,
+                                  const dcfs::SymlinkRequest &request);
 
 struct NewFile {
-  fusewire::Entry entry;
+  Entry entry;
   bedrock::FileDescriptor file;
 };
 absl::StatusOr<NewFile> CreateFile(SourceNodes &nodes,
