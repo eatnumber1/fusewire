@@ -79,7 +79,7 @@ class PathRunner {
     Assembly(s, given);
   }
   // A variable's cleanup function runs.
-  virtual void Cleanup(PathState &s) = 0;
+  virtual void Cleanup(PathState &s, const clang::VarDecl &var) = 0;
   // `e` is about to store `v`.
   virtual void Assigning(PathState & /*s*/,
                          const clang::BinaryOperator *absl_nonnull /*e*/,

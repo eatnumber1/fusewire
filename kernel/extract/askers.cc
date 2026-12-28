@@ -172,6 +172,12 @@ void Askers::AddCallers(const std::string &where,
   }
 }
 
+absl::btree_set<std::string> Askers::EntriesOf(const std::string &where) const {
+  absl::btree_set<std::string> found;
+  AddEntries(where, found);
+  return found;
+}
+
 absl::btree_set<std::string> Askers::For(const std::string &where) const {
   absl::btree_set<std::string> found;
   if (requests_.contains(where)) {

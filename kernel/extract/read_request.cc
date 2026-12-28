@@ -182,7 +182,9 @@ class ReadRunner : private PathRunner {
   void Assembly(State &s, const std::vector<Val> &given) override {
     GiveOthers(s, given);
   }
-  void Cleanup(State &s) override { GiveOthers(s, {}); }
+  void Cleanup(State &s, const clang::VarDecl & /*var*/) override {
+    GiveOthers(s, {});
+  }
   // What a call returned stays that.
   Val Narrowed(State &s, const Val &v) override {
     return v.kind == Kind::kPointer && s.bases.at(v.base).field == kResult

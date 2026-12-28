@@ -402,7 +402,7 @@ LineKind KindOfLine(std::string_view line,
         " compat unconditional", " copy#", " copy: ", " reply#", " rule ",
         " counted ", " ring fs/", " whole fs/", " read fs/", " awaits fs/",
         " interrupts fs/", " value ", " lookup fs/", " forget fs/", " open fs/",
-        " release fs/", " enosys ", " init "}) {
+        " release fs/", " enosys ", " init ", " locks fs/"}) {
     if (absl::StrContains(line, known)) {
       return LineKind::kOther;
     }
