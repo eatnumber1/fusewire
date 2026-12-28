@@ -50,7 +50,10 @@ is for ever if the other waits for it, as a lock does for the unlock. The tests
 The other properties hold. For the kernel's part of that, `RunOnce` returns only
 once it has handled every completion, and the ring has `DEFER_TASKRUN`: so a
 thread that sees an interrupt has seen its request before. The mistake
-`interrupts first` shows that this is needed.
+`interrupts first` shows that this is needed. The thread that reads the
+interrupt may be another, and quicker: so it looks for the request in the memory
+that the kernel writes, and not among those that are served. The mistake
+`ask who serves it` shows that.
 
 ## Mistakes that the models find
 

@@ -260,6 +260,26 @@ TEST_F(RingSlotTest, AnInterruptEndsItsRequestAloneWithEintr) {
   queue_.Fail(ENOTCONN);
 }
 
+// Where the number lies is proved as ring_slot.cc compiles (static_assert).
+// A proof that a reply leaves it there was not tried: it takes ringwork's way
+// to prove a coroutine with an Io, which nothing here uses yet.
+TEST_F(RingSlotTest, HasARequestFromBeforeServeSeesItUntilTheNext) {
+  WaitingServer server;
+  co::Request<absl::Status> serving(queue_, slot_.Serve(server));
+  serving.Start();
+  EXPECT_FALSE(slot_.Has(kUnique));
+  queue_.Send(FUSE_LOOKUP, kUnique, "", "name");
+  EXPECT_TRUE(slot_.Has(kUnique));
+  EXPECT_FALSE(slot_.Has(kUnique + 1));
+  server.GoOn();
+  queue_.inbox().FinishAnswered();
+  // The reply is on its way.
+  EXPECT_TRUE(slot_.Has(kUnique));
+  queue_.Send(FUSE_LOOKUP, kUnique + 1, "", "name");
+  EXPECT_FALSE(slot_.Has(kUnique));
+  queue_.Fail(ENOTCONN);
+}
+
 // The numbers must stay apart from the kernel's own, which are even and count
 // up from 0, also when it sends them again with FUSE_UNIQUE_RESEND set.
 TEST_F(RingSlotTest, ANumberOfOursIsNoneOfTheKernels) {

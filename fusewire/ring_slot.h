@@ -55,7 +55,8 @@ class RequestServer {
 
   // Whether the request that comes next is to be served after every forget that
   // the kernel queued before it. They come another way, so it may pass them.
-  // Asked before each request, on its thread.
+  // Asked before each request, on its thread. One that is cancelled meanwhile is
+  // served at once.
   virtual bool ForgetsFirst() const { return false; }
 };
 
@@ -109,6 +110,11 @@ class RingSlot {
   // request `unique`, and otherwise does nothing. On the thread of Serve, and
   // not from a coroutine.
   void Interrupt(uint64_t unique);
+  // Whether the kernel has put the request `unique` here, and no other since:
+  // it may be answered already, or on its way to Serve. From any thread. The
+  // kernel sends the interrupt of a request only once it is here
+  // (fs/fuse/dev_uring.c:fuse_uring_prepare_send, Linux v6.18).
+  bool Has(uint64_t unique) const;
   // Whether Serve waits for the server's coroutine. On the thread of Serve.
   bool serving() const { return serving_.has_value(); }
 

@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // The messages of /dev/fuse, from a socket that keeps them apart as it does.
+//
+// formal/kernel_holds.tla proves the order of the steps for every order of a
+// few threads. These check that the code takes those steps. crux-llvm cannot:
+// it runs neither absl::Mutex, which ringwork's pool_lists.h is kept apart for,
+// nor what a socket gives to a read(2).
 #include "fusewire/device_messages.h"
 
 #include <fcntl.h>
@@ -12,6 +17,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -34,6 +40,7 @@
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "ringwork/co.h"
+#include "ringwork/io.h"
 #include "ringwork/testonly/fake_io.h"
 
 namespace fusewire {
@@ -49,20 +56,28 @@ using ::testing::Lt;
 using ::testing::Optional;
 using ::testing::Pair;
 using ::testing::ResultOf;
+using ::testing::SizeIs;
 
 // chosen: distinct values, so that one in the wrong place shows.
 constexpr size_t kPayloadSize = 8192;
 constexpr uint64_t kNode = 5;
 constexpr uint64_t kLookups = 6;
 constexpr uint64_t kUnique = 42;
+constexpr size_t kThreads = 2;
+// chosen: several times what a thread serves in one go.
+constexpr uint32_t kForgetsOfMany = 200;
 
 // Writes down the forgets.
 class ForgetRecorder final : public RequestServer {
  public:
   // Each node with its number of lookups.
   std::vector<std::pair<uint64_t, uint64_t>> forgets;
+  // How many requests came.
+  int requests = 0;
 
+  bool ForgetsFirst() const override { return true; }
   co::Co<absl::StatusOr<size_t>> Serve(RingSlot &) override {
+    ++requests;
     co_return bedrock::ErrnoToStatus(ENOSYS, "there is no ring here");
   }
   void Forget(std::span<const dcfs::ForgetOne> forgotten) override {
@@ -86,7 +101,7 @@ class DeviceMessagesTest : public ::testing::Test {
         bedrock::syscalls::socketpair(AF_UNIX, SOCK_SEQPACKET, 0));
     // A reply that is missing fails a test, and does not hang it.
     ASSERT_THAT(bedrock::syscalls::fcntl<F_SETFL>(kernel_, O_NONBLOCK), IsOk());
-    ASSERT_THAT(messages_.Open(), IsOk());
+    ASSERT_THAT(messages_.Open(kThreads), IsOk());
   }
 
   // Has the kernel's side send a message.
@@ -99,6 +114,21 @@ class DeviceMessagesTest : public ::testing::Test {
     std::string message = Raw(header) + std::string(body);
     ASSERT_THAT(bedrock::BackingWrite(kernel_, message.data(), message.size()),
                 IsOkAndHolds(message.size()));
+  }
+
+  // Has it send `count` forgets as one.
+  void SendBatch(uint32_t count) {
+    std::string body = Raw(fuse_batch_forget_in{.count = count, .dummy = 0});
+    for (uint64_t node = 0; node < count; ++node) {
+      body += Raw(fuse_forget_one{.nodeid = kNode + node, .nlookup = 1});
+    }
+    Send(FUSE_BATCH_FORGET, body);
+  }
+  // How the call ends, on another thread than Serve's.
+  std::optional<absl::Status> ServeThoseThere() {
+    co::Request<absl::Status> request(io_, messages_.ServeThoseThere(1));
+    request.Start();
+    return request.result();
   }
 
   std::vector<uint64_t> interrupted_;
@@ -118,7 +148,7 @@ TEST_F(DeviceMessagesTest, ReadsAllThatIsThereAndThenWaits) {
   Send(FUSE_BATCH_FORGET,
        Raw(two) + Raw(fuse_forget_one{.nodeid = kNode + 1, .nlookup = 1}) +
            Raw(fuse_forget_one{.nodeid = kNode + 2, .nlookup = 2}));
-  co::Request<absl::Status> request(io_, messages_.Serve());
+  co::Request<absl::Status> request(io_, messages_.Serve(0));
   request.Start();
   EXPECT_THAT(server_.forgets,
               ElementsAre(Pair(kNode, kLookups), Pair(kNode + 1, 1),
@@ -142,12 +172,12 @@ TEST_F(DeviceMessagesTest, ReadsAllThatIsThereAndThenWaits) {
 }
 
 // No proof tried: the proofs have no stand-ins for what this class is made of,
-// ringwork and Abseil's mutex. That OfSize gives the errno is proved
+// ringwork and Abseil. That OfSize gives the errno is proved
 // (bedrock/syscalls_proof/unforked_memory_proof_test.cc).
 TEST_F(DeviceMessagesTest, WithoutMemoryItDoesNotOpen) {
   DeviceMessages messages(device_, std::numeric_limits<size_t>::max() / 2,
                           server_, [](uint64_t) {});
-  EXPECT_THAT(bedrock::GetErrnoFromStatus(messages.Open()),
+  EXPECT_THAT(bedrock::GetErrnoFromStatus(messages.Open(kThreads)),
               IsOkAndHolds(ENOMEM));
 }
 
@@ -155,24 +185,109 @@ TEST_F(DeviceMessagesTest, WithoutMemoryItDoesNotOpen) {
 TEST_F(DeviceMessagesTest, WithoutADeviceItDoesNotOpen) {
   bedrock::FileDescriptor none;
   DeviceMessages messages(none, kPayloadSize, server_, [](uint64_t) {});
-  EXPECT_THAT(bedrock::GetErrnoFromStatus(messages.Open()),
+  EXPECT_THAT(bedrock::GetErrnoFromStatus(messages.Open(kThreads)),
               IsOkAndHolds(EBADF));
 }
 
 TEST_F(DeviceMessagesTest, ACallerServesAllThatIsThere) {
-  EXPECT_THAT(messages_.ServeThoseThere(), IsOk());
+  EXPECT_THAT(ServeThoseThere(), Optional(IsOk()));
   // chosen: more than the coroutine reads in one go.
   constexpr size_t kMany = 100;
   for (size_t i = 0; i < kMany; ++i) {
     Send(FUSE_FORGET, Raw(fuse_forget_in{.nlookup = kLookups}));
   }
   Send(FUSE_INTERRUPT, Raw(fuse_interrupt_in{.unique = kUnique + 1}));
-  EXPECT_THAT(messages_.ServeThoseThere(), IsOk());
+  EXPECT_THAT(ServeThoseThere(), Optional(IsOk()));
   EXPECT_THAT(server_.forgets.size(), Eq(kMany));
   EXPECT_THAT(interrupted_, ElementsAre(kUnique + 1));
   kernel_ = bedrock::FileDescriptor();
-  EXPECT_THAT(bedrock::GetErrnoFromStatus(messages_.ServeThoseThere()),
-              IsOkAndHolds(EIO));
+  EXPECT_THAT(ServeThoseThere(),
+              Optional(ResultOf(&bedrock::StatusToErrno, Eq(EIO))));
+}
+
+TEST_F(DeviceMessagesTest, ACallerWaitsForWhatAnotherThreadHasRead) {
+  SendBatch(kForgetsOfMany);
+  co::Request<absl::Status> reader(io_, messages_.Serve(0));
+  reader.Start();
+  ASSERT_THAT(server_.forgets.size(), AllOf(Gt(0), Lt(kForgetsOfMany)));
+
+  co::FakeIo other;
+  co::Request<absl::Status> caller(other, messages_.ServeThoseThere(1));
+  co::Request<absl::Status> cancelled(other, messages_.ServeThoseThere(1));
+  caller.Start();
+  cancelled.Start();
+  cancelled.Cancel();
+  other.inbox().FinishAnswered();
+  EXPECT_THAT(cancelled.result(),
+              Optional(ResultOf(&bedrock::StatusToErrno, Eq(ECANCELED))));
+  while (server_.forgets.size() < kForgetsOfMany) {
+    EXPECT_THAT(caller.result(), Eq(std::nullopt));
+    ASSERT_THAT(io_.in_flight(), Eq(1));
+    io_.Finish(0);
+    other.inbox().FinishAnswered();
+  }
+  EXPECT_THAT(caller.result(), Optional(IsOk()));
+  kernel_ = bedrock::FileDescriptor();
+  io_.Finish(0);
+}
+
+// It may have to do something all the same, as a FUSE_FORGET that comes as a
+// request.
+TEST_F(DeviceMessagesTest, ARequestThatIsCancelledAsItWaitsIsServed) {
+  SendBatch(kForgetsOfMany);
+  co::Request<absl::Status> reader(io_, messages_.Serve(0));
+  reader.Start();
+  AfterForgets in_order(server_, messages_, 1);
+  RingSlot slot(device_, 0, kPayloadSize);
+  co::FakeIo other;
+  co::Request<absl::StatusOr<size_t>> request(other, in_order.Serve(slot));
+  request.Start();
+  EXPECT_THAT(server_.requests, Eq(0));
+  request.Cancel();
+  other.inbox().FinishAnswered();
+  EXPECT_THAT(server_.requests, Eq(1));
+  EXPECT_THAT(request.result(), Optional(::testing::Not(IsOk())));
+  io_.FinishWith(0, -ENOMEM);
+}
+
+// Asks for the forgets on the thread of `io`.
+struct Caller {
+  Caller(co::Io &io, DeviceMessages &messages)
+      : request(io, messages.ServeThoseThere(1)) {}
+  co::Request<absl::Status> request;
+};
+
+TEST_F(DeviceMessagesTest, ACallerWaitsForAMessageThatIsBeingRead) {
+  co::FakeIo other;
+  // One for each message.
+  std::vector<std::unique_ptr<Caller>> callers;
+  DeviceMessages messages(device_, kPayloadSize, server_, [&](uint64_t) {
+    callers.push_back(std::make_unique<Caller>(other, messages));
+    callers.back()->request.Start();
+    EXPECT_THAT(callers.back()->request.result(), Eq(std::nullopt));
+  });
+  ASSERT_THAT(messages.Open(kThreads), IsOk());
+  for (bool loop : {true, false}) {
+    Send(FUSE_INTERRUPT, Raw(fuse_interrupt_in{.unique = kUnique + 1}));
+    co::Request<absl::Status> reader(
+        io_, loop ? messages.Serve(0) : messages.ServeThoseThere(0));
+    reader.Start();
+    ASSERT_THAT(callers, SizeIs(1));
+    other.inbox().FinishAnswered();
+    EXPECT_THAT(callers.back()->request.result(), Optional(IsOk()));
+    callers.clear();
+    if (loop) io_.FinishWith(0, -ENOMEM);
+  }
+}
+
+TEST_F(DeviceMessagesTest, ABatchLetsOthersRunBetweenItsParts) {
+  SendBatch(kForgetsOfMany);
+  co::Request<absl::Status> request(io_, messages_.Serve(0));
+  request.Start();
+  EXPECT_THAT(server_.forgets.size(), AllOf(Gt(0), Lt(kForgetsOfMany)));
+  io_.FinishWith(0, -ENOMEM);
+  EXPECT_THAT(request.result(),
+              Optional(ResultOf(&bedrock::StatusToErrno, Eq(ENOMEM))));
 }
 
 TEST_F(DeviceMessagesTest, ManyMessagesLetOthersRunBetweenThem) {
@@ -181,7 +296,7 @@ TEST_F(DeviceMessagesTest, ManyMessagesLetOthersRunBetweenThem) {
   for (size_t i = 0; i < kMany; ++i) {
     Send(FUSE_FORGET, Raw(fuse_forget_in{.nlookup = kLookups}));
   }
-  co::Request<absl::Status> request(io_, messages_.Serve());
+  co::Request<absl::Status> request(io_, messages_.Serve(0));
   request.Start();
   // It waits, though the device has more.
   EXPECT_THAT(server_.forgets.size(), AllOf(Gt(0), Lt(kMany)));
@@ -199,7 +314,7 @@ TEST_F(DeviceMessagesTest, ARequestThatBelongsOnARingIsAnsweredEio) {
   Send(FUSE_GETATTR, Raw(fuse_getattr_in{}));
   // One that the decoder refuses, too.
   Send(FUSE_OPEN, "");
-  co::Request<absl::Status> request(io_, messages_.Serve());
+  co::Request<absl::Status> request(io_, messages_.Serve(0));
   request.Start();
   for (int i = 0; i < 2; ++i) {
     std::array<char, sizeof(fuse_out_header)> reply = {};
@@ -214,7 +329,7 @@ TEST_F(DeviceMessagesTest, ARequestThatBelongsOnARingIsAnsweredEio) {
 }
 
 TEST_F(DeviceMessagesTest, AWaitThatFailsEndsIt) {
-  co::Request<absl::Status> request(io_, messages_.Serve());
+  co::Request<absl::Status> request(io_, messages_.Serve(0));
   request.Start();
   io_.FinishWith(0, -ENOMEM);
   EXPECT_THAT(request.result(),

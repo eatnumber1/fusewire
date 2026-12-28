@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cerrno>
 #include <cstddef>
 #include <cstdint>
@@ -117,11 +118,22 @@ void RingSlot::Interrupt(uint64_t unique) {
   serving_->Cancel();
 }
 
+bool RingSlot::Has(uint64_t unique) const {
+  static_assert(offsetof(fuse_in_header, unique) ==
+                offsetof(fuse_out_header, unique));
+  auto &here = *reinterpret_cast<uint64_t *>(
+      &buffers_->in_out[offsetof(fuse_in_header, unique)]);
+  return std::atomic_ref(here).load(std::memory_order_relaxed) == unique;
+}
+
 co::Co<absl::Status> RingSlot::Commit(int error, size_t size) {
-  fuse_out_header header = {.len = static_cast<uint32_t>(sizeof(header) + size),
-                            .error = error,
-                            .unique = header_.unique};
-  bedrock::Store(buffers_->in_out, header);
+  // The start of a fuse_out_header, whose `unique` is the request's. It is
+  // there already, and another thread may read it (Has).
+  std::array<uint32_t, 2> start = {
+      static_cast<uint32_t>(sizeof(fuse_out_header) + size),
+      static_cast<uint32_t>(error)};
+  static_assert(sizeof(start) == offsetof(fuse_out_header, unique));
+  bedrock::Store(buffers_->in_out, start);
   buffers_->ring_ent_in_out.payload_sz = static_cast<uint32_t>(size);
   uint64_t commit_id = buffers_->ring_ent_in_out.commit_id;
   absl::StatusOr<int> committed = co_await co::OnRing(

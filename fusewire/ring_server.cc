@@ -56,8 +56,8 @@ struct Served {
 
 // The coroutine that reads the device.
 struct Reader {
-  Reader(co::Io &io, DeviceMessages &messages)
-      : request(io, messages.Serve()) {}
+  Reader(co::Io &io, DeviceMessages &messages, size_t thread)
+      : request(io, messages.Serve(thread)) {}
 
   co::Request<absl::Status> request;
 };
@@ -70,10 +70,22 @@ bool IsEnd(const absl::Status &ended) {
 }
 bool IsFailure(const absl::Status &ended) { return !IsEnd(ended); }
 
+// Tells `on_failure` of `failure`, if it is one and none was `reported`.
+void ReportOnce(absl::FunctionRef<void(const absl::Status &)> on_failure,
+                const absl::Status &failure, bool &reported) {
+  if (!failure.ok() && !std::exchange(reported, true)) on_failure(failure);
+}
+
 }  // namespace
 
 class RingServer::Lane {
  public:
+  // `thread` is the number of its thread in `messages`.
+  Lane(RequestServer &server, DeviceMessages &messages, size_t thread)
+      : messages_(messages),
+        thread_(thread),
+        server_(server, messages, thread) {}
+
   // Makes the ring.
   absl::Status Open(bedrock::BlockingPool &pool) {
     ASSIGN_OR_RETURN(wake_, bedrock::syscalls::eventfd(0));
@@ -86,23 +98,22 @@ class RingServer::Lane {
 
   // Hands the kernel the first slots of `queue`, with the next RunOnce.
   void Add(const bedrock::FileDescriptor &device, uint16_t queue,
-           size_t payload_size, RequestServer &server) {
+           size_t payload_size) ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
     Queue &added = queues_.emplace_back(Queue{.number = queue});
     for (size_t i = 0; i < kSlotsOfQueue; ++i) {
-      AddSlot(added, device, payload_size, server);
+      AddSlot(added, device, payload_size);
     }
   }
 
   // Gives each queue whose slots all serve a request one more. After RunOnce.
-  void AddFreeSlots(const bedrock::FileDescriptor &device, size_t payload_size,
-                    RequestServer &server)
+  void AddFreeSlots(const bedrock::FileDescriptor &device, size_t payload_size)
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
     if (CancelsAll()) return;
     for (Queue &queue : queues_) {
       if (absl::c_all_of(queue.slots, [](const std::unique_ptr<Served> &slot) {
             return slot->slot.serving();
           })) {
-        AddSlot(queue, device, payload_size, server);
+        AddSlot(queue, device, payload_size);
         queue.added = true;
         // The next RunOnce hands it over and returns.
         Wake();
@@ -113,8 +124,8 @@ class RingServer::Lane {
   }
 
   // Starts to read what the device says beside the ring.
-  void ReadDevice(DeviceMessages &messages) {
-    reader_.emplace(*ring_, messages);
+  void ReadDevice() {
+    reader_.emplace(*ring_, messages_, thread_);
     reader_->request.Start();
   }
 
@@ -130,6 +141,11 @@ class RingServer::Lane {
   void Interrupt(uint64_t unique) ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
     {
       absl::MutexLock lock(mutex_);
+      if (absl::c_none_of(slots_, [unique](const RingSlot *absl_nonnull slot) {
+            return slot->Has(unique);
+          })) {
+        return;
+      }
       interrupts_.push_back(unique);
     }
     Wake();
@@ -162,8 +178,7 @@ class RingServer::Lane {
     }
   }
 
-  // How those ended that have, of the slots and the reader of the device: the
-  // first one's status that `counts`.
+  // How the slots ended that have: the first one's status that `counts`.
   absl::Status Ended(absl::FunctionRef<bool(const absl::Status &)> counts) {
     for (const Queue &queue : queues_) {
       for (const std::unique_ptr<Served> &slot : queue.slots) {
@@ -171,12 +186,16 @@ class RingServer::Lane {
         if (ended.has_value() && counts(*ended)) return *ended;
       }
     }
-    if (reader_.has_value()) {
-      std::optional<absl::Status> &ended = reader_->request.result();
-      if (ended.has_value() && counts(*ended)) return *ended;
-    }
     return absl::OkStatus();
   }
+  // What stopped the reader of the device, if that was not the connection's
+  // end.
+  absl::Status ReaderFailed() {
+    absl::Status ended = ReaderEnded();
+    return IsEnd(ended) ? absl::OkStatus() : ended;
+  }
+  // Whether a slot or the reader has met the connection's end.
+  bool MetTheEnd() { return !Ended(&IsEnd).ok() || IsEnd(ReaderEnded()); }
   bool AllEnded() {
     if (reader_.has_value() && !reader_->request.result().has_value()) {
       return false;
@@ -199,9 +218,13 @@ class RingServer::Lane {
   };
 
   void AddSlot(Queue &queue, const bedrock::FileDescriptor &device,
-               size_t payload_size, RequestServer &server) {
+               size_t payload_size) ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
     queue.slots.push_back(std::make_unique<Served>(*ring_, device, queue.number,
-                                                   payload_size, server));
+                                                   payload_size, server_));
+    {
+      absl::MutexLock lock(mutex_);
+      slots_.push_back(&queue.slots.back()->slot);
+    }
     queue.slots.back()->request.Start();
   }
 
@@ -218,6 +241,12 @@ class RingServer::Lane {
     }
   }
 
+  // How the reader of the device ended. OK while it has not.
+  absl::Status ReaderEnded() {
+    if (!reader_.has_value()) return absl::OkStatus();
+    return reader_->request.result().value_or(absl::OkStatus());
+  }
+
   std::vector<uint64_t> TakeInterrupts()
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
     absl::MutexLock lock(mutex_);
@@ -228,6 +257,9 @@ class RingServer::Lane {
     return cancel_all_;
   }
 
+  DeviceMessages &messages_;
+  const size_t thread_;
+  AfterForgets server_;
   bedrock::FileDescriptor wake_;
   // What other threads answered.
   co::Inbox inbox_{[this] { Wake(); }};
@@ -239,6 +271,8 @@ class RingServer::Lane {
   uint64_t taken_ = 0;
   std::optional<Reader> reader_;
   absl::Mutex mutex_;
+  // Those of all of queues_, for other threads.
+  std::vector<const RingSlot *> slots_ ABSL_GUARDED_BY(mutex_);
   std::vector<uint64_t> interrupts_ ABSL_GUARDED_BY(mutex_);
   // Stays set: a slot may still get a request after this. The kernel wakes the
   // reader of the device before it stops the ring's queues
@@ -247,17 +281,17 @@ class RingServer::Lane {
 };
 
 absl::Status RingServer::Start(std::span<const RingThread> plan) {
-  RETURN_IF_ERROR(messages_.Open());
-  for (const RingThread &thread : plan) {
-    bool reads_device = &thread == &plan.front();
+  RETURN_IF_ERROR(messages_.Open(plan.size()));
+  for (size_t number = 0; number < plan.size(); ++number) {
+    const RingThread &thread = plan[number];
     {
       absl::MutexLock lock(mutex_);
       ++starting_;
     }
-    absl::StatusOr<bedrock::Thread> started = bedrock::Thread::Start(
-        {.name = absl::StrCat("fuse-", thread.cpu),
-         .affinity = OnlyCpu(thread.cpu)},
-        [this, thread, reads_device] { Run(thread, reads_device); });
+    absl::StatusOr<bedrock::Thread> started =
+        bedrock::Thread::Start({.name = absl::StrCat("fuse-", thread.cpu),
+                                .affinity = OnlyCpu(thread.cpu)},
+                               [this, thread, number] { Run(thread, number); });
     if (!started.ok()) {
       Started(started.status());
       break;
@@ -287,14 +321,14 @@ void RingServer::CancelAll() {
   for (Lane *lane : lanes_) lane->CancelAll();
 }
 
-void RingServer::Run(const RingThread &thread, bool reads_device) {
-  auto lane = std::make_unique<Lane>();
+void RingServer::Run(const RingThread &thread, size_t number) {
+  auto lane = std::make_unique<Lane>(server_, messages_, number);
   if (absl::Status opened = lane->Open(pool_); !opened.ok()) {
     Started(opened);
     return;
   }
   for (uint16_t queue : thread.queues) {
-    lane->Add(device_, queue, payload_size_, in_order_);
+    lane->Add(device_, queue, payload_size_);
   }
   // Before the kernel has the slots, so before it has a request to interrupt.
   {
@@ -311,9 +345,7 @@ void RingServer::Run(const RingThread &thread, bool reads_device) {
   Started(started);
 
   // Its end is no failure of the start, which is about the queues.
-  if (started.ok() && reads_device) {
-    lane->ReadDevice(messages_);
-  }
+  if (started.ok()) lane->ReadDevice();
   if (ran.ok()) ran = RunToEnd(*lane, !started.ok());
   {
     absl::MutexLock lock(mutex_);
@@ -327,14 +359,15 @@ void RingServer::Run(const RingThread &thread, bool reads_device) {
 }
 
 absl::Status RingServer::RunToEnd(Lane &lane, bool reported) {
+  bool reader_reported = false;
   bool ended = false;
   while (true) {
     lane.HandleInterrupts();
-    absl::Status failure = lane.Ended(&IsFailure);
-    if (!failure.ok() && !std::exchange(reported, true)) on_failure_(failure);
-    if (!lane.Ended(&IsEnd).ok() && !std::exchange(ended, true)) CancelAll();
+    ReportOnce(on_failure_, lane.Ended(&IsFailure), reported);
+    ReportOnce(on_failure_, lane.ReaderFailed(), reader_reported);
+    if (lane.MetTheEnd() && !std::exchange(ended, true)) CancelAll();
     if (lane.AllEnded()) return absl::OkStatus();
-    lane.AddFreeSlots(device_, payload_size_, in_order_);
+    lane.AddFreeSlots(device_, payload_size_);
     if (absl::Status ran = lane.RunOnce(); !ran.ok()) {
       if (!reported) on_failure_(ran);
       return ran;

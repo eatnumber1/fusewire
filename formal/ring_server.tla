@@ -17,7 +17,6 @@ EXTENDS Naturals, Sequences, FiniteSets
 
 CONSTANTS
   Lanes,         \* The threads.
-  Reader,        \* The lane that reads /dev/fuse.
   Requests,      \* The requests that programs make.
   LaneOf,        \* [Requests -> Lanes]: the CPU that its program runs on.
   WaitsFor,      \* [Requests -> SUBSET Requests]: it is answered only once
@@ -35,8 +34,7 @@ CONSTANTS
   OwnCpu,        \* Whether a lane runs on the CPU of its queue.
   Mistake        \* "none", or a mistake that the model has to find.
 
-ASSUME /\ Reader \in Lanes
-       /\ LaneOf \in [Requests -> Lanes]
+ASSUME /\ LaneOf \in [Requests -> Lanes]
        /\ WaitsFor \in [Requests -> SUBSET Requests]
        /\ Stuck \subseteq Requests
        /\ Regular \subseteq Requests
@@ -45,7 +43,8 @@ ASSUME /\ Reader \in Lanes
        /\ {MayEnd, MayFail, ForgetsFirst, OwnCpu} \subseteq BOOLEAN
        /\ Mistake \in {"none", "add no slot", "add without a wake",
                        "take no waiting request", "interrupts first",
-                       "cancel once", "free at the end", "keep a failure"}
+                       "cancel once", "free at the end", "keep a failure",
+                       "ask who serves it"}
 
 VARIABLES
   \* The programs and the kernel.
@@ -78,7 +77,8 @@ VARIABLES
   cancelAll,  \* [Lanes -> BOOLEAN]: Lane::cancel_all_.
   sawEnd,     \* [Lanes -> BOOLEAN]: RunToEnd's `ended`.
   reported,   \* [Lanes -> BOOLEAN]: RunToEnd's `reported`.
-  reader      \* The coroutine DeviceMessages::Serve: "polls" or "ended".
+  reader      \* [Lanes -> ...]: the coroutine DeviceMessages::Serve: "polls" or
+              \* "ended".
 
 vars == <<req, signal, phase, queue, ent, entReq, device, sq, cq, wake, pc,
           slot, serves, cancelled, added, interrupts, cancelAll, sawEnd,
@@ -129,7 +129,7 @@ Init ==
   /\ cancelAll = [l \in Lanes |-> FALSE]
   /\ sawEnd = [l \in Lanes |-> FALSE]
   /\ reported = [l \in Lanes |-> FALSE]
-  /\ reader = "polls"
+  /\ reader = [l \in Lanes |-> "polls"]
 
 serverVars == <<pc, slot, serves, cancelled, added, interrupts, cancelAll,
                 sawEnd, reported, reader>>
@@ -295,12 +295,14 @@ SeeWake(l) ==
   /\ cq' = [cq EXCEPT ![l] = Append(@, <<"wake", None>>)]
   /\ UNCHANGED <<req, signal, phase, queue, ent, entReq, device, sq, wake,
                  serverVars>>
-SeeDevice ==
-  /\ pc[Reader] = "enter"
-  /\ reader = "polls"
+\* A message completes the poll of one lane that polls (EPOLLEXCLUSIVE), or of
+\* more if they poll again while it is still there.  The end completes all.
+SeeDevice(l) ==
+  /\ pc[l] = "enter"
+  /\ reader[l] = "polls"
   /\ device # {} \/ ~DeviceOpen
-  /\ ~Has(Reader, "device")
-  /\ cq' = [cq EXCEPT ![Reader] = Append(@, <<"device", None>>)]
+  /\ ~Has(l, "device")
+  /\ cq' = [cq EXCEPT ![l] = Append(@, <<"device", None>>)]
   /\ UNCHANGED <<req, signal, phase, queue, ent, entReq, device, sq, wake,
                  serverVars>>
 
@@ -318,13 +320,19 @@ Return(l) ==
 -----------------------------------------------------------------------------
 (* Ring::RunOnce: the lane handles the completions, and so runs coroutines. *)
 
-\* DeviceMessages reads all that is there and has RingServer::Interrupt tell
-\* every lane.
+\* The requests whose number the memory of a slot of `l` has (RingSlot::Has).
+\* The kernel writes it before FR_SENT.  It stays after the reply, but nothing
+\* comes of an interrupt then.
+Holds(l) == IF Mistake = "ask who serves it"
+              THEN {serves[s] : s \in Serving(l)}
+              ELSE {entReq[s] : s \in {t \in SlotsOf(l) : ent[t] = "user"}}
+
+\* DeviceMessages reads all that is there and has RingServer::Interrupt tell the
+\* lane that has the request, and wake it.
 ReadDevice ==
   /\ device' = {}
-  /\ IF device = {}
-       THEN UNCHANGED interrupts
-       ELSE interrupts' = [l \in Lanes |-> interrupts[l] \cup device]
+  /\ interrupts' = [l \in Lanes |-> interrupts[l] \cup (device \cap Holds(l))]
+  /\ wake' = [l \in Lanes |-> wake[l] \/ device \cap Holds(l) # {}]
 
 \* The coroutine of `s` has its answer: RingSlot::Commit.  What the slot had is
 \* forgotten, so that states which differ in it alone are one.
@@ -349,9 +357,7 @@ Take(l, s, r) ==
        THEN /\ Reply(s)
             /\ UNCHANGED <<device, interrupts, wake>>
        ELSE IF ForgetsFirst
-         THEN /\ wake' = IF device = {} THEN wake
-                         ELSE [m \in Lanes |-> TRUE]
-              /\ ReadDevice
+         THEN /\ ReadDevice
               /\ IF ~DeviceOpen THEN Reply(s)
                  ELSE Serve(s, r)
          ELSE /\ Serve(s, r)
@@ -370,11 +376,9 @@ Handle(l) ==
                            reader>>
        [] what = "device" ->
             /\ IF DeviceOpen
-                 THEN /\ wake' = IF device = {} THEN wake
-                                 ELSE [m \in Lanes |-> TRUE]
-                      /\ ReadDevice
+                 THEN /\ ReadDevice
                       /\ UNCHANGED reader
-                 ELSE /\ reader' = "ended"
+                 ELSE /\ reader' = [reader EXCEPT ![l] = "ended"]
                       /\ UNCHANGED <<wake, device, interrupts>>
             /\ UNCHANGED <<sq, slot, serves, cancelled>>
        [] what = "request" ->
@@ -420,9 +424,9 @@ HandleInterrupts(l) ==
                  slot, serves, added, sawEnd, reported, reader>>
 
 SeesEnd(l) == \/ \E s \in SlotsOf(l) : slot[s] = "ended"
-              \/ l = Reader /\ reader = "ended"
+              \/ reader[l] = "ended"
 AllEnded(l) == /\ \A s \in Made(l) : slot[s] \in {"ended", "failed"}
-               /\ l = Reader => reader = "ended"
+               /\ reader[l] = "ended"
 CheckEnded(l) ==
   /\ pc[l] = "ended"
   /\ LET fails == /\ ~reported[l]
@@ -485,10 +489,10 @@ Abort == Disconnect \/ EndDevice \/ StopQueues
 
 Next ==
   \/ \E r \in Requests : Send(r) \/ Signal(r)
-  \/ AskForEnd \/ Abort \/ SeeDevice
+  \/ AskForEnd \/ Abort
   \/ \E s \in Slots : \/ Teardown(s) \/ TaskWork(s) \/ NextRequest(s)
                       \/ FinishOperation(s)
-  \/ \E l \in Lanes : LaneStep(l)
+  \/ \E l \in Lanes : LaneStep(l) \/ SeeDevice(l)
 
 \* The threads run, the kernel goes on with what it has begun, and what a
 \* coroutine awaits finishes if it can.  That what is cancelled finishes is
@@ -496,7 +500,9 @@ Next ==
 \* part under co::Shielded, runs to its end first.  No program has to do
 \* anything, but each request that another waits for is made (Send).
 Fairness ==
-  /\ WF_vars(Abort) /\ WF_vars(SeeDevice)
+  /\ WF_vars(Abort)
+  \* The kernel wakes one, and no other while that one has not read.
+  /\ WF_vars(\E l \in Lanes : SeeDevice(l))
   /\ \A r \in Requests : WF_vars(Send(r))
   /\ \A s \in Slots : /\ WF_vars(Teardown(s)) /\ WF_vars(TaskWork(s))
                       /\ WF_vars(NextRequest(s)) /\ WF_vars(FinishOperation(s))
@@ -525,7 +531,7 @@ TypeOK ==
   /\ cancelAll \in [Lanes -> BOOLEAN]
   /\ sawEnd \in [Lanes -> BOOLEAN]
   /\ reported \in [Lanes -> BOOLEAN]
-  /\ reader \in {"polls", "ended"}
+  /\ reader \in [Lanes -> {"polls", "ended"}]
 
 \* Two coroutines never serve one request.
 ServedOnce ==

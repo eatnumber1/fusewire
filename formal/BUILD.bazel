@@ -47,8 +47,9 @@ changed_model(
     )
     for mistake, invariant in {
         "count after the reply": "CountsAgree",
+        "do not wait for a reader": "ForgetsServedFirst",
+        "drop a cancelled request": "CountsAgree",
         "drop a forget of the ring": "CountsAgree",
-        "release the lock early": "ForgetsServedFirst",
         "take any entry": "CountsAgree",
     }.items()
 ]
@@ -80,7 +81,7 @@ broken_model(
         spec = "MCring_server.tla",
     )
     for config, timeout, resources in [
-        # About 2 million states, 9 minutes with 2 workers.
+        # More than 7 million states.
         ("ring_end", "eternal", "largest"),
         ("ring_failure", "long", "default"),
         ("ring_interrupt", "long", "default"),
@@ -117,6 +118,7 @@ changed_model(
     for mistake, config, violation in [
         ("add no slot", "ring_slots.cfg", TEMPORAL),
         ("add without a wake", "ring_slots.cfg", TEMPORAL),
+        ("ask who serves it", "ring_interrupt.cfg", TEMPORAL),
         ("cancel once", "ring_late.cfg", TEMPORAL),
         ("free at the end", "ring_late.cfg", FREED),
         ("interrupts first", "ring_interrupt.cfg", TEMPORAL),
