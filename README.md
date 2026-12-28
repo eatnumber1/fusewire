@@ -111,7 +111,7 @@ what needs it, add
 `--build_tag_filters=-clang_libraries --test_tag_filters=-clang_libraries`.
 
 `bazel coverage //fusewire/...` measures what the tests and the guests run of
-`fusewire/`. CI's check `coverage` fails if that falls below
+`fusewire/`. CI fails if that falls below
 `fusewire/coverage_floor.txt`, if no test measures a file there, or if a change
 lowers the floor. When tests raise it, raise the floor to what the check prints.
 
@@ -128,8 +128,8 @@ common --config=remote
 ```
 
 Without them everything is built on your machine. `--config=local` does that for
-one command where the default is remote. CI builds on BuildBuddy when the
-repository has the secret `BUILDBUDDY_API_KEY`, and on its runner when not.
+one command where the default is remote. CI builds on
+BuildBuddy too.
 
 ## The rules
 
@@ -166,15 +166,20 @@ CI also reads the commits of a pull request, with the
 Changes reach `main` through [Mergify](https://docs.mergify.com/merge-queue/)'s
 merge queue (`.mergify.yml`). When a pull request is reviewed, put the label
 `submit` on it. The queue tests it on top of `main` and of the pull requests
-ahead of it, and once the checks `test` and `coverage` pass there, submits its
-commits by a rebase: each keeps its message, but its id changes. So it holds
-only its own commits, each fit for `main`.
+ahead of it, and once the check `//:presubmit` passes there, submits its commits
+by a rebase: each keeps its message, but its id changes. So it holds only its
+own commits, each fit for `main`.
 
-The label need not wait for the pull request's own checks. It ends them
-(`.github/workflows/submitted.yml`), so that the queue's are the only ones. Set
-it early only on a change that you expect to pass, such as a small fix of one
-that did: a failure in the queue holds up the pull requests that are tested with
-it. For any other, let the pull request's own checks end first.
+[BuildBuddy](https://www.buildbuddy.io/docs/workflows-config) makes that check
+(`buildbuddy.yaml`) on a saved machine, whose Bazel has read the tree already;
+`main`'s run every two hours keeps the machine fresh. A step that fails lets the
+next ones run, and the last step lists those that failed. A pull request from a
+fork gets no key and fails at once.
+
+The label need not wait for the pull request's own check. Set it early only on a
+change that you expect to pass, such as a small fix of one that did: a failure
+in the queue holds up the pull requests that are tested with it. For any other,
+let the pull request's own check end first.
 
 - A push takes the label off (`.github/workflows/submit-label.yml`). Set it
   again once the new commits are reviewed and that workflow's run has ended. If
