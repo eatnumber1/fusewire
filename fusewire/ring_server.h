@@ -3,6 +3,8 @@
 #ifndef FUSEWIRE_RING_SERVER_H_
 #define FUSEWIRE_RING_SERVER_H_
 
+#include <sys/types.h>
+
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -26,10 +28,10 @@ namespace fusewire {
 // waits for others that wait for it, such as the unlock that they need.
 //
 // They are not all added so, because a request that comes before the new slot
-// needs TakeWaitingRequest to get there. That needs a regular file: if every
-// request that is served is about a directory, one that found no slot waits
-// until another is answered. So does one of a CPU that this process may not
-// use.
+// gets there only by another one that the thread asks the kernel for
+// (TakeWaitingRequest, OwnRequests). Neither works for a CPU that the cpuset of
+// this process leaves out, or at a limit on threads, which is logged: there it
+// waits until another is answered.
 // chosen: well above the few that wait for a disk at once. With buffers of 1
 // MiB, 31 slots that were never used took about 120 KiB for each CPU, a quarter
 // of it page tables (Linux 6.18.68, 2026-12-27). A slot keeps the memory that
@@ -41,27 +43,29 @@ using co::operator!;
 
 // Serves a connection from its AnswerInit to its end:
 //
-//   RingServer threads(device, payload_size, server, pool, on_failure);
+//   RingServer threads(device, mount, payload_size, server, pool, on_failure);
 //   absl::Status started = threads.Start(plan);
 //   ... if that failed, ends the connection ...
 //
 class RingServer {
  public:
-  // `payload_size` is AnswerInit's. `server` answers the requests, on all the
-  // threads at once: a coroutine stays on the thread it started on, and must
-  // not block it. `pool` carries out what a ring cannot. All of them outlive
-  // this.
+  // `mount` is OwnRequests', and `payload_size` is AnswerInit's. `server`
+  // answers the requests, on all the threads at once: a coroutine stays on the
+  // thread it started on, and must not block it. `pool` carries out what a ring
+  // cannot. All of them outlive this.
   //
   // `on_failure` gets what stopped a queue, or a thread's reading of the device,
   // after a good Start, while the connection had not ended. Programs would wait
   // for it for ever, so it ends the connection. It is called on any of the
   // threads, perhaps on several at once, and perhaps while the connection is
   // already ending: the kernel may then answer a reply with ENOENT.
-  RingServer(const bedrock::FileDescriptor &device, size_t payload_size,
-             RequestServer &server, bedrock::BlockingPool &pool,
+  RingServer(const bedrock::FileDescriptor &device, dev_t mount,
+             size_t payload_size, RequestServer &server,
+             bedrock::BlockingPool &pool,
              absl::FunctionRef<void(const absl::Status &)> on_failure
              [[clang::lifetimebound]])
       : device_(device),
+        mount_(mount),
         payload_size_(payload_size),
         messages_(device, payload_size, server,
                   [this](uint64_t unique) { Interrupt(unique); }),
@@ -109,6 +113,7 @@ class RingServer {
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_);
 
   const bedrock::FileDescriptor &device_;
+  const dev_t mount_;
   const size_t payload_size_;
   // Each of the threads reads them.
   DeviceMessages messages_;

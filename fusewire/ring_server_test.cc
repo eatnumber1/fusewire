@@ -6,6 +6,7 @@
 
 #include <fcntl.h>
 #include <sched.h>
+#include <sys/types.h>
 
 #include <cerrno>
 #include <cstddef>
@@ -45,6 +46,8 @@ using ::absl_testing::IsOkAndHolds;
 using ::testing::UnorderedElementsAreArray;
 
 constexpr size_t kPayloadSize = 8192;
+// No file system has this st_dev.
+constexpr dev_t kNoMount = 0;
 
 // The CPUs that something happened on.
 class CpuSet {
@@ -111,8 +114,8 @@ TEST_F(RingServerTest, EachThreadServesOnItsCpuAndReportsItsFailure) {
     absl::MutexLock lock(mutex);
     failures.push_back(bedrock::StatusToErrno(status));
   };
-  std::optional<RingServer> threads(std::in_place, device, kPayloadSize,
-                                    server_, *pool_, on_failure);
+  std::optional<RingServer> threads(std::in_place, device, kNoMount,
+                                    kPayloadSize, server_, *pool_, on_failure);
   // A slot never waits here, so a thread may serve before it says it started.
   ASSERT_THAT(threads->Start(plan_), IsOk());
   EXPECT_EQ(server_.WaitFor(cpus.size()), cpus);
@@ -155,8 +158,9 @@ TEST_F(RingServerTest, AnInterruptReachesEachThread) {
   absl::btree_set<int> cpus;
   for (const RingThread &thread : plan_) cpus.insert(thread.cpu);
   InterruptRecorder server;
-  std::optional<RingServer> threads(std::in_place, device, kPayloadSize, server,
-                                    *pool_, [](const absl::Status &) {});
+  std::optional<RingServer> threads(std::in_place, device, kNoMount,
+                                    kPayloadSize, server, *pool_,
+                                    [](const absl::Status &) {});
   ASSERT_THAT(threads->Start(plan_), IsOk());
   // The number that every request of /dev/null has.
   threads->Interrupt(0);
@@ -204,8 +208,9 @@ TEST_F(RingServerTest, AQueueGetsASlotWhenAllOfItsOwnServe) {
   size_t queues = 0;
   for (const RingThread &thread : plan_) queues += thread.queues.size();
   Holder server;
-  std::optional<RingServer> threads(std::in_place, device, kPayloadSize, server,
-                                    *pool_, [](const absl::Status &) {});
+  std::optional<RingServer> threads(std::in_place, device, kNoMount,
+                                    kPayloadSize, server, *pool_,
+                                    [](const absl::Status &) {});
   ASSERT_THAT(threads->Start(plan_), IsOk());
   // chosen: a few more than it starts with.
   constexpr size_t kAdded = 8;
@@ -219,7 +224,8 @@ TEST_F(RingServerTest, AStartThatTheKernelRefusesFails) {
   auto on_failure = [](const absl::Status &status) {
     ADD_FAILURE() << "Start says it: " << status;
   };
-  RingServer threads(file_, kPayloadSize, server_, *pool_, on_failure);
+  RingServer threads(file_, kNoMount, kPayloadSize, server_, *pool_,
+                     on_failure);
   EXPECT_THAT(bedrock::GetErrnoFromStatus(threads.Start(plan_)),
               IsOkAndHolds(EOPNOTSUPP));
 }
@@ -228,7 +234,8 @@ TEST_F(RingServerTest, AThreadThatCannotStartFailsTheStart) {
   auto on_failure = [](const absl::Status &status) {
     ADD_FAILURE() << "Start says it: " << status;
   };
-  RingServer threads(file_, kPayloadSize, server_, *pool_, on_failure);
+  RingServer threads(file_, kNoMount, kPayloadSize, server_, *pool_,
+                     on_failure);
   // No machine that runs this has the last CPU that a mask can name.
   std::vector<RingThread> plan = {{.cpu = CPU_SETSIZE - 1, .queues = {0}}};
   EXPECT_THAT(bedrock::GetErrnoFromStatus(threads.Start(plan)),
