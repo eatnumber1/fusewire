@@ -184,7 +184,7 @@ struct WriterState {
 
 int main() {
   // Trusted, not proved: that the names are the backing's (none empty, with a
-  // slash or a NUL in it), and that FuseRequest sends the first size() bytes.
+  // slash or a NUL in it), and that the reply is the first size() bytes.
   size_t room = dcfs::AnySize("room");
   size_t used = dcfs::AnySize("used");
   dcfs::Entry entry;

@@ -70,8 +70,8 @@ class ProcDir final {
   // CAP_SYS_PTRACE (mount.dcfs refuses to start without it:
   // RequireFullPrivileges) unless a security module refuses it
   // (kernel/ptrace.c:__ptrace_may_access (Linux v6.18.68)); then this fails,
-  // as it does for a thread that has exited, and FuseRequest vouches for none
-  // of the caller's capabilities.
+  // as it does for a thread that has exited, and fusewire::Caller vouches for
+  // none of the caller's capabilities.
   absl::StatusOr<bool> SharesMyUserNamespace(pid_t tid) const;
 
   // Whether the user namespace of thread `tid` maps `uid`, or `gid` (ids of

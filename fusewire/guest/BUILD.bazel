@@ -1,15 +1,9 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 load("@bedrock//tools:style_checks.bzl", "style_findings_here")
-load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
-load(":guests.bzl", "LOOP_SERIES", "loop_guest_test", "ring_guest_test")
+load("@rules_cc//cc:defs.bzl", "cc_library")
+load(":guests.bzl", "ring_guest_test")
 
 package(default_testonly = 1)
-
-LOOP_TESTS = [
-    "fuse_request_channel_test.cc",
-    "fuse_request_test.cc",
-    "session_loop_test.cc",
-]
 
 cc_library(
     name = "ring_mount",
@@ -105,32 +99,9 @@ ring_guest_test(
     ],
 )
 
-# FuseRequest's replies, on a device that keeps them (fuse_request_test.cc).
-loop_guest_test(
-    name = "fuse_request_test",
-    size = "small",
-    srcs = ["fuse_request_test.cc"],
-    deps = [
-        "//fusewire:fuse_request",
-        "//fusewire:fuse_wire",
-        "//fusewire:linux_uapi_fuse",
-        "//fusewire:proc_dir",
-        "@absl//absl/base:log_severity",
-        "@absl//absl/log:log_entry",
-        "@absl//absl/log:log_sink",
-        "@absl//absl/log:log_sink_registry",
-        "@absl//absl/status",
-        "@absl//absl/time",
-        "@bedrock//bedrock:span_of",
-        "@bedrock//bedrock:status",
-        "@googletest//:gtest",
-        "@googletest//:gtest_main",
-    ],
-)
-
 # Who sent a request, by the real /proc of threads that the test makes: that
-# takes root. On 6.12 too, for FuseRequest.
-loop_guest_test(
+# takes root.
+ring_guest_test(
     name = "caller_test",
     size = "small",
     srcs = ["caller_test.cc"],
@@ -157,105 +128,6 @@ loop_guest_test(
         "@bedrock//bedrock/testonly:files",
         "@bedrock//bedrock/testonly:process",
         "@bedrock//bedrock/testonly:thread_at_fsuid",
-        "@googletest//:gtest",
-        "@googletest//:gtest_main",
-    ],
-)
-
-# FuseRequest over a fake device whose write of a reply fails with a chosen
-# errno (fuse_request_channel_test.cc).
-loop_guest_test(
-    name = "fuse_request_channel_test",
-    size = "small",
-    srcs = ["fuse_request_channel_test.cc"],
-    deps = [
-        "//fusewire:fuse_request",
-        "//fusewire:fuse_wire",
-        "//fusewire:linux_uapi_fuse",
-        "@absl//absl/base:log_severity",
-        "@absl//absl/base:nullability",
-        "@absl//absl/log:log_entry",
-        "@absl//absl/log:log_sink",
-        "@absl//absl/log:log_sink_registry",
-        "@absl//absl/status",
-        "@absl//absl/status:status_matchers",
-        "@absl//absl/strings",
-        "@absl//absl/time",
-        "@bedrock//bedrock:status",
-        "@googletest//:gtest",
-        "@googletest//:gtest_main",
-    ],
-)
-
-# SessionLoop's FUSE_INIT callback, on forged requests. The wrap
-# of poll sends SIGTERM just before the loop's wait.
-loop_guest_test(
-    name = "session_loop_test",
-    size = "small",
-    srcs = ["session_loop_test.cc"],
-    # The run is every test that fires the wrappers, so each has to fire.
-    args = ["--dcfs_wrappers=suite"],
-    linkopts = [
-        "-Wl,--wrap=poll",
-        "-Wl,--wrap=sigaction",
-        "-Wl,--wrap=_ZN7bedrock8syscalls15pthread_sigmaskEiRK10__sigset_t",
-        "-Wl,--wrap=_ZN7bedrock8syscalls13signalfd_readERKNS_14FileDescriptorE",
-    ],
-    deps = [
-        "//fusewire:fuse_request",
-        "//fusewire:fuse_wire",
-        "//fusewire:init_choice",
-        "//fusewire:linux_uapi_fuse",
-        "//fusewire:proc_dir",
-        "//fusewire:session_loop",
-        "@absl//absl/algorithm:container",
-        "@absl//absl/base:log_severity",
-        "@absl//absl/base:nullability",
-        "@absl//absl/cleanup",
-        "@absl//absl/functional:any_invocable",
-        "@absl//absl/log:log_entry",
-        "@absl//absl/log:log_sink",
-        "@absl//absl/log:log_sink_registry",
-        "@absl//absl/status",
-        "@absl//absl/status:status_macros",
-        "@absl//absl/status:status_matchers",
-        "@absl//absl/status:statusor",
-        "@absl//absl/strings",
-        "@absl//absl/synchronization",
-        "@bedrock//bedrock:backing_syscalls",
-        "@bedrock//bedrock:span_of",
-        "@bedrock//bedrock:status",
-        "@bedrock//bedrock:syscalls",
-        "@bedrock//bedrock:syscalls_process",
-        "@bedrock//bedrock:termination_signals",
-        "@bedrock//bedrock/testonly:assert_ok_and_assign",
-        "@bedrock//bedrock/testonly:files",
-        "@bedrock//bedrock/testonly:wrapper_calls",
-        "@googletest//:gtest",
-        "@googletest//:gtest_main",
-    ],
-)
-
-# //fusewire:loop_cases.txt, which other projects read, against the tests of the
-# loop on /dev/fuse.
-cc_test(
-    name = "loop_cases_test",
-    size = "small",
-    timeout = "short",
-    srcs = ["//kernel/facts:fact_cases_test.cc"],
-    data = ["//fusewire:loop_cases.txt"] + LOOP_TESTS,
-    env = {
-        "FACT_CASES": "$(rootpath //fusewire:loop_cases.txt)",
-        "KERNELS": " ".join(LOOP_SERIES),
-        "SOURCES": " ".join(["$(rootpath %s)" % test for test in LOOP_TESTS]),
-    },
-    deps = [
-        "//fusewire/testonly:test_environment",
-        "@absl//absl/container:btree",
-        "@absl//absl/status:status_matchers",
-        "@absl//absl/status:statusor",
-        "@absl//absl/strings",
-        "@bedrock//bedrock/testonly:files",
         "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],

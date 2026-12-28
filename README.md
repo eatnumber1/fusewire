@@ -1,9 +1,12 @@
 # fusewire
 
-A C++ library for FUSE servers on Linux. It speaks the kernel's protocol on
-`/dev/fuse` itself, without libfuse: it reads each request, decodes it, hands it
-to a file system and encodes the answer. It was split off from
-[dircachefs](https://github.com/eatnumber1/dircachefs), which uses it.
+A C++ library for FUSE servers on Linux, over io_uring. It speaks the kernel's
+protocol itself, without libfuse: it takes each request, decodes it, hands it to
+a file system of coroutines and encodes the answer. The coroutines are
+[ringwork](https://github.com/eatnumber1/ringwork)'s. It was split off from
+[dircachefs](https://github.com/eatnumber1/dircachefs), which still uses a
+commit from before the older server, one thread that read every request from
+`/dev/fuse`, was removed (its last is `fab61b7`).
 
 ## Libraries
 
@@ -13,16 +16,28 @@ as they are, and what is missing.
 
 | Target | What it is for |
 | --- | --- |
-| `fuse_wire` | The wire format: requests decoded, replies encoded. No system calls |
-| `fuse_request` | One request and its one reply |
+| `connection` | Serves a mount from its INIT to its end, with the parts below |
+| `file_system` | A file system as a class of coroutines, one for each request, whose results are the replies |
+| `kernel_holds` | The nodes and open files that the kernel holds, each kept until the kernel lets go of it |
+| `notices` | What a file system may tell the kernel of its own accord, such as to ask for attributes again |
 | `caller` | Who sent a request: its caller's credentials, from the request and `/proc` |
-| `session_loop` | The loop that reads requests and hands them to a file system |
-| `init_choice` | What a file system answers to `FUSE_INIT`, and the bounds of that |
-| `fuse_mount` | The data of the `mount(2)` of a FUSE file system |
-| `kernel_cache` | Tells the kernel to drop what it has cached |
-| `interrupts` | Requests that the kernel has interrupted |
 | `proc_dir` | What `/proc` says of the thread that sent a request |
+| `init_choice` | What a file system answers to `FUSE_INIT` |
+| `init_answer` | The answer to the kernel's INIT, which grants FUSE over io_uring |
+| `fuse_mount` | The data of the `mount(2)` of a FUSE file system |
+| `kernel_ring` | Whether the kernel has FUSE over io_uring and it is turned on |
+| `ring_server` | The threads that serve a connection, one for each CPU, each with a ring |
+| `ring_threads` | Which threads a server has, one for each CPU, and which queues of the kernel each serves |
+| `ring_slot` | The memory of one request at a time, and the commands that hand it to the kernel and back |
+| `device_messages` | The forgets and interrupts, which come through `/dev/fuse` even when a ring gets the requests |
+| `connection_end` | Ends a connection that a ring serves, on a signal |
+| `fuse_wire` | The wire format: requests decoded, replies encoded. No system calls |
 | `linux_uapi_fuse` | The pinned `<linux/fuse.h>` ([linux_uapi](third_party/linux_uapi/README.md)) |
+
+The newer code is in the C++ namespace `fusewire`, and the older still in
+`dcfs`. `fuse_mount` still names the file system type `fuse.dcfs`. The library's
+[design](https://claude.ai/artifact/Jfu4Lyj9ZN5QraE7kTzL4S) says why it serves
+over io_uring alone.
 
 `//fusewire/testonly` has helpers for tests, such as `raw_fuse`, a FUSE server of
 a small tree that keeps every message it reads.
@@ -65,28 +80,8 @@ from dircachefs, the guests and their kernels from bedrock, and the rule that
 tests a file system in a guest from fsgauntlet. Only fusewire's own build
 depends on dircachefs and fsgauntlet. A project that uses fusewire gets neither.
 
-The code is still in the C++ namespace `dcfs`, and `fuse_mount` still names the
-file system type `fuse.dcfs`. A comment that names a file of `docs/`, `dcfs/` or
-`test/qemu/` means dircachefs's.
-
-fusewire is being rewritten as a library of coroutines for FUSE over io_uring
-alone ([design](https://claude.ai/artifact/Jfu4Lyj9ZN5QraE7kTzL4S)), on
-[ringwork](https://github.com/eatnumber1/ringwork). The new code is in the
-namespace `fusewire`, and no other project serves a mount with it yet:
-
-| Target | What it is for |
-| --- | --- |
-| `connection` | Serves a mount from its INIT to its end, with the parts below |
-| `ring_slot` | The memory of one request at a time, and the commands that hand it to the kernel and back |
-| `init_answer` | The answer to the kernel's INIT, which grants FUSE over io_uring |
-| `kernel_ring` | Whether the kernel has FUSE over io_uring and it is turned on |
-| `device_messages` | The forgets and interrupts, which come through `/dev/fuse` even when a ring gets the requests |
-| `file_system` | A file system as a class of coroutines, one for each request, whose results are the replies |
-| `kernel_holds` | The nodes and open files that the kernel holds, each kept until the kernel lets go of it |
-| `notices` | What a file system may tell the kernel of its own accord, such as to ask for attributes again |
-| `connection_end` | Ends a connection that a ring serves, on a signal |
-| `ring_server` | The threads that serve a connection, one for each CPU, each with a ring |
-| `ring_threads` | Which threads a server has, one for each CPU, and which queues of the kernel each serves |
+A comment that names a file of `docs/`, `dcfs/` or `test/qemu/` means
+dircachefs's.
 
 ## The example
 

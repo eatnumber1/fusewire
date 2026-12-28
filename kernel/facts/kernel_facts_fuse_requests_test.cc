@@ -147,7 +147,7 @@ TEST(KernelFactsFuseRequestsTest, InitIsDecodedAndNoDestroyIsSent) {
   EXPECT_EQ(init->offer.minor, expected.minor);
   EXPECT_EQ(init->offer.max_readahead, expected.max_readahead);
   EXPECT_EQ(init->offer.flags, expected.flags);
-  // The oldest kernel tested (6.12) is the least dcfs speaks with.
+  // 6.12 is the oldest kernel tested here.
   EXPECT_GE(init->offer.minor, kMinor612);
 
   // An unmount of a "fuse" mount sends no DESTROY: the kernel sends it only

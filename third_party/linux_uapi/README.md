@@ -21,8 +21,7 @@ holds structs and constants and no functions, and is used unmodified.
 ## Pins
 
 - `linux_uapi_fuse_h`: Linux v7.3, protocol 7.46.
-- `linux_uapi_fuse_h_6_12`, `_6_18` and `_latest`: Linux 6.12.122, 6.18.68 and
-  7.3.9. `//fusewire:fuse_layout_test` compares what
+- `linux_uapi_fuse_h_6_18` and `_latest`: Linux 6.18.68 and 7.3.9. `//fusewire:fuse_layout_test` compares what
   `fusewire/fuse_layout_facts.inc` lists (the structs, fields, opcodes and flags
   that fusewire uses) in each of them with the first.
 

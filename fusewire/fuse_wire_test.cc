@@ -213,7 +213,7 @@ TEST(FuseWireDecodeTest, ANameLongerThanNameMaxIsTakenWhole) {
 
 // ---- Refusals, opcode by opcode ----
 
-// The protocol minor dcfs requires is 41 (Linux 6.12), and from there on the
+// From protocol minor 16 on, which is far older than FUSE over io_uring, the
 // kernel sends every opcode header at its full size: its size cuts by minor
 // are all below it (fs/fuse/dev.c:fuse_prepare_request's `minor < 4`, `< 9`
 // and `< 12`, fs/fuse/file.c:fuse_write_args_fill's `< 9`, fs/fuse/dev.c:
