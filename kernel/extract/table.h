@@ -57,20 +57,12 @@ absl::Status AllDerived(std::string_view kernel,
                         std::span<const std::string> rows);
 
 // The file of `kind`: the comment lines of `old_file` (its header, edited by
-// hand), then the rows of that kind from `row_texts`, sorted bytewise.
-std::string BuildFile(std::string_view old_file,
-                      const std::vector<std::string> &row_texts, RowKind kind);
-
-// A rebuilt file, and what a person regenerating should be told of it.
-struct Rebuilt {
-  std::string file;
-  std::string report;
-};
-
-// BuildFile, and for the table what its op rows change against `old_file`
-// (op_compare.h, OpChanges); the report is empty for the conditions.
-Rebuilt Rebuild(std::string_view old_file,
-                const std::vector<std::string> &row_texts, RowKind kind);
+// hand), then the rows of that kind from `row_texts`, as MergeTables writes
+// them (releases.h). Each text is of one kernel, and each of its lines starts
+// with that kernel's release; an error where one does not.
+absl::StatusOr<std::string> BuildFile(std::string_view old_file,
+                                      const std::vector<std::string> &row_texts,
+                                      RowKind kind);
 
 // The lines only `expected` has as `- LINE` and those only `actual` has as
 // `+ LINE`, in sorted order; empty when the tables are the same.

@@ -18,8 +18,10 @@
 #include <utility>
 #include <vector>
 
+#include "absl/algorithm/container.h"
 #include "absl/container/btree_map.h"
 #include "absl/container/btree_set.h"
+#include "absl/status/status_macros.h"
 #include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/match.h"
@@ -28,11 +30,13 @@
 #include "absl/strings/str_format.h"
 #include "absl/strings/str_join.h"
 #include "absl/strings/str_split.h"
+#include "bedrock/testonly/assert_ok_and_assign.h"
 #include "bedrock/testonly/files.h"
 #include "fusewire/fuse_wire.h"
 #include "fusewire/testonly/test_environment.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
+#include "kernel/extract/releases.h"
 #include "kernel/extract/table.h"
 #include "kernel/extract/wire_key.h"
 #include "kernel/observed/observed.h"
@@ -47,13 +51,16 @@ std::string Read(std::string_view variable) {
   return text.ok() ? *std::move(text) : "";
 }
 
-std::vector<std::string> LinesOf(std::string_view text,
-                                 std::string_view kernel) {
+// The rows that `tables` has of `kernel`, each after its name.
+absl::StatusOr<std::vector<std::string>> LinesOf(
+    const std::vector<ReleaseTable> &tables, std::string_view kernel) {
+  ASSIGN_OR_RETURN(Release release, ParseRelease(kernel));
   std::vector<std::string> lines;
-  std::string prefix = absl::StrCat(kernel, " ");
-  for (std::string_view line : absl::StrSplit(text, '\n', absl::SkipEmpty())) {
-    if (absl::StartsWith(line, prefix)) {
-      lines.emplace_back(line);
+  for (const ReleaseTable &table : tables) {
+    if (absl::c_linear_search(table.releases, release)) {
+      for (const std::string &row : table.rows) {
+        lines.push_back(absl::StrCat(kernel, " ", row));
+      }
     }
   }
   return lines;
@@ -143,13 +150,16 @@ int CompareOpcode(const std::string &opcode,
 }
 
 TEST(ObservedCheckTest, EveryObservedKeyOfADerivedOpcodeIsExplainedByARow) {
-  std::string table_text = Read("TABLE");
+  ASSERT_OK_AND_ASSIGN(std::vector<ReleaseTable> tables,
+                       SplitTables(Read("TABLE")));
   absl::StatusOr<ShapeTable> observed = ParseShapeTable(Read("OBSERVED"));
   ASSERT_THAT(observed, absl_testing::IsOk());
   ASSERT_EQ(MissingReleases(*observed), "");
   for (std::string_view kernel : kPinnedReleases) {
     SCOPED_TRACE(std::string(kernel));
-    Comparable comparable = ComparableRows(LinesOf(table_text, kernel));
+    ASSERT_OK_AND_ASSIGN(std::vector<std::string> rows_of_kernel,
+                         LinesOf(tables, kernel));
+    Comparable comparable = ComparableRows(rows_of_kernel);
     int compared = 0;
     for (const auto &[opcode, rows] : comparable.rows) {
       compared +=

@@ -17,6 +17,7 @@
 #include "absl/strings/str_format.h"
 #include "bedrock/span_of.h"
 #include "bedrock/testonly/files.h"
+#include "kernel/extract/releases.h"
 #include "proofs/reply_rules_text.h"
 #include "proofs/row_shapes_text.h"
 
@@ -40,10 +41,15 @@ int main(int argc, char *absl_nonnull *absl_nonnull argv) {
                   "usage: table_header_gen shapes|rules TABLE OUTPUT\n");
     return kUsage;
   }
-  absl::StatusOr<std::string> table = dcfs::ReadFileToString(args[kTable]);
+  absl::StatusOr<std::string> file = dcfs::ReadFileToString(args[kTable]);
+  if (!file.ok()) {
+    absl::FPrintF(stderr, "%s\n", file.status().ToString());
+    return kUsage;
+  }
+  absl::StatusOr<std::string> table = dcfs::RowsOfEachTable(*file);
   if (!table.ok()) {
     absl::FPrintF(stderr, "%s\n", table.status().ToString());
-    return kUsage;
+    return kBadRow;
   }
   absl::StatusOr<std::string> header = kind == "shapes"
                                            ? dcfs::RowShapesHeader(*table)

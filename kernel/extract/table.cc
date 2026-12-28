@@ -11,14 +11,17 @@
 #include <utility>
 #include <vector>
 
+#include "absl/container/btree_set.h"
 #include "absl/status/status.h"
+#include "absl/status/status_macros.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/match.h"
 #include "absl/strings/numbers.h"
 #include "absl/strings/str_cat.h"
+#include "absl/strings/str_join.h"
 #include "absl/strings/str_split.h"
 #include "bedrock/status.h"
-#include "kernel/extract/op_compare.h"
+#include "kernel/extract/releases.h"
 
 namespace dcfs {
 namespace {
@@ -94,8 +97,9 @@ RowKind KindOf(std::string_view line) {
                                             : RowKind::kTable;
 }
 
-std::string BuildFile(std::string_view old_file,
-                      const std::vector<std::string> &row_texts, RowKind kind) {
+absl::StatusOr<std::string> BuildFile(std::string_view old_file,
+                                      const std::vector<std::string> &row_texts,
+                                      RowKind kind) {
   std::string header;
   for (std::string_view line :
        absl::StrSplit(old_file, '\n', absl::SkipEmpty())) {
@@ -103,34 +107,29 @@ std::string BuildFile(std::string_view old_file,
       absl::StrAppend(&header, line, "\n");
     }
   }
-  std::vector<std::string> rows;
+  std::vector<ReleaseTable> tables;
   for (const std::string &text : row_texts) {
+    absl::btree_set<std::string_view> names;
+    std::vector<std::string> rows;
     for (std::string_view line :
          absl::StrSplit(text, '\n', absl::SkipEmpty())) {
+      std::pair<std::string_view, std::string_view> parts =
+          absl::StrSplit(line, absl::MaxSplits(' ', 1));
+      names.insert(parts.first);
       if (KindOf(line) == kind) {
-        rows.emplace_back(line);
+        rows.emplace_back(parts.second);
       }
     }
-  }
-  if (kind == RowKind::kTable) {
-    for (std::string &row : OpCompareRows(row_texts)) {
-      rows.push_back(std::move(row));
+    if (names.size() != 1) {
+      return bedrock::InvalidArgumentErrorBuilder()
+             << "the rows of one kernel are of these: "
+             << absl::StrJoin(names, ", ");
     }
+    ASSIGN_OR_RETURN(Release release, ParseRelease(*names.begin()));
+    tables.push_back({.releases = {release}, .rows = std::move(rows)});
   }
-  std::ranges::sort(rows);
-  std::string file = header;
-  for (const std::string &row : rows) {
-    absl::StrAppend(&file, row, "\n");
-  }
-  return file;
-}
-
-Rebuilt Rebuild(std::string_view old_file,
-                const std::vector<std::string> &row_texts, RowKind kind) {
-  std::string file = BuildFile(old_file, row_texts, kind);
-  std::string report =
-      kind == RowKind::kTable ? OpChanges(old_file, file) : std::string();
-  return {.file = std::move(file), .report = std::move(report)};
+  ASSIGN_OR_RETURN(std::string rows, MergeTables(tables));
+  return absl::StrCat(header, rows);
 }
 
 std::string DiffTable(std::string_view expected, std::string_view actual) {

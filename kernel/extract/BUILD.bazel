@@ -210,21 +210,17 @@ cc_test(
     ],
 )
 
-# The checked-in table's lines, their merge and the diff a test prints.
+# The file that has the tables of many releases (releases.h).
 cc_library(
-    name = "table_lib",
-    srcs = [
-        "op_compare.cc",
-        "table.cc",
-    ],
-    hdrs = [
-        "op_compare.h",
-        "table.h",
-    ],
+    name = "releases_lib",
+    srcs = ["releases.cc"],
+    hdrs = ["releases.h"],
     visibility = ["//visibility:public"],
     deps = [
+        "@absl//absl/algorithm:container",
         "@absl//absl/container:btree",
         "@absl//absl/status",
+        "@absl//absl/status:status_macros",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
         "@bedrock//bedrock:status",
@@ -232,17 +228,35 @@ cc_library(
 )
 
 cc_test(
-    name = "op_compare_test",
+    name = "releases_test",
     size = "small",
     timeout = "short",
-    srcs = ["op_compare_test.cc"],
+    srcs = ["releases_test.cc"],
     deps = [
-        ":table_lib",
+        ":releases_lib",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
         "@absl//absl/strings",
-        "@absl//absl/strings:str_format",
-        "@bedrock//bedrock/testonly:case_name",
         "@googletest//:gtest",
         "@googletest//:gtest_main",
+    ],
+)
+
+# The checked-in table's lines, their merge and the diff a test prints.
+cc_library(
+    name = "table_lib",
+    srcs = ["table.cc"],
+    hdrs = ["table.h"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":releases_lib",
+        "@absl//absl/container:btree",
+        "@absl//absl/status",
+        "@absl//absl/status:status_macros",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:status",
     ],
 )
 
