@@ -89,7 +89,8 @@ class RingServer {
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_);
   // The same with one thread for the kernel's queues, of which there are
   // `queues`. It may run where the caller may, so that the other threads of the
-  // process leave it a CPU.
+  // process leave it a CPU. While all requests come from one of those CPUs it is
+  // bound to that one.
   absl::Status StartOne(uint16_t queues) ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_);
 
   // Cancels the coroutine that answers the request `unique`, on whichever

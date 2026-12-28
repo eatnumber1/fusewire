@@ -849,6 +849,38 @@ cc_library(
     ],
 )
 
+cc_library(
+    name = "near_callers",
+    srcs = ["near_callers.cc"],
+    hdrs = ["near_callers.h"],
+    deps = [
+        "@absl//absl/status",
+        "@absl//absl/status:status_macros",
+        "@bedrock//bedrock:cpu_set",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls_process",
+    ],
+)
+
+cc_test(
+    name = "near_callers_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["near_callers_test.cc"],
+    deps = [
+        ":near_callers",
+        "@absl//absl/functional:function_ref",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:cpu_set",
+        "@bedrock//bedrock:syscalls_process",
+        "@bedrock//bedrock:thread",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
 # The threads that serve a connection.
 cc_library(
     name = "ring_server",
@@ -857,6 +889,7 @@ cc_library(
     visibility = ["//visibility:public"],
     deps = [
         ":device_messages",
+        ":near_callers",
         ":own_requests",
         ":ring_slot",
         ":ring_threads",
