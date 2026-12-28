@@ -69,36 +69,6 @@ jobs:
       - name: Test with the address and undefined-behaviour sanitizers
         if: ${{ !cancelled() }}
         run: bazel test --noshow_progress --keep_going --config=sanitize //...
-      # The floor is fusewire/coverage_baseline.txt, and no change may lower it. A
-      # file that no test links has no lines in the report, so the totals do not
-      # show it: fusewire/coverage_unmeasured.txt has those, and only they may be
-      # without. dircachefs's tests are what runs them. No change may add one.
-      - name: Measure the coverage of fusewire/ and hold it to its floor
-        if: ${{ !cancelled() }}
-        run: |
-          bazel coverage --noshow_progress //fusewire/...
-          report="$(bazel info output_path)/_coverage/_coverage_report.dat"
-          floor=fusewire/coverage_baseline.txt
-          unmeasured=fusewire/coverage_unmeasured.txt
-          bazel run --noshow_progress @dircachefs//tools:coverage_gate_tool -- \
-            "$report" "$PWD/$floor" "$GITHUB_STEP_SUMMARY"
-          awk -F: '$1 == "SF" { file = $2 }
-            $1 == "LF" && $2 == 0 && file ~ /^fusewire\/[^\/]*\.cc$/ { print file }' \
-            "$report" | sort | diff "$unmeasured" -
-          if git show "origin/main:$floor" >"$RUNNER_TEMP/floor" 2>/dev/null; then
-            awk 'NR == FNR { was[$1] = $2; next }
-              { now[$1] = $2 }
-              END { for (name in was) if (now[name] + 0 < was[name] + 0) {
-                print "the floor of " name " went from " was[name] " to " now[name]
-                bad = 1
-              } exit bad }' "$RUNNER_TEMP/floor" "$floor"
-          fi
-          if git show "origin/main:$unmeasured" >"$RUNNER_TEMP/unmeasured" 2>/dev/null; then
-            if grep -vxFf "$RUNNER_TEMP/unmeasured" "$unmeasured"; then
-              echo "The files above are new in $unmeasured: test them instead."
-              exit 1
-            fi
-          fi
       # Only main writes it: what a pull request built is not for others to use.
       - name: Save Bazel's disk cache
         if: ${{ !cancelled() && !steps.buildbuddy.outputs.remote && github.ref == 'refs/heads/main' }}
@@ -106,3 +76,47 @@ jobs:
         with:
           path: ~/.cache/bazel-disk
           key: bazel-${{ github.sha }}
+
+  # How much of fusewire/ the tests run, which must not fall below
+  # fusewire/coverage_floor.txt. Only with a key: the guests boot kernels that
+  # this runner would build first.
+  coverage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0  # the floor that main has
+      - name: Use BuildBuddy if there is a key
+        id: buildbuddy
+        env:
+          KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
+        run: |
+          if [ -z "$KEY" ]; then
+            echo "::warning::No BuildBuddy key, so nobody measured the coverage."
+            exit 0
+          fi
+          umask 077
+          printf '%s\n' \
+            "common:remote --remote_header=x-buildbuddy-api-key=$KEY" \
+            "common:remote --bes_header=x-buildbuddy-api-key=$KEY" \
+            "common --config=remote" >> ~/.bazelrc
+          echo "remote=yes" >> "$GITHUB_OUTPUT"
+      - name: Run the tests
+        if: ${{ steps.buildbuddy.outputs.remote }}
+        run: bazel coverage --noshow_progress --keep_going //fusewire/...
+      - name: Compare the report with the floor
+        if: ${{ steps.buildbuddy.outputs.remote }}
+        shell: bash  # which fails if any program of a pipe does
+        run: |
+          floor=fusewire/coverage_floor.txt
+          : >"$RUNNER_TEMP/old_floor"
+          if git cat-file -e "origin/main:$floor"; then
+            git show "origin/main:$floor" >"$RUNNER_TEMP/old_floor"
+          fi
+          git ls-files >"$RUNNER_TEMP/sources"
+          bazel run --noshow_progress @bedrock//tools/coverage:coverage_floor -- \
+            "$(bazel info output_path)/_coverage/_coverage_report.dat" \
+            "$PWD/$floor" "$RUNNER_TEMP/old_floor" "$RUNNER_TEMP/sources" |
+            tee -a "$GITHUB_STEP_SUMMARY"

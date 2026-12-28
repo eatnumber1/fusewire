@@ -108,8 +108,9 @@ what needs it, add `--build_tag_filters=-clang_libraries
 --test_tag_filters=-clang_libraries`.
 
 `bazel coverage //fusewire/...` measures what the tests and the guests run of
-`fusewire/`. CI fails if it falls below `fusewire/coverage_baseline.txt`, or if a
-change lowers that floor.
+`fusewire/`. CI's check `coverage` fails if that falls below
+`fusewire/coverage_floor.txt`, if no test measures a file there, or if a change
+lowers the floor. When tests raise it, raise the floor to what the check prints.
 
 ## BuildBuddy
 
@@ -130,11 +131,11 @@ repository has the secret `BUILDBUDDY_API_KEY`, and on its runner when not.
 ## Submitting a change
 
 Changes reach `main` through [Mergify](https://docs.mergify.com/merge-queue/)'s
-merge queue (`.mergify.yml`). When a pull request is reviewed and its check
-`test` passes, put the label `submit` on it. The queue tests it on top of
-`main` and of the pull requests ahead of it, and submits its commits by a rebase:
-each keeps its message, but its id changes. So it holds only its own commits,
-each fit for `main`.
+merge queue (`.mergify.yml`). When a pull request is reviewed and its checks
+`test` and `coverage` pass, put the label `submit` on it. The queue tests it on
+top of `main` and of the pull requests ahead of it, and submits its commits by a
+rebase: each keeps its message, but its id changes. So it holds only its own
+commits, each fit for `main`.
 
 - A push takes the label off (`.github/workflows/submit-label.yml`). Set it again
   once the new commits are reviewed and that run has ended. If the run failed, run
