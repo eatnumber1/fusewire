@@ -634,7 +634,8 @@ fusewire is to be the fastest FUSE library there is.
 example's mount beside one by libfuse. This order was agreed on 2026-12-28 too,
 and goes on beside the one above:
 
-1. Let the table of `KernelHolds` grow without stopping the threads for long.
+1. Done on 2026-12-28: let the table of `KernelHolds` grow without stopping the
+   threads for long.
 2. Make creates and 4 KiB reads at least as fast as libfuse's.
 3. **Zero copy.** From Linux 7.3 on (protocol 7.46) the kernel can put the pages
    of a READ or WRITE into the ring as a registered buffer, and the server then

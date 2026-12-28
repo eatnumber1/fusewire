@@ -13,10 +13,10 @@
 
 #include "absl/base/nullability.h"
 #include "absl/base/thread_annotations.h"
-#include "absl/container/flat_hash_map.h"
 #include "absl/status/statusor.h"
 #include "absl/synchronization/mutex.h"
 #include "bedrock/fd.h"
+#include "bedrock/steady_map.h"
 #include "examples/loopback/closer.h"
 #include "examples/loopback/source_handles.h"
 #include "fusewire/file_system.h"
@@ -134,7 +134,7 @@ class SourceNodes {
   Closer &closer_;
   absl::Mutex mutex_;
   // All but the root.
-  absl::flat_hash_map<Identity, std::weak_ptr<SourceNode>> by_identity_
+  bedrock::SteadyMap<Identity, std::weak_ptr<SourceNode>> by_identity_
       ABSL_GUARDED_BY(mutex_);
   // The node id of the next object that has none of its own: with handles_, an
   // object of the root's file system has its inode number. This process gives
