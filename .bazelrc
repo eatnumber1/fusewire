@@ -161,5 +161,6 @@ build:sanitize --linkopt=-fsanitize-link-c++-runtime
 build:sanitize --@bedrock//tools/build_settings:sanitizer=asan
 # Clang's libraries, instrumented, would be thousands of actions of code that is
 # not ours.
-build:sanitize --build_tag_filters=-clang_libraries
-test:sanitize --test_tag_filters=-clang_libraries
+# Nor is libfuse, which does not start with them.
+build:sanitize --build_tag_filters=-clang_libraries,-libfuse
+test:sanitize --test_tag_filters=-clang_libraries,-libfuse

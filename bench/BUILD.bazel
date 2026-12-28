@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# Benchmarks of a whole file system server, against libfuse's.
+load("@bedrock//tools:style_checks.bzl", "style_findings_here")
+load("@rules_cc//cc:defs.bzl", "cc_binary")
+
+package(default_testonly = 1)
+
+cc_binary(
+    name = "loopback_bench",
+    srcs = ["loopback_bench.cc"],
+    args = [
+        "$(rootpath //examples/loopback)",
+        "$(rootpath @libfuse//:passthrough_hp)",
+    ],
+    data = [
+        "//examples/loopback",
+        "@libfuse//:passthrough_hp",
+    ],
+    visibility = ["//bench/guest:__pkg__"],
+    deps = [
+        "//fusewire:ring_threads",
+        "@absl//absl/base:nullability",
+        "@absl//absl/cleanup",
+        "@absl//absl/status",
+        "@absl//absl/status:status_macros",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@absl//absl/strings:str_format",
+        "@bedrock//bedrock:proc_file",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock:syscalls_process",
+        "@bedrock//bedrock:thread",
+        "@bedrock//bedrock:whole_file",
+        "@bedrock//bedrock/testonly:files",
+        "@bedrock//test/qemu:guest",
+        "@fsgauntlet//test/qemu:daemon_mount",
+        "@google_benchmark//:benchmark",
+    ],
+)
+
+# Last: it takes the targets declared above it.
+style_findings_here()
