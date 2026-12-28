@@ -8,7 +8,8 @@ to a file system and encodes the answer. It was split off from
 ## Libraries
 
 Each is a target of `//fusewire`, with a header of the same name, which has the
-details.
+details. [DESIGN.md](DESIGN.md) says how the parts work together, why they are
+as they are, and what is missing.
 
 | Target | What it is for |
 | --- | --- |
@@ -63,7 +64,7 @@ file system type `fuse.dcfs`. A comment that names a file of `docs/`, `dcfs/` or
 fusewire is being rewritten as a library of coroutines for FUSE over io_uring
 alone ([design](https://claude.ai/artifact/Jfu4Lyj9ZN5QraE7kTzL4S)), on
 [ringwork](https://github.com/eatnumber1/ringwork). The new code is in the
-namespace `fusewire`, and nothing outside can use it yet:
+namespace `fusewire`, and no other project serves a mount with it yet:
 
 | Target | What it is for |
 | --- | --- |
@@ -100,11 +101,10 @@ and an include `"fusewire/fuse_wire.h"`.
 
 ## Tests
 
-`bazel test //...` runs the tests that need neither root nor a kernel. The tests
-of `fuse_request` and `session_loop` need both. They are in dircachefs, which
-has the harness that boots a kernel for them. `--config=sanitize` adds the
-address and undefined-behaviour sanitizers. They leave out the proofs and what
-needs Clang.
+`bazel test //...` runs every test. Those that need root or a certain kernel,
+`//fusewire/guest` and `//kernel/facts`, run in guests that the build makes, so
+the machine needs neither. `--config=sanitize` adds the address and
+undefined-behaviour sanitizers. They leave out the proofs and what needs Clang.
 
 Without BuildBuddy the first run compiles Clang, which takes long. To leave out
 what needs it, add
