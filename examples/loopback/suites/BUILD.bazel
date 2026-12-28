@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# fsgauntlet's suites on the loopback of this tree. What they find on it is
+# listed beside its source: the files that //examples/loopback exports.
+load("@bedrock//test/qemu:guest_tables.bzl", "guest_tables")
+load("@bedrock//tools:style_checks.bzl", "style_findings_here")
+load("@fsgauntlet//examples/loopback:not_on.bzl", "loopback_not_on")
+load("@fsgauntlet//examples/loopback:suites.bzl", "loopback_suites")
+
+package(default_testonly = 1)
+
+PACKAGE = "//examples/loopback/suites"
+
+loopback_suites(
+    lists = "//examples/loopback",
+    program = "//examples/loopback",
+    tables = guest_tables(
+        not_on = loopback_not_on(PACKAGE),
+        unmeasured = [
+            PACKAGE + ":" + test
+            for test in [
+                "cthon04_test_local",
+                "cthon04_test_nfs3",
+                "cthon04_test_nfs4",
+                "ltp_test",
+                "pjdfstest_test",
+                "pynfs_0_test_uml",
+                "pynfs_1_test_uml",
+                "pynfs_2_test_uml",
+                "pynfs_3_test_uml",
+                "sibylfs_test",
+                "xfstests_test",
+            ]
+        ],
+    ),
+)
+
+# Last: it takes the targets declared above it.
+style_findings_here()

@@ -50,13 +50,13 @@ The file system says what its files are, and nothing about the protocol.
 
 The library has one server, `Connection`, which serves over io_uring and reads
 `/dev/fuse` only for what the kernel does not send on a ring. It has a thread
-for each CPU and is tested on Linux 6.18 and 7.3. Only the tests here use it
-yet.
+for each CPU and is tested on Linux 6.18 and 7.3. Only the examples and the
+tests here use it yet.
 
 An older server, which carried every request over `/dev/fuse`, was removed on
-2026-12-28 ([section 7](#7-the-server-that-was-removed)). dircachefs and
-fsgauntlet's example still use a commit from before that.
-[Section 11](#11-what-is-missing) says what stands before their move, and
+2026-12-28 ([section 7](#7-the-server-that-was-removed)). dircachefs still uses
+a commit from before that.
+[Section 11](#11-what-is-missing) says what stands before its move, and
 [section 12](#12-the-order-of-the-work) the order of the work.
 
 ## 3. The parts
@@ -418,7 +418,7 @@ thread sanitizer.
 ## 10. The projects around it
 
 ```text
-  dircachefs     fsgauntlet's example     refold (planned)
+  dircachefs     fsgauntlet's suites     refold (planned)
         \               |                /
                     fusewire
                    /        \
@@ -430,7 +430,7 @@ thread sanitizer.
 | [bedrock](https://github.com/eatnumber1/bedrock) | System calls, statuses, threads, the compiler, the lint, the proof rules, the guests and their kernels, the shared rules |
 | [ringwork](https://github.com/eatnumber1/ringwork) | Coroutines, the ring of a thread, the pool, cancellation |
 | [dircachefs](https://github.com/eatnumber1/dircachefs) | Uses the removed loop, from an older commit, the decoder and the lists of facts. It has to say how it meets each reply rule of the table. Gives fusewire's own build the kernels to analyse and Clang's libraries |
-| [fsgauntlet](https://github.com/eatnumber1/fsgauntlet) | Uses the removed loop in its example, from an older commit. Gives the rule for a guest test of a file system |
+| [fsgauntlet](https://github.com/eatnumber1/fsgauntlet) | Gives the rule for a guest test of a file system, and the suites, which run here on `//examples/loopback`. Runs them itself on the loopback of the commit that it pins |
 | [refold](https://github.com/eatnumber1/refold) | Plans a read-only daemon on fusewire, and lists what it lacks |
 | groundrules | Part of bedrock since 2026-12-28 |
 
@@ -531,9 +531,9 @@ needs. Step 4 was then done first.
 1. Give the ring server a model, close the fork hazard, and let a request about
    a directory be served however many wait. These are easier while nothing
    depends on the ring server.
-2. Move fsgauntlet's example into this repository and write it anew for the
-   ring (russ, 2026-12-28). It is a small file system with real test suites, so
-   it shows what is missing before dircachefs meets it. It also gives the ring
+2. Done on 2026-12-28: move fsgauntlet's example into this repository, written
+   anew for the ring. It is a small file system with real test suites, so it
+   shows what is missing before dircachefs meets it. It also gives the ring
    server the tests of xfstests and the others.
 3. Move dircachefs, and measure the lock of `KernelHolds` with it.
 4. Done on 2026-12-28: remove the loop and what only it used, and with it the

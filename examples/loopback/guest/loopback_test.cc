@@ -366,16 +366,22 @@ TEST_F(LoopbackTest, ALongCopyIsMadeInParts) {
 }
 
 // Threads make, link and unlink the same files at once, so that some lookup
-// finds a file just as another one does, or just as the kernel forgets it. The
-// links go from the source: for an unlink(2) in the mount the kernel takes one
-// off the count that it remembers, also when a lookup has just told it the new
-// count, and link(2) of a file that it counts no links of is ENOENT
-// (fs/fuse/dir.c:fuse_entry_unlinked and fs/namei.c:vfs_link, Linux v7.3).
+// finds a file just as another one does, or just as the kernel forgets it,
+// which it does with the files that nobody has open when its caches are
+// dropped. The links go from the source: for an unlink(2) in the mount the
+// kernel takes one off the count that it remembers, also when a lookup has just
+// told it the new count, and link(2) of a file that it counts no links of is
+// ENOENT (fs/fuse/dir.c:fuse_entry_unlinked and fs/namei.c:vfs_link, Linux
+// v7.3).
 TEST_F(LoopbackTest, ThreadsThatNameOneFileMeetInIt) {
   constexpr int kThreads = 8;
   constexpr int kFiles = 100;
   auto work = [this](int thread) -> absl::Status {
     for (int i = 0; i < kFiles; ++i) {
+      if (thread == 0) {
+        RETURN_IF_ERROR(
+            bedrock::WriteStringToFile("/proc/sys/vm/drop_caches", "2"));
+      }
       std::string name = Mount(absl::StrCat("file", i));
       ASSIGN_OR_RETURN(FileDescriptor file,
                        syscalls::open(name, O_CREAT | O_WRONLY, 0600));
