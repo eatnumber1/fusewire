@@ -6,8 +6,8 @@
 // with a kind in no table, one Clang gains later included, is not analysed,
 // and a row says so. Every function and every file-scope variable of every
 // unit is checked, so none need be found to touch a request first (design:
-// docs/plan/notes/kernel-as-fuse-specification-2026-12-21.md, "Every kind is
-// listed").
+// dircachefs/docs/plan/notes/kernel-as-fuse-specification-2026-12-21.md, "Every
+// kind is listed").
 #ifndef KERNEL_EXTRACT_KINDS_H_
 #define KERNEL_EXTRACT_KINDS_H_
 

@@ -5,7 +5,7 @@
 // funnel. Clang's CFG with our own transfer functions (not the Static
 // Analyzer); whatever the analysis cannot attribute makes the fields it may
 // touch Top, which yields a "not derived" row. The design and its soundness
-// obligations O1 to O8: docs/plan/notes/
+// obligations O1 to O8: dircachefs/docs/plan/notes/
 // kernel-as-fuse-specification-2026-12-21.md, "The sound extractor".
 #ifndef KERNEL_EXTRACT_ANALYSIS_H_
 #define KERNEL_EXTRACT_ANALYSIS_H_

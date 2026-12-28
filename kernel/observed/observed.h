@@ -23,7 +23,7 @@
 
 namespace dcfs {
 
-// The kernels the repository pins (third_party/linux/BUILD.bazel), as the
+// The kernels that bedrock pins (bedrock/third_party/linux/BUILD.bazel), as the
 // guest's uname gives them, in the order of the table's blocks.
 inline constexpr std::array<std::string_view, 3> kPinnedReleases = {
     "6.12.122", "6.18.68", "7.3.9"};

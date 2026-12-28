@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // A FUSE server of the test's own on /dev/fuse (no libfuse, no dcfs), for the
 // guest tests that pin what the kernel sends: it serves a small tree, answers
-// each request so that the syscall of the test returns, and keeps every
-// message it reads, which //fusewire:fuse_wire then decodes. The golden request
-// bytes of docs/plan/notes/own-fuse-protocol-2026-12-19.md, section 4, are
+// each request so that the syscall of the test returns, and keeps every message
+// it reads, which //fusewire:fuse_wire then decodes. The golden request bytes
+// of dircachefs/docs/plan/notes/own-fuse-protocol-2026-12-19.md, section 4, are
 // the kernel's own, never typed. Every wait is for an event, never a time.
 #ifndef FUSEWIRE_TESTONLY_RAW_FUSE_H_
 #define FUSEWIRE_TESTONLY_RAW_FUSE_H_

@@ -16,8 +16,7 @@ namespace dcfs {
 // The daemon's procfs, opened once at startup (Open): what it reads of a
 // caller's /proc/<tid> for as long as it runs, through this descriptor and
 // never by a "/proc/..." path, which after startup may lead elsewhere (a
-// mount over /proc in the daemon's mount namespace;
-// docs/rules/style/no-paths-after-startup.md). The reads go through the
+// mount over /proc in the daemon's mount namespace). The reads go through the
 // Backing* wrappers.
 class ProcDir final {
  public:
@@ -30,8 +29,7 @@ class ProcDir final {
   // this process's user namespace through it. FAILED_PRECONDITION unless
   // /proc is procfs (PROC_SUPER_MAGIC) of this pid namespace (its self is
   // this process's pid) and its self/ns/user can be read: dcfs refuses to
-  // start rather than read its callers' credentials wrongly or not at all
-  // (docs/rules/design/root-required.md).
+  // start rather than read its callers' credentials wrongly or not at all.
   static absl::StatusOr<ProcDir> Open();
 
   // The credentials of thread `tid` (a thread group's leader is its
