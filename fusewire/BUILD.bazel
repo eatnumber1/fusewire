@@ -360,6 +360,21 @@ cc_library(
     ],
 )
 
+cc_test(
+    name = "proc_dir_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["proc_dir_test.cc"],
+    deps = [
+        ":proc_dir",
+        "@bedrock//bedrock:proc_file",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@absl//absl/status:status_matchers",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
 # The memory of one request at a time of FUSE over io_uring.
 cc_library(
     name = "ring_slot",
