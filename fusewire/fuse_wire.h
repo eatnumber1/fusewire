@@ -269,6 +269,13 @@ enum class InitFlag : uint64_t {
   kPassthrough = uint64_t{1} << 37,
   // Granted by AnswerInit alone (init_answer.h).
   kOverIoUring = uint64_t{1} << 41,
+  // FUSE_HAS_SYNCFS (Linux 7.4, protocol 7.47): syncfs(2) and sync(2) wait for
+  // the server's answer to SYNCFS. A mount without it gets none, but for
+  // virtio-fs and, since Linux 6.18, fuseblk (fs/fuse/inode.c:fuse_sync_fs).
+  // The kernel ignores the grant if whoever opened /dev/fuse had no
+  // CAP_SYS_ADMIN in the initial user namespace (fs/fuse/inode.c:
+  // fuse_syncfs_enable, Linux v7.4).
+  kHasSyncfs = uint64_t{1} << 44,
 };
 
 // What the kernel's INIT offers, decoded once.
@@ -491,6 +498,9 @@ struct FsyncdirRequest {
   uint64_t fh = 0;
   bool datasync = false;
 };
+// syncfs(2) or sync(2) of the whole mount, of which the header has the root
+// (InitFlag::kHasSyncfs).
+struct SyncfsRequest {};
 // The opcode header is fuse_setxattr_in's first 8 bytes
 // (FUSE_COMPAT_SETXATTR_IN_SIZE): dcfs never grants FUSE_SETXATTR_EXT,
 // which would add setxattr_flags.
@@ -565,8 +575,8 @@ struct CopyFileRangeRequest {
   CopyWidth width = CopyWidth::kNarrow;
 };
 // An opcode dcfs answers ENOSYS (the note's section 1.2: locks, BMAP, POLL,
-// SYNCFS, the DAX mappings, NOTIFY_REPLY), or one this protocol does not know.
-// The header's opcode says which.
+// the DAX mappings, NOTIFY_REPLY), or one this protocol does not know. The
+// header's opcode says which.
 struct UnsupportedRequest {};
 
 using RequestBody = std::variant<
@@ -579,7 +589,7 @@ using RequestBody = std::variant<
     SetxattrRequest, GetxattrRequest, ListxattrRequest, RemovexattrRequest,
     FlushRequest, AccessRequest, CreateRequest, TmpfileRequest,
     InterruptRequest, FuseIoctlRequest, FallocateRequest, LseekRequest,
-    CopyFileRangeRequest, StatxRequest, UnsupportedRequest>;
+    CopyFileRangeRequest, StatxRequest, SyncfsRequest, UnsupportedRequest>;
 
 struct DecodedRequest {
   RequestHeader header;

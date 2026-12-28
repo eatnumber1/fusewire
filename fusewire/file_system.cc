@@ -636,6 +636,9 @@ const Handler &HandlerOf(const dcfs::RequestBody &body) {
                      [](const dcfs::AccessRequest &) -> const Handler & {
                        return kWith<&FileSystem::Access>;
                      },
+                     [](const dcfs::SyncfsRequest &) -> const Handler & {
+                       return kWith<&FileSystem::Syncfs>;
+                     },
                      [](const dcfs::StatfsRequest &) -> const Handler & {
                        return kWith<&FileSystem::Statfs>;
                      },

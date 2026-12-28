@@ -187,9 +187,8 @@ TEST(FuseWireDecodeTest, OnlyForgetsAndInterruptsAwaitNoReply) {
 TEST(FuseWireDecodeTest, AnUnknownOrUnservedOpcodeIsUnsupported) {
   // chosen: an opcode no protocol minor has.
   constexpr uint32_t kUnknownOpcode = 9999;
-  for (uint32_t opcode :
-       {uint32_t{FUSE_GETLK}, uint32_t{FUSE_SETLK}, uint32_t{FUSE_POLL},
-        uint32_t{FUSE_SYNCFS}, kUnknownOpcode}) {
+  for (uint32_t opcode : {uint32_t{FUSE_GETLK}, uint32_t{FUSE_SETLK},
+                          uint32_t{FUSE_POLL}, kUnknownOpcode}) {
     SCOPED_TRACE(opcode);
     std::string message = Message(opcode, "xyz");
     absl::StatusOr<DecodedRequest> decoded = Decode(message);
@@ -263,6 +262,7 @@ std::vector<Fixed> FixedRequests() {
       {FUSE_FSYNC, Raw(fuse_fsync_in{})},
       {FUSE_FSYNCDIR, Raw(fuse_fsync_in{})},
       {FUSE_FLUSH, Raw(fuse_flush_in{})},
+      {FUSE_SYNCFS, Raw(fuse_syncfs_in{})},
       {FUSE_IOCTL, Raw(fuse_ioctl_in{})},
       {FUSE_FALLOCATE, Raw(fuse_fallocate_in{})},
       {FUSE_LSEEK, Raw(fuse_lseek_in{})},
