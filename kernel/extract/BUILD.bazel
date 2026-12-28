@@ -895,6 +895,24 @@ cc_test(
     ],
 )
 
+# How the rows of a reply write what the source says (written.h).
+cc_library(
+    name = "written_lib",
+    srcs = ["written.cc"],
+    hdrs = ["written.h"],
+    tags = ["clang_libraries"],
+    visibility = ["//visibility:private"],
+    deps = [
+        ":kinds_lib",
+        ":program_lib",
+        "//third_party/clang:analysis",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/base:nullability",
+        "@absl//absl/container:btree",
+        "@absl//absl/strings",
+    ],
+)
+
 # What a function comes to on each side of a condition (outcomes.h).
 cc_library(
     name = "outcomes_lib",
@@ -904,6 +922,7 @@ cc_library(
     visibility = ["//visibility:private"],
     deps = [
         ":program_lib",
+        ":written_lib",
         "//third_party/clang:analysis",
         "@absl//absl/algorithm:container",
         "@absl//absl/base:nullability",
@@ -922,8 +941,10 @@ cc_library(
     tags = ["clang_libraries"],
     visibility = ["//visibility:private"],
     deps = [
+        ":kinds_lib",
         ":outcomes_lib",
         ":program_lib",
+        ":written_lib",
         "//third_party/clang:analysis",
         "@absl//absl/algorithm:container",
         "@absl//absl/base:nullability",
@@ -951,6 +972,7 @@ cc_library(
         ":program_lib",
         ":read_functions_lib",
         ":said_lib",
+        ":written_lib",
         "//third_party/clang:analysis",
         "@absl//absl/algorithm:container",
         "@absl//absl/base:nullability",

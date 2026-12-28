@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #include "kernel/extract/outcomes.h"
 
-#include <asm-generic/errno.h>
-
 #include <array>
-#include <cerrno>
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
@@ -26,6 +23,7 @@
 #include "clang/AST/Stmt.h"
 #include "clang/Analysis/CFG.h"
 #include "kernel/extract/program.h"
+#include "kernel/extract/written.h"
 #include "llvm/Support/Casting.h"
 
 namespace dcfs {
@@ -83,44 +81,6 @@ std::unique_ptr<clang::CFG> absl_nonnull CfgOf(const clang::FunctionDecl &f) {
   build.setAllAlwaysAdd();
   return clang::CFG::buildCFG(&f, f.getBody(), &f.getASTContext(), build);
 }
-
-// The errors fs/fuse returns for what the daemon wrote, by name; any other is
-// said by its number: -1, which is no error in readdir.c, and the kernel's own
-// that no program gets (include/linux/errno.h).
-struct Errno {
-  int64_t number;
-  std::string_view name;
-};
-constexpr auto kErrnos = std::to_array<Errno>({
-    {.number = E2BIG, .name = "E2BIG"},
-    {.number = EACCES, .name = "EACCES"},
-    {.number = EAGAIN, .name = "EAGAIN"},
-    {.number = EBADF, .name = "EBADF"},
-    {.number = EBUSY, .name = "EBUSY"},
-    {.number = ECHILD, .name = "ECHILD"},
-    {.number = ECONNABORTED, .name = "ECONNABORTED"},
-    {.number = ECONNREFUSED, .name = "ECONNREFUSED"},
-    {.number = EEXIST, .name = "EEXIST"},
-    {.number = EFAULT, .name = "EFAULT"},
-    {.number = EINTR, .name = "EINTR"},
-    {.number = EINVAL, .name = "EINVAL"},
-    {.number = EIO, .name = "EIO"},
-    {.number = EISDIR, .name = "EISDIR"},
-    {.number = ELOOP, .name = "ELOOP"},
-    {.number = ENAMETOOLONG, .name = "ENAMETOOLONG"},
-    {.number = ENOBUFS, .name = "ENOBUFS"},
-    {.number = ENODEV, .name = "ENODEV"},
-    {.number = ENOENT, .name = "ENOENT"},
-    {.number = ENOMEM, .name = "ENOMEM"},
-    {.number = ENOTCONN, .name = "ENOTCONN"},
-    {.number = ENOTDIR, .name = "ENOTDIR"},
-    {.number = ENOTEMPTY, .name = "ENOTEMPTY"},
-    {.number = ENOTTY, .name = "ENOTTY"},
-    {.number = EOPNOTSUPP, .name = "EOPNOTSUPP"},
-    {.number = EOVERFLOW, .name = "EOVERFLOW"},
-    {.number = ESTALE, .name = "ESTALE"},
-    {.number = ETXTBSY, .name = "ETXTBSY"},
-});
 
 // The block after `block` by its `edge`; null where no path goes there. A
 // `switch` over an enum with a case for each name goes to its `default` too:
@@ -180,20 +140,14 @@ std::optional<bool> SideTo(const clang::CFGBlock &decides,
 
 }  // namespace
 
-std::string NumberText(int64_t n) {
-  const auto *error = absl::c_find_if(
-      kErrnos, [&](const Errno &each) { return each.number == -n; });
-  return error == kErrnos.end() ? absl::StrCat(n)
-                                : absl::StrCat("-", error->name);
-}
-
 bool Outcome::Refuses() const {
   return !marks.empty() ||
          (!goes_on && !returns.empty() && absl::c_all_of(returns, IsError));
 }
 
-Paths::Paths(const FuseFunction &f)
-    : context_(f.decl->getASTContext()),
+Paths::Paths(const FuseFunction &f, const ErrorNames &errors)
+    : errors_(errors),
+      context_(f.decl->getASTContext()),
       returns_nothing_(f.decl->getReturnType()->isVoidType()),
       cfg_(CfgOf(*f.decl)),
       depends_(cfg_.get()) {
@@ -400,7 +354,7 @@ void Paths::Call(const clang::CallExpr &call, State &state) const {
         known->second.size() == 1 && !known->second.contains(-1) &&
         absl::c_all_of(known->second, IsError)) {
       state.marks.insert(absl::StrCat(NameOf(callee), " is given ",
-                                      NumberText(*known->second.begin())));
+                                      errors_.TextOf(*known->second.begin())));
     }
   }
 }

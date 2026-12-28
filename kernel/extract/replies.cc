@@ -18,24 +18,20 @@
 #include "absl/container/flat_hash_set.h"
 #include "absl/status/status_macros.h"
 #include "absl/status/statusor.h"
-#include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_join.h"
-#include "absl/strings/str_split.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/Expr.h"
 #include "clang/AST/OperationKinds.h"
-#include "clang/AST/PrettyPrinter.h"
 #include "clang/AST/Stmt.h"
 #include "kernel/extract/askers.h"
-#include "kernel/extract/kinds.h"
 #include "kernel/extract/opcodes.h"
 #include "kernel/extract/outcomes.h"
 #include "kernel/extract/program.h"
 #include "kernel/extract/read_functions.h"
 #include "kernel/extract/said.h"
+#include "kernel/extract/written.h"
 #include "llvm/Support/Casting.h"
-#include "llvm/Support/raw_ostream.h"
 
 namespace dcfs {
 namespace {
@@ -44,42 +40,10 @@ using clang::ASTContext;
 using clang::Expr;
 using clang::Stmt;
 
-// `e` as it is written, and, where that has a macro, with each as what it
-// stands for, so that a constant that changes changes the row. Not for one with
-// a statement in it, as WARN_ON's.
-std::string Text(const Expr *absl_nonnull e, const ASTContext &context) {
-  std::string written = SourceText(*e, context);
-  Statements parts;
-  parts.TraverseStmt(e);
-  bool has_macro = false;
-  for (const Stmt *s : parts.all) {
-    if (llvm::isa<clang::StmtExpr>(s)) {
-      return absl::StrCat("`", written, "`");
-    }
-    has_macro = has_macro || s->getBeginLoc().isMacroID();
-  }
-  if (!has_macro) {
-    return absl::StrCat("`", written, "`");
-  }
-  std::string expanded;
-  llvm::raw_string_ostream out(expanded);
-  e->printPretty(out, nullptr, clang::PrintingPolicy(context.getLangOpts()));
-  // The names min() and the like make are numbered over the unit.
-  if (absl::StrContains(expanded, "__UNIQUE_ID")) {
-    return absl::StrCat("`", written, "`");
-  }
-  return absl::StrCat(
-      "`", written, "`, which is `",
-      absl::StrJoin(
-          absl::StrSplit(expanded, absl::ByAnyChar(" \n"), absl::SkipEmpty()),
-          " "),
-      "`");
-}
-
 // `returns -EIO`, `returns 0 or 1`, `goes on`; and what else each path does.
-std::string TextOf(const Outcome &outcome) {
-  auto add_number = [](std::string *absl_nonnull out, int64_t n) {
-    absl::StrAppend(out, NumberText(n));
+std::string TextOf(const Outcome &outcome, const ErrorNames &errors) {
+  auto add_number = [&](std::string *absl_nonnull out, int64_t n) {
+    absl::StrAppend(out, errors.TextOf(n));
   };
   std::string text =
       outcome.returns.empty()
@@ -185,8 +149,8 @@ std::string EndsOf(const clang::SwitchStmt &choice, const Paths &paths,
     if (same == ends.end()) {
       same = ends.insert(ends.end(), {way.outcome, {}});
     }
-    same->second.push_back(way.of == nullptr ? "else"
-                                             : Text(way.of->getLHS(), context));
+    same->second.push_back(
+        way.of == nullptr ? "else" : WrittenAs(*way.of->getLHS(), context));
   }
   if (ends.size() < 2) {
     return "";
@@ -194,7 +158,7 @@ std::string EndsOf(const clang::SwitchStmt &choice, const Paths &paths,
   std::string text;
   for (const auto &[outcome, cases] : ends) {
     absl::StrAppend(&text, " | ", absl::StrJoin(cases, ", "), ": ",
-                    TextOf(outcome));
+                    TextOf(outcome, paths.errors()));
   }
   return text;
 }
@@ -248,8 +212,8 @@ std::string SidesOf(const Stmt *absl_nonnull s, const Expr *absl_nonnull asks,
       !Differ(*then, *otherwise)) {
     return "";
   }
-  return absl::StrCat(" | then ", TextOf(*then), " | else ",
-                      TextOf(*otherwise));
+  return absl::StrCat(" | then ", TextOf(*then, paths.errors()), " | else ",
+                      TextOf(*otherwise, paths.errors()));
 }
 
 // ` where `X`, not `Y``: the conditions on an answer that decide at once
@@ -262,7 +226,7 @@ std::string WhereOf(const Stmt *absl_nonnull branch,
   for (const Paths::Side &each : said.Around(branch, asks, f)) {
     if (!AsksForAnError(each.condition, context)) {
       around.insert(absl::StrCat(each.holds ? "" : "not ",
-                                 Text(each.condition, context)));
+                                 WrittenAs(*each.condition, context)));
     }
   }
   return around.empty() ? ""
@@ -293,7 +257,7 @@ std::optional<Condition> ConditionUnder(const Stmt *absl_nonnull s,
   if (!of_this) {
     return std::nullopt;
   }
-  return Condition{.text = absl::StrCat(Text(branch->getCond(), context),
+  return Condition{.text = absl::StrCat(WrittenAs(*branch->getCond(), context),
                                         WhereOf(s, branch->getCond(), f, said)),
                    .ends = std::move(ends)};
 }
@@ -307,7 +271,7 @@ std::optional<Condition> ConditionAt(const Stmt *absl_nonnull s,
     return std::nullopt;
   }
   const ASTContext &context = f.decl->getASTContext();
-  Condition found = {.text = Text(condition, context)};
+  Condition found = {.text = WrittenAs(*condition, context)};
   if (const auto *choice = llvm::dyn_cast<clang::SwitchStmt>(s)) {
     found.ends = EndsOf(*choice, paths, context);
     return found;
@@ -323,9 +287,19 @@ std::optional<Condition> ConditionAt(const Stmt *absl_nonnull s,
   return found;
 }
 
+// The condition that `s` asks, or that is under it.
+std::optional<Condition> ConditionOn(const Stmt *absl_nonnull s,
+                                     const FuseFunction &f, Said &said,
+                                     const Paths &paths) {
+  std::optional<Condition> condition = ConditionAt(s, f, said, paths);
+  return condition.has_value() ? std::move(condition)
+                               : ConditionUnder(s, f, said, paths);
+}
+
 // Adds the rows of `f`.
 void AddRows(std::string_view kernel, const FuseFunction &f, Said &said,
-             const Askers &askers, absl::btree_set<std::string> &rows) {
+             const Askers &askers, absl::btree_set<std::string> &rows,
+             Values &values) {
   std::string head = absl::StrCat(kernel, " ", f.where);
   std::string tail =
       absl::StrCat(" | for=", absl::StrJoin(askers.For(f.where), ", "));
@@ -334,18 +308,21 @@ void AddRows(std::string_view kernel, const FuseFunction &f, Said &said,
   absl::btree_map<std::string, int> asked;  // how often each other one is
   for (const Stmt *s : f.stmts) {
     if (const Expr *value = PredicateOf(s, f, said)) {
+      AddValues(*value, f.decl->getASTContext(), values);
       rows.insert(absl::StrCat(head, " reply#", ++rules, " holds if ",
-                               Text(value, f.decl->getASTContext()), tail));
+                               WrittenAs(*value, f.decl->getASTContext()),
+                               tail));
     }
-    std::optional<Condition> condition = ConditionAt(s, f, said, paths);
-    if (!condition.has_value()) {
-      condition = ConditionUnder(s, f, said, paths);
-    }
+    std::optional<Condition> condition = ConditionOn(s, f, said, paths);
     if (!condition.has_value()) {
       continue;
     }
+    AddValues(*ConditionOf(s), f.decl->getASTContext(), values);
     if (condition->ends.empty()) {
-      ++asked[condition->text];
+      int &times = asked[condition->text];
+      times = IsInAnothersMacro(*ConditionOf(s), f.decl->getASTContext())
+                  ? 1
+                  : times + 1;
     } else {
       rows.insert(absl::StrCat(head, " reply#", ++rules, " if ",
                                condition->text, condition->ends, tail));
@@ -367,10 +344,16 @@ absl::StatusOr<std::vector<std::string>> ReplyRows(
   Askers askers(program, requests, opcodes);
   ASSIGN_OR_RETURN(absl::flat_hash_set<std::string> records,
                    SaidRecords(kernel, units, program));
-  Said said(program, std::move(records));
+  ErrorNames errors(units);
+  Said said(program, std::move(records), errors);
   absl::btree_set<std::string> rows;
+  Values values;
   for (const auto &f : program.functions()) {
-    AddRows(kernel, *f, said, askers, rows);
+    AddRows(kernel, *f, said, askers, rows, values);
+  }
+  errors.AddNamed(rows, values);
+  for (const auto &[name, value] : values) {
+    rows.insert(absl::StrCat(kernel, " value ", name, " | ", value));
   }
   for (const auto &[name, rule] : read) {
     rows.insert(absl::StrCat(kernel, " rule ", name, " | ",
