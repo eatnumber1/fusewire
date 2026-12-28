@@ -119,10 +119,10 @@ TEST_F(RingServerTest, EachThreadServesOnItsCpuAndReportsItsFailure) {
   // From here on every command fails, and not as when a connection ends.
   ASSERT_THAT(bedrock::syscalls::dup2(file_, device), IsOk());
   threads.reset();
-  // One of the threads also reads the messages, of which /dev/null has none,
-  // and so has failed before.
-  std::vector<int> expected(plan_.size() - 1, EOPNOTSUPP);
-  expected.push_back(EIO);
+  // Each thread also reads the messages, of which /dev/null has none, and that
+  // has failed before.
+  std::vector<int> expected(plan_.size(), EOPNOTSUPP);
+  expected.insert(expected.end(), plan_.size(), EIO);
   EXPECT_THAT(failures, UnorderedElementsAreArray(expected));
 }
 

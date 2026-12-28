@@ -249,10 +249,24 @@ the time after the forget would see the old time, and then see it move although
 nothing happened.
 
 `ForgetsFirst` is asked before each request. If it says yes, the thread first
-reads and serves every forget that waits on `/dev/fuse`, and then the request.
-That costs each request at least one system call, under a lock that all threads
-share. So a file system says yes only while it has something that a forget would
-change.
+reads and serves every forget that waits on `/dev/fuse`. Then it waits until the
+other threads are done with those that they had read, while its other coroutines
+run. That costs each request at least one system call. So a file system says yes
+only while it has something that a forget would change.
+
+### Who reads `/dev/fuse`
+
+Every thread does, through its own ring. It waits with a poll that is
+`EPOLLEXCLUSIVE`, so the kernel wakes one thread for a message, and then reads
+without blocking. The kernel gives each message to one reader, under a lock of
+its own, so the server needs none. A thread serves 64 forgets at most before its
+requests get a turn.
+
+On 4 CPUs this did as well as one reader while one program made the kernel
+forget, and also while four did. A read by the ring itself
+(`IORING_OP_READ`) does not work: two rings may wake for one message, and the
+one that finds none blocks its thread in the kernel (`fuse_dev_do_read`, Linux
+6.18.44).
 
 ### Who owns what
 
@@ -279,11 +293,14 @@ may have to wait and a destructor may not.
 ### Interrupts
 
 A signal to a program that waits becomes a `FUSE_INTERRUPT`, which names the
-request but not its CPU. The thread that reads the device tells all threads. The
-one that has the request cancels its coroutine: what it awaits gives
-`ECANCELED`, and if it returns that, the program gets `EINTR`. A cancellation
-asks for an early end and drops nothing. A change that is made has to be
-answered as made, so what follows it is `co::Shielded`.
+request but not its CPU. The thread that reads it looks for that number in the
+memory of every slot, where the kernel writes it before it sends an interrupt.
+So it finds the request also when the slot's thread has not seen it yet, and
+tells that thread alone. If no slot has the number, the request was answered,
+and nothing is left to do. The thread cancels the request's coroutine: what it
+awaits gives `ECANCELED`, and if it returns that, the program gets `EINTR`. A
+cancellation asks for an early end and drops nothing. A change that is made has
+to be answered as made, so what follows it is `co::Shielded`.
 
 ### The end
 
@@ -306,14 +323,15 @@ waits. These locks are shared by threads:
 
 | Lock | Guards | May then take |
 | --- | --- | --- |
-| `DeviceMessages` | The read of `/dev/fuse`, until its message is served | Those of `RingServer` and `KernelHolds` |
+| `DeviceMessages`, two for each thread | Whether the thread has read a message and still serves it | None |
 | `RingServer` | The list of threads | That of a thread's `Lane` |
-| `Lane` | Interrupts for one thread | None |
+| `Lane` | Interrupts for one thread, and the list of its slots | None |
 | `KernelHolds`, one for each of 64 parts | The nodes and open files of the connection | None |
 | `Connection` | The first failure | None |
 
-A node may be destroyed on the thread that reads the forgets, while that thread
-has the lock of `DeviceMessages`. So the destructor of a `Node` must not block.
+A node may be destroyed on any of the threads, by a forget that the thread has
+read, and the requests of the thread wait for that. So the destructor of a
+`Node` must not block.
 
 ## 6. The interface of a file system
 

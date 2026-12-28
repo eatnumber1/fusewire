@@ -52,9 +52,9 @@ class RingServer {
   // not block it. `pool` carries out what a ring cannot. All of them outlive
   // this.
   //
-  // `on_failure` gets what stopped a queue, or the reading of the device, after
-  // a good Start, while the connection had not ended: programs would wait for
-  // that queue for ever. So it ends the connection. It is called on any of the
+  // `on_failure` gets what stopped a queue, or a thread's reading of the device,
+  // after a good Start, while the connection had not ended. Programs would wait
+  // for it for ever, so it ends the connection. It is called on any of the
   // threads, perhaps on several at once, and perhaps while the connection is
   // already ending: the kernel may then answer a reply with ENOENT.
   RingServer(const bedrock::FileDescriptor &device, size_t payload_size,
@@ -65,7 +65,7 @@ class RingServer {
         payload_size_(payload_size),
         messages_(device, payload_size, server,
                   [this](uint64_t unique) { Interrupt(unique); }),
-        in_order_(server, messages_),
+        server_(server),
         pool_(pool),
         on_failure_(on_failure) {}
   RingServer(const RingServer &) = delete;
@@ -85,33 +85,34 @@ class RingServer {
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_);
 
   // Cancels the coroutine that answers the request `unique`, on whichever
-  // thread it is, and does nothing when none does. The kernel's own interrupts
-  // come here. From any thread, and it does not wait for the coroutine.
+  // thread it is, and does nothing when none does. Only that thread is woken.
+  // The kernel's own interrupts come here. From any thread, and it does not
+  // wait for the coroutine.
   void Interrupt(uint64_t unique) ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_);
 
  private:
   // What one thread serves with.
   class Lane;
 
-  // What a thread does. Says once, by Started, how its start went. One of them
-  // reads the device.
-  void Run(const RingThread &thread, bool reads_device)
+  // What a thread does. Says once, by Started, how its start went. `number` is
+  // its number in messages_.
+  void Run(const RingThread &thread, size_t number)
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_);
   void Started(const absl::Status &status)
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_);
   // Cancels every request that is served, on all the threads.
   void CancelAll() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_);
   // Runs `lane` until its coroutines have ended, or until its ring fails, which
-  // it returns. Calls on_failure_ with the first failure unless one was
-  // `reported`.
+  // it returns. Calls on_failure_ with the first failure of its slots, unless
+  // one was `reported`, and with that of its reader.
   absl::Status RunToEnd(Lane &lane, bool reported)
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_);
 
   const bedrock::FileDescriptor &device_;
   const size_t payload_size_;
-  // One of the threads reads them, and any that has to serve them first.
+  // Each of the threads reads them.
   DeviceMessages messages_;
-  AfterForgets in_order_;
+  RequestServer &server_;
   bedrock::BlockingPool &pool_;
   const absl::FunctionRef<void(const absl::Status &)> on_failure_;
   absl::Mutex mutex_;
