@@ -11,6 +11,7 @@
 // NOLINTNEXTLINE(modernize-deprecated-headers): the declarations' header.
 #include <signal.h>
 #include <sys/poll.h>
+#include <sys/types.h>
 
 #include <array>
 #include <cerrno>
@@ -43,6 +44,7 @@
 #include "fusewire/fuse_request.h"
 #include "fusewire/fuse_wire.h"
 #include "fusewire/init_choice.h"
+#include "fusewire/proc_dir.h"
 
 namespace dcfs {
 namespace {
@@ -112,12 +114,13 @@ absl::StatusOr<size_t> DeviceMessageSource::Read(std::span<char> buffer) {
 
 SessionLoop::SessionLoop(MessageSource &source, uint64_t &unique_out,
                          ReplySink &sink, RequestHandler &handler,
-                         TerminationFlag &termination)
+                         TerminationFlag &termination, ProcDir proc)
     : source_(source),
       unique_out_(unique_out),
       sink_(sink),
       handler_(handler),
-      termination_(termination) {
+      termination_(termination),
+      proc_(std::move(proc)) {
   size_t size = ReadBufferSize(syscalls::page_size());
   // Not zeroed: a read fills what is served, and pages never read into
   // are never touched.
@@ -474,20 +477,33 @@ void SessionLoop::TakeTerminationSignals() {
 
 bool SessionLoop::Ended() const { return termination_.IsSet() || device_gone_; }
 
-void SessionLoop::Begin(uint64_t unique) { serving_.push_back(unique); }
+void SessionLoop::Begin(uint64_t unique, uint32_t caller) {
+  serving_.push_back({.unique = unique, .caller = caller});
+}
 
 void SessionLoop::End() { serving_.pop_back(); }
 
 bool SessionLoop::Interrupted() {
   if (serving_.empty()) return false;
   auto interrupted = [this] {
-    auto it = unanswered_.find(serving_.back());
+    auto it = unanswered_.find(serving_.back().unique);
     return it != unanswered_.end() && it->second;
   };
   // Once it is, the kernel has nothing more to say of it, and what it has of
   // others can wait there.
   if (!interrupted()) Drain();
   return interrupted();
+}
+
+bool SessionLoop::Killed() {
+  if (!Interrupted()) return false;
+  // Asked each time: a signal that comes after another brings no INTERRUPT of
+  // its own. The caller cannot go before the reply, so the thread is its own.
+  // Pinned: KernelFactsFuseInterruptTest.ADeadlySignalAfterAHarmlessOneQueuesNothingNew
+  auto caller = static_cast<pid_t>(serving_.back().caller);
+  if (caller == 0) return false;
+  absl::StatusOr<bool> deadly = proc_.HasADeadlySignal(caller);
+  return deadly.ok() && *deadly;
 }
 
 absl::Status SessionLoop::DropAttributes(uint64_t ino) {

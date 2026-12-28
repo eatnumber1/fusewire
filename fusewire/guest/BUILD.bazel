@@ -129,6 +129,7 @@ loop_guest_test(
         "//fusewire:fuse_request",
         "//fusewire:fuse_wire",
         "//fusewire:linux_uapi_fuse",
+        "//fusewire:proc_dir",
         "//fusewire:session_loop",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",

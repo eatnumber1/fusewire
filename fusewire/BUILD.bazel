@@ -264,6 +264,7 @@ cc_library(
       ":interrupts",
       ":kernel_cache",
       ":linux_uapi_fuse",
+      ":proc_dir",
       "@bedrock//bedrock:ret_check",
       "@bedrock//bedrock:status",
       "@bedrock//bedrock:syscalls",
@@ -345,6 +346,33 @@ cc_test(
     ],
 )
 
+# Whether a thread's /proc status shows a signal that ends its program.
+cc_library(
+    name = "deadly_signal",
+    srcs = ["deadly_signal.cc"],
+    hdrs = ["deadly_signal.h"],
+    deps = [
+        "@absl//absl/status:status_macros",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:status",
+    ],
+)
+
+cc_test(
+    name = "deadly_signal_test",
+    size = "small",
+    srcs = ["deadly_signal_test.cc"],
+    deps = [
+        ":deadly_signal",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
 # What /proc says of the thread that sent a request: its credentials, its
 # user namespace, its id maps and its mount table.
 cc_library(
@@ -354,6 +382,7 @@ cc_library(
     visibility = ["//visibility:public"],
     deps = [
         ":chown_calls",
+        ":deadly_signal",
         "@bedrock//bedrock:backing_syscalls",
         "@bedrock//bedrock:context_switches",
         "@bedrock//bedrock:proc_status",
