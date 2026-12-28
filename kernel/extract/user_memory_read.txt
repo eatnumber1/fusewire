@@ -34,7 +34,7 @@ read io_uring_cmd_import_fixed | nothing | io_uring/uring_cmd.c:io_uring_cmd_imp
 
 read fuse_copy_init | inside | fs/fuse/dev.c:fuse_copy_init | clears the state and sets its way and its iterator
 read fuse_copy_finish | inside | fs/fuse/dev.c:fuse_copy_finish | lets go of the page the state has
-read fuse_copy_fill | inside | fs/fuse/dev.c:fuse_copy_fill | takes the next page: of the iterator, of the pipe, or, to read by splice, a new one, whose length the pipe is told by what was copied
+read fuse_copy_fill | inside | fs/fuse/dev.c:fuse_copy_fill | takes the next page: of the iterator, of the pipe, or, to read by splice, a new one, whose length the pipe is told by what was copied; it leaves which request the state has, and returns 0 or an error
 read fuse_try_move_page | inside | fs/fuse/dev.c:fuse_try_move_page? | puts a page of the pipe in the place of the reply's
 read fuse_try_move_folio | inside | fs/fuse/dev.c:fuse_try_move_folio? | the same of a folio
 read fuse_dev_splice_read | inside | fs/fuse/dev.c:fuse_dev_splice_read | has the copies fill new buffers, and gives those to the pipe

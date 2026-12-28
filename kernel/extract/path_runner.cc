@@ -411,10 +411,15 @@ Val PathRunner::Step(State &s, const clang::UnaryOperator *absl_nonnull e,
   Val after;
   if (counts_) {
     before = Load(s, address, e->getSubExpr());
-    after =
-        InType(Sum(before, Val::Int(e->isIncrementOp() ? 1 : -1), e->getType()),
-               e->getType(), Context());
-    after = Fitted(Settled(after, e->getType()), e->getSubExpr());
+    bool up = e->isIncrementOp();
+    after = Settled(InType(Sum(before, Val::Int(up ? 1 : -1), e->getType()),
+                           e->getType(), Context()),
+                    e->getType());
+    if (after.kind == Kind::kAny) {
+      after = Added(s, up ? clang::BO_Add : clang::BO_Sub, before, Val::Int(1))
+                  .value_or(Val{});
+    }
+    after = Fitted(after, e->getSubExpr());
   }
   Store(s, address, after, e->getSubExpr());
   return e->isPrefix() ? after : before;

@@ -38,6 +38,7 @@ using State = PathState;
 using Val = PathValue;
 using Kind = PathValue::Kind;
 
+// As in references.h: one that no kernel comes near.
 constexpr int kMaxSteps = 1'000'000;
 // More than any request has; a path that copies more is not followed.
 constexpr size_t kMostCopies = 12;
@@ -64,13 +65,19 @@ constexpr std::string_view kGone = "gone";
 constexpr std::string_view kHeader = "in.h";
 constexpr std::string_view kPages = "pages";
 constexpr std::string_view kOther = "something else";
+constexpr std::string_view kNotKnown =
+    "a part of a request, or what is not known";
 
 constexpr std::string_view kCopyArgs = "fuse_copy_args";
-// Which of its parameters are what: after the state,
+// Its parameter `numargs` (dev.c), after the state.
 constexpr unsigned kNumberAt = 1;
+// `argpages`.
 constexpr unsigned kPagesAt = 2;
+// `args`.
 constexpr unsigned kArgsAt = 3;
+// `zeroing`.
 constexpr unsigned kZeroingAt = 4;
+// How many it has.
 constexpr unsigned kParameters = 5;
 
 std::string Argument(int i) { return absl::StrCat("args[", i, "]"); }
@@ -189,6 +196,10 @@ class ReadRunner : private PathRunner {
   // Whether the `size` bytes of the header at `from` are all of it, and of the
   // first request that is sent; that is the one that is, then.
   bool SendHeader(State &s, const Val &from, const Val &size) const;
+  // Whether the `size` bytes at `from`, of the type of `e`, are all of what is
+  // of no request: a variable of a function, or what a FORGET has.
+  bool IsOfAnother(const State &s, const Val &from, const Val &size,
+                   const Expr *absl_nonnull e) const;
   // What `size` bytes at `from`, of the type of `e`, are.
   std::string WhatIs(State &s, const Val &from, const Val &size,
                      const Expr *absl_nonnull e) const;
@@ -198,7 +209,7 @@ class ReadRunner : private PathRunner {
   // Whether `v` is the field of the arguments that `name` names, those of the
   // request that is sent.
   bool IsOfArgs(const State &s, const Val &v, const std::string &name) const;
-  Outcomes Copy(State s, const Val &state, const std::string &what) const;
+  Outcomes Copy(State s, const Val &state, const std::string &what);
   // What is to be copied, in order.
   std::vector<std::string> All() const;
   // What a path that ends so must not do; empty for none.
@@ -341,13 +352,26 @@ bool ReadRunner::SendHeader(State &s, const Val &from, const Val &size) const {
   return true;
 }
 
+bool ReadRunner::IsOfAnother(const State &s, const Val &from, const Val &size,
+                             const Expr *absl_nonnull e) const {
+  clang::QualType type = e->IgnoreParenCasts()->getType();
+  if (!type->isPointerType() || from.n != 0 || size.kind != Kind::kInt ||
+      size.n != SizeOf(type->getPointeeType(), Context())) {
+    return false;
+  }
+  return s.IsLocal(from.base) || IsRecord(type, "fuse_forget_one");
+}
+
 std::string ReadRunner::WhatIs(State &s, const Val &from, const Val &size,
                                const Expr *absl_nonnull e) const {
-  if (from.kind != Kind::kPointer || s.IsLocal(from.base)) {
+  if (from.kind != Kind::kPointer) {
+    return std::string(kNotKnown);
+  }
+  if (IsOfAnother(s, from, size, e)) {
     return std::string(kOther);
   }
   if (IsRecord(e->IgnoreParenCasts()->getType(), "fuse_in_header")) {
-    return std::string(SendHeader(s, from, size) ? kHeader : kOther);
+    return std::string(SendHeader(s, from, size) ? kHeader : kNotKnown);
   }
   for (int i = 0; i < shape_.arguments; ++i) {
     int64_t at = (shape_.alone ? 0 : layout_.in_args) + (i * layout_.argument);
@@ -356,7 +380,7 @@ std::string ReadRunner::WhatIs(State &s, const Val &from, const Val &size,
       return Argument(i);
     }
   }
-  return std::string(kOther);
+  return std::string(kNotKnown);
 }
 
 bool ReadRunner::IsPages(const State &s, const std::vector<Val> &given) const {
@@ -378,7 +402,13 @@ bool ReadRunner::IsPages(const State &s, const std::vector<Val> &given) const {
 }
 
 ReadRunner::Outcomes ReadRunner::Copy(State s, const Val &state,
-                                      const std::string &what) const {
+                                      const std::string &what) {
+  if (what == kNotKnown) {
+    Refuse(absl::StrCat("it copies ", what));
+  }
+  if (Refused()) {
+    return {};
+  }
   // It stores in the state, but not which request that has.
   PathCell request = {state.base, layout_.request};
   std::optional<Val> had = s.Held(request, layout_.request_width);
@@ -403,13 +433,11 @@ ReadRunner::Outcomes ReadRunner::Call(State s, const CallExpr *absl_nonnull e) {
   std::string_view name = callee == nullptr ? "" : NameOf(callee);
   bool pages = name == "fuse_copy_pages" || name == "fuse_copy_folios";
   if (pages || name == "fuse_copy_one") {
+    std::string what;
     if (given[0].kind != Kind::kPointer || s.copied.size() == kMostCopies) {
       Refuse("it copies to a state, or as often, as is not followed");
-      return {};
-    }
-    std::string what;
-    if (pages) {
-      what = IsPages(s, given) ? kPages : kOther;
+    } else if (pages) {
+      what = IsPages(s, given) ? kPages : kNotKnown;
     } else {
       what = WhatIs(s, given[1], given[2], e->getArg(1));
     }

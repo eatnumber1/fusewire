@@ -149,7 +149,8 @@
 # FUNC copies all of the bytes that it is told to between a copy state and the
 # kernel's memory, each into the room that the state's page has left, or fails,
 # as is derived from each path through it, to the daemon and from it
-# (copy_whole.h). WORDS say which bytes, and `skip_folio_copy: none` that it
+# (copy_whole.h); a path that fails returns a number below 0, and none changes
+# the bytes after, or which request the state has. WORDS say which bytes, and `skip_folio_copy: none` that it
 # copies none where the state says so. Such a function that may do otherwise on a
 # path has a refusal instead. That fuse_copy_fill gives the state the next page
 # that the daemon reads into, or writes from, was read (user_memory_read.txt),
