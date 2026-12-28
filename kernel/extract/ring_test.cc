@@ -1,0 +1,439 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+//
+// Where a request goes on the ring (ring.h), of a small dev_uring.c with the
+// shapes of the kernels' own, and of one change of it at a time.
+#include "kernel/extract/ring.h"
+
+#include <memory>
+#include <string>
+#include <string_view>
+#include <tuple>
+#include <utility>
+#include <vector>
+
+#include "absl/status/statusor.h"
+#include "absl/strings/str_cat.h"
+#include "absl/strings/str_replace.h"
+#include "clang/AST/ASTContext.h"
+#include "clang/Frontend/ASTUnit.h"
+#include "gmock/gmock.h"
+#include "gtest/gtest.h"
+#include "kernel/extract/analysis.h"
+
+namespace dcfs {
+namespace {
+
+using ::testing::AllOf;
+using ::testing::ElementsAre;
+using ::testing::HasSubstr;
+using ::testing::IsEmpty;
+
+constexpr std::string_view kTypes = R"(
+typedef unsigned long size_t;
+typedef unsigned long long u64;
+unsigned long copy_to_user(void *to, const void *from, unsigned long n);
+void *memset(void *s, int c, size_t n);
+void *kvmalloc(size_t n);
+int import_ubuf(void *to);
+int io_buffer_register_bvec(void *cmd, void *bvs, unsigned n);
+int warn(void);
+void look(void *p);
+struct fuse_in_header { unsigned len, opcode; u64 unique; u64 nodeid; };
+struct fuse_in_arg { unsigned size; const void *value; };
+struct fuse_arg { unsigned size; void *value; };
+struct fuse_args {
+  unsigned opcode; unsigned char in_numargs; _Bool in_pages:1; _Bool out_pages:1;
+  _Bool zero_copy:1; struct fuse_in_arg in_args[4];
+};
+struct fuse_args_pages { struct fuse_args args; void **folios; unsigned num_folios; };
+struct fuse_req { int flags; struct fuse_args *args;
+                  struct { struct fuse_in_header h; } in; };
+struct fuse_uring_ent_in_out { u64 flags; u64 commit_id; unsigned payload_sz; };
+struct fuse_uring_req_header {
+  char in_out[128]; char op_in[128]; struct fuse_uring_ent_in_out ring_ent_in_out;
+};
+struct fuse_ring_queue { _Bool zero_copy; int nr; };
+struct fuse_ring_ent {
+  struct fuse_uring_req_header *headers; void *payload; _Bool zero_copied;
+  struct fuse_ring_queue *queue; void *cmd;
+};
+struct fuse_copy_state {
+  struct fuse_req *req; void *iter; void *pg; _Bool write:1; _Bool is_uring:1;
+  _Bool skip_folio_copy:1; struct { unsigned copied_sz; } ring;
+};
+int fuse_copy_one(struct fuse_copy_state *cs, void *val, unsigned size);
+int fuse_copy_folios(struct fuse_copy_state *cs, unsigned nbytes, int zeroing);
+)";
+
+// v7.3's, whose two calls of copy_header_to_ring v6.18 has too.
+constexpr std::string_view kRing = R"(
+enum header_type { IN_OUT, OP, RING_ENT };
+static int offset_of(enum header_type type) {
+  switch (type) {
+  case IN_OUT: return 0;
+  case OP: return __builtin_offsetof(struct fuse_uring_req_header, op_in);
+  case RING_ENT:
+    return __builtin_offsetof(struct fuse_uring_req_header, ring_ent_in_out);
+  default: warn(); return -22;
+  }
+}
+static int copy_header_to_ring(struct fuse_ring_ent *ent, enum header_type type,
+                               const void *header, size_t header_size) {
+  int offset = offset_of(type);
+  if (offset < 0) return offset;
+  void *ring = (void *)ent->headers + offset;
+  if (copy_to_user(ring, header, header_size)) { warn(); return -14; }
+  return 0;
+}
+static void fuse_copy_init(struct fuse_copy_state *cs, _Bool write, void *iter) {
+  memset(cs, 0, sizeof(*cs));
+  cs->write = write;
+  cs->iter = iter;
+}
+static void fuse_copy_finish(struct fuse_copy_state *cs) {
+  if (cs->pg) look(cs->pg);
+  cs->pg = ((void *)0);
+}
+static int fuse_copy_args(struct fuse_copy_state *cs, unsigned numargs,
+                          unsigned argpages, struct fuse_arg *args, int zeroing) {
+  int err = 0;
+  unsigned i;
+  for (i = 0; !err && i < numargs; i++) {
+    struct fuse_arg *arg = &args[i];
+    if (i == numargs - 1 && argpages)
+      err = fuse_copy_folios(cs, arg->size, zeroing);
+    else
+      err = fuse_copy_one(cs, arg->value, arg->size);
+  }
+  return err;
+}
+static _Bool can_zero_copy_req(struct fuse_ring_ent *ent, struct fuse_req *req) {
+  struct fuse_args *args = req->args;
+  if (!ent->queue->zero_copy || !args->zero_copy) return 0;
+  if (args->opcode != 15 && args->opcode != 16) return 0;
+  return args->in_pages || args->out_pages;
+}
+static int set_up_zero_copy(struct fuse_ring_ent *ent, struct fuse_req *req) {
+  struct fuse_args_pages *ap = (struct fuse_args_pages *)req->args;
+  void **bvs = kvmalloc(ap->num_folios);
+  if (!bvs) return -12;
+  for (int i = 0; i < ap->num_folios; i++) bvs[i] = ap->folios[i];
+  int err = io_buffer_register_bvec(ent->cmd, bvs, ap->num_folios);
+  if (err) return err;
+  ent->zero_copied = 1;
+  return 0;
+}
+static int setup_fuse_copy_state(struct fuse_copy_state *cs, struct fuse_req *req,
+                                 struct fuse_ring_ent *ent, void **iter) {
+  int err = import_ubuf(iter);
+  if (err) return err;
+  fuse_copy_init(cs, 1, iter);
+  if (ent->zero_copied) cs->skip_folio_copy = 1;
+  cs->is_uring = 1;
+  cs->req = req;
+  return 0;
+}
+static int args_to_ring(struct fuse_req *req, struct fuse_ring_ent *ent) {
+  struct fuse_copy_state cs;
+  struct fuse_args *args = req->args;
+  struct fuse_in_arg *in_args = args->in_args;
+  int num_args = args->in_numargs;
+  int err;
+  void *iter;
+  struct fuse_uring_ent_in_out ent_in_out = {
+    .flags = 0,
+    .commit_id = req->in.h.unique,
+  };
+  if (can_zero_copy_req(ent, req)) {
+    ent_in_out.flags |= (1 << 0);
+    err = set_up_zero_copy(ent, req);
+    if (err) return err;
+  }
+  err = setup_fuse_copy_state(&cs, req, ent, &iter);
+  if (err) return err;
+  if (num_args > 0) {
+    if (args->in_args[0].size > 0) {
+      err = copy_header_to_ring(ent, OP, in_args->value, in_args->size);
+      if (err) return err;
+    }
+    in_args++;
+    num_args--;
+  }
+  err = fuse_copy_args(&cs, num_args, args->in_pages, (struct fuse_arg *)in_args, 0);
+  fuse_copy_finish(&cs);
+  if (err) return err;
+  ent_in_out.payload_sz = cs.ring.copied_sz;
+  return copy_header_to_ring(ent, RING_ENT, &ent_in_out, sizeof(ent_in_out));
+}
+static int copy_to_ring(struct fuse_ring_ent *ent, struct fuse_req *req) {
+  struct fuse_in_header in_header;
+  if (req->in.h.unique == 0) return -22;
+  int err = args_to_ring(req, ent);
+  if (err) return err;
+  in_header = req->in.h;
+  return copy_header_to_ring(ent, IN_OUT, &in_header, sizeof(in_header));
+}
+)";
+
+// The rows of a dev_uring.c of `code`.
+std::vector<std::string> RowsOf(std::string_view code,
+                                std::string_view types = kTypes) {
+  absl::StatusOr<std::unique_ptr<clang::ASTUnit>> unit = ParseUnit(
+      absl::StrCat(types, code), {"-std=gnu11"}, "/src/fs/fuse/dev_uring.c");
+  if (!unit.ok()) {
+    return {unit.status().ToString()};
+  }
+  std::vector<clang::ASTContext *> contexts = {&(*unit)->getASTContext()};
+  return RingRows("k", contexts, "/src");
+}
+
+// `text` with its one `from` made `to`.
+std::string With(std::string_view text, std::string_view from,
+                 std::string_view to) {
+  std::string changed(text);
+  EXPECT_EQ(absl::StrReplaceAll({{from, to}}, &changed), 1) << from;
+  return changed;
+}
+
+constexpr std::string_view kDerived =
+    "k ring fs/fuse/dev_uring.c:copy_to_ring | in_out=in.h | "
+    "op_in=in_args[0], where it has a size | payload=in_args[1] and on, the "
+    "last by pages with in_pages | "
+    "ring_ent_in_out=commit_id:in.h.unique,flags:0 | zero copy=";
+constexpr std::string_view kZeroCopy =
+    "flags:1, and a registered buffer in the place of the pages";
+
+// Changes of kRing, one at a time: what, to what, and why that is refused.
+using Changes = std::vector<
+    std::tuple<std::string_view, std::string_view, std::string_view>>;
+
+void ExpectRefused(const Changes &changes) {
+  for (const auto &[from, to, why] : changes) {
+    EXPECT_THAT(RowsOf(With(kRing, from, to)),
+                ElementsAre(AllOf(HasSubstr(" not derived: where a request "
+                                            "goes on the ring: "),
+                                  HasSubstr(why))))
+        << from << " -> " << to;
+  }
+}
+
+void ExpectDerived(
+    const std::vector<std::pair<std::string_view, std::string_view>> &changes) {
+  for (const auto &[from, to] : changes) {
+    EXPECT_THAT(RowsOf(With(kRing, from, to)),
+                ElementsAre(absl::StrCat(kDerived, kZeroCopy)))
+        << from << " -> " << to;
+  }
+}
+
+TEST(RingTest, EachPartHasItsPlace) {
+  EXPECT_THAT(RowsOf(kRing), ElementsAre(absl::StrCat(kDerived, kZeroCopy)));
+}
+
+TEST(RingTest, AKernelWithNoZeroCopyHasNone) {
+  std::string code =
+      With(kRing, "!ent->queue->zero_copy || !args->zero_copy", "1");
+  code = With(code, "  if (ent->zero_copied) cs->skip_folio_copy = 1;\n", "");
+  std::string types = With(kTypes, "  _Bool zero_copy:1; ", "  ");
+  EXPECT_THAT(RowsOf(code, With(types, "  _Bool skip_folio_copy:1; ", "  ")),
+              ElementsAre(absl::StrCat(kDerived, "-")));
+}
+
+TEST(RingTest, AKernelWithNoRingHasNoRow) {
+  EXPECT_THAT(RowsOf(""), IsEmpty());
+  EXPECT_THAT(RowsOf("int f(struct fuse_req *req, void *to) {"
+                     "  return copy_to_user(to, &req->in.h, 8); }"),
+              IsEmpty());
+}
+
+TEST(RingTest, HowItIsWrittenDoesNotMatter) {
+  ExpectDerived({
+      {"    in_args++;\n    num_args--;\n",
+       "    in_args = &args->in_args[1];\n    num_args = num_args - 1;\n"},
+      {"    in_args++;\n    num_args--;\n",
+       "    in_args += 0;\n    in_args = args->in_args + 1;\n    "
+       "--num_args;\n"},
+      {"in_args->value, in_args->size)",
+       "args->in_args[0].value, args->in_args[0].size)"},
+      {"  if (num_args > 0) {\n", "  if (args->in_numargs >= 1) {\n"},
+      {"  if (num_args > 0) {\n", "  if (0 < num_args) {\n"},
+      {"i == numargs - 1 && argpages", "argpages && i + 1 == numargs"},
+      {"i == numargs - 1 && argpages", "argpages && numargs <= i + 1"},
+      {"&in_header, sizeof(in_header)", "&req->in.h, sizeof(req->in.h)"},
+      {"  case OP: return", "  case OP: warn(); return"},
+      {"flags |= (1 << 0)", "flags = 1"},
+      {"    .flags = 0,\n", ""},
+      {"  int err = import_ubuf(iter);\n",
+       "  int err = import_ubuf(iter);\n  look(ent->payload);\n"},
+      {"  int err = import_ubuf(iter);\n",
+       "  static int seen; seen++; if (!seen) return -5;\n"
+       "  __asm__(\"\" : : \"r\"(iter));\n"
+       "  __attribute__((cleanup(look))) int held = 0;\n"
+       "  int err = import_ubuf(iter);\n"},
+      {"  int err = import_ubuf(iter);\n",
+       "  int n = 3;\n"
+       "  switch (n) { case 1: return 0; default: look(iter); }\n"
+       "  int err = import_ubuf(iter);\n"},
+      // Each value has its case.
+      {"  default: warn(); return -22;\n  }\n", "  }\n  return -22;\n"},
+  });
+}
+
+TEST(RingTest, APartInAnotherPlaceIsRefused) {
+  ExpectRefused({
+      {"  case OP: return __builtin_offsetof(struct fuse_uring_req_header, "
+       "op_in);",
+       "  case OP: return 0;", "it copies in_out=in_args[0], "},
+      {"(void *)ent->headers + offset", "ent->payload + offset",
+       "to where is not"},
+      {"  case IN_OUT: return 0;", "  case IN_OUT: return 8;",
+       "to where is not"},
+      {"    in_args++;\n    num_args--;\n", "", "payload=in_args[0]"},
+      {"    in_args++;\n", "", "payload=in_args[0]"},
+      {"    num_args--;\n", "", "it copies"},
+      {"    in_args++;\n    num_args--;\n",
+       "    if (warn()) { in_args++; num_args--; }\n", "; or "},
+      {"if (args->in_args[0].size > 0) {", "if (num_args > 1) {",
+       "of 1 arguments, it copies ring_ent_in_out"},
+      {"in_args->value, in_args->size)", "in_args[1].value, in_args[1].size)",
+       "of 1 arguments: "},
+      {"in_args->value, in_args->size)", "in_args->value, in_args[1].size)",
+       "what is not followed"},
+      {"in_args->value, in_args->size)", "in_args->value + 8, in_args->size)",
+       "what is not followed"},
+      {"i < numargs", "i + 1 < numargs", "of 2 arguments, it copies op_in"},
+      {"i == numargs - 1 && argpages", "i == 0 && argpages", "with pages"},
+      {"i == numargs - 1 && argpages", "i == numargs - 1", "payload=pages"},
+      {"fuse_copy_folios(cs, arg->size, zeroing)",
+       "fuse_copy_folios(cs, 4096, zeroing)", "what is not followed"},
+      {"arg->value, arg->size)", "arg->value, args->size)",
+       "what is not followed"},
+      {".commit_id = req->in.h.unique", ".commit_id = req->in.h.nodeid",
+       "what is not followed"},
+      {"    .flags = 0,\n", "    .flags = 2,\n", "flags:2"},
+      {"&in_header, sizeof(in_header)", "&in_header, 8",
+       "what is not followed"},
+      {"  in_header = req->in.h;\n", "", "what is not followed"},
+      {"IN_OUT, &in_header", "RING_ENT, &in_header", "ring_ent_in_out=in.h"},
+      {"RING_ENT, &ent_in_out, sizeof(ent_in_out)", "RING_ENT, &cs, sizeof(cs)",
+       "what is not followed"},
+      {"in_args->value, in_args->size)", "((void *)0), in_args->size)",
+       "what is not followed"},
+      // Which case it is is not known.
+      {"(ent, OP, in_args", "(ent, 7, in_args", "; or "},
+      {"  case OP: return", "  case 1 ... 1: return", "it copies"},
+  });
+}
+
+TEST(RingTest, APartThatIsLeftOutIsRefused) {
+  ExpectRefused({
+      {"  return copy_header_to_ring(ent, RING_ENT, &ent_in_out, "
+       "sizeof(ent_in_out));",
+       "  return 0;", "it copies in_out=in.h"},
+      {"  return copy_header_to_ring(ent, RING_ENT, &ent_in_out, "
+       "sizeof(ent_in_out));",
+       "  copy_header_to_ring(ent, RING_ENT, &ent_in_out, "
+       "sizeof(ent_in_out)); return 0;",
+       "; or "},
+      {"  if (offset < 0) return offset;\n",
+       "  if (offset < 0 || warn()) return 0;\n", "; or "},
+  });
+}
+
+TEST(RingTest, ZeroCopyIsToldFromTheOther) {
+  ExpectRefused({
+      {"    ent_in_out.flags |= (1 << 0);\n", "", "by zero copy, it copies"},
+      {"    ent_in_out.flags |= (1 << 0);\n",
+       "    ent_in_out.flags |= (1 << 1);\n", "flags:2"},
+      {"  if (ent->zero_copied) cs->skip_folio_copy = 1;\n", "",
+       "buffer=pages"},
+      // The bits of one byte are told apart.
+      {"  if (ent->zero_copied) cs->skip_folio_copy = 1;\n",
+       "  if (ent->zero_copied) cs->is_uring = 1;\n", "buffer=pages"},
+      {"  if (ent->zero_copied) cs->skip_folio_copy = 1;\n",
+       "  cs->skip_folio_copy = 1;\n", "with pages, it copies"},
+      {"  if (ent->zero_copied) cs->skip_folio_copy = 1;\n",
+       "  cs->skip_folio_copy = warn();\n", "whether it copies the pages"},
+      {"  memset(cs, 0, sizeof(*cs));\n", "", "whether it copies the pages"},
+      {"  memset(cs, 0, sizeof(*cs));\n", "  memset(cs, 0, 8);\n",
+       "whether it copies the pages"},
+      {"  memset(cs, 0, sizeof(*cs));\n", "  memset(cs, 1, sizeof(*cs));\n",
+       "whether it copies the pages"},
+      {"  ent->zero_copied = 1;\n", "", "buffer=pages"},
+      {"fuse_copy_args(&cs,", "fuse_copy_args(ent->cmd,",
+       "whether it copies the pages"},
+      {"  if (err) return err;\n  ent->zero_copied = 1;\n",
+       "  ent->zero_copied = 1;\n", "; or "},
+      {"!ent->queue->zero_copy || !args->zero_copy", "!args->out_pages",
+       "it copies buffer=pages"},
+  });
+}
+
+TEST(RingTest, WhatIsNotFollowedIsRefused) {
+  ExpectRefused({
+      {"  if (req->in.h.unique == 0) return -22;\n", "  look(req);\n",
+       "gives a request to look"},
+      {"  if (req->in.h.unique == 0) return -22;\n", "  look(req->args);\n",
+       "gives a request to look"},
+      {"  if (req->in.h.unique == 0) return -22;\n",
+       "  req->args->in_numargs = 1;\n", "stores in a request"},
+      {"  if (req->in.h.unique == 0) return -22;\n",
+       "  req->in.h.unique = 1;\n", "stores in a request"},
+      {"  if (req->in.h.unique == 0) return -22;\n",
+       "  if (warn()) return copy_to_ring(ent, req);\n", "which calls it"},
+      // What has the entry may change it.
+      {"  int err = import_ubuf(iter);\n",
+       "  int err = import_ubuf(iter);\n  look(ent);\n", "it copies"},
+  });
+}
+
+TEST(RingTest, PartsWithoutTheHeaderAreRefused) {
+  EXPECT_THAT(
+      RowsOf(
+          absl::StrCat(kRing,
+                       "int more(struct fuse_ring_ent *ent, "
+                       "struct fuse_req *req) {"
+                       "  return copy_to_user(ent->payload, req->args, 8); }")),
+      ElementsAre(
+          absl::StrCat(kDerived, kZeroCopy),
+          HasSubstr("more not derived: where a request goes on the "
+                    "ring: it copies some of one, and not its header")));
+}
+
+TEST(RingTest, AStructThatIsNotAsItWasKnownIsRefused) {
+  // The struct as it was, as it is, and the code's names for its fields.
+  using Names = std::vector<std::pair<std::string_view, std::string_view>>;
+  for (const auto &[from, to, names] :
+       std::vector<std::tuple<std::string_view, std::string_view, Names>>{
+           {"in_args[4]", "*in_args", {}},
+           {"u64 unique;", "u64 id;", {{"in.h.unique", "in.h.id"}}},
+           {"*headers;", "*parts;", {{"ent->headers", "ent->parts"}}},
+           {"struct fuse_in_arg { unsigned size;",
+            "struct fuse_in_arg { unsigned bytes;",
+            {{"in_args[0].size", "in_args[0].bytes"},
+             {"in_args->size", "in_args->bytes"}}},
+           {"struct fuse_args *args;", "void *args;", {}}}) {
+    std::string code = std::string(kRing);
+    absl::StrReplaceAll(names, &code);
+    EXPECT_THAT(RowsOf(code, With(kTypes, from, to)),
+                ElementsAre(HasSubstr("not derived")))
+        << from;
+  }
+}
+
+// A bit-field may have room for less than what it is made with.
+TEST(RingTest, ABitFieldHasWhatFitsInIt) {
+  constexpr std::string_view kStart =
+      "  if (req->in.h.unique == 0) return -22;\n";
+  auto with = [&](std::string_view made) {
+    return RowsOf(With(kRing, kStart,
+                       absl::StrCat("  struct { unsigned bit:1; } made = { ",
+                                    made, " };  if (made.bit) return 0;\n")));
+  };
+  EXPECT_THAT(with("0"), ElementsAre(absl::StrCat(kDerived, kZeroCopy)));
+  // 2 is 0 there, so whether it returns is not known.
+  EXPECT_THAT(with("2"), ElementsAre(HasSubstr("; or ")));
+}
+
+}  // namespace
+}  // namespace dcfs

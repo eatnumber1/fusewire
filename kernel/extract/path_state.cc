@@ -15,6 +15,7 @@
 #include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
 #include "absl/strings/str_cat.h"
+#include "absl/strings/str_join.h"
 #include "clang/AST/Decl.h"
 #include "clang/AST/Expr.h"
 
@@ -22,6 +23,11 @@ namespace dcfs {
 namespace {
 
 using Kind = PathValue::Kind;
+
+// Whether `v` leads to memory.
+bool HasBase(const PathValue &v) {
+  return v.kind == Kind::kPointer || v.kind == Kind::kWithin;
+}
 
 // The new names of bases.
 class Names {
@@ -109,7 +115,7 @@ std::string TextOf(const PathBase &b) {
       BitsOf({b.nonzero, b.zeroed, b.allocated, b.counted, b.filled, b.empty,
               b.ended, b.dropped, b.in_file, b.own}),
       ",", b.at.value_or(-1), ",", b.first, ",", b.taken, ",", b.sent_by, ",",
-      from.first, ",", from.second, ";");
+      from.first, ",", from.second, ",", b.field, ";");
 }
 
 std::string TextOf(const std::vector<PathDebt> &debts) {
@@ -143,8 +149,7 @@ absl::btree_set<int> PathState::LocalsFrom(const PathValue &v) const {
   while (!work.empty()) {
     PathValue one = work.back();
     work.pop_back();
-    if ((one.kind != Kind::kPointer && one.kind != Kind::kWithin) ||
-        !IsLocal(one.base) || !found.insert(one.base).second) {
+    if (!HasBase(one) || !IsLocal(one.base) || !found.insert(one.base).second) {
       continue;
     }
     for (const auto &[cell, in] : CellsOf(one.base)) {
@@ -159,6 +164,25 @@ void PathState::DropShared() {
   for (auto &[id, b] : bases) {
     b.zeroed = b.zeroed && b.var != nullptr;
   }
+}
+
+absl::btree_set<int> PathState::Give(const std::vector<PathValue> &arguments) {
+  absl::btree_set<int> given;
+  for (const PathValue &v : arguments) {
+    if (HasBase(v)) {
+      given.insert(v.base);
+    }
+    for (int base : LocalsFrom(v)) {
+      for (const auto &[cell, in] : CellsOf(base)) {
+        if (HasBase(in)) {
+          given.insert(in.base);
+        }
+        cells.erase(cell);
+      }
+      bases.at(base).zeroed = false;
+    }
+  }
+  return given;
 }
 
 PathValue PathState::Get(const clang::Expr *absl_nonnull e) const {
@@ -294,8 +318,8 @@ std::string PathState::Key() const {
   for (const auto &[cell, v] : cells) {
     absl::StrAppend(&key, cell.first, "+", cell.second, "=", TextOf(v));
   }
-  absl::StrAppend(&key, TextOf(stored), TextOf(unfreed),
-                  BitsOf({gave, closed}));
+  absl::StrAppend(&key, absl::StrJoin(copied, ","), TextOf(stored),
+                  TextOf(unfreed), BitsOf({gave, closed}));
   return key;
 }
 

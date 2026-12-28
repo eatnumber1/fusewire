@@ -71,6 +71,7 @@ struct PathBase {
   int sent_by = -1;      // of what such an object sends, that object
   // Where in memory that others have it was loaded from, and the field.
   std::optional<PathCell> from = std::nullopt;
+  // Or, where who runs it names memory, its name.
   std::string field = {};
 };
 
@@ -95,6 +96,7 @@ struct PathState {
   std::vector<PathFrame> frames = {};
   std::vector<PathDebt> stored = {};  // to find a reference for
   std::vector<PathDebt> unfreed = {};
+  std::vector<std::string> copied = {};  // what was copied out, in order
   int next = 0;
   bool gave = false;    // a reference is left with who called
   bool closed = false;  // an object of a file's was dropped
@@ -117,6 +119,10 @@ struct PathState {
   }
   // Forgets what memory that others may have holds.
   void DropShared();
+
+  // The memory that who is given `arguments` has, where what variables of
+  // functions have is no more known.
+  absl::btree_set<int> Give(const std::vector<PathValue> &arguments);
 
   // The value of `e` in the function that runs.
   PathValue Get(const clang::Expr *absl_nonnull e) const;

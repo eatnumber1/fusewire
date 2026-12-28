@@ -29,6 +29,9 @@ using clang::Expr;
 using clang::Stmt;
 using clang::VarDecl;
 
+// The place of the first bit of a struct's first byte, past the end of any.
+constexpr int64_t kBitPlaces = int64_t{1} << 40;
+
 using Variables = absl::flat_hash_set<const VarDecl *>;
 
 // The local scalar that `e` names; null when it names none.
@@ -217,6 +220,27 @@ int64_t OffsetOf(const clang::FieldDecl *absl_nonnull field) {
   return context
       .toCharUnitsFromBits(static_cast<int64_t>(context.getFieldOffset(field)))
       .getQuantity();
+}
+
+int64_t PlaceOf(const clang::FieldDecl *absl_nonnull field) {
+  int64_t place = OffsetOf(field);
+  if (field->isBitField()) {
+    auto bits =
+        static_cast<int64_t>(field->getASTContext().getFieldOffset(field) %
+                             field->getASTContext().getCharWidth());
+    place += (bits + 1) * kBitPlaces;
+  }
+  return place;
+}
+
+bool Overlaps(int64_t to, int64_t size, int64_t place, int64_t pointer) {
+  // A bit-field shares its byte with others, and no other store is of less.
+  if (to >= kBitPlaces) {
+    return to == place || (place < kBitPlaces && to % kBitPlaces >= place &&
+                           to % kBitPlaces < place + pointer);
+  }
+  int64_t at = place >= kBitPlaces ? place % kBitPlaces : place;
+  return at < to + size && at + pointer > to;
 }
 
 std::string NameOfField(const clang::FieldDecl *absl_nonnull field) {

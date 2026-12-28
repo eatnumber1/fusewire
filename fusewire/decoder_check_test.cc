@@ -402,7 +402,7 @@ LineKind KindOfLine(std::string_view line,
        {" consumer modelled: ", " consumer not modelled",
         " not modelled: hand-built request", " incomplete opcodes: ",
         " ops compared with ", " compat unconditional", " compat not derived",
-        " copy#", " copy: ", " reply#", " rule ", " counted "}) {
+        " copy#", " copy: ", " reply#", " rule ", " counted ", " ring fs/"}) {
     if (absl::StrContains(line, known)) {
       return LineKind::kOther;
     }
