@@ -1,0 +1,547 @@
+# fusewire: design
+
+fusewire is a C++ library for writing FUSE file systems on Linux. It speaks the
+kernel's protocol itself, without libfuse, and it holds that protocol against
+the kernel's own source.
+
+This document is the whole design: what each part does, why it is so, how it is
+known to be right, and what is missing. It describes the repository as of
+2026-12-28 (`fab61b7`). [README.md](/README.md) says how to build, test and
+submit. A header has the contract of its class, and wins over this document
+where the two differ.
+
+## 1. Purpose
+
+A FUSE server answers the requests that programs make of its files. fusewire
+does all of that work which is the same for every file system:
+
+- It turns the kernel's bytes into typed requests, and typed results into the
+  kernel's bytes.
+- It runs the threads that take the requests, and ends them.
+- It keeps what the kernel holds a reference to, and lets go when the kernel
+  does.
+- It passes on a signal to the program that waits, as a cancellation.
+
+The file system says what its files are, and nothing about the protocol.
+
+### Goals
+
+1. **Correct against the kernel, not against a manual.** The kernel's source is
+   the specification. What the decoder expects comes from a table that a program
+   derives from `fs/fuse`, for each supported kernel.
+2. **One way to serve.** A file system is a class of C++ coroutines, served over
+   io_uring. russ, 2026-12-27: "Fusewire should become a fuse library for using
+   fuse over io_uring." and "There should not even be library bindings generated
+   that don't use coroutines + io_uring".
+3. **A request that waits holds up no other**, unless the kernel gives no way to
+   avoid it.
+4. **A change of the kernel is noticed.** When a new kernel sends something
+   else, a test fails and says what.
+
+### Not goals
+
+- libfuse's interface, or a fallback to it.
+- CUSE, virtio-fs and DAX. The table leaves their protocols out.
+- A fallback for a kernel without the ring. The start fails and says what is
+  missing.
+- Settings. russ, 2026-12-27: "NO NEW KNOBS". What the library can decide, it
+  decides, and the number of slots is an example.
+
+## 2. Where it stands
+
+There are two servers in the repository, on one decoder and encoder.
+
+| | The loop | The ring |
+| --- | --- | --- |
+| Entry point | `SessionLoop` | `Connection` |
+| Namespace | `dcfs` | `fusewire` |
+| Transport | `/dev/fuse` alone | io_uring, and `/dev/fuse` for the rest |
+| Threads | One | One for each CPU |
+| A file system is | A `RequestHandler`, which replies itself | A `FileSystem`, whose results are the replies |
+| Kernels tested | 6.12, 6.18, 7.3 | 6.18, 7.3 |
+| Used by | dircachefs, and fsgauntlet's example | Tests here only |
+
+The ring server is the design. The loop is what dircachefs runs on today, and it
+goes when nothing uses it. [Section 11](#11-what-is-missing) says what stands
+before that, and [section 12](#12-the-order-of-the-work) proposes an order.
+
+## 3. The parts
+
+```text
+          the kernel's fs/fuse
+      |                          |
+  requests and replies     INIT, forgets, interrupts,
+  (io_uring commands)      notices (/dev/fuse)
+      |                          |
+      v                          v
+  RingSlot                 AnswerInit, DeviceMessages, notices
+      |                          |
+      +---------+----------------+
+                |
+            RingServer      one thread, ring and set of slots for each CPU
+                |
+         FileSystemServer   decodes, finds nodes and files, encodes
+            |        |
+     KernelHolds   fuse_wire
+                |
+            FileSystem      written by the user of the library
+```
+
+`Connection` puts these together, and is all that a server needs to name beside
+its `FileSystem`. The code is in three areas:
+
+| Directory | What it has | Who depends on it |
+| --- | --- | --- |
+| `fusewire/` | The library, its unit tests and its guest tests | Other projects |
+| `kernel/` | What the kernel does: the analysis of its source, and tests of running kernels | Tests and proofs here; dircachefs reads its lists |
+| `proofs/` | Proofs of the decoder and of what the encoders compute | CI |
+
+## 4. The wire format
+
+`fuse_wire` is the one place that reads or writes the structs of
+`<linux/fuse.h>`. It makes no system call and keeps no state, so it can be
+proved, and both servers use it.
+
+**Requests.** `DecodeDeviceMessage` takes a message of `/dev/fuse`.
+`DecodeRingRequest` takes the three parts of a request on the ring: the header,
+the opcode's struct and the payload. Both give a `DecodedRequest`: the header,
+and a variant with one struct for each opcode. Names and data point into the
+message, and nothing is copied.
+
+**It refuses, and does not guess.** A message whose lengths disagree with its
+structs is `EIO`, which no correct kernel causes. One case is let through: when
+an opcode's struct is the last part and is longer than expected, a later kernel
+has added to it, and the known prefix is read. Before a name or data the same
+growth is refused, because the two cannot be told apart.
+
+**Opcodes that are not served.** Locks, `BMAP`, `POLL`, `STATX`, `SYNCFS` and
+unknown opcodes decode to `UnsupportedRequest`, which is answered `ENOSYS`. The
+kernel then stops asking for that operation. For this reason an `ENOSYS` from a
+file system's own method becomes `EOPNOTSUPP` (`ReplyError`): otherwise one
+failure would turn the operation off for the life of the mount.
+
+**Replies.** Each kind has an encoder that returns an array of the exact size.
+`DirentWriter` fills a buffer with directory entries and stops at the first that
+does not fit.
+
+**INIT.** `InitGrants` can grant only what the kernel offered. The file system
+chooses flags and limits (`InitChoice`). `AnswerInit` adds those that the ring
+server depends on: `FUSE_INIT_EXT`, `FUSE_OVER_IO_URING` and
+`FUSE_PARALLEL_DIROPS`. The kernel's own request timeout is never asked for.
+
+**The version.** The library is compiled against one pinned header, protocol
+7.46. `fuse_layout_test` compares what it uses of that header with the header of
+each supported kernel.
+
+## 5. Serving over the ring
+
+### What goes which way
+
+The ring carries only what awaits a reply. The kernel still uses `/dev/fuse` for
+the rest, so the server reads both.
+
+| What | Way |
+| --- | --- |
+| The first exchange, INIT | `/dev/fuse` |
+| Requests and their replies | The ring |
+| Forgets | `/dev/fuse`, but for one that the kernel sends as a request, when it could not use an entry of a `READDIRPLUS` |
+| Interrupts | `/dev/fuse` |
+| Notices from the server to the kernel | `/dev/fuse` |
+
+### The start
+
+1. `RequireKernelRing` reads the kernel's switch `enable_uring`. It is off by
+   default. fusewire never turns it on, because it is the whole machine's
+   (russ, 2026-12-27: "no, don't override this if it's off"). The error says
+   what the administrator can do. This comes before the mount, because the
+   kernel reads the switch when it sends INIT.
+2. The caller opens `/dev/fuse` and mounts it, best where no other program sees
+   the mount yet.
+3. `Connection::Start` finds the connection's number, opens its `abort` file,
+   answers INIT, plans the threads and starts them. It returns when each queue
+   of the kernel has its slots. The kernel holds every request back until then.
+4. The caller shows the mount to others and calls `Connection::Serve`.
+
+A start that fails ends the connection, so no program is left waiting.
+
+### Threads, queues and slots
+
+The kernel has one queue for each CPU that the machine can have, and puts a
+request on the queue of the CPU that the program ran on. `PlanRingThreads` makes
+one thread for each CPU that the process may use, fixed to that CPU. The queue
+of any other CPU goes to the thread with the nearest number.
+
+A `RingSlot` is memory for one request at a time, and its reply is written over
+the request. Each slot has one coroutine, which hands the slot to the kernel,
+serves what comes, and replies. The reply and the wait for the next request are
+one command.
+
+Each queue starts with 32 slots (`kSlotsOfQueue`). A slot is busy until its
+request is answered, also while the coroutine waits. With a fixed number of
+slots a queue could stop for ever. Suppose that 32 requests each wait for a
+33rd, as requests for a file lock would wait for its unlock (locks are not
+served yet). The 33rd has no slot to arrive in, so none of them is ever
+answered.
+
+So when all slots of a queue are busy, the thread adds one. The library sets no
+upper bound, because any bound brings that case back. What bounds the number is
+how many requests of that CPU are served at once: beyond the first 32, a queue
+has at most one slot more than the most it ever served together. No slot is
+taken away before the connection ends.
+
+A larger start would need fewer additions, and costs memory. 31 slots that were
+never used took about 120 KiB for each CPU, with buffers of 1 MiB (Linux
+6.18.68, 2026-12-27). A slot that was used keeps the memory of its largest
+request or reply, so up to 1 MiB with such buffers.
+
+The kernel does not look for a waiting request when a slot is added, only when
+one is answered. So the thread has the kernel send a request of its own to the
+new slot, with `FUSE_NOTIFY_RETRIEVE` of no bytes (`TakeWaitingRequest`). That
+needs a regular file. Two cases remain where a request waits until another is
+answered:
+
+- Every request that the queue serves is about a directory.
+- The queue is that of a CPU which the process may not use.
+
+**A request stays on one thread.** A coroutine runs only on the thread that its
+request came to, and that thread is fixed to its CPU. A call on the `ThreadPool`
+runs on another thread, but its answer comes back through the first thread's
+`co::Inbox`, and the coroutine goes on there. So the reply goes over the ring
+that the request came on. The kernel needs that too: a slot belongs to one queue
+and was handed over on one ring. The program that waits for the reply may have
+moved to another CPU meanwhile, which changes nothing here.
+
+### The life of a request
+
+1. The kernel writes the request into a slot and completes its command. The
+   thread's `Ring::RunOnce` runs the slot's coroutine.
+2. If the file system asks for it (`ForgetsFirst`), every forget that is on
+   `/dev/fuse` is served first ([below](#forgets-and-their-order)).
+3. `FileSystemServer` decodes it, and finds the node and the open file that it
+   names. A number that the server does not hold is `ESTALE` or `EBADF`, and no
+   method is called.
+4. The method runs, on the thread that the request came to, and must not block
+   that thread. It awaits io_uring operations, or calls on the `ThreadPool`.
+5. The result is checked, recorded and encoded into the slot, and sent.
+
+### Forgets and their order
+
+A forget says that the kernel has dropped its references to a node. It comes
+over `/dev/fuse` and requests come over the ring, so nothing keeps the two in
+order. The kernel can queue a forget, then send a request, and the server can
+see the request first.
+
+Most file systems do not notice: a node lives a moment longer. It matters where
+a forget changes what a later request sees. dircachefs is the example. It keeps
+a removed file that is still in use under a hidden name, and removes that name
+at the forget. That moves the directory's change time. A program that asks for
+the time after the forget would see the old time, and then see it move although
+nothing happened.
+
+`ForgetsFirst` is asked before each request. If it says yes, the thread first
+reads and serves every forget that waits on `/dev/fuse`, and then the request.
+That costs each request at least one system call, under a lock that all threads
+share. So a file system says yes only while it has something that a forget would
+change.
+
+### Who owns what
+
+The kernel names nodes and open files by number and holds references to them.
+`KernelHolds` is the server's side of those references. It keeps a `shared_ptr`
+to each `Node` with the count of its lookups, and a `unique_ptr` to each
+`OpenFile`. Three rules follow from what the kernel does:
+
+- **Recorded before the reply.** The kernel may forget a node on another thread
+  before the coroutine that replied goes on. So a lookup is counted, and an open
+  file recorded, before the reply is sent.
+- **Refused if the kernel would refuse it.** The kernel drops an entry with, for
+  example, an invalid type, and sends no forget. The node would stay for ever.
+  The server checks for that and answers `EIO`.
+- **Asked for again by number.** An NFS client's handle outlives the node. The
+  kernel then looks up `.` of a number that it no longer holds, which goes to
+  `FileSystem::LookupId`.
+
+A method gets a `Node &` or an `OpenFile &`, never a number to look up. A node
+stays until the coroutine has ended, even if the kernel forgets it meanwhile. An
+open file stays until its `Release`, which gets the file back, because closing
+may have to wait and a destructor may not.
+
+### Interrupts
+
+A signal to a program that waits becomes a `FUSE_INTERRUPT`, which names the
+request but not its CPU. The thread that reads the device tells all threads. The
+one that has the request cancels its coroutine: what it awaits gives
+`ECANCELED`, and if it returns that, the program gets `EINTR`. A cancellation
+asks for an early end and drops nothing. A change that is made has to be
+answered as made, so what follows it is `co::Shielded`.
+
+### The end
+
+The kernel holds the device open through each slot, so closing it ends nothing.
+An unmount ends the connection, and so does writing to its `abort` file.
+`Connection::Serve` waits for the end, or for its `stop` descriptor, and then
+aborts. A thread that fails aborts too, because programs would wait for its
+queue for ever. The first thread that sees the end has all of them cancel what
+they still serve. `Serve` returns the first failure.
+
+Only the kernel can end a slot's command. So the threads are joined only once
+the connection has ended or is about to. If a thread's ring itself fails, the
+memory of its slots is leaked on purpose, because the kernel may still write to
+it.
+
+### Locks
+
+Coroutines of one thread never run at once, and none holds a lock while it
+waits. These locks are shared by threads:
+
+| Lock | Guards | May then take |
+| --- | --- | --- |
+| `DeviceMessages` | The read of `/dev/fuse`, until its message is served | Those of `RingServer` and `KernelHolds` |
+| `RingServer` | The list of threads | That of a thread's `Lane` |
+| `Lane` | Interrupts for one thread | None |
+| `KernelHolds` | The nodes and open files of the connection | None |
+| `Connection` | The first failure | None |
+
+A node may be destroyed on the thread that reads the forgets, while that thread
+has the lock of `DeviceMessages`. So the destructor of a `Node` must not block.
+
+## 6. The interface of a file system
+
+`FileSystem` has one coroutine for each operation. The result is the reply, and
+an error status is the program's errno. A directory read is a generator, which
+stops when the reply is full.
+
+```c++
+co::Co<absl::StatusOr<size_t>> Read(const Header &header, OpenFile &file,
+                                    const dcfs::ReadRequest &request,
+                                    std::span<char> out) override;
+```
+
+Every method is pure virtual. A file system that lacks an operation says so, and
+an operation that the library gains later is a compile error and no silent
+default.
+
+The methods run on all threads at once, so shared state in a file system needs
+its own locks. Lookups in one directory run at the same time too.
+
+Beside its replies a file system may tell the kernel something of its own accord
+(`notices.h`). Today that is `DropAttributes` alone. A notice belongs there only
+if the kernel carries it out without a lock that the program of a waiting
+request can hold. Otherwise the notice and the reply would wait for each other.
+
+`Caller` says who sent a request. The kernel sends a uid, a gid and a thread id.
+Groups, capabilities and the user namespace come from `/proc`, and only until
+the reply, since the thread goes on then. Where `/proc` cannot say, the answer
+is the safe one: no more than the caller has. Those reads are ordinary system
+calls, so a coroutine makes them on the pool.
+
+## 7. The loop on `/dev/fuse`
+
+`SessionLoop` reads one message at a time on one thread, and a `RequestHandler`
+answers it through a `FuseRequest`, which sees to it that each request gets one
+reply. While a request is served, the loop looks for its interrupt by reading
+ahead at the points where the handler asks (`Interrupts`). `fuse_mount`,
+`kernel_cache`, `interrupts` and `proc_dir` were made for it, and `Caller` uses
+`proc_dir` as well.
+
+It has what dircachefs needs and the ring server does not have: a signal set
+that ends it between two requests, work of the daemon's own between requests,
+more descriptors to wait for, and `Killed`, which says whether a signal ends the
+program that waits.
+
+## 8. What the kernel does
+
+The decoder is written by hand. What it is held against is not.
+
+### The table
+
+`kernel/extract` is a static analysis on Clang. It reads the C source of
+`fs/fuse`, as the kernel's own build compiles it, and derives:
+
+- each shape of request that the kernel can send, with the opcode, the sizes and
+  the conditions;
+- that a request is copied whole, to `/dev/fuse` and to the ring
+  ([copies.md](/kernel/extract/copies.md)), and where each part of it goes on
+  the ring;
+- each condition that the kernel puts on a reply, and what follows from it;
+- which opcodes the kernel declares, and what changed from the kernel before.
+
+The result is [table.txt](/kernel/extract/table.txt), one block for each kernel,
+generated and checked in. `table_check_test` fails when it is not what the
+kernels give, byte for byte.
+
+**It refuses, and does not guess.** What the analysis cannot follow is a row of
+[refusals.txt](/kernel/extract/refusals.txt) with the reason. There are none on
+the three kernels, and no row lacks its opcode, so the rows of an opcode are all
+of its shapes. Each kind of C that the analysis knows is listed
+(`kinds.cc`), and a function with another kind is refused.
+
+**What a person read is marked.** Some facts are in functions that the analysis
+does not follow. They are in
+[user_memory_read.txt](/kernel/extract/user_memory_read.txt) and
+[reply_rules_read.txt](/kernel/extract/reply_rules_read.txt), each with a digest
+of the text that was read. When a kernel changes that text, the build fails
+until somebody reads it again. The header of the table lists what is taken for
+granted. The lists are to shrink: russ wants the analysis "to be complete, and
+as future-proof as possible" (2026-12-28).
+
+### The running kernels
+
+The source says what a kernel can send. Tests in guests say what it does:
+
+- `kernel/facts` has tests of the behaviour that fusewire and dircachefs rely
+  on, such as when an interrupt is sent. A comment in the code names the test
+  that holds its claim, after `Pinned:`.
+- `kernel/observed` has the shapes of the requests that the kernels were seen to
+  send over `/dev/fuse`. A test checks that the table explains each one. This
+  audits the analysis by something that shares no code with it.
+
+## 9. How it is known to be right
+
+| Claim | Evidence | Limit |
+| --- | --- | --- |
+| The table is what the kernels' source says | `table_check_test`, and refusals in place of guesses | What the table's header takes for granted |
+| The table misses no shape that was seen | `observed_check_test` | Requests that the scenario makes, over `/dev/fuse` |
+| The decoder accepts and refuses as the table says | A proof for each of 41 opcodes, for the device and for the ring | Names and data up to 255 bytes, 4 forgets in a batch |
+| No opcode is served without a proof | `shapes_test`; [unproved.txt](/proofs/unproved.txt) is empty | |
+| Reply headers, INIT and directory entries are what the kernels take | Proofs of the encoders | A field that is only copied is a unit test's |
+| The proofs can fail | A planted mistake that the tool must find, for each kind | The kinds that were thought of |
+| The ring's splitting is as decoded | `ring_split_test` against the table's `ring` rows | |
+| The ring server works with a real kernel | `ring_connection_test`, `held_nodes_test` in guests with 6.18 and 7.3 | The cases that were written |
+| The tests reach the code | CI's `coverage`, with a floor that only rises | `fusewire/` only |
+
+The proofs are of functions without threads. **Nothing proves or models the
+concurrency of the ring server**: the order of forgets and replies, the end of a
+connection, and the slots that are added. That rests on review, on guest tests
+of single cases and on the lock annotations that Clang checks.
+
+CI runs everything with the address and undefined-behaviour sanitizers too,
+except the proofs and what needs Clang's libraries. It has no run with the
+thread sanitizer.
+
+## 10. The projects around it
+
+```text
+  dircachefs     fsgauntlet's example     refold (planned)
+        \               |                /
+                    fusewire
+                   /        \
+             ringwork -----> bedrock
+```
+
+| Project | What fusewire takes from it, or gives to it |
+| --- | --- |
+| [bedrock](https://github.com/eatnumber1/bedrock) | System calls, statuses, threads, the compiler, the lint, the proof rules, the guests and their kernels, the shared rules |
+| [ringwork](https://github.com/eatnumber1/ringwork) | Coroutines, the ring of a thread, the pool, cancellation |
+| [dircachefs](https://github.com/eatnumber1/dircachefs) | Uses the loop, the decoder and the lists of facts. It has to say how it meets each reply rule of the table. Gives fusewire's own build the kernels to analyse and Clang's libraries |
+| [fsgauntlet](https://github.com/eatnumber1/fsgauntlet) | Uses the loop in its example. Gives the rule for a guest test of a file system |
+| [refold](https://github.com/eatnumber1/refold) | Plans a read-only daemon on fusewire, and lists what it lacks |
+| groundrules | Part of bedrock since 2026-12-28 |
+
+dircachefs and fsgauntlet depend on fusewire, and fusewire's build on them. That
+is no cycle for a user: both are dev dependencies, and a project that uses
+fusewire gets neither. For fusewire it means that each pin names an older commit
+of the other, and that the analysed kernels (dircachefs's) and the guests'
+kernels (bedrock's) are pinned in two places.
+
+What is useful to more than one project goes to bedrock. What knows about FUSE
+stays here.
+
+A change of an interface here reaches a project only when it moves its pin. So
+an interface can change in one commit, without a period in which both forms
+work.
+
+### Kernels
+
+6.12.122, 6.18.68 and 7.3.9 are analysed and tested. The ring exists from 6.14
+on. 6.18 is the oldest kernel that it is tested on, and becomes the minimum when
+dircachefs moves to the ring (russ's choice, 2026-12-27; dircachefs's row
+F1431). 6.12 stays until then, for the loop.
+
+To add a kernel or move to a later release:
+
+1. Move the pins: the header here, the source in dircachefs, the guest in
+   bedrock.
+2. Build the rows. Read again each function whose digest changed.
+3. Regenerate the table with `bazel run //kernel/rows:table_regen`, and read the
+   difference. The row `ops compared with` names new opcodes.
+4. Run the guest tests. A fact that no longer holds fails by its name.
+
+## 11. What is missing
+
+### Before dircachefs can move to the ring
+
+dircachefs will be the first real user. Its move is planned and has not started.
+What the ring server lacks for it is not all known until it is tried. These are
+the differences that the code shows:
+
+- **`Killed`.** The loop can say whether a signal ends the program. The ring
+  server only cancels.
+- **Forks.** A `fork` while another thread is inside a read of `/dev/fuse` can
+  lose the request, because the kernel does not pin the page against the copy
+  (dircachefs's row F3117, seen in 7 of 100 runs of a test's own server on
+  Linux 7.3.9). `DeviceMessages` reads into ordinary private memory, and so do
+  the slots. A process that forks and serves needs those buffers in a shared
+  mapping, or left out of the fork. That the slots are affected in the same way
+  is likely, since the kernel copies to them with the same functions, but it was
+  not tested.
+- **Notices beyond `DropAttributes`.** Those that take locks need a queue, and a
+  thread that serves no request to send them. This is to be built when a file
+  system needs one.
+
+### For any file system but dcfs
+
+- **Names.** `fuse_wire` and the loop are in the namespace `dcfs`, and
+  `kFuseMountType` is `fuse.dcfs`. The ring server's interface shows `dcfs`
+  types to its users.
+- **The mount.** `Connection` takes a mount that the caller made. The library
+  has the data of the `mount(2)` for the loop, and no call that opens, mounts
+  and starts.
+- **Root.** `ConnectionAbort::Open` mounts fusectl for itself, which takes
+  `CAP_SYS_ADMIN` in the initial user namespace. dcfs runs as root. refold is to
+  run as any user, and cannot use the ring server as it is.
+- **Open flags.** The reply to an open carries passthrough and "no flush", and
+  not `FOPEN_KEEP_CACHE`, which refold wants.
+- **`STATX`** is not served, so no file has a birth time.
+
+### In the ring server
+
+- **The lock of `KernelHolds`** is one for the whole connection, and almost
+  every request takes it. What it costs with many CPUs is not measured.
+- **Directory requests that wait for each other.** The first case of
+  [section 5](#threads-queues-and-slots) has to be closed before a file system
+  has a lookup wait for another request.
+- **A lost interrupt.** The work on dircachefs reports a fault in the kernel by
+  which an interrupt can be lost. The program then waits for the whole of its
+  request. No test here shows it.
+- **A model.** The concurrency has none, as section 9 says. The order of
+  lookups, replies and forgets, and the end of a connection, are small enough
+  for one.
+
+### In the table
+
+The next facts to derive are whether a request can be interrupted and gets a
+reply, what a reply obliges the kernel to send later, what follows an `ENOSYS`,
+the INIT flags, and the locks that are held while a request waits. The
+obligations are the kernel's side of what `KernelHolds` keeps, so a change of
+`Entry`, `Opened`, `Created` or `KernelHolds` should wait for them or be agreed
+with whoever derives them.
+
+## 12. The order of the work
+
+russ agreed to this order on 2026-12-28. It puts first what the first user
+needs, and last what can go only after that user has moved.
+
+1. Give the ring server a model, close the fork hazard, and let a request about
+   a directory be served however many wait. These are easier while nothing
+   depends on the ring server.
+2. Move fsgauntlet's example into this repository and write it anew for the
+   ring (russ, 2026-12-28). It is a small file system with real test suites, so
+   it shows what is missing before dircachefs meets it. It also gives the ring
+   server the tests of xfstests and the others.
+3. Move dircachefs, and measure the lock of `KernelHolds` with it.
+4. Remove the loop and what only it uses, and with it Linux 6.12. Its tests of
+   bedrock's `TerminationFlag` move to bedrock first.
+5. Rename what is left of `dcfs` to `fusewire`, in one change.
+6. Lift what stops refold: a mount type of its own, a server without root, and
+   the open flags.
