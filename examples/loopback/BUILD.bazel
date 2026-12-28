@@ -5,6 +5,7 @@
 # whose rules come from a dev dependency, so another module cannot load that
 # package.
 load("@bedrock//tools:style_checks.bzl", "style_findings_here")
+load("@bedrock//tools/bounded:bounded_work.bzl", "bounded_work_test")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
 
 package(default_testonly = 1)
@@ -84,16 +85,17 @@ cc_library(
     ],
 )
 
-cc_binary(
-    name = "loopback",
+# All of the program but its main.
+cc_library(
+    name = "serve",
     srcs = [
-        "main.cc",
         "mount_request.cc",
-        "mount_request.h",
         "serve.cc",
+    ],
+    hdrs = [
+        "mount_request.h",
         "serve.h",
     ],
-    visibility = ["//visibility:public"],
     deps = [
         ":file_system",
         ":source_handles",
@@ -106,13 +108,24 @@ cc_binary(
         "@absl//absl/status:status_macros",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
-        "@absl//absl/strings:str_format",
         "@bedrock//bedrock:fork_split",
         "@bedrock//bedrock:proc_file",
-        "@bedrock//bedrock:span_of",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock:syscalls_process",
+    ],
+)
+
+cc_binary(
+    name = "loopback",
+    srcs = ["main.cc"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":serve",
+        "@absl//absl/status",
+        "@absl//absl/status:status_macros",
+        "@absl//absl/strings:str_format",
+        "@bedrock//bedrock:span_of",
     ],
 )
 
@@ -132,6 +145,15 @@ cc_test(
         "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
+)
+
+bounded_work_test(
+    name = "bounded_work_test",
+    calls = [
+        "//fusewire:work.txt",
+        "@ringwork//ringwork:work.txt",
+    ],
+    dep = ":serve",
 )
 
 # Last: it takes the targets declared above it.

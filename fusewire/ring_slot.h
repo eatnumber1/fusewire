@@ -21,15 +21,15 @@ namespace fusewire {
 
 class RingSlot;
 
-// What answers the requests of a connection.
-class RequestServer {
+// What answers the requests that slots get.
+class SlotServer {
  public:
-  RequestServer() = default;
-  RequestServer(const RequestServer &) = delete;
-  RequestServer &operator=(const RequestServer &) = delete;
-  RequestServer(RequestServer &&) = delete;
-  RequestServer &operator=(RequestServer &&) = delete;
-  virtual ~RequestServer();
+  SlotServer() = default;
+  SlotServer(const SlotServer &) = delete;
+  SlotServer &operator=(const SlotServer &) = delete;
+  SlotServer(SlotServer &&) = delete;
+  SlotServer &operator=(SlotServer &&) = delete;
+  virtual ~SlotServer();
 
   // Writes the reply to the request in `slot` over its `reply_payload()`, and
   // returns its size; or an error, whose errno the program gets
@@ -43,6 +43,16 @@ class RequestServer {
   // co::Shielded. Linux v6.18 says nothing of a signal from before the request
   // is sent, so a program may still wait for the whole of it.
   virtual co::Co<absl::StatusOr<size_t>> Serve(RingSlot &slot) = 0;
+};
+
+// What answers all requests of a connection, also those that come beside the
+// slots.
+class RequestServer : public SlotServer {
+ public:
+  // Declared again so that a call of it can't lead to AfterForgets, which is
+  // no RequestServer. The proof that coroutines do bounded work
+  // (@bedrock//tools/bounded) would see one in another without end.
+  co::Co<absl::StatusOr<size_t>> Serve(RingSlot &slot) override = 0;
 
   // The kernel has dropped `forgets`: it no longer counts these lookups of
   // these nodes. It may say so before the coroutine that replied with the
@@ -60,7 +70,7 @@ class RequestServer {
   // kernel queued before it. They come another way, so it may pass them. Asked
   // on the request's thread before Serve. One that is cancelled meanwhile is
   // served at once.
-  virtual bool ForgetsFirst(const RingSlot & /*slot*/) const { return false; }
+  virtual bool ForgetsFirst(const RingSlot &slot) const;
 };
 
 // Memory that the kernel puts one request at a time into and takes its reply
@@ -107,7 +117,7 @@ class RingSlot {
   // FUSE_NOTIFY_REPLY itself, which only a TakeWaitingRequest asks for. Returns
   // how the last command ended. `server` and this outlive the co::Request that
   // runs it.
-  co::Co<absl::Status> Serve(RequestServer &server);
+  co::Co<absl::Status> Serve(SlotServer &server);
 
   // Cancels the server's coroutine if Serve waits for one that answers the
   // request `unique`, and otherwise does nothing. On the thread of Serve, and

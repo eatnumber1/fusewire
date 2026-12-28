@@ -762,17 +762,6 @@ TEST_F(RingConnectionTest, AnUnmountEndsTheConnectionAndItsThreads) {
   connection_.reset();
 }
 
-// Serves nothing.
-class NoServer final : public RequestServer {
- public:
-  co::Co<absl::StatusOr<size_t>> Serve(RingSlot &) override {
-    co_return bedrock::ErrnoToStatus(ENOSYS, "nothing is served");
-  }
-  co::Co<absl::Status> Forget(std::span<const dcfs::ForgetOne>) override {
-    co_return absl::OkStatus();
-  }
-};
-
 // Has the kernel send `device` a request of OwnRequests, and crashes when it is
 // there. It has no ring, whose threads would answer the request too soon. That
 // a ring does not outlive a crash is for ringwork's tests.
@@ -794,8 +783,7 @@ absl::Status CrashWithARequestOfItsOwn(const bedrock::FileDescriptor &device,
   std::array<struct iovec, 1> parts = {
       iovec{.iov_base = &init, .iov_len = sizeof(init)}};
   RETURN_IF_ERROR(dcfs::WriteFuseDevice(device, parts));
-  NoServer server;
-  OwnRequests requests(server, mount);
+  OwnRequests requests(mount);
   RETURN_IF_ERROR(requests.Ask(cpu));
   RETURN_IF_ERROR(dcfs::ReadFuseDevice(device, buffer).status());
   std::abort();
@@ -832,8 +820,7 @@ TEST(OwnRequestsTest, AServerThatCrashesAsItServesOneEndsTheConnection) {
 }
 
 TEST(OwnRequestsTest, AskForACpuThatTheProcessMayNotUseIsEinval) {
-  NoServer server;
-  OwnRequests requests(server, 0);
+  OwnRequests requests(0);
   // No machine that runs this has the last CPU that a mask can name.
   EXPECT_THAT(bedrock::GetErrnoFromStatus(requests.Ask(CPU_SETSIZE - 1)),
               IsOkAndHolds(EINVAL));

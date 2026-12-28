@@ -492,6 +492,7 @@ The source says what a kernel can send. Tests in guests say what it does:
 | The ring's splitting is as decoded | `ring_split_test` against the table's `ring` rows | |
 | The ring server works with a real kernel | `ring_connection_test`, `held_nodes_test` in guests with 6.14 to 6.18 and 7.3 | The cases that were written |
 | Threads, slots, interrupts, forgets and the end go right in every order | [Models](/formal/README.md) in TLA+, each shown to find mistakes that are planted | 2 threads, 3 requests; nothing compares a model with the code |
+| No coroutine of a ring thread computes for long | [`bounded_work_test`](/examples/loopback/BUILD.bazel) proves it of the loopback's optimized code; [`request_work_test`](/fusewire/request_work_test.cc) counts the work of a message with many forgets | The lines of [work.txt](/fusewire/work.txt), and of ringwork's, are taken for granted |
 | The tests reach the code | CI's `coverage`, with a floor that only rises | `fusewire/` only |
 
 The proofs are of functions without threads. **No proof is of the concurrency of
@@ -599,6 +600,14 @@ the differences that the code shows:
 - **The locks of `KernelHolds`.** Almost every request takes one of the 64 that
   its nodes have. On 4 CPUs a server without any table was at most 5% faster.
   What they cost with many CPUs is not measured.
+- **Work that grows with the slots.** A thread that reads an interrupt looks at
+  every slot of every thread, and reads up to 64 interrupts before its other
+  requests get a turn. `work.txt` takes that for granted. An index of the
+  requests has to find one that its slot's thread has not seen yet, so it needs
+  a change of the model too. A thread also looks at each of its own slots
+  whenever it has run what was ready (`Lane::Ended`, `Lane::AddFreeSlots`) and
+  for each interrupt (`Lane::HandleInterrupts`). Those are in no coroutine, so
+  `bounded_work_test` does not see them.
 - **A lost interrupt.** The work on dircachefs reports a fault in the kernel by
   which an interrupt can be lost. The program then waits for the whole of its
   request. No test here shows it.

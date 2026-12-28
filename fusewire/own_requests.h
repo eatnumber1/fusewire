@@ -10,14 +10,12 @@
 #include <cstddef>
 #include <list>
 #include <optional>
-#include <span>
 
 #include "absl/base/thread_annotations.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/synchronization/mutex.h"
 #include "bedrock/thread.h"
-#include "fusewire/fuse_wire.h"
 #include "fusewire/ring_slot.h"
 #include "ringwork/co.h"
 #include "ringwork/inbox.h"
@@ -27,24 +25,23 @@ namespace fusewire {
 // clang needs it for the `!mutex_` of an annotation.
 using co::operator!;
 
-// `server`, with requests of our own that it does not see. Each is a
+// Requests of our own, which the file system does not see. Each is a
 // FUSE_STATFS for ustat(2), the one call that reaches a mount by number: a path
 // or a descriptor would have to be found, and would keep the mount busy. It
 // waits while something holds the mount's superblock for itself, as a remount
-// does. On any thread. `server` outlives this.
-class OwnRequests final : public RequestServer {
+// does. On any thread.
+class OwnRequests {
  public:
   // `mount` is the st_dev of the mount's files. The mount was made in the pid
   // namespace of this process: that is whose ids its requests have.
-  OwnRequests(RequestServer &server, dev_t mount)
-      : server_(server), mount_(mount) {}
+  explicit OwnRequests(dev_t mount) : mount_(mount) {}
   OwnRequests(const OwnRequests &) = delete;
   OwnRequests &operator=(const OwnRequests &) = delete;
   OwnRequests(OwnRequests &&) = delete;
   OwnRequests &operator=(OwnRequests &&) = delete;
   // Waits until each request is answered, which the end of the connection does
   // too.
-  ~OwnRequests() override = default;
+  ~OwnRequests() = default;
 
   // Has the kernel send a request to the queue of `cpu`, and does not wait for
   // it. When it comes, it is answered at once. EINVAL when this process may not
@@ -53,13 +50,11 @@ class OwnRequests final : public RequestServer {
   // mount.fuse(8)).
   absl::Status Ask(int cpu) ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_);
 
-  // Answers a request of our own, and has the server answer any other.
-  [[clang::coro_wrapper]] co::Co<absl::StatusOr<size_t>> Serve(
-      RingSlot &slot) override ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_);
-  [[clang::coro_wrapper]] co::Co<absl::Status> Forget(
-      std::span<const dcfs::ForgetOne> forgets) override {
-    return server_.Forget(forgets);
-  }
+  // Whether `request` is one of our own.
+  bool IsOurs(const fuse_in_header &request)
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_);
+  // Answers such a request, as RequestServer::Serve does.
+  static co::Co<absl::StatusOr<size_t>> Answer(RingSlot &slot);
 
  private:
   // A thread that waits for one call, which a process of its own makes
@@ -75,10 +70,7 @@ class OwnRequests final : public RequestServer {
 
   // What the thread of `caller` does.
   void Call(Caller &caller) ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_);
-  bool IsOurs(const fuse_in_header &request)
-      ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_);
 
-  RequestServer &server_;
   const dev_t mount_;
   absl::Mutex mutex_;
   // Last: its threads use the members above. Those that have ended go with the

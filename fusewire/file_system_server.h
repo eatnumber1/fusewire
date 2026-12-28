@@ -24,6 +24,7 @@
 #include <variant>
 #include <vector>
 
+#include "absl/base/attributes.h"
 #include "absl/base/nullability.h"
 #include "absl/status/status.h"
 #include "absl/status/status_macros.h"
@@ -73,10 +74,11 @@ class FileSystemServer final : public RequestServer {
   }
   co::Co<absl::Status> Forget(
       std::span<const dcfs::ForgetOne> forgets) override {
-    // Those that nobody else uses are destroyed as this ends.
-    std::vector<NodeRef<Node>> gone = holds_.Forget(forgets);
+    Gone gone(holds_, forgets);
     if constexpr (HasForgotten<F>) {
-      if (!gone.empty()) co_return co_await file_system_.Forgotten(gone);
+      if (!gone.nodes().empty()) {
+        co_return co_await file_system_.Forgotten(gone.nodes());
+      }
     }
     co_return absl::OkStatus();
   }
@@ -91,6 +93,23 @@ class FileSystemServer final : public RequestServer {
 
  private:
   using Holds = KernelHolds<Node, OpenFile>;
+  // The nodes that the kernel holds no more after `forgets`. Those that nobody
+  // else uses are destroyed as this ends, which has a name for work.txt.
+  class Gone {
+   public:
+    Gone(Holds &holds, std::span<const dcfs::ForgetOne> forgets)
+        : nodes_(holds.Forget(forgets)) {}
+    Gone(const Gone &) = delete;
+    Gone &operator=(const Gone &) = delete;
+    Gone(Gone &&) = delete;
+    Gone &operator=(Gone &&) = delete;
+    ABSL_ATTRIBUTE_NOINLINE ~Gone() = default;
+
+    const std::vector<NodeRef<Node>> &nodes() const { return nodes_; }
+
+   private:
+    std::vector<NodeRef<Node>> nodes_;
+  };
   static auto HeaderBytes(const RingSlot &slot) {
     return std::bit_cast<std::array<char, sizeof(fuse_in_header)>>(
         slot.header());
