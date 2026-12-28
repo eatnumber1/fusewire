@@ -87,15 +87,23 @@ bool Leaves(const Stmt *absl_nonnull use) {
 }
 
 // Whether `use` is the address of a header that is given to fuse_copy_one,
-// whose row `whole` says what it does with it.
+// whose row `whole` says what it does with it, or that copy_to_user, which
+// changes nothing there, copies from.
 bool IsCopied(const Stmt *absl_nonnull use, const clang::ParentMap &parents) {
   const auto *address = llvm::dyn_cast<clang::UnaryOperator>(use);
   if (address == nullptr || address->getOpcode() != clang::UO_AddrOf) {
     return false;
   }
-  const FunctionDecl *callee = CalleeOf(parents.getParentIgnoreParenImpCasts(
-      const_cast<clang::UnaryOperator *>(address)));
-  return callee != nullptr && NameOf(callee) == "fuse_copy_one";
+  const Stmt *parent = parents.getParentIgnoreParenImpCasts(
+      const_cast<clang::UnaryOperator *>(address));
+  const FunctionDecl *callee = CalleeOf(parent);
+  if (callee == nullptr) {
+    return false;
+  }
+  const auto *call = llvm::dyn_cast<clang::CallExpr>(parent);
+  return NameOf(callee) == "fuse_copy_one" ||
+         (NameOf(callee) == "copy_to_user" && call->getNumArgs() > 1 &&
+          call->getArg(1)->IgnoreParenImpCasts() == address);
 }
 
 // ---- How long a request says that it is ----

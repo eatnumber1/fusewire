@@ -41,18 +41,21 @@ using clang::VarDecl;
 constexpr std::string_view kHeader = "include/uapi/linux/fuse.h";
 // Where the daemon reads, writes and asks of /dev/fuse.
 constexpr std::string_view kDevice = "fs/fuse/dev.c:";
-// The structs of that header whose names end in neither `_in`, which the kernel
-// writes, nor `_out`; and whether the daemon writes one.
+// The structs of that header whose names do not say who writes them, as `_in`
+// does of the kernel but for an ioctl's, and `_out` of the daemon; and whether
+// the daemon writes one.
 struct Record {
   std::string_view name;
   bool is_said;
 };
 constexpr auto kRecords = std::to_array<Record>({
     {.name = "fuse_attr", .is_said = true},
-    {.name = "fuse_backing_map", .is_said = true},  // an ioctl's
+    {.name = "fuse_backing_create_in", .is_said = true},  // an ioctl's
+    {.name = "fuse_backing_map", .is_said = true},        // an ioctl's
     {.name = "fuse_dirent", .is_said = true},
     {.name = "fuse_direntplus", .is_said = true},
     {.name = "fuse_ext_header", .is_said = false},
+    {.name = "fuse_extent", .is_said = true},
     {.name = "fuse_file_lock", .is_said = true},
     {.name = "fuse_forget_one", .is_said = false},
     {.name = "fuse_in_header", .is_said = false},
@@ -80,6 +83,39 @@ std::optional<bool> IsWritten(std::string_view name) {
     return true;
   }
   return absl::EndsWith(name, "_in") ? std::optional(false) : std::nullopt;
+}
+
+// The struct that copy_from_user makes of the user's memory by `s`; null for
+// anything else.
+const clang::RecordDecl *absl_nullable CopiedIn(const Stmt *absl_nonnull s) {
+  const auto *call = llvm::dyn_cast<clang::CallExpr>(s);
+  const clang::FunctionDecl *callee = CalleeOf(s);
+  if (callee == nullptr || call->getNumArgs() == 0 ||
+      NameOf(callee) != "copy_from_user") {
+    return nullptr;
+  }
+  return call->getArg(0)
+      ->IgnoreParenCasts()
+      ->getType()
+      ->getPointeeOrArrayElementType()
+      ->getAsRecordDecl();
+}
+
+// Which function copies a struct of the header in that is not in `said`, and
+// which struct; empty for none.
+std::string CopiedInUnsaid(const FuseProgram &program,
+                           const absl::flat_hash_set<std::string> &said) {
+  for (const auto &f : program.functions()) {
+    for (const Stmt *s : f->stmts) {
+      const clang::RecordDecl *record = CopiedIn(s);
+      if (record != nullptr && program.FileOf(record) == kHeader &&
+          !said.contains(record->getName())) {
+        return absl::StrCat(f->where, " copies a struct ",
+                            record->getName().str());
+      }
+    }
+  }
+  return "";
 }
 
 // The expression that the value of `e` is, past parentheses, casts, a statement
@@ -488,6 +524,10 @@ absl::StatusOr<absl::flat_hash_set<std::string>> SaidRecords(
         said.insert(std::move(name));
       }
     }
+  }
+  if (std::string unlisted = CopiedInUnsaid(program, said); !unlisted.empty()) {
+    return FailedPreconditionErrorBuilder()
+           << kernel << ": " << unlisted << " in. Say it in kRecords (said.cc)";
   }
   return said;
 }

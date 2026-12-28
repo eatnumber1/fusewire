@@ -52,6 +52,7 @@ void *kmap_local_folio(struct folio *folio, size_t offset);
 static inline _Bool folio_test_highmem(struct folio *folio) { return 0; }
 # 1 "/src/fs/fuse/dev.c"
 size_t folio_size(struct folio *folio);
+void folio_get(struct folio *folio);
 void folio_zero_range(struct folio *folio, size_t start, size_t length);
 struct fuse_args { unsigned opcode; _Bool user_pages; };
 struct fuse_folio_desc { unsigned length; unsigned offset; };
@@ -268,6 +269,41 @@ TEST(CopyWholeTest, EachCopiesAllOfIt) {
                   std::tuple("fuse_copy_folios", Does::kInside, std::nullopt),
                   std::tuple("fuse_copy_one", Does::kInside, std::nullopt),
                   std::tuple("fuse_ref_folio", Does::kCopier, 1U)));
+}
+
+// v6.16's to v7.1's clears what is left of a page where it copies the page.
+TEST(CopyWholeTest, APageMayBeClearedWhereItIsCopied) {
+  std::string code = With(kCopies, "!cs->skip_folio_copy && count", "count");
+  code = With(code, "  if (!folio_get_checked(folio)) return -14;\n",
+              "  folio_get(folio);\n");
+  code = With(code,
+              "                    unsigned offset, unsigned count) {\n"
+              "  int err;\n"
+              "  struct folio *folio = *foliop;\n",
+              "                    unsigned offset, unsigned count, "
+              "int zeroing) {\n"
+              "  int err;\n"
+              "  struct folio *folio = *foliop;\n"
+              "  size_t size;\n"
+              "  if (folio) {\n"
+              "    size = folio_size(folio);\n"
+              "    if (zeroing && count < size) folio_zero_range(folio, 0, "
+              "size);\n"
+              "  }\n");
+  code = With(code, "count == folio_size(folio)", "count == size");
+  code =
+      With(code,
+           "    if (folio && zeroing && count < length)\n"
+           "      folio_zero_range(folio, offset + count, length - count);\n",
+           "");
+  code = With(code, "&ap->folios[i], offset, count)",
+              "&ap->folios[i], offset, count, zeroing)");
+  EXPECT_THAT(
+      Found(code, With(kTypes, " _Bool skip_folio_copy:1;", "")).rows,
+      ElementsAre(
+          kOneRow,
+          absl::StrCat("k whole fs/fuse/dev.c:fuse_copy_folio", kPageSays),
+          absl::StrCat("k whole fs/fuse/dev.c:fuse_copy_folios", kPagesSays)));
 }
 
 // v6.12 has pages, and folios beside them, and gives a page by a variable.

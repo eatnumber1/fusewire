@@ -62,6 +62,13 @@ constexpr std::string_view kNoReply = "fuse_args.noreply";
 constexpr std::string_view kSendRequest = "fuse_iqueue_ops.send_req";
 constexpr std::string_view kSendInterrupt = "fuse_iqueue_ops.send_interrupt";
 
+// The list of what a daemon was given, in which its answer finds the request.
+constexpr std::string_view kProcessing = "fuse_pqueue.processing";
+
+// What is loaded that a runner knows again: that list, and what is in it.
+constexpr std::string_view kList = "the list";
+constexpr std::string_view kInList = "in the list";
+
 // What a function does to a request, for why it is not derived.
 constexpr std::string_view kInterrupts = "interrupts";
 constexpr std::string_view kReplies = "says of the answer of";
@@ -146,6 +153,19 @@ bool PutsInList(const CallExpr *absl_nonnull call, std::string_view field) {
          FieldAt(call->getArg(0)) == field;
 }
 
+// Whether `call` puts a request with what a daemon was given.
+bool PutsWithGiven(const CallExpr *absl_nonnull call) {
+  if (!PutsInList(call, "fuse_req.list") || call->getNumArgs() < 2) {
+    return false;
+  }
+  Statements in;
+  in.TraverseStmt(const_cast<Expr *>(call->getArg(1)));
+  return absl::c_any_of(in.all, [](const clang::Stmt *absl_nonnull s) {
+    const auto *member = llvm::dyn_cast<clang::MemberExpr>(s);
+    return member != nullptr && NameOfField(FieldOf(member)) == kProcessing;
+  });
+}
+
 // Whether `call` is by the pointer that `field` is.
 bool IsBy(const CallExpr *absl_nonnull call, std::string_view field) {
   return call->getDirectCallee() == nullptr &&
@@ -182,7 +202,7 @@ bool GivesZeroed(const CallExpr *absl_nonnull call) {
 // What to look for on the paths of a function.
 enum class Event : uint8_t {
   kHandsOn,     // others are given the request
-  kAwaits,      // FR_SENT is set
+  kAwaits,      // FR_SENT is set, or it is put with what a daemon was given
   kAsks,        // send_interrupt is called
   kInterrupts,  // a request is put in the list of those to interrupt
 };
@@ -197,7 +217,21 @@ struct Assumed {
 struct Layout {
   int64_t flags = 0;
   int64_t list = 0;
+  int64_t interrupts = 0;  // the entry in the list of those to interrupt
   absl::flat_hash_map<std::string, int64_t> bits = {};
+
+  // Notes where the fields of a request are, whose flags are `field`.
+  void Place(const clang::FieldDecl *absl_nonnull field) {
+    flags = OffsetOf(field);
+    if (const clang::FieldDecl *entry =
+            FieldNamed(field->getParent(), "list")) {
+      list = OffsetOf(entry);
+    }
+    if (const clang::FieldDecl *entry =
+            FieldNamed(field->getParent(), "intr_entry")) {
+      interrupts = OffsetOf(entry);
+    }
+  }
 };
 
 // The bits of a request when others are given it; nothing where a bit is not
@@ -210,6 +244,7 @@ struct Handed {
 // What was found on the paths of a function.
 struct Found {
   bool happened = false;  // what was looked for
+  bool unsent = false;    // for one that no daemon may have been given
   std::vector<Handed> handed = {};
 };
 
@@ -252,12 +287,17 @@ class FlagRunner : private PathRunner {
   bool Matters(const FuseFunction &f);
   bool MattersAlone(const FuseFunction &f) const;
   bool IsEvent(const CallExpr *absl_nonnull e) const;
+  // Whether it matters where a request is from.
+  bool AsksForSent() const { return assumed_.bits.contains(kSent); }
   // `bit`, which has `number`, of the request at `request`.
   Val BitOf(State &s, const Val &request, const std::string &bit,
             int64_t number) const;
   Val Change(State &s, const BitOp &op, const Val &flags);
   static Val Returned(State &s, const CallExpr *absl_nonnull e,
                       const std::vector<Val> &given);
+  // Whether the request that `e` interrupts was given to a daemon.
+  bool HasSent(State &s, const CallExpr *absl_nonnull e,
+               const std::vector<Val> &given) const;
   // Others are given the request at `request`.
   void HandOn(State &s, const Val &request);
 
@@ -277,7 +317,8 @@ bool FlagRunner::IsEvent(const CallExpr *absl_nonnull e) const {
   }
   if (event_ == Event::kAwaits) {
     std::optional<BitOp> op = FlagOp(e, Context());
-    return op.has_value() && op->bit == kSent && op->to == true;
+    return PutsWithGiven(e) ||
+           (op.has_value() && op->bit == kSent && op->to == true);
   }
   if (event_ == Event::kAsks) {
     return IsBy(e, kSendInterrupt) ||
@@ -289,7 +330,8 @@ bool FlagRunner::IsEvent(const CallExpr *absl_nonnull e) const {
 bool FlagRunner::MattersAlone(const FuseFunction &f) const {
   return absl::c_any_of(f.stmts, [&](const clang::Stmt *absl_nonnull s) {
     if (const auto *member = llvm::dyn_cast<clang::MemberExpr>(s)) {
-      return NameOfField(FieldOf(member)) == kNoReply;
+      std::string name = NameOfField(FieldOf(member));
+      return name == kNoReply || (name == kProcessing && AsksForSent());
     }
     const auto *call = llvm::dyn_cast<CallExpr>(s);
     if (call == nullptr) {
@@ -325,8 +367,20 @@ Val FlagRunner::Load(State &s, const Val &address,
     return s.Held({address.base, address.n}, WidthOf(lvalue, Context()))
         .value_or(s.New());
   }
-  if (assumed_.noreply.has_value() && NameOfLvalue(lvalue) == kNoReply) {
+  std::string name = NameOfLvalue(lvalue);
+  if (assumed_.noreply.has_value() && name == kNoReply) {
     return Val::Int(*assumed_.noreply ? 1 : 0);
+  }
+  if (name == kProcessing) {
+    return s.New({.field = std::string(kList)});
+  }
+  if (name == "list_head.next" &&
+      (address.kind == Kind::kPointer || address.kind == Kind::kWithin) &&
+      absl::c_linear_search(std::array{kList, kInList},
+                            s.bases.at(address.base).field)) {
+    Val next = s.New({.field = std::string(kInList)});
+    next.n = layout_.list;
+    return next;
   }
   return s.New();
 }
@@ -354,6 +408,9 @@ Val FlagRunner::BitOf(State &s, const Val &request, const std::string &bit,
     int64_t place = PlaceOfBit(request.n + layout_.flags, number);
     if (std::optional<Val> held = s.Held({request.base, place}, 1)) {
       return *held;
+    }
+    if (bit == kSent && s.bases.at(request.base).field == kInList) {
+      return Val::Int(1);
     }
   }
   auto assumed = assumed_.bits.find(bit);
@@ -384,6 +441,21 @@ void FlagRunner::HandOn(State &s, const Val &request) {
   };
   found_.handed.push_back(
       {.reply = known(kIsReply), .interrupted = known(kInterrupted)});
+}
+
+bool FlagRunner::HasSent(State &s, const CallExpr *absl_nonnull e,
+                         const std::vector<Val> &given) const {
+  std::string sent(kSent);
+  for (unsigned i = 0; i < e->getNumArgs(); ++i) {
+    Val request = given[i];
+    if (event_ == Event::kInterrupts && i == 0) {
+      request.n -= layout_.interrupts;
+    } else if (!IsRecord(e->getArg(i)->getType(), "fuse_req")) {
+      continue;
+    }
+    return s.Truth(BitOf(s, request, sent, layout_.bits.at(sent))) == true;
+  }
+  return false;
 }
 
 // What a function that is not followed returns, given `given`.
@@ -417,6 +489,7 @@ FlagRunner::Outcomes FlagRunner::Call(State s, const CallExpr *absl_nonnull e) {
                     [&](const Expr *absl_nonnull one) { return s.Get(one); });
   if (IsEvent(e)) {
     found_.happened = true;
+    found_.unsent = found_.unsent || !HasSent(s, e, given);
     if (event_ == Event::kHandsOn) {
       bool by_list = e->getDirectCallee() != nullptr;
       Val request = by_list ? given[0] : given[1];
@@ -605,7 +678,11 @@ class Answers {
   void Open();
   void Await();
   void CheckSender(const FuseFunction &f);
+  // Whether `f` comes to `event` for a request that no daemon was given.
+  bool Unsent(const FuseFunction &f, Event event);
   void CheckAsker(const FuseFunction &f);
+  // Whether `f` itself asks for an interrupt.
+  bool Asks(const FuseFunction &f) const;
   void Interrupt();
   // Runs `f`, with a row where it is not followed.
   std::optional<Found> Follow(const FuseFunction &f, Event event,
@@ -627,7 +704,7 @@ class Answers {
   std::vector<Holder> made_;     // a request has what it sends
   std::vector<Holder> replied_;  // FR_ISREPLY is changed
   std::vector<Holder> waiting_;  // FR_INTERRUPTED is set
-  FunctionSet awaiting_;         // FR_SENT is
+  FunctionSet awaiting_;         // it is a request that a daemon was given
   FunctionSet senders_;          // of what is interrupted
   absl::flat_hash_map<std::pair<const FuseFunction *, bool>, Opened> openers_;
   // Whether some request with an answer, and one without, is awaited.
@@ -684,11 +761,7 @@ void Answers::ReadFlags(const FuseFunction &f) {
     if (member == nullptr || NameOfField(FieldOf(member)) != kFlags) {
       continue;
     }
-    layout_.flags = OffsetOf(FieldOf(member));
-    if (const clang::FieldDecl *list =
-            FieldNamed(FieldOf(member)->getParent(), "list")) {
-      layout_.list = OffsetOf(list);
-    }
+    layout_.Place(FieldOf(member));
     if (!absl::c_linear_search(followed.all, member)) {
       NotDerived(f.where, "it uses the flags as is not followed");
       return;
@@ -706,6 +779,9 @@ void Answers::Read() {
         Hold(*f, assign->getLHS(), "gives arguments to", made_);
       }
       const auto *call = llvm::dyn_cast<CallExpr>(s);
+      if (call != nullptr && PutsWithGiven(call)) {
+        awaiting_.insert(f.get());
+      }
       if (call != nullptr && PutsInList(call, "fuse_req.intr_entry")) {
         senders_.insert(f.get());
       }
@@ -777,29 +853,73 @@ void Answers::Await() {
   }
 }
 
+bool Answers::Unsent(const FuseFunction &f, Event event) {
+  std::optional<Found> ran =
+      Follow(f, event, {.bits = {{std::string(kSent), false}}});
+  return ran.has_value() && ran->unsent;
+}
+
+// The functions that call `f`.
+std::vector<const FuseFunction *> CallersOf(const FuseProgram &program,
+                                            const FuseFunction &f) {
+  std::vector<const FuseFunction *> callers;
+  for (const auto &one : program.functions()) {
+    if (absl::c_any_of(one->stmts, [&](const clang::Stmt *absl_nonnull s) {
+          return program.Ours(CalleeOf(s)) == &f;
+        })) {
+      callers.push_back(one.get());
+    }
+  }
+  return callers;
+}
+
 // `f` puts what is interrupted where the daemon reads it: only for a request
-// that was given to a daemon.
+// that was given to a daemon. It asks that itself, or each that asks for an
+// interrupt does, or each that calls one of those.
 void Answers::CheckSender(const FuseFunction &f) {
   if (!IsOnlyCalled(program_, f, "send_interrupt")) {
     NotDerived(f.where, "it is not only called, or by send_interrupt");
   }
-  std::optional<Found> ran =
-      Follow(f, Event::kInterrupts, {.bits = {{std::string(kSent), false}}});
-  if (ran.has_value() && ran->happened) {
-    NotDerived(f.where, "it interrupts what no daemon was given");
+  if (!Unsent(f, Event::kInterrupts)) {
+    return;
+  }
+  std::vector<const FuseFunction *> work;
+  for (const auto &one : program_.functions()) {
+    if (Asks(*one)) {
+      work.push_back(one.get());
+    }
+  }
+  FunctionSet seen(work.begin(), work.end());
+  while (!work.empty()) {
+    const FuseFunction *one = work.back();
+    work.pop_back();
+    if (!Unsent(*one, Event::kAsks)) {
+      continue;
+    }
+    std::vector<const FuseFunction *> callers = CallersOf(program_, *one);
+    if (callers.empty() || !IsOnlyCalled(program_, *one, "")) {
+      NotDerived(one->where, "it interrupts what no daemon was given");
+    }
+    absl::c_copy_if(callers, std::back_inserter(work),
+                    [&](const FuseFunction *absl_nonnull caller) {
+                      return seen.insert(caller).second;
+                    });
   }
 }
 
-// `f`, if it asks for an interrupt, does so only for a request whose sender was
-// interrupted.
-void Answers::CheckAsker(const FuseFunction &f) {
-  bool asks = absl::c_any_of(f.stmts, [&](const clang::Stmt *absl_nonnull s) {
+bool Answers::Asks(const FuseFunction &f) const {
+  return absl::c_any_of(f.stmts, [&](const clang::Stmt *absl_nonnull s) {
     const auto *call = llvm::dyn_cast<CallExpr>(s);
     return call != nullptr &&
            (IsBy(call, kSendInterrupt) ||
             senders_.contains(program_.Ours(call->getDirectCallee())));
   });
-  if (!asks) {
+}
+
+// `f`, if it asks for an interrupt, does so only for a request whose sender was
+// interrupted.
+void Answers::CheckAsker(const FuseFunction &f) {
+  if (!Asks(f)) {
     return;
   }
   std::optional<Found> ran =

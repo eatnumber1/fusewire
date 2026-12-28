@@ -725,5 +725,27 @@ TEST(RepliesTest, AStructNobodyListedFails) {
                        HasSubstr("who writes a struct fuse_new?")));
 }
 
+// v7.4's fuse_backing_create_in is an ioctl's: the daemon writes it.
+TEST(RepliesTest, AStructThatIsCopiedInIsTheDaemons) {
+  auto rows_with = [](std::string_view name) {
+    return RowsOf(absl::Substitute(
+        "\n# 1 \"include/uapi/linux/fuse.h\"\n"
+        "struct $0 { int fd; };\n"
+        "# 1 \"fs/fuse/dev.c\"\n"
+        "unsigned long copy_from_user(void *to, const void *from, "
+        "unsigned long n);\n"
+        "long fuse_dev_ioctl(void *argp) {\n"
+        "  struct $0 map;\n"
+        "  if (copy_from_user(&map, argp, sizeof(map))) return -14;\n"
+        "  return 0;\n}\n",
+        name));
+  };
+  EXPECT_THAT(rows_with("fuse_new_in"),
+              StatusIs(absl::StatusCode::kFailedPrecondition,
+                       HasSubstr("fuse_dev_ioctl copies a struct fuse_new_in "
+                                 "in. Say it")));
+  EXPECT_THAT(rows_with("fuse_backing_create_in"), IsOk());
+}
+
 }  // namespace
 }  // namespace dcfs

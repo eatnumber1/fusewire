@@ -35,6 +35,7 @@ void look(void *p);
 void done(int (*own)[2]);
 extern int limit;
 int fuse_copy_one(void *cs, void *val, unsigned size);
+unsigned long copy_to_user(void *to, const void *from, unsigned long n);
 struct fuse_in_header { unsigned len, opcode; unsigned long unique;
                         unsigned short total_extlen; };
 struct fuse_in_arg { unsigned size; const void *value; };
@@ -79,6 +80,7 @@ int read(struct fuse_req *req, void *cs)
   struct fuse_in_header own;
   own.len = 7;
   look(&copied);
+  if (copy_to_user(cs, &req->in.h, sizeof(req->in.h))) return -14;
   if (req->in.h.len > 4096)
     return sizeof(req->in.h);
   return fuse_copy_one(cs, &req->in.h, sizeof(req->in.h));
@@ -174,6 +176,10 @@ TEST(HeaderFieldsTest, AnotherUseOfAHeaderIsRefused) {
   using Use = std::pair<std::string_view, std::string_view>;
   for (const auto &[is, why] : std::initializer_list<Use>{
            {"look(&req->in.h);", "its header is used as `&req->in.h`"},
+           {"struct fuse_in_header *h = &req->in.h; look(h);",
+            "its header is used as `&req->in.h`"},
+           {"copy_to_user(&req->in.h, args, 8);",
+            "its header is used as `&req->in.h`"},
            {"look(&req->in.h.len);", "`&req->in.h.len`"},
            {"look(&req->in);", "`&req->in`"},
            {"req->in.h.opcode++;", "`req->in.h.opcode++`"},
