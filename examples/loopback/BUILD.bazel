@@ -94,14 +94,11 @@ cc_binary(
     deps = [
         ":file_system",
         ":source_handles",
-        "//fusewire:connection",
+        "//examples:serve_mount",
         "//fusewire:file_system",
-        "//fusewire:fuse_mount",
         "//fusewire:fuse_wire",
-        "//fusewire:kernel_ring",
         "@absl//absl/algorithm:container",
         "@absl//absl/base:nullability",
-        "@absl//absl/cleanup",
         "@absl//absl/status",
         "@absl//absl/status:status_macros",
         "@absl//absl/status:statusor",
@@ -113,7 +110,6 @@ cc_binary(
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock:syscalls_process",
-        "@ringwork//ringwork:pool",
     ],
 )
 

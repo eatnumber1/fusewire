@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# What the examples share.
+load("@bedrock//tools:style_checks.bzl", "style_findings_here")
+load("@rules_cc//cc:defs.bzl", "cc_library")
+
+package(default_testonly = 1)
+
+cc_library(
+    name = "serve_mount",
+    srcs = ["serve_mount.cc"],
+    hdrs = ["serve_mount.h"],
+    visibility = ["//examples:__subpackages__"],
+    deps = [
+        "//fusewire:connection",
+        "//fusewire:fuse_mount",
+        "//fusewire:fuse_wire",
+        "//fusewire:init_choice",
+        "//fusewire:kernel_ring",
+        "//fusewire:ring_slot",
+        "@absl//absl/base:nullability",
+        "@absl//absl/cleanup",
+        "@absl//absl/functional:function_ref",
+        "@absl//absl/status",
+        "@absl//absl/status:status_macros",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@ringwork//ringwork:pool",
+    ],
+)
+
+# Last: it takes the targets declared above it.
+style_findings_here()

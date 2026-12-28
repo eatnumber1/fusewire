@@ -1,0 +1,55 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+load("@bedrock//test/qemu:guest_tables.bzl", "guest_tables")
+load("@bedrock//tools:style_checks.bzl", "style_findings_here")
+load("@fsgauntlet//test/qemu:guest_filesystem.bzl", "guest_filesystem")
+load("@fsgauntlet//test/qemu:qemu_cc_test.bzl", "qemu_cc_test")
+
+package(default_testonly = 1)
+
+# The kernels that have FUSE over io_uring, as in //fusewire/guest:guests.bzl.
+KERNELS = {
+    "6_18": "",
+    "latest": "_latest",
+}
+
+HELLO = guest_filesystem(
+    name = "hello",
+    daemons = {"plain": "//examples/hello"},
+    tables = guest_tables(unmeasured = [
+        "//examples/hello/guest:hello_test" + suffix
+        for suffix in KERNELS.values()
+    ]),
+)
+
+[
+    qemu_cc_test(
+        name = "hello_test" + suffix,
+        size = "small",
+        srcs = ["hello_test.cc"],
+        dcfs = True,
+        fs = HELLO,
+        kernel = "@bedrock//test/env:kernel_" + kernel,
+        kernel_series = "a guest test here declares its kernels itself",
+        deps = [
+            "//fusewire:kernel_ring",
+            "@absl//absl/base:nullability",
+            "@absl//absl/status",
+            "@absl//absl/status:status_matchers",
+            "@absl//absl/status:statusor",
+            "@absl//absl/strings",
+            "@bedrock//bedrock:status",
+            "@bedrock//bedrock:syscalls",
+            "@bedrock//bedrock:whole_file",
+            "@bedrock//bedrock/testonly:assert_ok_and_assign",
+            "@bedrock//bedrock/testonly:files",
+            "@bedrock//test/qemu:guest",
+            "@fsgauntlet//test/qemu:daemon_mount",
+            "@googletest//:gtest",
+            "@googletest//:gtest_main",
+        ],
+    )
+    for kernel, suffix in KERNELS.items()
+]
+
+# Last: it takes the targets declared above it.
+style_findings_here()
