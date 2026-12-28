@@ -772,6 +772,14 @@ canary(
     src = "//fusewire:fuse_wire.cc",
 )
 
+canary(
+    name = "plant_a_background_limit_left_out",
+    what = "max-background",
+    shape_source = "proof_only/harness_init.cc",
+    plant = {"  out.max_background = limits.max_background;\n": ""},
+    src = "//fusewire:fuse_wire.cc",
+)
+
 # A decoder that takes a shorter opcode header than the request's, that reads
 # what an older request left behind it, that takes a `len` which leaves more
 # than `op_in` holds, or that takes an opcode header of a request without one.

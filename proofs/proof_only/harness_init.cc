@@ -20,13 +20,14 @@ constexpr int kUpper = 32;  // where flags2 begins
 
 void CheckLimits(const fuse_init_out &out, const InitLimits &limits) {
   Check(out.max_readahead == limits.max_readahead, "max-readahead");
+  Check(out.max_background == limits.max_background, "max-background");
   Check(out.max_write == limits.max_write, "max-write");
   Check(out.max_pages == limits.max_pages, "max-pages");
   Check(out.time_gran == limits.time_gran, "time-gran");
   Check(out.max_stack_depth == limits.max_stack_depth, "stack-depth");
   // 0 leaves the kernel's own; a request timeout would end the connection.
-  Check(out.max_background == 0 && out.congestion_threshold == 0 &&
-            out.request_timeout == 0 && out.map_alignment == 0,
+  Check(out.congestion_threshold == 0 && out.request_timeout == 0 &&
+            out.map_alignment == 0,
         "limits-unset");
 }
 
@@ -49,6 +50,8 @@ int main() {
   dcfs::InitLimits limits{
       .max_readahead =
           static_cast<uint32_t>(dcfs::CrucibleInt64("max_readahead")),
+      .max_background =
+          static_cast<uint16_t>(dcfs::CrucibleInt64("max_background")),
       .max_write = static_cast<uint32_t>(dcfs::CrucibleInt64("max_write")),
       .max_pages = static_cast<uint16_t>(dcfs::CrucibleInt64("max_pages")),
       .time_gran = static_cast<uint32_t>(dcfs::CrucibleInt64("time_gran")),

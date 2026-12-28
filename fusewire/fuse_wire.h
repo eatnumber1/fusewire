@@ -287,13 +287,18 @@ class InitGrants {
   uint64_t granted_ = 0;
 };
 
-// The numbers of an INIT reply. max_background and congestion_threshold are
-// always 0, as libfuse sends them for dcfs (the kernel then keeps its own:
+// The numbers of an INIT reply. congestion_threshold is always 0, as libfuse
+// sends it for dcfs (the kernel then keeps its own:
 // fs/fuse/inode.c:process_init_limits, Linux v7.3-rc7), and so is
 // request_timeout (a kernel abort on a timer: docs/rules/style/no-timers.md).
 // Pinned: FuseReplyFactsTest.ALimitOfZeroLeavesTheKernelItsOwn
 struct InitLimits {
   uint32_t max_readahead = 0;
+  // The most requests that nobody waits for (a RELEASE, a readahead's READ)
+  // which the kernel lets the server have unanswered. It holds the others back,
+  // and sends later requests before them. 0 keeps its own, 12.
+  // Pinned: FuseReplyFactsTest.ARequestPassesTheClosesBeyondMaxBackground
+  uint16_t max_background = 0;
   uint32_t max_write = 0;
   uint16_t max_pages = 0;
   uint32_t time_gran = 0;

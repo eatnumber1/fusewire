@@ -17,8 +17,11 @@
 #include <cstdint>
 #include <future>
 #include <memory>
+#include <optional>
+#include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "absl/container/fixed_array.h"
@@ -31,6 +34,7 @@
 #include "bedrock/backing_syscalls.h"
 #include "bedrock/fd.h"
 #include "bedrock/ioctl_requests.h"  // IWYU pragma: keep
+#include "bedrock/span_of.h"
 #include "bedrock/status.h"
 #include "bedrock/testonly/assert_ok_and_assign.h"
 #include "bedrock/testonly/files.h"
@@ -224,6 +228,60 @@ TEST(FuseReplyFactsTest, ALimitOfZeroLeavesTheKernelItsOwn) {
       ReadFileToString(absl::StrCat(connection, "/congestion_threshold")),
       IsOkAndHolds("9\n"));
   EXPECT_THAT(BackingUmount2(fusectl, 0), IsOk());
+}
+
+// The kernel hands out max_background requests that nobody waits for, a close's
+// RELEASE among them, and holds the others back until one of those is answered
+// (fs/fuse/dev.c:flush_bg_queue). A request that somebody waits for passes
+// those that are held back: a server learns of the close after it.
+TEST(FuseReplyFactsTest, ARequestPassesTheClosesBeyondMaxBackground) {
+  constexpr int kOpened = 40;  // chosen: more than the kernel's own 12
+  struct Case {
+    std::string_view name;
+    uint16_t max_background;
+    int before;  // how many of the closes are read before the STATFS
+  };
+  for (const Case &c :
+       {Case{.name = "own", .max_background = 0, .before = 12},
+        Case{.name = "fewer",
+             .max_background = kOpened - 1,
+             .before = kOpened - 1},
+        Case{.name = "most", .max_background = 65535, .before = kOpened}}) {
+    SCOPED_TRACE(c.name);
+    ASSERT_OK_AND_ASSIGN(
+        std::unique_ptr<RawFuse> fuse,
+        RawFuse::Mount(c.name, {.max_background = c.max_background}));
+    // Directories, whose close sends no FLUSH and so waits for nothing.
+    std::vector<FileDescriptor> opened;
+    ASSERT_THAT(fuse->Serve([&]() -> absl::Status {
+      for (int i = 0; i < kOpened; ++i) {
+        ASSIGN_OR_RETURN(FileDescriptor directory,
+                         BackingOpenat(DirFd::kCwd, fuse->mountpoint(),
+                                       O_RDONLY | O_DIRECTORY));
+        opened.push_back(std::move(directory));
+      }
+      return absl::OkStatus();
+    }),
+                IsOk());
+    opened.clear();
+    std::future<absl::Status> after =
+        std::async(std::launch::async, [&] { return Barrier(*fuse); });
+    // None is answered before the STATFS is read.
+    std::vector<std::string> read;
+    auto next = [&] {
+      std::optional<std::string> message = fuse->Next();
+      if (!message.has_value()) return uint32_t{0};
+      read.push_back(*std::move(message));
+      return Load<fuse_in_header>(std::span<const char>(read.back())).opcode;
+    };
+    int before = 0;
+    uint32_t opcode = next();
+    for (; opcode == FUSE_RELEASEDIR; opcode = next()) ++before;
+    EXPECT_EQ(opcode, FUSE_STATFS);
+    EXPECT_EQ(before, c.before);
+    for (std::string &message : read) fuse->Take(std::move(message));
+    EXPECT_THAT(after.get(), IsOk());
+  }
 }
 
 // The stacking depth of a FUSE superblock is the max_stack_depth its server
