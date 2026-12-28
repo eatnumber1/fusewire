@@ -95,6 +95,8 @@ static_assert(static_cast<uint64_t>(InitFlag::kCacheSymlinks) ==
 static_assert(static_cast<uint64_t>(InitFlag::kHandleKillprivV2) ==
               FUSE_HANDLE_KILLPRIV_V2);
 static_assert(static_cast<uint64_t>(InitFlag::kInitExt) == FUSE_INIT_EXT);
+static_assert(static_cast<uint64_t>(InitFlag::kDirectIoAllowMmap) ==
+              FUSE_DIRECT_IO_ALLOW_MMAP);
 static_assert(static_cast<uint64_t>(InitFlag::kPassthrough) ==
               FUSE_PASSTHROUGH);
 static_assert(static_cast<uint64_t>(InitFlag::kOverIoUring) ==
@@ -178,7 +180,7 @@ fuse_entry_out ToEntryOut(const EntryReply &entry) {
   return out;
 }
 
-// fill_open of libfuse, for the one flag dcfs sets.
+// fill_open of libfuse, for the flags that OpenReply has.
 fuse_open_out ToOpenOut(const OpenReply &open) {
   fuse_open_out out = {};
   out.fh = open.fh;
@@ -187,6 +189,10 @@ fuse_open_out ToOpenOut(const OpenReply &open) {
     out.open_flags |= FOPEN_PASSTHROUGH;
   }
   if (open.no_flush) out.open_flags |= FOPEN_NOFLUSH;
+  if (open.direct_io) out.open_flags |= FOPEN_DIRECT_IO;
+  if (open.parallel_direct_writes) {
+    out.open_flags |= FOPEN_PARALLEL_DIRECT_WRITES;
+  }
   return out;
 }
 

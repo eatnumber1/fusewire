@@ -354,6 +354,7 @@ REPLY_PROOFS = {
     "reply_header": ("proof_only/harness_reply.cc", ":reply_rules_lib"),
     "reply_init": ("proof_only/harness_init.cc", None),
     "reply_computed": ("proof_only/harness_computed.cc", "@absl//absl/time"),
+    "reply_open": ("proof_only/harness_open.cc", "@absl//absl/time"),
 }
 
 [
@@ -873,7 +874,7 @@ canary(
     name = "plant_passthrough_without_its_flag",
     src = "//fusewire:fuse_wire.cc",
     plant = {"    out.open_flags |= FOPEN_PASSTHROUGH;\n": ""},
-    shape_source = "proof_only/harness_computed.cc",
+    shape_source = "proof_only/harness_open.cc",
     what = "open-flags",
     deps = ["@absl//absl/time"],
 )
@@ -884,7 +885,29 @@ canary(
     plant = {
         "  if (open.no_flush) out.open_flags |= FOPEN_NOFLUSH;\n": "",
     },
-    shape_source = "proof_only/harness_computed.cc",
+    shape_source = "proof_only/harness_open.cc",
+    what = "open-flags",
+    deps = ["@absl//absl/time"],
+)
+
+canary(
+    name = "plant_direct_io_without_its_flag",
+    src = "//fusewire:fuse_wire.cc",
+    plant = {
+        "  if (open.direct_io) out.open_flags |= FOPEN_DIRECT_IO;\n": "",
+    },
+    shape_source = "proof_only/harness_open.cc",
+    what = "open-flags",
+    deps = ["@absl//absl/time"],
+)
+
+canary(
+    name = "plant_parallel_writes_without_their_flag",
+    src = "//fusewire:fuse_wire.cc",
+    plant = {
+        "    out.open_flags |= FOPEN_PARALLEL_DIRECT_WRITES;\n": "",
+    },
+    shape_source = "proof_only/harness_open.cc",
     what = "open-flags",
     deps = ["@absl//absl/time"],
 )
