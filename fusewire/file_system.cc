@@ -70,6 +70,10 @@ absl::StatusOr<size_t> Encode(uint32_t written, const dcfs::WriteRequest &,
                               std::span<char> out) {
   return Put(dcfs::EncodeWritten(written), out);
 }
+absl::StatusOr<size_t> Encode(uint32_t events, const dcfs::PollRequest &,
+                              std::span<char> out) {
+  return Put(dcfs::EncodePoll(events), out);
+}
 absl::StatusOr<size_t> Encode(uint64_t copied,
                               const dcfs::CopyFileRangeRequest &request,
                               std::span<char> out) {
@@ -554,8 +558,7 @@ class With<kMethod> final : public Handler {
 template <auto kMethod>
 constexpr With<kMethod> kWith;
 
-// For what the decoder knows and no file system serves, such as locks. The
-// kernel asks no more for it.
+// For what no file system serves. The kernel asks no more for it.
 class Unsupported final : public Handler {
  public:
   co::Co<absl::StatusOr<size_t>> Run(FileSystem &, KernelHolds &,
@@ -595,7 +598,8 @@ class NotOfARing final : public Handler {
 
 constexpr NotOfARing kNotOfARing;
 
-const Handler &HandlerOf(const dcfs::RequestBody &body) {
+const Handler &HandlerOf(const FileSystem &file_system,
+                         const dcfs::RequestBody &body) {
   return std::visit(
       absl::Overload{[](const dcfs::LookupRequest &) -> const Handler & {
                        return kWith<&FileSystem::Lookup>;
@@ -690,6 +694,10 @@ const Handler &HandlerOf(const dcfs::RequestBody &body) {
                      [](const dcfs::ReleaseRequest &) -> const Handler & {
                        return kWith<&FileSystem::Release>;
                      },
+                     [&](const dcfs::PollRequest &) -> const Handler & {
+                       if (!file_system.Polls()) return kUnsupported;
+                       return kWith<&FileSystem::Poll>;
+                     },
                      [](const dcfs::OpendirRequest &) -> const Handler & {
                        return kWith<&FileSystem::Opendir>;
                      },
@@ -735,8 +743,13 @@ co::Co<absl::StatusOr<size_t>> FileSystemServer::Serve(RingSlot &slot) {
       std::bit_cast<std::array<char, sizeof(fuse_in_header)>>(slot.header()),
       slot.op_header(), slot.payload());
   if (!decoded.ok()) co_return decoded.status();
-  co_return co_await HandlerOf(decoded->body)
-      .Run(file_system_, holds_, *decoded, slot.reply_payload());
+  co_return co_await Answer(*decoded, slot.reply_payload());
+}
+
+[[clang::coro_wrapper]] co::Co<absl::StatusOr<size_t>> FileSystemServer::Answer(
+    const dcfs::DecodedRequest &request, std::span<char> reply) {
+  return HandlerOf(file_system_, request.body)
+      .Run(file_system_, holds_, request, reply);
 }
 
 }  // namespace fusewire

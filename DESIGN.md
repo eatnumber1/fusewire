@@ -109,13 +109,17 @@ an opcode's struct is the last part and is longer than expected, a later kernel
 has added to it, and the known prefix is read. Before a name or data the same
 growth is refused, because the two cannot be told apart.
 
-**Opcodes that are not served.** Locks, `BMAP`, `POLL` and unknown opcodes
-decode to `UnsupportedRequest`, which is answered `ENOSYS`. The kernel then
-stops asking for that operation. For this reason an `ENOSYS` from a file
-system's own method becomes `EOPNOTSUPP` (`ReplyError`): otherwise one failure
-would turn the operation off for the life of the mount. `SYNCFS` comes only to a
-file system that grants `kHasSyncfs`, which Linux 7.4 honours for a server of
-`/dev/fuse`.
+**Opcodes that only some are asked for.** `SYNCFS` comes only to a file system
+that grants `kHasSyncfs`, which Linux 7.4 honours for a server of `/dev/fuse`.
+`POLL` has no flag: the kernel asks until the answer is `ENOSYS`, which it gets
+the first time if the file system says that it does not poll
+(`FileSystem::Polls`).
+
+**Opcodes that are not served.** Locks, `BMAP` and unknown opcodes decode to
+`UnsupportedRequest`, which is answered `ENOSYS`. The kernel then stops asking
+for that operation. For this reason an `ENOSYS` from a file system's own method
+becomes `EOPNOTSUPP` (`ReplyError`): otherwise one failure would turn the
+operation off for the life of the mount.
 
 **Replies.** Each kind has an encoder that returns an array of the exact size.
 `DirentWriter` fills a buffer with directory entries and stops at the first that
@@ -330,9 +334,11 @@ The methods run on all threads at once, so shared state in a file system needs
 its own locks. Lookups in one directory run at the same time too.
 
 Beside its replies a file system may tell the kernel something of its own accord
-(`notices.h`). Today that is `DropAttributes` alone. A notice belongs there only
-if the kernel carries it out without a lock that the program of a waiting
-request can hold. Otherwise the notice and the reply would wait for each other.
+(`notices.h`). `DropAttributes` has the kernel ask again for a node's
+attributes, and `WakePollers` wakes the programs that wait for a file in
+`poll(2)`. A notice belongs there only if the kernel carries it out without a
+lock that the program of a waiting request can hold. Otherwise the notice and
+the reply would wait for each other.
 
 `Caller` says who sent a request. The kernel sends a uid, a gid and a thread id.
 Groups, capabilities and the user namespace come from `/proc`, and only until
@@ -487,9 +493,8 @@ the differences that the code shows:
 
 - **`Killed`.** The removed loop could say whether a signal ends the
   program. The ring server only cancels.
-- **Notices beyond `DropAttributes`.** Those that take locks need a queue, and a
-  thread that serves no request to send them. This is to be built when a file
-  system needs one.
+- **Notices that take locks.** They need a queue, and a thread that serves no
+  request to send them. This is to be built when a file system needs one.
 
 ### For any file system but dcfs
 
@@ -502,7 +507,9 @@ the differences that the code shows:
   `CAP_SYS_ADMIN` in the initial user namespace. dcfs runs as root. refold is to
   run as any user, and cannot use the ring server as it is.
 - **Open flags.** The reply to an open carries passthrough and "no flush", and
-  not `FOPEN_KEEP_CACHE`, which refold wants.
+  not `FOPEN_KEEP_CACHE`, which refold wants, nor `FOPEN_DIRECT_IO`. Without the
+  latter a read ends at the size that the attributes give, so a file whose data
+  the server makes as it is read, such as one of events, cannot be served well.
 
 ### In the ring server
 

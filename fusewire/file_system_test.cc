@@ -7,6 +7,7 @@
 #include <fcntl.h>
 #include <linux/fuse.h>
 #include <linux/limits.h>
+#include <sys/poll.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <sys/types.h>
@@ -141,6 +142,14 @@ class FakeFileSystem final : public FileSystem {
   co::Co<absl::Status> Syncfs(const Header &, Node &node,
                               const dcfs::SyncfsRequest &) override {
     co_return Called("Syncfs", {Name(node)});
+  }
+  bool Polls() const override { return polls; }
+  bool polls = true;
+  co::Co<absl::StatusOr<uint32_t>> Poll(const Header &, OpenFile &file,
+                                        const dcfs::PollRequest &) override {
+    absl::Status called = Called("Poll", {Name(&file)});
+    if (!called.ok()) co_return called;
+    co_return uint32_t{POLLIN};
   }
   co::Co<absl::Status> Setxattr(const Header &, Node &node,
                                 const dcfs::SetxattrRequest &) override {
@@ -692,6 +701,11 @@ TEST_F(FileSystemTest, EachRequestGetsTheReplyOfItsMethod) {
        .payload = "",
        .call = "Flush file 1",
        .reply = ""},
+      {.opcode = FUSE_POLL,
+       .op_header = AboutFile<fuse_poll_in>(kFirstFile),
+       .payload = "",
+       .call = "Poll file 1",
+       .reply = Text(dcfs::EncodePoll(POLLIN))},
       {.opcode = FUSE_FSYNCDIR,
        .op_header = AboutFile<fuse_fsync_in>(kFirstFile),
        .payload = "",

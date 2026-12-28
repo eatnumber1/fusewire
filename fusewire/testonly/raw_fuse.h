@@ -892,7 +892,10 @@ class RawFuse {
     void operator()(const StatxRequest &) {
       s.Fail(h.unique, ReplyError::Of<ENOSYS>());
     }
-    // The kernel asks no more.
+    // The kernel asks no more, for this and the next.
+    void operator()(const PollRequest &) {
+      s.Fail(h.unique, ReplyError::Of<ENOSYS>());
+    }
     void operator()(const SyncfsRequest &) {
       s.Fail(h.unique, ReplyError::Of<ENOSYS>());
     }

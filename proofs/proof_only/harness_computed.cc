@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // crux-llvm harness for what the encoders of an answer compute or decide; a
-// field they copy is a test's (fuse_wire_test). An object's device number is
-// the kernel's new_encode_dev of it, no 32-bit field loses a value the kernel's
-// statx can say, a finite timeout is its whole seconds and the nanoseconds
-// left, passthrough is said exactly with a backing id, and a copy's count is
-// whole in either width. Of the three times mtime alone is proved. Which values
-// are possible, each check assumes.
+// field they copy is a test's (fuse_wire_test), but for POLL's. An object's
+// device number is the kernel's new_encode_dev of it, no 32-bit field loses a
+// value the kernel's statx can say, a finite timeout is its whole seconds and
+// the nanoseconds left, passthrough is said exactly with a backing id, and a
+// copy's count is whole in either width. Of the three times mtime alone is
+// proved. Which values are possible, each check assumes.
 #include <linux/fuse.h>
 #include <linux/stat.h>
 #include <sys/stat.h>
@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <limits>
 #include <optional>
+#include <span>
 #include <string_view>
 #include <utility>
 
@@ -155,6 +156,19 @@ void CheckCopied() {
         "narrow");
 }
 
+void CheckPoll() {
+  auto events = static_cast<uint32_t>(Any("events", kAny32));
+  Check(Load<fuse_poll_out>(EncodePoll(events)).revents == events, "events");
+  auto handle = static_cast<uint64_t>(CrucibleInt64("kernel_handle"));
+  auto wakeup = EncodePollWakeup(handle);
+  auto header = Load<fuse_out_header>(wakeup);
+  Check(header.len == wakeup.size() && header.error == FUSE_NOTIFY_POLL &&
+            header.unique == 0,
+        "wakeup-header");
+  auto body = std::span<const char>(wakeup).subspan(sizeof(header));
+  Check(Load<fuse_notify_poll_wakeup_out>(body).kh == handle, "wakeup-handle");
+}
+
 }  // namespace
 }  // namespace dcfs
 
@@ -165,6 +179,7 @@ int main() {
   dcfs::CheckOpen();
   dcfs::CheckStatfs();
   dcfs::CheckCopied();
+  dcfs::CheckPoll();
 #ifdef VACUITY_ACCEPT
   dcfs::Check(false, "vacuity-accept");
 #endif

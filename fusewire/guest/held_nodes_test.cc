@@ -298,6 +298,11 @@ class OneDirectory final : public FileSystem {
                              const dcfs::FsyncRequest &) override {
     co_return NotServed();
   }
+  bool Polls() const override { return false; }
+  co::Co<absl::StatusOr<uint32_t>> Poll(const Header &, OpenFile &,
+                                        const dcfs::PollRequest &) override {
+    co_return NotServed();
+  }
   co::Generator<DirEntry> Readdir(const Header &, OpenFile &,
                                   const dcfs::ReaddirRequest &) override {
     co_return NotServed();

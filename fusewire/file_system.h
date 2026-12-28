@@ -239,6 +239,22 @@ class FileSystem {
       const Header &header, absl_nonnull std::unique_ptr<OpenFile> file,
       const dcfs::ReleaseRequest &request) = 0;
 
+  // Whether Poll is served. If not, the kernel asks once and never again, and
+  // every file is ready at all times, as one on a disk is.
+  virtual bool Polls() const = 0;
+  // Which of poll(2)'s events are there now, of those that the request asks
+  // for, and POLLERR and POLLHUP. One that is always ready has POLLIN, POLLOUT,
+  // POLLRDNORM and POLLWRNORM. An error is a POLLERR. This does not wait.
+  //
+  // If `waits`, the file system calls WakePollers (notices.h) with the
+  // request's `kernel_handle` at the next event, whatever this gave: with
+  // EPOLLET a program waits though some are there. It has the handle before it
+  // looks for events, or it misses one that comes in between. The kernel then
+  // asks again, so a wakeup too many does no harm.
+  virtual co::Co<absl::StatusOr<uint32_t>> Poll(
+      const Header &header, OpenFile &file,
+      const dcfs::PollRequest &request) = 0;
+
   // Open directories. A read gives the entries from the request's offset on,
   // and is dropped when the next one does not fit. So it goes on after a
   // `co_yield` only if the program gets that entry. An error after the first
@@ -277,6 +293,10 @@ class FileSystemServer final : public RequestServer {
   FileSystemServer &operator=(FileSystemServer &&) = delete;
 
   co::Co<absl::StatusOr<size_t>> Serve(RingSlot &slot) override;
+  // The same for a request that is decoded already, with its answer in `reply`.
+  // Both outlive the coroutine.
+  [[clang::coro_wrapper]] co::Co<absl::StatusOr<size_t>> Answer(
+      const dcfs::DecodedRequest &request, std::span<char> reply);
   void Forget(std::span<const dcfs::ForgetOne> forgets) override {
     holds_.Forget(forgets);
   }
