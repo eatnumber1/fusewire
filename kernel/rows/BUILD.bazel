@@ -4,8 +4,8 @@
 # prepares their source; only fusewire's own build has dircachefs (MODULE.bazel),
 # so no other package loads from it.
 load("@bedrock//tools:style_checks.bzl", "style_findings_here")
-load("@dircachefs//third_party/linux:linux.bzl", "linux_prepared_tree_run")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_test")
+load(":rows.bzl", "kernel_bundle", "kernel_rows")
 
 # The rows of each pinned kernel (6.12.122, 6.18.68, 7.3.9: the kernels
 # of dircachefs's guests), from the tree configured with the guest's own
@@ -26,47 +26,41 @@ KERNELS = [
 ]
 
 [
-    linux_prepared_tree_run(
-        name = "rows_" + short,
-        testonly = True,
-        srcs = [
-            "//kernel/extract:excluded_%s.txt" % short,
-            "//kernel/extract:reply_rules_read.txt",
-            "//kernel/extract:user_memory_read.txt",
-        ],
-        outs = [
-            "rows_%s.txt" % short,
-            "rows_%s.stats" % short,
-        ],
-        cmd = (
-            '"$$exec_root/$(location //kernel/extract:fuse_extract_asserted)" ' +
-            "--kernel=%s " % label +
-            "--synchronous=%s " % synchronous +
-            '--root="$$src" ' +
-            '--excluded="$$exec_root/$(location //kernel/extract:excluded_%s.txt)" ' % short +
-            '--read="$$exec_root/$(location //kernel/extract:user_memory_read.txt)" ' +
-            '--rules="$$exec_root/$(location //kernel/extract:reply_rules_read.txt)" ' +
-            "--callers=%s " % callers +
-            '--compile-log="$$work/compile.log" ' +
-            '>"$$exec_root/$(location rows_%s.txt)" ' % short +
-            '2>"$$exec_root/$(location rows_%s.stats)" || {\n' % short +
-            '  cat "$$exec_root/$(location rows_%s.stats)" >&2; exit 1; }' % short
-        ),
-        compile_files = [
-            "fs/fuse/",
-            callers.removesuffix(".c") + ".o",
-        ],
+    kernel_bundle(
+        name = "tree_" + short,
+        callers = [callers],
         config = "@dircachefs//third_party/linux:" + config,
-        tags = ["clang_libraries"],
         tarball = "@dircachefs//third_party/linux:" + tarball,
-        # A tool of the exec configuration, so that it runs on the executor
-        # whatever the target; with the asserts of LLVM on in every build mode.
-        tools = ["//kernel/extract:fuse_extract_asserted"],
     )
-    for short, label, tarball, config, synchronous, callers in KERNELS
+    for short, _, tarball, config, _, callers in KERNELS
 ]
 
-ROWS = [":rows_%s.txt" % short for short, _, _, _, _, _ in KERNELS]
+[
+    kernel_rows(
+        name = "rows_" + short,
+        testonly = True,
+        bundle = ":tree_%s.bundle" % short,
+        callers = [callers],
+        excluded = "//kernel/extract:excluded_%s.txt" % short,
+        kernel = label,
+        synchronous = synchronous,
+        tags = ["clang_libraries"],
+    )
+    for short, label, _, _, synchronous, callers in KERNELS
+]
+
+[
+    filegroup(
+        name = "rows_%s.stats" % short,
+        testonly = True,
+        srcs = [":rows_" + short],
+        output_group = "stats",
+        tags = ["clang_libraries"],
+    )
+    for short, _, _, _, _, _ in KERNELS
+]
+
+ROWS = [":rows_" + short for short, _, _, _, _, _ in KERNELS]
 
 STATS = [":rows_%s.stats" % short for short, _, _, _, _, _ in KERNELS]
 

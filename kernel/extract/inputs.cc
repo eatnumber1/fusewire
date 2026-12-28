@@ -2,11 +2,13 @@
 #include "kernel/extract/inputs.h"
 
 #include <cstddef>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
+#include "absl/algorithm/container.h"
 #include "absl/container/btree_set.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
@@ -108,39 +110,51 @@ std::vector<std::string> ListLines(std::string_view text) {
   return lines;
 }
 
-absl::StatusOr<std::vector<std::string>> CompileArguments(
-    std::string_view log, std::string_view source) {
-  std::string suffix = absl::StrCat("/", source);
-  std::vector<std::string> arguments;
-  bool found = false;
+std::vector<CompileCommand> CompileCommands(std::string_view log) {
+  std::vector<CompileCommand> commands;
   for (std::string_view line : absl::StrSplit(log, '\n')) {
     absl::StatusOr<std::vector<std::string>> words = ShellLexer(line).Words();
     // A line of make's other output may have a quote that is not closed.
     if (!words.ok() || words->size() < 2 ||
-        !absl::EndsWith(words->back(), suffix) ||
-        !absl::EndsWith(words->front(), "clang")) {
+        !absl::EndsWith(words->back(), ".c") ||
+        !absl::EndsWith(words->front(), "clang") ||
+        !absl::c_linear_search(*words, "-c")) {
       continue;
     }
-    if (found) {
-      return absl::FailedPreconditionError(
-          absl::StrCat("two compile commands of ", source, " in the log"));
-    }
-    found = true;
-    arguments.clear();
+    CompileCommand command = {.line = std::string(line),
+                              .source = words->back()};
     for (size_t i = 1; i + 1 < words->size(); ++i) {
       const std::string &word = (*words)[i];
       if (word == "-o") {
         ++i;
       } else if (!IsDroppedOption(word)) {
-        arguments.push_back(word);
+        command.arguments.push_back(word);
       }
     }
+    commands.push_back(std::move(command));
   }
-  if (!found) {
+  return commands;
+}
+
+absl::StatusOr<std::vector<std::string>> CompileArguments(
+    std::string_view log, std::string_view source) {
+  std::string suffix = absl::StrCat("/", source);
+  std::optional<std::vector<std::string>> arguments;
+  for (CompileCommand &command : CompileCommands(log)) {
+    if (!absl::EndsWith(command.source, suffix)) {
+      continue;
+    }
+    if (arguments.has_value()) {
+      return absl::FailedPreconditionError(
+          absl::StrCat("two compile commands of ", source, " in the log"));
+    }
+    arguments = std::move(command.arguments);
+  }
+  if (!arguments.has_value()) {
     return absl::NotFoundError(
         absl::StrCat("no compile command of ", source, " in the log"));
   }
-  return arguments;
+  return *std::move(arguments);
 }
 
 absl::StatusOr<UnitSplit> SplitUnits(

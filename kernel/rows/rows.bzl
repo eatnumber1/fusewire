@@ -1,0 +1,115 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+"""kernel_bundle and kernel_rows: the two actions that make a kernel's rows.
+
+The first unpacks and configures the kernel, which takes most of the time, and
+keeps what the analysis reads. The second is the analysis, so a change of the
+extractor runs that alone."""
+
+load("@dircachefs//third_party/linux:linux.bzl", "linux_prepared_tree_run")
+
+# fs/fuse, and the files that user_memory_read.txt and reply_rules_read.txt name
+# functions of. One that a kernel lacks is not in its bundle, and the analysis
+# says so where it needs it.
+_WANTED = [
+    "arch/x86/include/asm/uaccess_64.h",
+    "fs/backing-file.c",
+    "fs/fuse",
+    "fs/open.c",
+    "fs/pipe.c",
+    "fs/read_write.c",
+    "fs/splice.c",
+    "include/linux/io_uring/cmd.h",
+    "include/linux/pipe_fs_i.h",
+    "include/linux/uaccess.h",
+    "include/linux/uio.h",
+    "io_uring/rsrc.c",
+    "io_uring/uring_cmd.c",
+    "lib/iov_iter.c",
+    "lib/usercopy.c",
+]
+
+def kernel_bundle(name, tarball, config, callers):
+    """What the analysis reads of a kernel (//kernel/extract:gather.h).
+
+    Args:
+      name: the target; the bundle is `NAME.bundle`.
+      tarball: label of the kernel's release.
+      config: label of its .config.
+      callers: the sources outside fs/fuse that are analysed with it.
+    """
+    linux_prepared_tree_run(
+        name = name,
+        testonly = True,
+        outs = [name + ".bundle"],
+        cmd = " ".join([
+            '"$$exec_root/$(location //kernel/extract:bundle)"',
+            '"$$src" "$$work/build" "$$work/compile.log"',
+        ] + _WANTED + ['>"$$exec_root/$@"']),
+        compile_files = ["fs/fuse/"] +
+                        [c.removesuffix(".c") + ".o" for c in callers],
+        config = config,
+        tarball = tarball,
+        tools = ["//kernel/extract:bundle"],
+    )
+
+def _kernel_rows_impl(ctx):
+    rows = ctx.actions.declare_file(ctx.label.name + ".txt")
+    stats = ctx.actions.declare_file(ctx.label.name + ".stats")
+    args = ctx.actions.args()
+    args.add(ctx.attr.kernel, format = "--kernel=%s")
+    args.add(ctx.attr.synchronous, format = "--synchronous=%s")
+    args.add_joined(
+        ctx.attr.callers,
+        join_with = ",",
+        format_joined = "--callers=%s",
+    )
+    inputs = {
+        "bundle": ctx.file.bundle,
+        "excluded": ctx.file.excluded,
+        "read": ctx.file.read,
+        "rules": ctx.file.rules,
+    }
+    for flag, file in inputs.items():
+        args.add(file, format = "--" + flag + "=%s")
+    args.add(rows, format = "--out=%s")
+    args.add(stats, format = "--stats=%s")
+    ctx.actions.run(
+        arguments = [args],
+        executable = ctx.file._tool,
+        inputs = inputs.values(),
+        mnemonic = "KernelRows",
+        outputs = [rows, stats],
+        progress_message = "Analysing fs/fuse of %{label}",
+    )
+    return [
+        DefaultInfo(files = depset([rows])),
+        OutputGroupInfo(stats = depset([stats])),
+    ]
+
+kernel_rows = rule(
+    implementation = _kernel_rows_impl,
+    attrs = {
+        "bundle": attr.label(allow_single_file = True, mandatory = True),
+        "callers": attr.string_list(mandatory = True),
+        "excluded": attr.label(allow_single_file = True, mandatory = True),
+        "kernel": attr.string(mandatory = True),
+        "read": attr.label(
+            allow_single_file = True,
+            default = "//kernel/extract:user_memory_read.txt",
+        ),
+        "rules": attr.label(
+            allow_single_file = True,
+            default = "//kernel/extract:reply_rules_read.txt",
+        ),
+        "synchronous": attr.string(mandatory = True),
+        # A tool of the exec configuration, so that it runs on the executor
+        # whatever the target; with the asserts of LLVM on in every build mode.
+        "_tool": attr.label(
+            allow_single_file = True,
+            cfg = "exec",
+            default = "//kernel/extract:fuse_extract_asserted",
+        ),
+    },
+    doc = "The rows of one kernel, `NAME.txt`, and facts of the run, " +
+          "`NAME.stats` (the output group `stats`).",
+)
