@@ -456,8 +456,7 @@ thread sanitizer.
 dircachefs and fsgauntlet depend on fusewire, and fusewire's build on them. That
 is no cycle for a user: both are dev dependencies, and a project that uses
 fusewire gets neither. For fusewire it means that each pin names an older commit
-of the other, and that the analysed kernels (dircachefs's) and the guests'
-kernels (bedrock's) are pinned in two places.
+of the other. The analysed kernels and the guests' kernels are bedrock's.
 
 What is useful to more than one project goes to bedrock. What knows about FUSE
 stays here.
@@ -468,17 +467,19 @@ work.
 
 ### Kernels
 
-6.12.122, 6.18.68 and 7.3.9 are analysed and tested. The ring exists from 6.14
-on, and is also tested on the last release of 6.14, 6.15, 6.16 and 6.17. 6.18
-becomes the minimum when dircachefs moves to the ring (russ's choice,
-2026-12-27; dircachefs's row F1431), or 6.14 if the tables of 6.14 to 6.17 show
-that they can be supported (russ, 2026-12-28). The library no longer supports
-6.12. The table and the tests of the kernels still cover it.
+Each stable release since 6.14, the first with the ring, is analysed (russ,
+2026-12-28: "let's generate one for every single kernel since"). 6.12.122,
+6.18.68 and 7.3.9 are tested in guests, and the ring also on the last release of
+6.14, 6.15, 6.16 and 6.17. 6.18 becomes the minimum when dircachefs moves to the
+ring (russ's choice, 2026-12-27; dircachefs's row F1431), or 6.14 if the tables
+of 6.14 to 6.17 show that they can be supported (russ, 2026-12-28). The library
+no longer supports 6.12, and the table has no rows of it. The tests of the
+kernels still cover it.
 
 To add a kernel or move to a later release:
 
-1. Move the pins: the header here, the source in dircachefs, the guest in
-   bedrock.
+1. Move the pins: the header here, and bedrock's, whose list of releases
+   (`third_party/linux/releases.txt`) and guests' kernels come with it.
 2. Build the rows. Read again each function whose digest changed.
 3. Regenerate the table with `bazel run //kernel/rows:table_regen`, and read the
    difference. A new opcode is an `op` row that starts at that release.
