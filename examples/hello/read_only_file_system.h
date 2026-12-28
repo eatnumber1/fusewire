@@ -62,6 +62,11 @@ class ReadOnlyFileSystem : public fusewire::FileSystem {
                               const dcfs::RenameRequest &) override {
     co_return Refused(EROFS);
   }
+  // What Getattr gives, and no time at which the file was made.
+  co::Co<absl::StatusOr<fusewire::StatxReply>> Statx(
+      const Header &header, fusewire::Node &node,
+      fusewire::OpenFile *absl_nullable file,
+      const dcfs::StatxRequest &request) override;
   co::Co<absl::StatusOr<fusewire::AttrReply>> Setattr(
       const Header &, fusewire::Node &, fusewire::OpenFile *absl_nullable,
       const dcfs::SetattrRequest &) override {

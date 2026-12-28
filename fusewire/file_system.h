@@ -34,6 +34,13 @@ struct AttrReply {
   absl::Duration timeout;
 };
 
+// The same, and when the file was made, if that is known.
+struct StatxReply {
+  struct stat attr = {};
+  std::optional<absl::Time> birth_time;
+  absl::Duration timeout;
+};
+
 // What a name leads to. The kernel holds the node from the reply on until its
 // last FORGET, and so does the server.
 struct Entry {
@@ -155,6 +162,10 @@ class FileSystem {
   virtual co::Co<absl::StatusOr<AttrReply>> Getattr(
       const Header &header, Node &node, OpenFile *absl_nullable file,
       const dcfs::GetattrRequest &request) = 0;
+  // In the place of Getattr when the program asks for the birth time.
+  virtual co::Co<absl::StatusOr<StatxReply>> Statx(
+      const Header &header, Node &node, OpenFile *absl_nullable file,
+      const dcfs::StatxRequest &request) = 0;
   virtual co::Co<absl::StatusOr<AttrReply>> Setattr(
       const Header &header, Node &node, OpenFile *absl_nullable file,
       const dcfs::SetattrRequest &request) = 0;

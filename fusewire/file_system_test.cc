@@ -97,6 +97,11 @@ AttrReply Attr() {
   reply.attr.st_ino = kInode + 1;
   return reply;
 }
+StatxReply SomeStatx() {
+  return {.attr = Attr().attr,
+          .birth_time = absl::FromUnixSeconds(kCount),
+          .timeout = absl::Seconds(kCount + 1)};
+}
 struct statvfs Stats() {
   struct statvfs stats = {};
   stats.f_bsize = kRoom;
@@ -208,6 +213,13 @@ class FakeFileSystem final : public FileSystem {
     absl::Status called = Called("Getattr", {Name(node), Name(file)});
     if (!called.ok()) co_return called;
     co_return Attr();
+  }
+  co::Co<absl::StatusOr<StatxReply>> Statx(
+      const Header &, Node &node, OpenFile *absl_nullable file,
+      const dcfs::StatxRequest &) override {
+    absl::Status called = Called("Statx", {Name(node), Name(file)});
+    if (!called.ok()) co_return called;
+    co_return SomeStatx();
   }
   co::Co<absl::StatusOr<AttrReply>> Setattr(
       const Header &, Node &node, OpenFile *absl_nullable file,
@@ -378,6 +390,10 @@ std::string EntryBytes(mode_t type) {
 std::string AttrBytes() {
   return Text(dcfs::EncodeAttr(Attr().attr, Attr().timeout));
 }
+std::string StatxBytes() {
+  StatxReply reply = SomeStatx();
+  return Text(dcfs::EncodeStatx(reply.attr, reply.birth_time, reply.timeout));
+}
 dcfs::OpenReply OpenOf(uint64_t handle) {
   return {.fh = handle, .backing_id = kCount, .no_flush = true};
 }
@@ -401,6 +417,11 @@ std::string MknodHeader() {
 }
 std::string GetattrHeader(uint64_t handle) {
   fuse_getattr_in in = {};
+  in.getattr_flags = FUSE_GETATTR_FH;
+  return AboutFile(handle, in);
+}
+std::string StatxHeader(uint64_t handle) {
+  fuse_statx_in in = {};
   in.getattr_flags = FUSE_GETATTR_FH;
   return AboutFile(handle, in);
 }
@@ -557,6 +578,11 @@ TEST_F(FileSystemTest, EachRequestGetsTheReplyOfItsMethod) {
        .payload = "",
        .call = "Getattr node 5 no file",
        .reply = AttrBytes()},
+      {.opcode = FUSE_STATX,
+       .op_header = Raw(fuse_statx_in{}),
+       .payload = "",
+       .call = "Statx node 5 no file",
+       .reply = StatxBytes()},
       {.opcode = FUSE_SETATTR,
        .op_header = Raw(fuse_setattr_in{}),
        .payload = "",
@@ -667,6 +693,11 @@ TEST_F(FileSystemTest, EachRequestGetsTheReplyOfItsMethod) {
        .payload = "",
        .call = "Getattr node 5 file 2",
        .reply = AttrBytes()},
+      {.opcode = FUSE_STATX,
+       .op_header = StatxHeader(kSecondFile),
+       .payload = "",
+       .call = "Statx node 5 file 2",
+       .reply = StatxBytes()},
       {.opcode = FUSE_SETATTR,
        .op_header = SetattrHeader(kSecondFile),
        .payload = "",
@@ -827,6 +858,16 @@ TEST_F(FileSystemTest, ARequestAboutWhatIsNotHeldComesToNoMethod) {
        .error = ESTALE},
       {.opcode = FUSE_GETATTR,
        .op_header = GetattrHeader(kNone),
+       .payload = "",
+       .node = kNode,
+       .error = EBADF},
+      {.opcode = FUSE_STATX,
+       .op_header = Raw(fuse_statx_in{}),
+       .payload = "",
+       .node = kNone,
+       .error = ESTALE},
+      {.opcode = FUSE_STATX,
+       .op_header = StatxHeader(kNone),
        .payload = "",
        .node = kNode,
        .error = EBADF},

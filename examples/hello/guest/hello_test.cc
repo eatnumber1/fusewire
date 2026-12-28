@@ -4,6 +4,7 @@
 
 #include <fcntl.h>
 #include <linux/limits.h>
+#include <linux/stat.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 
@@ -70,6 +71,14 @@ TEST_F(HelloTest, TheDirectoryHasTheGreeting) {
               IsOkAndHolds("Hello, world!\n"));
   ASSERT_OK_AND_ASSIGN(struct stat st, syscalls::stat(greeting_));
   EXPECT_EQ(st.st_mode, S_IFREG | 0444);
+}
+
+TEST_F(HelloTest, NobodyKnowsWhenTheGreetingWasMade) {
+  ASSERT_OK_AND_ASSIGN(struct statx shown,
+                       syscalls::statx(bedrock::DirFd::kCwd, greeting_, 0,
+                                       STATX_BASIC_STATS | STATX_BTIME));
+  EXPECT_EQ(shown.stx_mode, S_IFREG | 0444);
+  EXPECT_EQ(shown.stx_mask & STATX_BTIME, 0u);
 }
 
 TEST_F(HelloTest, NoOtherNameIsThere) {

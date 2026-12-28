@@ -201,6 +201,7 @@ OPS = [
     "FUSE_FORGET",
     "FUSE_INTERRUPT",
     "FUSE_GETATTR",
+    "FUSE_STATX",
     "FUSE_SETATTR",
     "FUSE_READLINK",
     "FUSE_STATFS",
@@ -804,6 +805,15 @@ canary(
     },
     shape_source = "proof_only/harness_computed.cc",
     what = "timeout",
+    deps = ["@absl//absl/time"],
+)
+
+canary(
+    name = "plant_a_birth_time_not_said",
+    src = "//fusewire:fuse_wire.cc",
+    plant = {"    stat.mask |= STATX_BTIME;\n": ""},
+    shape_source = "proof_only/harness_computed.cc",
+    what = "statx-mask",
     deps = ["@absl//absl/time"],
 )
 

@@ -71,6 +71,12 @@ inline void NameEveryField(const fuse_getattr_in &fields) {
   Used(getattr_flags, dropped_dummy, fh);
   Used(fields.dummy);
 }
+inline void NameEveryField(const fuse_statx_in &fields) {
+  // reserved: padding.
+  const auto &[getattr_flags, dropped_reserved, fh, sx_flags, sx_mask] = fields;
+  Used(getattr_flags, dropped_reserved, fh, sx_flags, sx_mask);
+  Used(fields.reserved);
+}
 // dropped_lock_owner: whose locks a truncate meets; fusewire keeps none
 // (FUSE_POSIX_LOCKS is not granted). The paddings and unused are unused.
 inline void NameEveryField(const fuse_setattr_in &fields) {
@@ -236,6 +242,7 @@ static_assert(kFuseInterruptShapes == 1);
 static_assert(kFuseInterruptShape0.size() == 1 &&
               kFuseInterruptShape0[0].size == sizeof(fuse_interrupt_in));
 static_assert(kFuseGetattrShapes == 1);
+static_assert(kFuseStatxShapes == 1);
 static_assert(kFuseSetattrShapes == 1);
 static_assert(kFuseReadlinkShapes == 1);
 static_assert(kFuseStatfsShapes == 1);
@@ -300,6 +307,8 @@ constexpr std::span<const RowItem> Row(uint32_t op) {
       return kFuseInterruptShape0;
     case FUSE_GETATTR:
       return kFuseGetattrShape0;
+    case FUSE_STATX:
+      return kFuseStatxShape0;
     case FUSE_SETATTR:
       return kFuseSetattrShape0;
     case FUSE_READLINK:
@@ -460,6 +469,20 @@ void CheckOp(Checker check, OpTag<FUSE_GETATTR>, const RequestBody &body,
   check(fh.has_value() == ((in.getattr_flags & FUSE_GETATTR_FH) != 0),
         "fh present");
   if (fh.has_value()) check(*fh == in.fh, "fh");
+}
+
+template <typename Checker>
+void CheckOp(Checker check, OpTag<FUSE_STATX>, const RequestBody &body,
+             std::span<const char> args, const RowLayout &layout) {
+  const auto *r = std::get_if<StatxRequest>(&body);
+  check(r != nullptr, "type");
+  const auto &[fh, flags, mask] = *r;
+  auto in = At<fuse_statx_in>(args, layout[0].offset);
+  check(fh.has_value() == ((in.getattr_flags & FUSE_GETATTR_FH) != 0),
+        "fh present");
+  if (fh.has_value()) check(*fh == in.fh, "fh");
+  check(flags == in.sx_flags, "flags");
+  check(mask == in.sx_mask, "mask");
 }
 
 template <typename Checker>
