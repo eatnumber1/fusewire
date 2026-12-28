@@ -71,7 +71,7 @@ class Paths {
   // A condition, and whether it holds.
   struct Side {
     const clang::Expr *absl_nonnull condition;
-    bool holds = false;
+    bool holds;
   };
   // What decides at once whether `branch`, which asks for `asks`, is run, but
   // for what its own parts say: of the conditions of Deciding, those that each

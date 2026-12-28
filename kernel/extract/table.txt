@@ -182,6 +182,21 @@
 # process that sent it waits for in one of the FUNCs after it, and was
 # interrupted. So a `reply=no` has `interrupt=may` where a queue awaits it, and
 # only on such a queue.
+#   RELEASES lookup FILE:FUNC | one; none if COND and COND; none, nor of those
+#       after it, if COND | forgets=queue,request|- | for=NAME, NAME
+#   RELEASES lookup FILE:FUNC | one|none of `NODE`, which no reply has
+#   RELEASES forget FILE:FUNC | `NODE` | `LOOKUPS` | after asking `COND`, `COND`
+# how many lookups of a node the kernel counts, which it gives back in FORGETs:
+# of an entry (struct fuse_entry_out) in a reply that FUNC has, one, but for
+# what FUNC refuses it for: then none, and no FORGET comes. Of the entries of a
+# READDIRPLUS the first that is refused in some ways ends the look at the reply.
+# `forgets` is how a FORGET of one goes for an entry that the kernel took and
+# then could not keep: by the queue for them, or as a request of its own. Each
+# path through FUNC does one or the other, or has asked such a COND
+# (lookups.h). An error for a reply has no entry. A `lookup` with no reply is of
+# an inode that FUNC makes itself, and `forget` says what else sends FORGETs,
+# for which node, of how many. Of virtiofs, which alone has submounts, nothing is
+# said. What is taken for granted is in lookups.cc.
 #   RELEASES FILE:FUNC reply#N if `COND` where WHERE | then END | else END |
 #       for=NAME, NAME
 #   RELEASES FILE:FUNC reply#N holds if `COND` | for=NAME, NAME
@@ -277,6 +292,9 @@ releases 7.4
 6.14- awaits fs/fuse/dev_uring.c:fuse_uring_add_to_pq | reply=yes,no
 6.14- awaits fs/fuse/dev_uring.c:fuse_uring_prepare_send | reply=yes,no
 6.14- counted fs/fuse/file.c:fuse_file_put | count=fuse_file.count | held in=fuse_io_args.ff
+6.14- forget fs/fuse/inode.c:fuse_cleanup_submount_lookup | `sl->nodeid` | `1` | after asking `!refcount_dec_and_test(&sl->count)`
+7.3.11- forget fs/fuse/inode.c:fuse_evict_inode | `fi->nodeid` | `fi->nlookup` | after asking `fi->nlookup`
+6.14-7.3.10 forget fs/fuse/inode.c:fuse_evict_inode | `fi->nodeid` | `fi->nlookup` | after asking `fi->nlookup`, `inode->i_sb->s_flags & SB_ACTIVE`, which is `inode->i_sb->s_flags & ((((1UL))) << (30))`
 6.14- fs/fuse/acl.c:__fuse_get_acl reply#1 if `fc->no_getxattr` | then returns 0 | else goes on | for=FUSE_GETXATTR, fuse_common_inode_operations.get_acl, fuse_common_inode_operations.get_inode_acl, fuse_dir_inode_operations.get_acl, fuse_dir_inode_operations.get_inode_acl
 6.14- fs/fuse/acl.c:__fuse_get_acl reply#2 if `(size == 0) || (size == -ENODATA) || (size == -EOPNOTSUPP && fc->no_getxattr)` where not `fc->no_getxattr`, not `size > 0` | then returns 0 | else goes on | for=FUSE_GETXATTR, fuse_common_inode_operations.get_acl, fuse_common_inode_operations.get_inode_acl, fuse_dir_inode_operations.get_acl, fuse_dir_inode_operations.get_inode_acl
 6.14- fs/fuse/acl.c:__fuse_get_acl reply#3 if `size == -ERANGE` where not `fc->no_getxattr`, not `size == -ENODATA`, not `size == 0`, not `size > 0` | then returns -E2BIG | else goes on | for=FUSE_GETXATTR, fuse_common_inode_operations.get_acl, fuse_common_inode_operations.get_inode_acl, fuse_dir_inode_operations.get_acl, fuse_dir_inode_operations.get_inode_acl
@@ -1001,6 +1019,15 @@ releases 7.4
 6.18.67-6.18.71,7.3.8- fs/fuse/xattr.c:fuse_verify_xattr_list reply#1 if `!thislen || thislen == size || thislen > XATTR_NAME_MAX`, which is `!thislen || thislen == size || thislen > 255` where `size` | then returns -EIO | else goes on | for=FUSE_LISTXATTR
 6.14-6.18.66,6.19-7.3.7 fs/fuse/xattr.c:fuse_verify_xattr_list reply#1 if `!thislen || thislen == size` where `size` | then returns -EIO | else goes on | for=FUSE_LISTXATTR
 6.14- interrupts fs/fuse/dev.c:fuse_dev_queue_interrupt | awaited | waited for in fs/fuse/dev.c:request_wait_answer
+6.14- lookup fs/fuse/dir.c:create_new_entry | one; none if `(outarg.attr.mode ^ mode) & S_IFMT`, which is `(outarg.attr.mode ^ mode) & 61440`; none if `fuse_invalid_attr(&outarg.attr)`; none if `invalid_nodeid(outarg.nodeid)` | forgets=queue | for=FUSE_LINK, FUSE_MKDIR, FUSE_MKNOD, FUSE_SYMLINK
+6.14- lookup fs/fuse/dir.c:fuse_create_open | one; none if `fuse_invalid_attr(&outentry.attr)`; none if `invalid_nodeid(outentry.nodeid)`; none if not `S_ISREG(outentry.attr.mode)`, which is `(((outentry.attr.mode) & 61440) == 32768)` | forgets=queue | for=FUSE_CREATE, FUSE_TMPFILE
+6.14- lookup fs/fuse/dir.c:fuse_dentry_revalidate | one; none if not `outarg.nodeid` | forgets=queue | for=FUSE_LOOKUP
+6.14- lookup fs/fuse/dir.c:fuse_lookup_name | one; none if `fuse_invalid_attr(&outarg->attr)`; none if not `outarg->nodeid` | forgets=queue | for=FUSE_LOOKUP
+6.14- lookup fs/fuse/inode.c:fuse_fill_super_submount | none of `parent_fi->nodeid`, which no reply has
+7.3.11- lookup fs/fuse/inode.c:fuse_get_root_inode | none of `FUSE_ROOT_ID`, which is `1`, which no reply has
+6.14-7.3.10 lookup fs/fuse/inode.c:fuse_get_root_inode | one of `FUSE_ROOT_ID`, which is `1`, which no reply has
+6.15- lookup fs/fuse/readdir.c:parse_dirplusfile | one; none, nor of those after it, if `dirent->namelen > FUSE_NAME_MAX`, which is `dirent->namelen > (4096 - 1)`; none, nor of those after it, if `memchr(dirent->name, '/', dirent->namelen)`; none if `name.len == 1` and `name.name[0] == '.'`; none if `name.len == 2` and `name.name[0] == '.'` and `name.name[1] == '.'`; none, nor of those after it, if `reclen > nbytes`; none, nor of those after it, if not `dirent->namelen`; none if not `direntplus->entry_out.nodeid` | forgets=request | for=FUSE_FORGET, FUSE_READDIR, FUSE_READDIRPLUS
+6.14-6.14.11 lookup fs/fuse/readdir.c:parse_dirplusfile | one; none, nor of those after it, if `dirent->namelen > FUSE_NAME_MAX`, which is `dirent->namelen > 1024`; none, nor of those after it, if `memchr(dirent->name, '/', dirent->namelen)`; none if `name.len == 1` and `name.name[0] == '.'`; none if `name.len == 2` and `name.name[0] == '.'` and `name.name[1] == '.'`; none, nor of those after it, if `reclen > nbytes`; none, nor of those after it, if not `dirent->namelen`; none if not `direntplus->entry_out.nodeid` | forgets=request | for=FUSE_FORGET, FUSE_READDIR, FUSE_READDIRPLUS
 6.14- op          1 FUSE_LOOKUP | derived=2
 6.14- op          2 FUSE_FORGET | derived=2
 6.14- op          3 FUSE_GETATTR | derived=1
