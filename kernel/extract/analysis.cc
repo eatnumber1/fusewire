@@ -1987,13 +1987,33 @@ bool SameName(const Name &a, const Name &b) {
          std::tie(b.subject, b.way, b.place);
 }
 
+// The one arm of the conditional `e` that is not NULL, or `e` when it is no
+// such conditional: a pointer that is one or the other is the first wherever
+// what it points to is used, as NULL points to nothing (C11 6.5.3.2p4).
+const Expr *absl_nullable ButNull(const Expr *absl_nonnull e,
+                                  ASTContext &context) {
+  while (const auto *chosen = llvm::dyn_cast<clang::ConditionalOperator>(
+             e->IgnoreParenImpCasts())) {
+    if (IsNull(chosen->getFalseExpr(), context)) {
+      e = chosen->getTrueExpr();
+    } else if (IsNull(chosen->getTrueExpr(), context)) {
+      e = chosen->getFalseExpr();
+    } else {
+      break;
+    }
+  }
+  return e;
+}
+
 // What each of `given`, values of the pointer type `type`, is the address of,
-// when that is one part of one thing `names` has; nothing when it is not, or
-// there is none.
+// or NULL, when that is one part of one thing `names` has; nothing when it is
+// not, or there is none.
 std::optional<Name> OneName(const std::vector<const Expr *> &given,
-                            clang::QualType type, const Names &names) {
+                            clang::QualType type, const Names &names,
+                            ASTContext &context) {
   std::optional<Name> name;
-  for (const Expr *value : given) {
+  for (const Expr *one_given : given) {
+    const Expr *value = ButNull(one_given, context);
     bool same_type = ASTContext::hasSameUnqualifiedType(
         value->IgnoreParenImpCasts()->getType(), type);
     std::optional<Name> one =
@@ -2059,7 +2079,7 @@ std::optional<Name> Engine::NameAssigned(const VarDecl *absl_nonnull var,
     stores.emplace(assign, true);
     given.push_back(assign->getRHS());
   }
-  std::optional<Name> name = OneName(given, var->getType(), names);
+  std::optional<Name> name = OneName(given, var->getType(), names, context);
   if (!name || !absl::c_all_of(loads, [&](const Stmt *absl_nonnull load) {
         return facts.elements.contains(load);
       })) {
@@ -2074,24 +2094,6 @@ std::optional<Name> Engine::NameAssigned(const VarDecl *absl_nonnull var,
     }
   }
   return NamedAtEach(*facts.cfg, stores, loads) ? name : std::nullopt;
-}
-
-// The one arm of the conditional `e` that is not NULL, or `e` when it is no
-// such conditional: a pointer that is one or the other is the first wherever
-// what it points to is used, as NULL points to nothing (C11 6.5.3.2p4).
-const Expr *absl_nullable ButNull(const Expr *absl_nonnull e,
-                                  ASTContext &context) {
-  while (const auto *chosen = llvm::dyn_cast<clang::ConditionalOperator>(
-             e->IgnoreParenImpCasts())) {
-    if (IsNull(chosen->getFalseExpr(), context)) {
-      e = chosen->getTrueExpr();
-    } else if (IsNull(chosen->getTrueExpr(), context)) {
-      e = chosen->getFalseExpr();
-    } else {
-      break;
-    }
-  }
-  return e;
 }
 
 // The parent of `e` past the conditionals of which it is the arm that is not

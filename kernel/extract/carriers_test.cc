@@ -383,6 +383,9 @@ struct sub { struct fuse_folio_desc d; struct fuse_args args; };
       "struct fuse_args_pages *ap = fm ? &ia.ap : 0; "
       "struct fuse_args_pages *other = !fm ? (void *)0 : &ia.ap; "
       "ap->num_folios = other->num_folios;");
+  add("assigned_or_null",
+      "struct fuse_args_pages *ap = fm ? &ia.ap : 0; "
+      "ap = &ia.ap; ap->num_folios = 1;");
   add("read_out", "struct fuse_io_args copy = ia; (void)copy;");
   add("unevaluated", "(void)sizeof(&ia.io); (void)sizeof(ia.counts);");
   absl::StrAppend(&code, R"(
