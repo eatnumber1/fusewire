@@ -515,6 +515,12 @@ Val PathRunner::Binary(State &s, const clang::BinaryOperator *absl_nonnull e) {
   if (e->getOpcode() == clang::BO_Comma) {
     return right;
   }
+  return Computed(s, e, Operation(s, e, left, right), left, right);
+}
+
+// The same of one that stores nothing.
+Val PathRunner::Operation(State &s, const clang::BinaryOperator *absl_nonnull e,
+                          const Val &left, const Val &right) {
   if (e->isEqualityOp()) {
     return Compare(s, left, right, e->getOpcode() == clang::BO_EQ);
   }
@@ -644,7 +650,9 @@ void PathRunner::InitialiseField(State &s, PathCell record,
                                  const Expr *absl_nonnull e) {
   PathCell to = {record.first, record.second + PlaceOf(field)};
   Initialise(s, to, e);
-  if (auto it = s.cells.find(to); it != s.cells.end()) {
+  // Of a struct the first field, which is at the same place, had its turn.
+  if (auto it = s.cells.find(to);
+      it != s.cells.end() && !field->getType()->isRecordType()) {
     s.widths[to] = WidthOf(field);
     if (Val v = Fitted(it->second, field); v.kind == Kind::kAny) {
       it->second = s.New();

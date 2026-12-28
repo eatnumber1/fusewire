@@ -100,6 +100,14 @@ class PathRunner {
       const PathValue & /*left*/, const PathValue & /*right*/) {
     return std::nullopt;
   }
+  // What `e`, an operation on `left` and `right` that stores nothing, comes to,
+  // where `v` is what is known of it here.
+  virtual PathValue Computed(PathState & /*s*/,
+                             const clang::BinaryOperator *absl_nonnull /*e*/,
+                             const PathValue &v, const PathValue & /*left*/,
+                             const PathValue & /*right*/) {
+    return v;
+  }
   // A path goes on where `v` is not 0, or is.
   virtual void Learned(PathState & /*s*/, const PathValue & /*v*/,
                        bool /*nonzero*/) {}
@@ -147,6 +155,8 @@ class PathRunner {
                                     const PathValue &left,
                                     const PathValue &right);
   PathValue Binary(PathState &s, const clang::BinaryOperator *absl_nonnull e);
+  PathValue Operation(PathState &s, const clang::BinaryOperator *absl_nonnull e,
+                      const PathValue &left, const PathValue &right);
   PathValue Assign(PathState &s, const clang::BinaryOperator *absl_nonnull e);
   PathValue Cast(PathState &s, const clang::CastExpr *absl_nonnull e);
   void Declare(PathState &s, const clang::VarDecl *absl_nonnull var);

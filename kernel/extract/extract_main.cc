@@ -43,6 +43,7 @@
 #include "kernel/extract/gather.h"
 #include "kernel/extract/header_fields.h"
 #include "kernel/extract/inputs.h"
+#include "kernel/extract/lookups.h"
 #include "kernel/extract/opcodes.h"
 #include "kernel/extract/read_functions.h"
 #include "kernel/extract/read_request.h"
@@ -314,6 +315,8 @@ absl::StatusOr<std::vector<std::string>> Run(const Flags &flags) {
   ASSIGN_OR_RETURN(
       std::vector<std::string> replies,
       dcfs::ReplyRows(flags.kernel, contexts, kRoot, rules, rows, declared));
+  std::vector<std::string> lookups =
+      dcfs::LookupRows(flags.kernel, contexts, kRoot, rows, declared);
   std::vector<std::string> headers =
       dcfs::HeaderRows(flags.kernel, contexts, kRoot);
   headers.insert(headers.end(), copies.begin(), copies.end());
@@ -322,7 +325,8 @@ absl::StatusOr<std::vector<std::string>> Run(const Flags &flags) {
         dcfs::CompatRows(flags.kernel, contexts, kRoot, kCompatStage),
         dcfs::RingRows(flags.kernel, contexts, kRoot), std::move(whole.rows),
         dcfs::ReadRequestRows(flags.kernel, contexts, kRoot),
-        std::move(by_hand), std::move(headers), std::move(replies)}) {
+        std::move(by_hand), std::move(headers), std::move(replies),
+        std::move(lookups)}) {
     rows.insert(rows.end(), more.begin(), more.end());
   }
   rows = dcfs::WithAnswers(flags.kernel, contexts, kRoot, std::move(rows));
