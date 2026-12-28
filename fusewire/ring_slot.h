@@ -48,6 +48,9 @@ class RequestServer {
   // these nodes. It may say so before the coroutine that replied with the
   // lookup has gone on, so a lookup counts before its reply. Called on one of
   // the threads, which it must not block: work that waits is left to others.
+  // A FUSE_FORGET that comes as a request is Serve's, and is answered: that is
+  // how the kernel gives up an entry of a FUSE_READDIRPLUS
+  // (fs/fuse/readdir.c:fuse_force_forget, Linux v6.18).
   virtual void Forget(std::span<const dcfs::ForgetOne> forgets) = 0;
 
   // Whether the request that comes next is to be served after every forget that

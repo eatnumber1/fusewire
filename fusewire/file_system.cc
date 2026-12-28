@@ -1,26 +1,40 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #include "fusewire/file_system.h"
 
+#include <asm-generic/errno.h>
 #include <linux/fuse.h>
+#include <linux/limits.h>
+#include <sys/stat.h>
 #include <sys/statvfs.h>
+#include <sys/types.h>
 
 #include <algorithm>
 #include <array>
 #include <bit>
 #include <cerrno>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
+#include <type_traits>
+#include <utility>
 #include <variant>
 
+#include "absl/base/nullability.h"
 #include "absl/functional/overload.h"
 #include "absl/status/status.h"
+#include "absl/status/status_macros.h"
 #include "absl/status/statusor.h"
+#include "absl/strings/match.h"
 #include "bedrock/status.h"
 #include "fusewire/fuse_wire.h"
+#include "fusewire/kernel_holds.h"
 #include "fusewire/ring_slot.h"
 #include "ringwork/co.h"
 
@@ -39,21 +53,9 @@ absl::StatusOr<size_t> Put(std::span<const char> reply, std::span<char> out) {
 }
 
 // The reply of each type of result.
-absl::StatusOr<size_t> Encode(const dcfs::EntryReply &entry, const auto &,
-                              std::span<char> out) {
-  return Put(dcfs::EncodeEntry(entry), out);
-}
 absl::StatusOr<size_t> Encode(const AttrReply &reply, const auto &,
                               std::span<char> out) {
   return Put(dcfs::EncodeAttr(reply.attr, reply.timeout), out);
-}
-absl::StatusOr<size_t> Encode(const dcfs::OpenReply &open, const auto &,
-                              std::span<char> out) {
-  return Put(dcfs::EncodeOpen(open), out);
-}
-absl::StatusOr<size_t> Encode(const CreateReply &reply, const auto &,
-                              std::span<char> out) {
-  return Put(dcfs::EncodeCreate(reply.entry, reply.open), out);
 }
 absl::StatusOr<size_t> Encode(const struct statvfs &stats, const auto &,
                               std::span<char> out) {
@@ -114,6 +116,236 @@ absl::Status Failure(const absl::Status &failed) {
                                 "a file system's answer");
 }
 
+mode_t TypeOf(const Entry &entry) { return entry.attr.st_mode & S_IFMT; }
+
+// Whether the kernel refuses an entry with these attributes
+// (fs/fuse/dir.c:fuse_invalid_attr, Linux v6.18).
+bool HasInvalidAttributes(const Entry &entry) {
+  switch (TypeOf(entry)) {
+    case S_IFREG:
+    case S_IFDIR:
+    case S_IFLNK:
+    case S_IFCHR:
+    case S_IFBLK:
+    case S_IFIFO:
+    case S_IFSOCK:
+      return entry.attr.st_size < 0;
+    default:
+      return true;
+  }
+}
+
+// The file type that the kernel wants of what a request has made.
+mode_t TypeMade(const KernelHolds &, const dcfs::MknodRequest &request) {
+  return request.mode & S_IFMT;
+}
+mode_t TypeMade(const KernelHolds &, const dcfs::MkdirRequest &) {
+  return S_IFDIR;
+}
+mode_t TypeMade(const KernelHolds &, const dcfs::SymlinkRequest &) {
+  return S_IFLNK;
+}
+mode_t TypeMade(const KernelHolds &, const dcfs::CreateRequest &) {
+  return S_IFREG;
+}
+mode_t TypeMade(const KernelHolds &, const dcfs::TmpfileRequest &) {
+  return S_IFREG;
+}
+// That of the node which gets another name.
+mode_t TypeMade(const KernelHolds &holds, const dcfs::LinkRequest &request) {
+  return holds.TypeOf(request.oldnodeid);
+}
+
+// Refuses an entry that the kernel would refuse. It says nothing of that, and
+// forgets nothing, so the server would keep the node for ever.
+absl::Status Check(const Entry &entry) {
+  if ((entry.id == 0) != (entry.node == nullptr)) {
+    return bedrock::ErrnoToStatus(EIO, "an entry with only half of a node");
+  }
+  if (entry.id != 0 && HasInvalidAttributes(entry)) {
+    return bedrock::ErrnoToStatus(EIO, "an entry with invalid attributes");
+  }
+  return absl::OkStatus();
+}
+// The same for what `request` has made (fs/fuse/dir.c:create_new_entry and
+// fuse_create_open, Linux v6.18).
+absl::Status CheckMade(const KernelHolds &holds, const Entry &entry,
+                       const auto &request) {
+  if (entry.id == 0 || entry.id == FUSE_ROOT_ID) {
+    return bedrock::ErrnoToStatus(EIO, "a new name of no node, or of the root");
+  }
+  if (TypeOf(entry) != TypeMade(holds, request)) {
+    return bedrock::ErrnoToStatus(EIO, "a new node of another type than asked");
+  }
+  return Check(entry);
+}
+
+dcfs::EntryReply WireEntry(const Entry &entry) {
+  return {.nodeid = entry.id,
+          .generation = entry.generation,
+          .attr = entry.attr,
+          .entry_timeout = entry.entry_timeout,
+          .attr_timeout = entry.attr_timeout};
+}
+
+// Each of these gives `holds` what the kernel holds from the reply on, before
+// the reply is sent: the kernel may let go of it on another thread before this
+// one goes on.
+absl::StatusOr<size_t> Hold(KernelHolds &holds, Entry entry,
+                            std::span<char> out) {
+  ABSL_ASSIGN_OR_RETURN(size_t size,
+                        Put(dcfs::EncodeEntry(WireEntry(entry)), out));
+  if (entry.node != nullptr) {
+    holds.AddLookup(entry.id, TypeOf(entry), std::move(entry.node));
+  }
+  return size;
+}
+absl::StatusOr<dcfs::OpenReply> Hold(KernelHolds &holds, Opened open) {
+  if (open.file == nullptr) {
+    return bedrock::ErrnoToStatus(EIO, "an open without a file");
+  }
+  return dcfs::OpenReply{.fh = holds.AddOpenFile(std::move(open.file)),
+                         .backing_id = open.backing_id,
+                         .no_flush = open.no_flush};
+}
+
+// The reply to a request, from the file system's result.
+absl::StatusOr<size_t> Answer(KernelHolds &holds, Entry entry,
+                              const dcfs::LookupRequest &,
+                              std::span<char> out) {
+  ABSL_RETURN_IF_ERROR(Check(entry));
+  return Hold(holds, std::move(entry), out);
+}
+absl::StatusOr<size_t> Answer(KernelHolds &holds, Entry entry,
+                              const auto &request, std::span<char> out) {
+  ABSL_RETURN_IF_ERROR(CheckMade(holds, entry, request));
+  return Hold(holds, std::move(entry), out);
+}
+absl::StatusOr<size_t> Answer(KernelHolds &holds, Opened open, const auto &,
+                              std::span<char> out) {
+  ABSL_ASSIGN_OR_RETURN(dcfs::OpenReply reply, Hold(holds, std::move(open)));
+  return Put(dcfs::EncodeOpen(reply), out);
+}
+absl::StatusOr<size_t> Answer(KernelHolds &holds, Created created,
+                              const auto &request, std::span<char> out) {
+  ABSL_RETURN_IF_ERROR(CheckMade(holds, created.entry, request));
+  ABSL_ASSIGN_OR_RETURN(dcfs::OpenReply open,
+                        Hold(holds, std::move(created.open)));
+  dcfs::EntryReply entry = WireEntry(created.entry);
+  holds.AddLookup(created.entry.id, TypeOf(created.entry),
+                  std::move(created.entry.node));
+  return Put(dcfs::EncodeCreate(entry, open), out);
+}
+template <typename Result>
+absl::StatusOr<size_t> Answer(KernelHolds &, const Result &result,
+                              const auto &request, std::span<char> out)
+  requires requires { Encode(result, request, out); }
+{
+  return Encode(result, request, out);
+}
+
+// A node that the kernel holds, which stays while this does, as a method's
+// argument.
+class HeldNode {
+ public:
+  explicit HeldNode(absl_nonnull std::shared_ptr<Node> node)
+      : node_(std::move(node)) {}
+  // NOLINTNEXTLINE(google-explicit-constructor): what this is for.
+  operator Node &() const { return *node_; }
+
+ private:
+  absl_nonnull std::shared_ptr<Node> node_;
+};
+
+absl::StatusOr<HeldNode> FindNode(const KernelHolds &holds, uint64_t id) {
+  std::shared_ptr<Node> node = holds.FindNode(id);
+  if (node == nullptr) {
+    return bedrock::ErrnoToStatus(ESTALE, "a node that the kernel let go of");
+  }
+  return HeldNode(std::move(node));
+}
+absl::StatusOr<std::reference_wrapper<OpenFile>> FindFile(
+    const KernelHolds &holds, uint64_t handle) {
+  OpenFile *file = holds.FindOpenFile(handle);
+  if (file == nullptr) {
+    return bedrock::ErrnoToStatus(EBADF, "a file that is not open");
+  }
+  return std::ref(*file);
+}
+
+// The arguments of a request's method between the header and the request: what
+// the kernel holds and names by number.
+template <typename Request>
+auto Find(KernelHolds &holds, const Header &header, const Request &)
+    -> absl::StatusOr<std::tuple<HeldNode>> {
+  ABSL_ASSIGN_OR_RETURN(HeldNode node, FindNode(holds, header.nodeid));
+  return std::tuple(std::move(node));
+}
+template <typename Request>
+  requires std::same_as<decltype(Request::fh), uint64_t>
+auto Find(KernelHolds &holds, const Header &, const Request &request)
+    -> absl::StatusOr<std::tuple<std::reference_wrapper<OpenFile>>> {
+  ABSL_ASSIGN_OR_RETURN(std::reference_wrapper<OpenFile> file,
+                        FindFile(holds, request.fh));
+  return std::tuple(file);
+}
+template <typename Request>
+  requires std::same_as<decltype(Request::fh), std::optional<uint64_t>>
+auto Find(KernelHolds &holds, const Header &header, const Request &request)
+    -> absl::StatusOr<std::tuple<HeldNode, OpenFile *absl_nullable>> {
+  ABSL_ASSIGN_OR_RETURN(HeldNode node, FindNode(holds, header.nodeid));
+  OpenFile *file = nullptr;
+  if (request.fh.has_value()) {
+    ABSL_ASSIGN_OR_RETURN(std::reference_wrapper<OpenFile> found,
+                          FindFile(holds, *request.fh));
+    file = &found.get();
+  }
+  return std::tuple(std::move(node), file);
+}
+// A release may come after the forget of its node (fs/fuse/file.c:
+// fuse_prepare_release, Linux v6.18), so it is found by the file alone.
+absl::StatusOr<std::tuple<std::unique_ptr<OpenFile>>> TakeFile(
+    KernelHolds &holds, uint64_t handle) {
+  std::unique_ptr<OpenFile> file = holds.TakeOpenFile(handle);
+  if (file == nullptr) {
+    return bedrock::ErrnoToStatus(EBADF, "a release of a file not open");
+  }
+  return std::tuple(std::move(file));
+}
+absl::StatusOr<std::tuple<std::unique_ptr<OpenFile>>> Find(
+    KernelHolds &holds, const Header &, const dcfs::ReleaseRequest &request) {
+  return TakeFile(holds, request.fh);
+}
+absl::StatusOr<std::tuple<std::unique_ptr<OpenFile>>> Find(
+    KernelHolds &holds, const Header &,
+    const dcfs::ReleasedirRequest &request) {
+  return TakeFile(holds, request.fh);
+}
+absl::StatusOr<std::tuple<HeldNode, HeldNode>> Find(
+    KernelHolds &holds, const Header &header,
+    const dcfs::RenameRequest &request) {
+  ABSL_ASSIGN_OR_RETURN(HeldNode from, FindNode(holds, header.nodeid));
+  ABSL_ASSIGN_OR_RETURN(HeldNode to, FindNode(holds, request.newdir));
+  return std::tuple(std::move(from), std::move(to));
+}
+absl::StatusOr<std::tuple<HeldNode, HeldNode>> Find(
+    KernelHolds &holds, const Header &header,
+    const dcfs::LinkRequest &request) {
+  ABSL_ASSIGN_OR_RETURN(HeldNode node, FindNode(holds, request.oldnodeid));
+  ABSL_ASSIGN_OR_RETURN(HeldNode parent, FindNode(holds, header.nodeid));
+  return std::tuple(std::move(node), std::move(parent));
+}
+absl::StatusOr<std::tuple<std::reference_wrapper<OpenFile>,
+                          std::reference_wrapper<OpenFile>>>
+Find(KernelHolds &holds, const Header &,
+     const dcfs::CopyFileRangeRequest &request) {
+  ABSL_ASSIGN_OR_RETURN(std::reference_wrapper<OpenFile> from,
+                        FindFile(holds, request.fh_in));
+  ABSL_ASSIGN_OR_RETURN(std::reference_wrapper<OpenFile> to,
+                        FindFile(holds, request.fh_out));
+  return std::tuple(from, to);
+}
+
 // Where the reply to a read of `size` bytes goes. The kernel never asks for
 // more than fits.
 absl::StatusOr<std::span<char>> Room(uint32_t size, std::span<char> out) {
@@ -123,11 +355,39 @@ absl::StatusOr<std::span<char>> Room(uint32_t size, std::span<char> out) {
   return out.first(size);
 }
 
-bool Add(const DirEntry &entry, dcfs::DirentWriter &writer) {
+bool Add(KernelHolds &, const DirEntry &entry, dcfs::DirentWriter &writer) {
   return writer.Add(entry.name, entry.ino, entry.mode, entry.next_offset);
 }
-bool Add(const DirEntryPlus &entry, dcfs::DirentWriter &writer) {
-  return writer.AddPlus(entry.name, entry.entry, entry.next_offset);
+// The kernel counts a lookup of each entry that it gets, or sends a forget for
+// it, but for these two and one without a node
+// (fs/fuse/readdir.c:fuse_direntplus_link, Linux v6.18).
+bool Add(KernelHolds &holds, const DirEntryPlus &entry,
+         dcfs::DirentWriter &writer) {
+  if (!writer.AddPlus(entry.name, WireEntry(entry.entry), entry.next_offset)) {
+    return false;
+  }
+  std::shared_ptr<Node> node = entry.entry.node;
+  if (node != nullptr && entry.name != "." && entry.name != "..") {
+    holds.AddLookup(entry.entry.id, TypeOf(entry.entry), std::move(node));
+  }
+  return true;
+}
+// Why an entry can't be given, if it can't. After a name that the kernel
+// refuses it neither links nor forgets that entry and those that follow
+// (fs/fuse/readdir.c:parse_dirplusfile, Linux v6.18).
+absl::Status Check(const DirEntry &) { return absl::OkStatus(); }
+absl::Status Check(const DirEntryPlus &entry) {
+  // fs/fuse/fuse_i.h:FUSE_NAME_MAX, Linux v6.18.
+  constexpr size_t kLongestName = PATH_MAX - 1;
+  if (entry.name.empty() || entry.name.size() > kLongestName ||
+      absl::StrContains(entry.name, '/')) {
+    return bedrock::ErrnoToStatus(EIO, "an entry with an invalid name");
+  }
+  if (entry.name != "." && entry.name != ".." &&
+      (entry.entry.id == 0) != (entry.entry.node == nullptr)) {
+    return bedrock::ErrnoToStatus(EIO, "an entry with only half of a node");
+  }
+  return absl::OkStatus();
 }
 
 // Answers a request with one method of the file system.
@@ -140,8 +400,8 @@ class Handler {
   constexpr virtual ~Handler() = default;
 
   virtual co::Co<absl::StatusOr<size_t>> Run(
-      FileSystem &file_system, const dcfs::DecodedRequest &decoded,
-      std::span<char> out) const = 0;
+      FileSystem &file_system, KernelHolds &holds,
+      const dcfs::DecodedRequest &decoded, std::span<char> out) const = 0;
 
  protected:
   constexpr Handler() = default;
@@ -152,33 +412,78 @@ class Handler {
 template <auto kMethod>
 class With;
 
-template <typename Request, typename Result,
-          co::Co<absl::StatusOr<Result>> (FileSystem::*kMethod)(
-              const Header &, const Request &)>
-class With<kMethod> final : public Handler {
+// Of a method that gives a status, or something or a status.
+template <auto kMethod, typename Request>
+class WithResult : public Handler {
  public:
   co::Co<absl::StatusOr<size_t>> Run(FileSystem &file_system,
+                                     KernelHolds &holds,
                                      const dcfs::DecodedRequest &decoded,
                                      std::span<char> out) const override {
     const auto &request = std::get<Request>(decoded.body);
-    absl::StatusOr<Result> result =
-        co_await (file_system.*kMethod)(decoded.header, request);
-    if (!result.ok()) co_return Failure(result.status());
-    co_return Encode(*result, request, out);
+    auto held = Find(holds, decoded.header, request);
+    if (!held.ok()) co_return held.status();
+    if constexpr (std::tuple_size_v<std::remove_cvref_t<decltype(*held)>> ==
+                  1) {
+      co_return Reply(
+          holds,
+          co_await (file_system.*kMethod)(
+              decoded.header, std::get<0>(*std::move(held)), request),
+          request, out);
+    } else {
+      co_return Reply(
+          holds,
+          co_await (file_system.*kMethod)(decoded.header, std::get<0>(*held),
+                                          std::get<1>(*held), request),
+          request, out);
+    }
+  }
+
+ private:
+  static absl::StatusOr<size_t> Reply(KernelHolds &, const absl::Status &status,
+                                      const Request &, std::span<char>) {
+    if (!status.ok()) return Failure(status);
+    return size_t{0};
+  }
+  template <typename T>
+  static absl::StatusOr<size_t> Reply(KernelHolds &holds,
+                                      absl::StatusOr<T> result,
+                                      const Request &request,
+                                      std::span<char> out) {
+    if (!result.ok()) return Failure(result.status());
+    return Answer(holds, *std::move(result), request, out);
   }
 };
+template <typename Request, typename Result, typename Held,
+          co::Co<Result> (FileSystem::*kMethod)(const Header &, Held,
+                                                const Request &)>
+class With<kMethod> final : public WithResult<kMethod, Request> {};
+template <typename Request, typename Result, typename First, typename Second,
+          co::Co<Result> (FileSystem::*kMethod)(const Header &, First, Second,
+                                                const Request &)>
+class With<kMethod> final : public WithResult<kMethod, Request> {};
 
-template <typename Request, co::Co<absl::Status> (FileSystem::*kMethod)(
-                                const Header &, const Request &)>
-class With<kMethod> final : public Handler {
+template <>
+class With<&FileSystem::Lookup> final : public Handler {
  public:
   co::Co<absl::StatusOr<size_t>> Run(FileSystem &file_system,
+                                     KernelHolds &holds,
                                      const dcfs::DecodedRequest &decoded,
-                                     std::span<char>) const override {
-    absl::Status status = co_await (file_system.*kMethod)(
-        decoded.header, std::get<Request>(decoded.body));
-    if (!status.ok()) co_return Failure(status);
-    co_return size_t{0};
+                                     std::span<char> out) const override {
+    const auto &request = std::get<dcfs::LookupRequest>(decoded.body);
+    absl::StatusOr<Entry> entry = Entry();
+    if (request.name == ".") {
+      // The kernel asks this only when it holds the node no more. Its forget
+      // may be yet to come, and the node here still.
+      entry =
+          co_await file_system.LookupId(decoded.header, decoded.header.nodeid);
+    } else {
+      absl::StatusOr<HeldNode> parent = FindNode(holds, decoded.header.nodeid);
+      if (!parent.ok()) co_return parent.status();
+      entry = co_await file_system.Lookup(decoded.header, *parent, request);
+    }
+    if (!entry.ok()) co_return Failure(entry.status());
+    co_return Answer(holds, *std::move(entry), request, out);
   }
 };
 
@@ -186,13 +491,17 @@ template <>
 class With<&FileSystem::Read> final : public Handler {
  public:
   co::Co<absl::StatusOr<size_t>> Run(FileSystem &file_system,
+                                     KernelHolds &holds,
                                      const dcfs::DecodedRequest &decoded,
                                      std::span<char> out) const override {
     const auto &request = std::get<dcfs::ReadRequest>(decoded.body);
+    absl::StatusOr<std::reference_wrapper<OpenFile>> file =
+        FindFile(holds, request.fh);
+    if (!file.ok()) co_return file.status();
     absl::StatusOr<std::span<char>> room = Room(request.size, out);
     if (!room.ok()) co_return room.status();
     absl::StatusOr<size_t> size =
-        co_await file_system.Read(decoded.header, request, *room);
+        co_await file_system.Read(decoded.header, *file, request, *room);
     if (!size.ok()) co_return Failure(size.status());
     if (*size > room->size()) {
       co_return bedrock::ErrnoToStatus(EIO, "a read of more than was asked");
@@ -201,22 +510,31 @@ class With<&FileSystem::Read> final : public Handler {
   }
 };
 
-template <typename Request, typename Entry,
-          co::Generator<Entry> (FileSystem::*kMethod)(const Header &,
-                                                      const Request &)>
+template <typename Request, typename EntryType,
+          co::Generator<EntryType> (FileSystem::*kMethod)(
+              const Header &, OpenFile &, const Request &)>
 class With<kMethod> final : public Handler {
  public:
   co::Co<absl::StatusOr<size_t>> Run(FileSystem &file_system,
+                                     KernelHolds &holds,
                                      const dcfs::DecodedRequest &decoded,
                                      std::span<char> out) const override {
     const auto &request = std::get<Request>(decoded.body);
+    absl::StatusOr<std::reference_wrapper<OpenFile>> file =
+        FindFile(holds, request.fh);
+    if (!file.ok()) co_return file.status();
     absl::StatusOr<std::span<char>> room = Room(request.size, out);
     if (!room.ok()) co_return room.status();
     dcfs::DirentWriter writer(*room);
-    co::Generator<Entry> entries =
-        (file_system.*kMethod)(decoded.header, request);
-    while (const Entry *entry = co_await entries.Next()) {
-      if (Add(*entry, writer)) continue;
+    co::Generator<EntryType> entries =
+        (file_system.*kMethod)(decoded.header, *file, request);
+    while (const EntryType *entry = co_await entries.Next()) {
+      if (absl::Status usable = Check(*entry); !usable.ok()) {
+        // What is written is counted, so it is the reply.
+        if (writer.size() != 0) co_return writer.size();
+        co_return usable;
+      }
+      if (Add(holds, *entry, writer)) continue;
       // An empty reply would say that the directory has ended.
       if (writer.size() == 0) {
         co_return bedrock::ErrnoToStatus(EINVAL, "no room for one entry");
@@ -237,17 +555,36 @@ constexpr With<kMethod> kWith;
 // kernel asks no more for it.
 class Unsupported final : public Handler {
  public:
-  co::Co<absl::StatusOr<size_t>> Run(FileSystem &, const dcfs::DecodedRequest &,
+  co::Co<absl::StatusOr<size_t>> Run(FileSystem &, KernelHolds &,
+                                     const dcfs::DecodedRequest &,
                                      std::span<char>) const override {
     co_return bedrock::ErrnoToStatus(ENOSYS, "an operation that is not served");
   }
 };
 constexpr Unsupported kUnsupported;
 
+// Most forgets come through /dev/fuse. The kernel sends this one as a request,
+// and waits for a reply, when it could not use an entry of a Readdirplus
+// (fs/fuse/readdir.c:fuse_force_forget, Linux v6.18).
+class ForgetOfARing final : public Handler {
+ public:
+  co::Co<absl::StatusOr<size_t>> Run(FileSystem &, KernelHolds &holds,
+                                     const dcfs::DecodedRequest &decoded,
+                                     std::span<char>) const override {
+    dcfs::ForgetOne forget = {
+        .nodeid = decoded.header.nodeid,
+        .nlookup = std::get<dcfs::ForgetRequest>(decoded.body).nlookup};
+    holds.Forget(std::span(&forget, 1));
+    co_return size_t{0};
+  }
+};
+constexpr ForgetOfARing kForgetOfARing;
+
 // For what the kernel sends only through /dev/fuse.
 class NotOfARing final : public Handler {
  public:
-  co::Co<absl::StatusOr<size_t>> Run(FileSystem &, const dcfs::DecodedRequest &,
+  co::Co<absl::StatusOr<size_t>> Run(FileSystem &, KernelHolds &,
+                                     const dcfs::DecodedRequest &,
                                      std::span<char>) const override {
     co_return bedrock::ErrnoToStatus(EIO, "a request that no ring gets");
   }
@@ -369,7 +706,7 @@ const Handler &HandlerOf(const dcfs::RequestBody &body) {
                        return kNotOfARing;
                      },
                      [](const dcfs::ForgetRequest &) -> const Handler & {
-                       return kNotOfARing;
+                       return kForgetOfARing;
                      },
                      [](const dcfs::BatchForgetRequest &) -> const Handler & {
                        return kNotOfARing;
@@ -390,7 +727,7 @@ co::Co<absl::StatusOr<size_t>> FileSystemServer::Serve(RingSlot &slot) {
       slot.op_header(), slot.payload());
   if (!decoded.ok()) co_return decoded.status();
   co_return co_await HandlerOf(decoded->body)
-      .Run(file_system_, *decoded, slot.reply_payload());
+      .Run(file_system_, holds_, *decoded, slot.reply_payload());
 }
 
 }  // namespace fusewire
