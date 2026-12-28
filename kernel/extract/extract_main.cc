@@ -326,13 +326,9 @@ absl::StatusOr<std::vector<std::string>> Run(const Flags &flags) {
     rows.insert(rows.end(), more.begin(), more.end());
   }
   rows = dcfs::WithAnswers(flags.kernel, contexts, kRoot, std::move(rows));
-  // The incomplete row and the opcode rows are both made from the rows so
-  // far, so that they agree.
+  RETURN_IF_ERROR(dcfs::AllDerived(flags.kernel, rows));
   ASSIGN_OR_RETURN(std::vector<std::string> opcode_rows,
                    dcfs::OpRows(flags.kernel, declared, rows));
-  ASSIGN_OR_RETURN(std::string incomplete,
-                   dcfs::IncompleteRow(flags.kernel, rows));
-  rows.push_back(std::move(incomplete));
   rows.insert(rows.end(), opcode_rows.begin(), opcode_rows.end());
   std::ranges::sort(rows);
   return rows;

@@ -52,7 +52,7 @@ its source, for Linux 6.12.122, 6.18.68 and 7.3.9.
 
 | Package | What it has |
 | --- | --- |
-| `//kernel/extract` | The static analysis of `fs/fuse`, on Clang, and what it finds: [table.txt](kernel/extract/table.txt) has each request's shape and each rule of an answer, [refusals.txt](kernel/extract/refusals.txt) each send that the analysis could not follow, of which there are none on these kernels |
+| `//kernel/extract` | The static analysis of `fs/fuse`, on Clang, and what it finds: [table.txt](kernel/extract/table.txt) has each request's shape and each rule of an answer. What it cannot derive fails the build |
 | `//kernel/rows` | The analysis run on each kernel. `table_check_test` fails when the table is not what they give, byte for byte |
 | `//kernel/layouts` | A test that each struct of the FUSE protocol has one layout on every architecture |
 | `//kernel/observed` | The requests that the running kernels were seen to send, and a test that the table explains each |

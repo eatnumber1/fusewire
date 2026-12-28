@@ -365,11 +365,13 @@ The result is [table.txt](/kernel/extract/table.txt), one block for each kernel,
 generated and checked in. `table_check_test` fails when it is not what the
 kernels give, byte for byte.
 
-**It refuses, and does not guess.** What the analysis cannot follow is a row of
-[refusals.txt](/kernel/extract/refusals.txt) with the reason. There are none on
-the three kernels, and no row lacks its opcode, so the rows of an opcode are all
-of its shapes. Each kind of C that the analysis knows is listed
-(`kinds.cc`), and a function with another kind is refused.
+**It fails, and does not guess.** There is no table while the analysis cannot
+derive all of it: the build fails with each place that it could not follow, and
+why. Then the analysis is taught to follow it (russ, 2026-12-28: "Future
+refusals will need to get missing features implemented in the extractor so it
+doesn't refuse"). So the rows of an opcode are all of its shapes. Each kind of C
+that the analysis knows is listed (`kinds.cc`), and a function with another kind
+is not derived.
 
 **What a person read is marked.** Some facts are in functions that the analysis
 does not follow. They are in
@@ -395,7 +397,7 @@ The source says what a kernel can send. Tests in guests say what it does:
 
 | Claim | Evidence | Limit |
 | --- | --- | --- |
-| The table is what the kernels' source says | `table_check_test`, and refusals in place of guesses | What the table's header takes for granted |
+| The table is what the kernels' source says | `table_check_test`, and a build that fails in place of a guess | What the table's header takes for granted |
 | The table misses no shape that was seen | `observed_check_test` | Requests that the scenario makes, over `/dev/fuse` |
 | The decoder accepts and refuses as the table says | A proof for each of 41 opcodes, for the device and for the ring | Messages of any length. What `memchr`, `memcpy` and `operator new` do is taken for granted |
 | No opcode is served without a proof | `shapes_test`; [unproved.txt](/proofs/unproved.txt) is empty | |

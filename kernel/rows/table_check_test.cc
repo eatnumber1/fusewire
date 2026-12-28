@@ -3,13 +3,11 @@
 // The table the kernels' own fs/fuse source gives, byte for byte against the
 // checked-in files. The rows of the three kernels are the action outputs of
 // //kernel/extract:rows_*; the product build never depends on them.
-#include <cstddef>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
-#include "absl/container/btree_set.h"
 #include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/match.h"
@@ -64,62 +62,9 @@ INSTANTIATE_TEST_SUITE_P(
     Cases, FuseTableFileTest,
     testing::Values(CheckedInFile{"TheCheckedInTableIsWhatTheKernelsGive",
                                   "TABLE", RowKind::kTable},
-                    CheckedInFile{"TheCheckedInRefusalsAreWhatTheKernelsGive",
-                                  "REFUSALS", RowKind::kRefusal},
                     CheckedInFile{"TheCheckedInConditionsAreWhatTheKernelsGive",
                                   "CONDITIONS", RowKind::kCondition}),
     bedrock::CaseName());
-
-// The site (`KERNEL FILE:FUNC#N`) a row of a send names, or "" for a row of
-// a function, an object or a fact.
-std::string SiteOf(std::string_view line) {
-  if (line.starts_with('#')) {
-    return "";
-  }
-  size_t end = line.find(" not derived");
-  end = end == std::string_view::npos ? line.find(" derived | ") : end;
-  std::string_view head = line.substr(0, end);
-  return end == std::string_view::npos || !absl::StrContains(head, '#')
-             ? ""
-             : std::string(head);
-}
-
-// A send site is derived whole or not at all: when one of its shapes is
-// refused, every shape of it is in refusals.txt and none in table.txt, or a
-// reader of the table alone would take a partial set for the whole.
-TEST(FuseTableTest, NoSiteIsInBothFiles) {
-  absl::StatusOr<std::string> table =
-      ReadFileToString(RequiredVariable("TABLE"));
-  absl::StatusOr<std::string> refusals =
-      ReadFileToString(RequiredVariable("REFUSALS"));
-  ASSERT_THAT(table, absl_testing::IsOk());
-  ASSERT_THAT(refusals, absl_testing::IsOk());
-  absl::btree_set<std::string> derived;
-  for (std::string_view line : absl::StrSplit(*table, '\n')) {
-    if (std::string site = SiteOf(line); !site.empty()) {
-      derived.insert(std::move(site));
-    }
-  }
-  EXPECT_FALSE(derived.empty()) << "a check that saw no derived site";
-  for (std::string_view line : absl::StrSplit(*refusals, '\n')) {
-    std::string site = SiteOf(line);
-    EXPECT_FALSE(derived.contains(site))
-        << site << " has rows in both table.txt and refusals.txt";
-  }
-}
-
-// A copy to user memory in no class may hand over any request, so that every
-// other row of the kernel would say less than it seems to (copies.h).
-TEST(FuseTableTest, EveryCopyHasAClass) {
-  absl::StatusOr<std::string> refusals =
-      ReadFileToString(RequiredVariable("REFUSALS"));
-  ASSERT_THAT(refusals, absl_testing::IsOk());
-  for (std::string_view line : absl::StrSplit(*refusals, '\n')) {
-    EXPECT_FALSE(absl::StrContains(line, " copy#") ||
-                 absl::StrContains(line, " copy not derived"))
-        << line;
-  }
-}
 
 // The table's claim that an engine invariant a kernel breaks fails the build
 // holds only if LLVM's asserts were on in the run that made each kernel's

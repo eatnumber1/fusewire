@@ -9,13 +9,14 @@
 
 #include "absl/status/status.h"
 #include "absl/status/status_matchers.h"
-#include "absl/strings/str_cat.h"
+#include "absl/strings/str_join.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 
 namespace dcfs {
 namespace {
 
+using ::absl_testing::IsOk;
 using ::absl_testing::IsOkAndHolds;
 using ::absl_testing::StatusIs;
 using ::testing::AllOf;
@@ -42,69 +43,63 @@ TEST(TableTest, ALineThatChangedIsOneRemovedAndOneAdded) {
             "- 6.12 FUSE_X out=1\n+ 6.12 FUSE_X out=2\n");
 }
 
-TEST(TableTest, ARefusalAndATableRowAreToldApartByTheirText) {
+TEST(TableTest, AConditionAndATableRowAreToldApartByTheirText) {
   EXPECT_EQ(KindOf("7.3.9 a.c:f#1 derived | via=x | op=1[FUSE_X]"),
             RowKind::kTable);
-  EXPECT_EQ(KindOf("7.3.9 a.c:f#1 not derived: opcode: x"), RowKind::kRefusal);
-  EXPECT_EQ(KindOf("7.3.9 a.c:f not derived: the function is not analysed"),
-            RowKind::kRefusal);
-  EXPECT_EQ(KindOf("7.3.9 a.c:g consumer not modelled"), RowKind::kTable);
+  EXPECT_EQ(KindOf("7.3.9 a.c:g consumer copies nothing"), RowKind::kTable);
   EXPECT_EQ(KindOf("7.3.9 a.c:g asks `o->n`"), RowKind::kCondition);
   EXPECT_EQ(KindOf("7.3.9 a.c:h compat minor < 4;9;12"), RowKind::kTable);
-  // The compat stage's own failure is a fact about the table, not a refusal
-  // of a send: it stays where the table's reader looks for it.
-  EXPECT_EQ(KindOf("7.3.9 a.c:h compat not derived: minor is used"),
-            RowKind::kTable);
-  // A hand-built request is the table's whatever its opcode (survey.h): a
-  // consumer must see it, an opcode not derived included.
-  EXPECT_EQ(KindOf("7.3.9 a.c:i not modelled: hand-built request | op=2"),
-            RowKind::kTable);
-  EXPECT_EQ(KindOf("7.3.9 a.c:i not modelled: hand-built request | opcode "
-                   "not derived: `op`"),
-            RowKind::kTable);
 }
 
 TEST(TableTest, AFileIsTheHeaderOfTheOldOneAndTheSortedRowsOfItsKind) {
   std::vector<std::string> rows = {
-      "7.3.9 b.c:g not derived: x\n7.3.9 a.c:f#1 derived | y\n",
-      "6.12.122 a.c:f#1 derived | y\n6.12.122 c.c:h not derived: z\n"};
+      "7.3.9 b.c:g asks `x`\n7.3.9 a.c:f#1 derived | y\n",
+      "6.12.122 a.c:f#1 derived | y\n6.12.122 c.c:h asks `z`\n"};
   EXPECT_EQ(BuildFile("# the table\n# grammar\n6.12.122 old row\n", rows,
                       RowKind::kTable),
             "# the table\n# grammar\n6.12.122 a.c:f#1 derived | y\n"
             "7.3.9 a.c:f#1 derived | y\n");
-  EXPECT_EQ(BuildFile("# refusals\n", rows, RowKind::kRefusal),
-            "# refusals\n6.12.122 c.c:h not derived: z\n"
-            "7.3.9 b.c:g not derived: x\n");
+  EXPECT_EQ(BuildFile("# conditions\n", rows, RowKind::kCondition),
+            "# conditions\n6.12.122 c.c:h asks `z`\n"
+            "7.3.9 b.c:g asks `x`\n");
 }
 
-// An opcode some send of which is not a derived row (a refusal naming it, a
-// hand-built request) is listed once, in numeric order; a refusal or a
-// hand-built request that names no opcode could be any, and is counted, as is a
-// row of an object that was sent before a request was made of it, unless it
-// is shown that it never is.
-// Derived rows, consumers and the compat row say nothing of completeness.
-TEST(TableTest, TheIncompleteOpcodesAreThoseOfEverySendNotDerived) {
-  std::vector<std::string> rows = {
-      "7.3.9 a.c:f#1 derived | via=x | op=3[FUSE_GETATTR] | in=- | out=-",
+TEST(TableTest, ATableThatDerivesAllIsRight) {
+  EXPECT_THAT(
+      AllDerived(
+          "7.3.9",
+          std::vector<std::string>{
+              "7.3.9 a.c:f#1 derived | via=x | op=3[FUSE_GETATTR] | in=-",
+              "7.3.9 a.c:p#1 derived | opcode=0[never stored] | unsent=p",
+              "7.3.9 a.c:m consumer copies nothing",
+              // The source of the kernel says anything it likes.
+              "7.3.9 a.c:n reply#1 if `x /* not derived */` | then goes on",
+              "7.3.9 a.c:n asks `x /* not modelled */`"}),
+      IsOk());
+}
+
+// Each kind of row that says that the table lacks something, and the error has
+// every one of them.
+TEST(TableTest, ARowThatIsNotDerivedMakesNoTable) {
+  std::vector<std::string> lacking = {
       "7.3.9 a.c:g#1 not derived: in_numargs: why | op=22[FUSE_GETXATTR]",
-      absl::StrCat("7.3.9 a.c:g#1 not derived: site not wholly derived | ",
-                   "via=x | op=22[FUSE_GETXATTR] | in=- | out=8"),
-      "7.3.9 a.c:h#1 not derived: opcode: the object escapes: why",
       "7.3.9 a.c:k not derived: the object `args` escapes: why",
-      absl::StrCat("7.3.9 dev.c:fuse_read_forget not modelled: ",
-                   "hand-built request | op=2[FUSE_FORGET]"),
-      absl::StrCat("7.3.9 dev.c:other not modelled: hand-built request | ",
-                   "opcode not derived: `x`"),
-      "7.3.9 a.c:o#1 derived | via=x | opcode=0[never stored] | in=- | out=-",
-      "7.3.9 a.c:p#1 derived | via=x | opcode=0[never stored] | unsent=p",
+      "7.3.9 a.c:n compat not derived: minor is used",
+      "7.3.9 a.c:h header not derived: why",
+      "7.3.9 a.c:e not modelled: hand-built request | op=2[FUSE_FORGET]",
+      "7.3.9 a.c:r copy#1 out: to the ring, not modelled: why",
       "7.3.9 a.c:m consumer not modelled",
-      "7.3.9 a.c:n compat not derived: minor is used"};
-  EXPECT_THAT(IncompleteRow("7.3.9", rows),
-              IsOkAndHolds("7.3.9 incomplete opcodes: 2[FUSE_FORGET] "
-                           "22[FUSE_GETXATTR] | rows naming no opcode: 4"));
-  EXPECT_THAT(IncompleteRow("6.12.122", {}),
-              IsOkAndHolds("6.12.122 incomplete opcodes: - | rows naming no "
-                           "opcode: 0"));
+      "7.3.9 a.c:q a row that quotes `x` | not derived: why",
+      "7.3.9 a.c:o#1 derived | via=x | opcode=0[never stored] | in=- | out=-"};
+  for (const std::string &row : lacking) {
+    EXPECT_THAT(AllDerived("7.3.9", std::vector<std::string>{row}),
+                StatusIs(absl::StatusCode::kFailedPrecondition,
+                         AllOf(HasSubstr("7.3.9: "), HasSubstr(row))))
+        << row;
+  }
+  EXPECT_THAT(AllDerived("7.3.9", lacking),
+              StatusIs(absl::StatusCode::kFailedPrecondition,
+                       HasSubstr(absl::StrJoin(lacking, "\n"))));
 }
 
 // An OpField of this value and text.
@@ -123,7 +118,7 @@ TEST(TableTest, AnOpFieldIsTheFirstOneOutsideQuotedSource) {
       OpFieldOf("7.3.9 a.c:g#1 not derived: site not wholly derived | via=x "
                 "| op=22[FUSE_GETXATTR] | in=- | out=8"),
       IsOkAndHolds(Optional(IsField(22, "22[FUSE_GETXATTR]"))));
-  // A refusal quotes C source before its real field.
+  // A reason quotes C source before its real field.
   EXPECT_THAT(
       OpFieldOf(
           "7.3.9 a.c:g#1 not derived: `x = a | op=3` is used | op=7[FUSE_X]"),
@@ -138,8 +133,6 @@ TEST(TableTest, ARowWithAnOpenBacktickAndAnOpFieldFailsNamingTheRow) {
   std::string row = "7.3.9 a.c:g#1 not derived: `x is | op=7[FUSE_X]";
   EXPECT_THAT(OpFieldOf(row),
               StatusIs(absl::StatusCode::kInvalidArgument, HasSubstr(row)));
-  EXPECT_THAT(IncompleteRow("7.3.9", std::vector<std::string>{row}),
-              StatusIs(absl::StatusCode::kInvalidArgument, HasSubstr(row)));
   EXPECT_THAT(OpFieldOf("7.3.9 a.c:g#1 not derived: `x is open"),
               IsOkAndHolds(Eq(std::nullopt)));
 }
@@ -147,8 +140,6 @@ TEST(TableTest, ARowWithAnOpenBacktickAndAnOpFieldFailsNamingTheRow) {
 TEST(TableTest, AnOpFieldThatIsNotANumberFailsNamingTheRow) {
   std::string row = "7.3.9 a.c:g#1 not derived: why | op=FUSE_X";
   EXPECT_THAT(OpFieldOf(row),
-              StatusIs(absl::StatusCode::kInvalidArgument, HasSubstr(row)));
-  EXPECT_THAT(IncompleteRow("7.3.9", std::vector<std::string>{row}),
               StatusIs(absl::StatusCode::kInvalidArgument, HasSubstr(row)));
 }
 

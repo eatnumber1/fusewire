@@ -3,19 +3,16 @@
 # kernel-as-fuse-specification-2026-12-21.md, "The sound extractor"), for the
 # kernels the guests run: 6.12.122, 6.18.68 and 7.3.9, one block each in this
 # order (the rows are sorted). Every .c file of the kernel's fs/fuse is
-# analysed, or listed in excluded_*.txt as not built in that guest's config.
-# This file holds what is derived. Every send, function or object the engine
-# could not derive is a row of refusals.txt, with its reason; a request the
-# kernel builds by hand, outside struct fuse_args, is a derived row too, or a
-# `not modelled` row below. A send site is derived whole or not at all: when one shape of a site
-# is refused, every shape of it is in refusals.txt and none here. Regenerate
-# both with
-# `bazel run //kernel/rows:table_regen`; table_check_test fails when a
-# file is not what the kernels give, byte for byte.
+# analysed, or listed in excluded.txt.
+# A kernel is here only when all of these rows are derived. Where the analysis
+# cannot follow what a send, a function or an object does, there is no table:
+# the build fails with every such place, and why (table.h, AllDerived).
+# Regenerate it with `bazel run //kernel/rows:table_regen`; table_check_test
+# fails when it is not what the kernels give, byte for byte.
 #
 # WHAT IS TAKEN FOR GRANTED OF AN ADDRESS THE ENGINE NO LONGER FOLLOWS: a
 # request's address, or that of what points to one, converted to another type is
-# a refusal, as memcpy and the like could write its args through it (O3), but
+# an error, as memcpy and the like could write its args through it (O3), but
 # where the conversion is one of these (analysis.cc, IsNoRequest):
 #   the pointer is an error there, inside `if (IS_ERR(X))`, and no address;
 #   the callee's body only compares it (IS_ERR);
@@ -99,8 +96,7 @@
 # answers.md.
 # Other rows:
 #   KERNEL FILE:FUNC consumer modelled: wire:dev | consumer modelled: ring |
-#       consumer modelled: header | consumer copies nothing | consumer not
-#       modelled
+#       consumer modelled: header | consumer copies nothing
 # a function that reads a `struct fuse_args`'s in_args or in_numargs (the
 # request's arguments), and the model that covers it: `wire:dev` is the copy
 # to /dev/fuse (dev.c: fuse_dev_do_read), which the cross-check against the
@@ -108,44 +104,33 @@
 # the copy to the io_uring queue, of which the `ring` row says where it puts each
 # part. `header` puts what it reads in a request's header, as its `header` rows
 # say. One that `copies nothing` has no `copy#` row, which it would have for
-# any copy to the daemon; one that has one, and no model, is `not modelled`.
+# any copy to the daemon; one that has one, and no model, is an error.
 #   KERNEL FILE:FUNC header FIELD as `EXPR` or `EXPR`
 #   KERNEL FILE:FUNC header len is N and the size of each argument
-#   KERNEL FILE:FUNC header not derived: WHY
 # each function that stores in a field of the header of a request (fuse_req.in),
 # other than one built by hand, and all that it stores there, as it is written
 # (`|= EXPR` where it changes what was there). Of `len` it is derived, for each
 # number of arguments that a request can have: N is the size of the header, and
 # the arguments are those of the same request (header_fields.h). A header that
-# is used in another way, so that a store may be missed, is a refusal.
+# is used in another way, so that a store may be missed, is an error.
 #   KERNEL FILE:FUNC compat minor < 4;9;12
 # the protocol minors below which fuse_adjust_compat rewrites a request (each
 # of its stores is inside the then-branch of a `minor < N` test), or
 # `compat unconditional: WHY` (a store outside one: it may rewrite at any
-# minor), or `compat not derived: WHY`.
-#   KERNEL FILE:FUNC not modelled: hand-built request | op=N[TEXT]
-# a function that builds a request's header itself, storing that opcode into
-# a struct fuse_in_header's opcode, a request that passes through no struct
-# fuse_args, and whose copies are not derived (`| not derived: WHY` last, where
-# it has any), so that no row above describes it; `| opcode not derived: `EXPR``
-# when the stored opcode is not a constant, or is changed by ++ or -- or
-# through its address (such a row is in this file too). A header's opcode copied from a struct
-# fuse_args's is the funnel's (fuse_args_to_req), whose requests are the
-# rows above.
+# minor).
 #   KERNEL FILE:FUNC copy#N out: a queued request's header | from=fuse_req.in |
 #       request=RECORD.FIELD | put there by=FILE:FUNC, FILE:FUNC
 #   KERNEL FILE:FUNC copy#N out: a queued request's arguments | ...
 #   KERNEL FILE:FUNC copy#N out: a request built by hand | out: what was copied
 #       before, by its pages
-#   KERNEL FILE:FUNC copy#N out: to the ring, as `CALL` | out: to the ring, not
-#       modelled: WHY
+#   KERNEL FILE:FUNC copy#N out: to the ring, as `CALL`
 #   KERNEL FILE:FUNC copy: not the daemon's memory, given to NAME, NAME
 # every place where fs/fuse copies bytes to user memory, the Nth such of the
 # function, and what they are: the other end of the rows above, whose requests
 # are followed only to the store of their `args`. `request` is a list the
 # function takes the request from, and `put there by` who may put one there;
 # there is a pair for each such list, where it has more than one. A copy
-# in no such class is a refusal, as it may hand over any request.
+# in no such class is an error, as it may hand over any request.
 # `to the ring` is in a function that has an entry of the io_uring queue: the
 # call is as it is written, so that a kernel that writes it otherwise changes the
 # row. Where each part of the request goes is in the `ring` row.
@@ -156,7 +141,7 @@
 # struct fuse_uring_req_header and in the payload, as is derived from each path
 # through it, for each number of arguments (ring.h). fusewire's decoder relies on
 # it (fusewire/ring_split_test.cc). A kernel that puts a part elsewhere on any
-# path has a refusal instead. `zero copy` is what is otherwise in a request that
+# path is an error. `zero copy` is what is otherwise in a request that
 # goes that way, `-` where the kernel has none; which requests do
 # (can_zero_copy_req) is not said, nor what payload_sz and offset are. Taken for
 # granted: nobody else changes a request or an entry while it is copied, and an
@@ -170,7 +155,7 @@
 # (copy_whole.h); a path that fails returns a number below 0, and none changes
 # the bytes after, or which request the state has. WORDS say which bytes, and `skip_folio_copy: none` that it
 # copies none where the state says so. Such a function that may do otherwise on a
-# path has a refusal instead. That fuse_copy_fill gives the state the next page
+# path is an error. That fuse_copy_fill gives the state the next page
 # that the daemon reads into, or writes from, was read (user_memory_read.txt),
 # and so was the move of a page of a pipe (fuse_try_move_folio).
 #   KERNEL whole fs/fuse/dev.c:fuse_copy_args | WORDS, or fails
@@ -181,13 +166,14 @@
 # read of /dev/fuse, copies by it the header and each argument of one request,
 # and returns the length that its header has. Both are derived from each path
 # through it, for each number of arguments, with and without pages
-# (read_request.h); a path that does otherwise makes a refusal of the row. What
+# (read_request.h); a path that does otherwise is an error. What
 # is no request, an interrupt or a FORGET, has rows of its own. Taken for
 # granted: nobody else changes the request while it is copied.
 #   KERNEL awaits FILE:FUNC | reply=yes[,no]
 #   KERNEL interrupts FILE:FUNC | awaited | waited for in FILE:FUNC, FILE:FUNC
-# FUNC gives the daemon a request and awaits its answer (it sets FR_SENT), of
-# those of the sends with such a `reply=`: /dev/fuse's read ends one with
+# FUNC gives the daemon a request and awaits its answer (it sets FR_SENT, or puts
+# it in `processing`, where an answer finds it), of those of the sends with such
+# a `reply=`: /dev/fuse's read ends one with
 # `reply=no` as it is read, and the daemon must not answer it; an io_uring queue
 # awaits a commit for each. The second FUNC, the one that puts a request where
 # an INTERRUPT is made of it, does so only for one that is awaited, and that the
@@ -226,67 +212,45 @@
 # `rule`: one that a person read in those functions (reply_rules_read.txt), as
 # what decides it is not in the code of fs/fuse that is built. The conditions
 # that are not shown to refuse anything are in reply_conditions.txt.
-#   KERNEL incomplete opcodes: N[TEXT] N[TEXT] | rows naming no opcode: C
-# the opcodes some send of which is not a derived row of this file (a row of
-# refusals.txt or a hand-built request names it by its `op=`), and C, the
-# number of those rows that name no opcode (an escape, a function refused
-# whole, an object the engine does not follow) and of the rows with `opcode=`.
-# What a consumer may conclude:
-# every derived row is a shape the kernel may send. The derived rows of an
-# opcode are the complete set of its shapes only if the opcode is not listed
-# AND C is 0, for a row that names no opcode may be a send of any. On every
-# kernel here no opcode is listed and C is 0. So the derived rows of each opcode
-# are all of its shapes, on /dev/fuse and its io_uring queue, as far as what is
-# taken for granted holds: what this header says so of, and the `counted` rows.
+# WHAT A CONSUMER MAY CONCLUDE: every derived row is a shape the kernel may send,
+# and the derived rows of an opcode are all of its shapes, on /dev/fuse and its
+# io_uring queue, as far as what is taken for granted holds: what this header
+# says so of, and the `counted` rows.
 #   KERNEL counted FILE:NAME | count=STRUCT.COUNT | held in=STRUCT.FIELD
 # an object that NAME sends when a count of references ends, and is always
 # filled by then, as is derived from each path that takes or drops a reference
-# (references.h): each drop is of one that was taken for it, and the one that the
-# object was made with is dropped only once a request was made of it. `held in`
-# are the fields that have a reference for the memory they are in. The rows of
-# such an object unfilled are here still, with `opcode=`; each ends in
-# ` | unsent=NAME`, and C leaves it out. Where that is not derived there is a
-# refusal instead, and C has them. Taken for granted, of every kernel: memory is
-# freed once and not used after; the VFS calls `release` once for a file whose
-# `open` or finish_open returned 0, and for no other; the address of one field
-# is not used to get at another, but by container_of; neither the object nor a
-# file is copied by its bytes through a void *; and kzalloc and refcount_t's
-# functions do as they say.
-#   KERNEL op VALUE NAME | derived=D refused=R hand-built=H | STATUS
+# (references.h): each drop is of one that was taken for it, and the one that
+# the object was made with is dropped only once a request was made of it. `held
+# in` are the fields that have a reference for the memory they are in. The rows
+# of such an object unfilled are here still, with `opcode=`; each ends in ` |
+# unsent=NAME`, and is an error where that is not derived. Taken for granted, of
+# every kernel: memory is freed once and not used after; the VFS calls `release`
+# once for a file whose `open` or finish_open returned 0, and for no other; the
+# address of one field is not used to get at another, but by container_of;
+# neither the object nor a file is copied by its bytes through a void *; and
+# kzalloc and refcount_t's functions do as they say.
+#   KERNEL op VALUE NAME | derived=D
 # one row for each enumerator of `enum fuse_opcode` in that kernel's own
-# include/uapi/linux/fuse.h (read from the AST, not from dcfs's header), in
-# the order of VALUE (right-aligned in ten characters: the rows are sorted
-# bytewise, and the header declares values up to 436207616). D, R and H
-# count the rows that name VALUE in their `op=`: derived rows, refusals
-# (refusals.txt, a site's other shapes included) and hand-built requests. An
-# op with rows of two kinds is counted in each (FUSE_FORGET has derived and
-# hand-built rows). STATUS is computed from the three counts alone:
-#   derived, no other row names it    D above 0, R and H are 0
-#   derived, and other rows name it   D above 0, R + H above 0
-#   named, but no row derives it      D is 0, R + H above 0
-#   no row names it                   all three are 0
-# No status says an op's rows are complete: that also needs C above to be 0
-# (a send whose op is a parameter, a function refused whole and an object
-# not followed are rows that name no opcode), and a source of fs/fuse the
-# config does not build (excluded_*.txt) has no row. OUTSIDE THE TABLE are the
-# protocols of three of those, none of which goes by /dev/fuse, and none of which
-# fusewire serves: CUSE (cuse.c, by /dev/cuse, with CUSE_INIT), virtio-fs
-# (virtio_fs.c, to the host of a virtual machine) and its DAX (dax.c, with
-# SETUPMAPPING and REMOVEMAPPING, which a mount of /dev/fuse never has). The
-# fourth, 6.18.68's notify.c, has notifications that do go by /dev/fuse, and
-# nothing is lost with it: that kernel's Makefile does not name the file, and
-# dev.c has the same functions, whose rows are here. Of CUSE's and DAX's ops `no
-# row names it` says no more than that. A kernel upgrade
-# that adds an opcode to the enum adds a row here, whatever sends it. Two
-# enumerators of one value both get a row, each ending ` | same value as
-# NAME`, with the counts of the value. CUSE_INIT (4096) and the reserved
-# CUSE_INIT_BSWAP_RESERVED and FUSE_INIT_BSWAP_RESERVED are kept like any
-# other, being declared: their status is computed as any other's.
-# Generation fails if no unit defines the enum, if units disagree about it,
-# if a derived row, a refusal or a hand-built request names a value the enum
-# does not declare, or if a row has an `op=` that is not a number. The `op=`
-# of a row is its first ` | op=` outside backticks (a refusal quotes C
-# source before it).
+# include/uapi/linux/fuse.h (read from the AST, not from dcfs's header), in the
+# order of VALUE (right-aligned in ten characters: the rows are sorted bytewise,
+# and the header declares values up to 436207616). D counts the derived rows
+# that name VALUE in their `op=`. A source of fs/fuse that the config does not
+# build (excluded.txt) has no row. OUTSIDE THE TABLE are the protocols of
+# three of those, none of which goes by /dev/fuse, and none of which fusewire
+# serves: CUSE (cuse.c, by /dev/cuse, with CUSE_INIT), virtio-fs (virtio_fs.c,
+# to the host of a virtual machine) and its DAX (dax.c, with SETUPMAPPING and
+# REMOVEMAPPING, which a mount of /dev/fuse never has). The fourth, 6.18.68's
+# notify.c, has notifications that do go by /dev/fuse, and nothing is lost with
+# it: that kernel's Makefile does not name the file, and dev.c has the same
+# functions, whose rows are here. Of CUSE's and DAX's ops `derived=0` says no
+# more than that. A kernel upgrade that adds an opcode to the enum adds a row
+# here, whatever sends it. Two enumerators of one value both get a row, each
+# ending ` | same value as NAME`, with the count of the value. CUSE_INIT (4096)
+# and the reserved CUSE_INIT_BSWAP_RESERVED and FUSE_INIT_BSWAP_RESERVED are
+# kept like any other, being declared. Generation fails if no unit defines the
+# enum, if units disagree about it, if a derived row names a value the enum does
+# not declare, or if a row has an `op=` that is not a number. The `op=` of a row
+# is its first ` | op=` outside backticks, which quote C source.
 #   KERNEL ops compared with PREV | added: NAME(N) | removed: none | renamed: none
 # one row for each kernel, comparing its op rows with those of the kernel
 # before it in this file by version order: the ops added, the ops removed,
@@ -690,61 +654,60 @@
 6.12.122 fs/fuse/xattr.c:fuse_setxattr#1 derived | via=fuse_simple_request | op=21[FUSE_SETXATTR] | in=16[sizeof(inarg)];cstr[name];bytes[len == arg0.fuse_setxattr_in.size] | out=- | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=fuse_conn.setxattr_ext && opaque
 6.12.122 fs/fuse/xattr.c:fuse_setxattr#1 derived | via=fuse_simple_request | op=21[FUSE_SETXATTR] | in=8[FUSE_COMPAT_SETXATTR_IN_SIZE];cstr[name];bytes[len == arg0.fuse_setxattr_in.size] | out=- | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=!(fuse_conn.setxattr_ext) && opaque
 6.12.122 fs/fuse/xattr.c:fuse_verify_xattr_list reply#1 if `!thislen || thislen == size || thislen > XATTR_NAME_MAX`, which is `!thislen || thislen == size || thislen > 255` where `size` | then returns -EIO | else goes on | for=FUSE_LISTXATTR
-6.12.122 incomplete opcodes: - | rows naming no opcode: 0
 6.12.122 interrupts fs/fuse/dev.c:fuse_dev_queue_interrupt | awaited | waited for in fs/fuse/dev.c:request_wait_answer
-6.12.122 op          1 FUSE_LOOKUP | derived=2 refused=0 hand-built=0 | derived, no other row names it
-6.12.122 op          2 FUSE_FORGET | derived=2 refused=0 hand-built=0 | derived, no other row names it
-6.12.122 op          3 FUSE_GETATTR | derived=1 refused=0 hand-built=0 | derived, no other row names it
-6.12.122 op          4 FUSE_SETATTR | derived=2 refused=0 hand-built=0 | derived, no other row names it
-6.12.122 op          5 FUSE_READLINK | derived=1 refused=0 hand-built=0 | derived, no other row names it
-6.12.122 op          6 FUSE_SYMLINK | derived=2 refused=0 hand-built=0 | derived, no other row names it
-6.12.122 op          8 FUSE_MKNOD | derived=2 refused=0 hand-built=0 | derived, no other row names it
-6.12.122 op          9 FUSE_MKDIR | derived=2 refused=0 hand-built=0 | derived, no other row names it
-6.12.122 op         10 FUSE_UNLINK | derived=1 refused=0 hand-built=0 | derived, no other row names it
-6.12.122 op         11 FUSE_RMDIR | derived=1 refused=0 hand-built=0 | derived, no other row names it
-6.12.122 op         12 FUSE_RENAME | derived=1 refused=0 hand-built=0 | derived, no other row names it
-6.12.122 op         13 FUSE_LINK | derived=2 refused=0 hand-built=0 | derived, no other row names it
-6.12.122 op         14 FUSE_OPEN | derived=1 refused=0 hand-built=0 | derived, no other row names it
-6.12.122 op         15 FUSE_READ | derived=9 refused=0 hand-built=0 | derived, no other row names it
-6.12.122 op         16 FUSE_WRITE | derived=18 refused=0 hand-built=0 | derived, no other row names it
-6.12.122 op         17 FUSE_STATFS | derived=1 refused=0 hand-built=0 | derived, no other row names it
-6.12.122 op         18 FUSE_RELEASE | derived=2 refused=0 hand-built=0 | derived, no other row names it
-6.12.122 op         20 FUSE_FSYNC | derived=1 refused=0 hand-built=0 | derived, no other row names it
-6.12.122 op         21 FUSE_SETXATTR | derived=2 refused=0 hand-built=0 | derived, no other row names it
-6.12.122 op         22 FUSE_GETXATTR | derived=2 refused=0 hand-built=0 | derived, no other row names it
-6.12.122 op         23 FUSE_LISTXATTR | derived=2 refused=0 hand-built=0 | derived, no other row names it
-6.12.122 op         24 FUSE_REMOVEXATTR | derived=1 refused=0 hand-built=0 | derived, no other row names it
-6.12.122 op         25 FUSE_FLUSH | derived=1 refused=0 hand-built=0 | derived, no other row names it
-6.12.122 op         26 FUSE_INIT | derived=1 refused=0 hand-built=0 | derived, no other row names it
-6.12.122 op         27 FUSE_OPENDIR | derived=1 refused=0 hand-built=0 | derived, no other row names it
-6.12.122 op         28 FUSE_READDIR | derived=1 refused=0 hand-built=0 | derived, no other row names it
-6.12.122 op         29 FUSE_RELEASEDIR | derived=2 refused=0 hand-built=0 | derived, no other row names it
-6.12.122 op         30 FUSE_FSYNCDIR | derived=1 refused=0 hand-built=0 | derived, no other row names it
-6.12.122 op         31 FUSE_GETLK | derived=1 refused=0 hand-built=0 | derived, no other row names it
-6.12.122 op         32 FUSE_SETLK | derived=1 refused=0 hand-built=0 | derived, no other row names it
-6.12.122 op         33 FUSE_SETLKW | derived=1 refused=0 hand-built=0 | derived, no other row names it
-6.12.122 op         34 FUSE_ACCESS | derived=1 refused=0 hand-built=0 | derived, no other row names it
-6.12.122 op         35 FUSE_CREATE | derived=2 refused=0 hand-built=0 | derived, no other row names it
-6.12.122 op         36 FUSE_INTERRUPT | derived=1 refused=0 hand-built=0 | derived, no other row names it
-6.12.122 op         37 FUSE_BMAP | derived=1 refused=0 hand-built=0 | derived, no other row names it
-6.12.122 op         38 FUSE_DESTROY | derived=1 refused=0 hand-built=0 | derived, no other row names it
-6.12.122 op         39 FUSE_IOCTL | derived=4 refused=0 hand-built=0 | derived, no other row names it
-6.12.122 op         40 FUSE_POLL | derived=1 refused=0 hand-built=0 | derived, no other row names it
-6.12.122 op         41 FUSE_NOTIFY_REPLY | derived=1 refused=0 hand-built=0 | derived, no other row names it
-6.12.122 op         42 FUSE_BATCH_FORGET | derived=1 refused=0 hand-built=0 | derived, no other row names it
-6.12.122 op         43 FUSE_FALLOCATE | derived=1 refused=0 hand-built=0 | derived, no other row names it
-6.12.122 op         44 FUSE_READDIRPLUS | derived=1 refused=0 hand-built=0 | derived, no other row names it
-6.12.122 op         45 FUSE_RENAME2 | derived=1 refused=0 hand-built=0 | derived, no other row names it
-6.12.122 op         46 FUSE_LSEEK | derived=1 refused=0 hand-built=0 | derived, no other row names it
-6.12.122 op         47 FUSE_COPY_FILE_RANGE | derived=1 refused=0 hand-built=0 | derived, no other row names it
-6.12.122 op         48 FUSE_SETUPMAPPING | derived=0 refused=0 hand-built=0 | no row names it
-6.12.122 op         49 FUSE_REMOVEMAPPING | derived=0 refused=0 hand-built=0 | no row names it
-6.12.122 op         50 FUSE_SYNCFS | derived=1 refused=0 hand-built=0 | derived, no other row names it
-6.12.122 op         51 FUSE_TMPFILE | derived=2 refused=0 hand-built=0 | derived, no other row names it
-6.12.122 op         52 FUSE_STATX | derived=1 refused=0 hand-built=0 | derived, no other row names it
-6.12.122 op       4096 CUSE_INIT | derived=0 refused=0 hand-built=0 | no row names it
-6.12.122 op    1048576 CUSE_INIT_BSWAP_RESERVED | derived=0 refused=0 hand-built=0 | no row names it
-6.12.122 op  436207616 FUSE_INIT_BSWAP_RESERVED | derived=0 refused=0 hand-built=0 | no row names it
+6.12.122 op          1 FUSE_LOOKUP | derived=2
+6.12.122 op          2 FUSE_FORGET | derived=2
+6.12.122 op          3 FUSE_GETATTR | derived=1
+6.12.122 op          4 FUSE_SETATTR | derived=2
+6.12.122 op          5 FUSE_READLINK | derived=1
+6.12.122 op          6 FUSE_SYMLINK | derived=2
+6.12.122 op          8 FUSE_MKNOD | derived=2
+6.12.122 op          9 FUSE_MKDIR | derived=2
+6.12.122 op         10 FUSE_UNLINK | derived=1
+6.12.122 op         11 FUSE_RMDIR | derived=1
+6.12.122 op         12 FUSE_RENAME | derived=1
+6.12.122 op         13 FUSE_LINK | derived=2
+6.12.122 op         14 FUSE_OPEN | derived=1
+6.12.122 op         15 FUSE_READ | derived=9
+6.12.122 op         16 FUSE_WRITE | derived=18
+6.12.122 op         17 FUSE_STATFS | derived=1
+6.12.122 op         18 FUSE_RELEASE | derived=2
+6.12.122 op         20 FUSE_FSYNC | derived=1
+6.12.122 op         21 FUSE_SETXATTR | derived=2
+6.12.122 op         22 FUSE_GETXATTR | derived=2
+6.12.122 op         23 FUSE_LISTXATTR | derived=2
+6.12.122 op         24 FUSE_REMOVEXATTR | derived=1
+6.12.122 op         25 FUSE_FLUSH | derived=1
+6.12.122 op         26 FUSE_INIT | derived=1
+6.12.122 op         27 FUSE_OPENDIR | derived=1
+6.12.122 op         28 FUSE_READDIR | derived=1
+6.12.122 op         29 FUSE_RELEASEDIR | derived=2
+6.12.122 op         30 FUSE_FSYNCDIR | derived=1
+6.12.122 op         31 FUSE_GETLK | derived=1
+6.12.122 op         32 FUSE_SETLK | derived=1
+6.12.122 op         33 FUSE_SETLKW | derived=1
+6.12.122 op         34 FUSE_ACCESS | derived=1
+6.12.122 op         35 FUSE_CREATE | derived=2
+6.12.122 op         36 FUSE_INTERRUPT | derived=1
+6.12.122 op         37 FUSE_BMAP | derived=1
+6.12.122 op         38 FUSE_DESTROY | derived=1
+6.12.122 op         39 FUSE_IOCTL | derived=4
+6.12.122 op         40 FUSE_POLL | derived=1
+6.12.122 op         41 FUSE_NOTIFY_REPLY | derived=1
+6.12.122 op         42 FUSE_BATCH_FORGET | derived=1
+6.12.122 op         43 FUSE_FALLOCATE | derived=1
+6.12.122 op         44 FUSE_READDIRPLUS | derived=1
+6.12.122 op         45 FUSE_RENAME2 | derived=1
+6.12.122 op         46 FUSE_LSEEK | derived=1
+6.12.122 op         47 FUSE_COPY_FILE_RANGE | derived=1
+6.12.122 op         48 FUSE_SETUPMAPPING | derived=0
+6.12.122 op         49 FUSE_REMOVEMAPPING | derived=0
+6.12.122 op         50 FUSE_SYNCFS | derived=1
+6.12.122 op         51 FUSE_TMPFILE | derived=2
+6.12.122 op         52 FUSE_STATX | derived=1
+6.12.122 op       4096 CUSE_INIT | derived=0
+6.12.122 op    1048576 CUSE_INIT_BSWAP_RESERVED | derived=0
+6.12.122 op  436207616 FUSE_INIT_BSWAP_RESERVED | derived=0
 6.12.122 ops compared with -: no predecessor
 6.12.122 read fs/fuse/dev.c:fuse_dev_do_read | in.h | in_args, in order, the last by pages with in_pages | returns in.h.len, or fails
 6.12.122 rule init-map-alignment | fs/fuse/dax.c:fuse_dax_check_alignment? fs/fuse/dax.c:fuse_vdax_check_alignment? | with FUSE_MAP_ALIGNMENT granted, map_alignment is one that DAX takes; else the mount has a connection error
@@ -1181,62 +1144,61 @@
 6.18.68 fs/fuse/xattr.c:fuse_setxattr#1 derived | via=fuse_simple_request | op=21[FUSE_SETXATTR] | in=16[sizeof(inarg)];cstr[name];bytes[len == arg0.fuse_setxattr_in.size] | out=- | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=fuse_conn.setxattr_ext && opaque
 6.18.68 fs/fuse/xattr.c:fuse_setxattr#1 derived | via=fuse_simple_request | op=21[FUSE_SETXATTR] | in=8[FUSE_COMPAT_SETXATTR_IN_SIZE];cstr[name];bytes[len == arg0.fuse_setxattr_in.size] | out=- | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=!(fuse_conn.setxattr_ext) && opaque
 6.18.68 fs/fuse/xattr.c:fuse_verify_xattr_list reply#1 if `!thislen || thislen == size || thislen > XATTR_NAME_MAX`, which is `!thislen || thislen == size || thislen > 255` where `size` | then returns -EIO | else goes on | for=FUSE_LISTXATTR
-6.18.68 incomplete opcodes: - | rows naming no opcode: 0
 6.18.68 interrupts fs/fuse/dev.c:fuse_dev_queue_interrupt | awaited | waited for in fs/fuse/dev.c:request_wait_answer
-6.18.68 op          1 FUSE_LOOKUP | derived=2 refused=0 hand-built=0 | derived, no other row names it
-6.18.68 op          2 FUSE_FORGET | derived=2 refused=0 hand-built=0 | derived, no other row names it
-6.18.68 op          3 FUSE_GETATTR | derived=1 refused=0 hand-built=0 | derived, no other row names it
-6.18.68 op          4 FUSE_SETATTR | derived=2 refused=0 hand-built=0 | derived, no other row names it
-6.18.68 op          5 FUSE_READLINK | derived=1 refused=0 hand-built=0 | derived, no other row names it
-6.18.68 op          6 FUSE_SYMLINK | derived=2 refused=0 hand-built=0 | derived, no other row names it
-6.18.68 op          8 FUSE_MKNOD | derived=2 refused=0 hand-built=0 | derived, no other row names it
-6.18.68 op          9 FUSE_MKDIR | derived=2 refused=0 hand-built=0 | derived, no other row names it
-6.18.68 op         10 FUSE_UNLINK | derived=1 refused=0 hand-built=0 | derived, no other row names it
-6.18.68 op         11 FUSE_RMDIR | derived=1 refused=0 hand-built=0 | derived, no other row names it
-6.18.68 op         12 FUSE_RENAME | derived=1 refused=0 hand-built=0 | derived, no other row names it
-6.18.68 op         13 FUSE_LINK | derived=2 refused=0 hand-built=0 | derived, no other row names it
-6.18.68 op         14 FUSE_OPEN | derived=1 refused=0 hand-built=0 | derived, no other row names it
-6.18.68 op         15 FUSE_READ | derived=9 refused=0 hand-built=0 | derived, no other row names it
-6.18.68 op         16 FUSE_WRITE | derived=18 refused=0 hand-built=0 | derived, no other row names it
-6.18.68 op         17 FUSE_STATFS | derived=1 refused=0 hand-built=0 | derived, no other row names it
-6.18.68 op         18 FUSE_RELEASE | derived=2 refused=0 hand-built=0 | derived, no other row names it
-6.18.68 op         20 FUSE_FSYNC | derived=1 refused=0 hand-built=0 | derived, no other row names it
-6.18.68 op         21 FUSE_SETXATTR | derived=2 refused=0 hand-built=0 | derived, no other row names it
-6.18.68 op         22 FUSE_GETXATTR | derived=2 refused=0 hand-built=0 | derived, no other row names it
-6.18.68 op         23 FUSE_LISTXATTR | derived=2 refused=0 hand-built=0 | derived, no other row names it
-6.18.68 op         24 FUSE_REMOVEXATTR | derived=1 refused=0 hand-built=0 | derived, no other row names it
-6.18.68 op         25 FUSE_FLUSH | derived=1 refused=0 hand-built=0 | derived, no other row names it
-6.18.68 op         26 FUSE_INIT | derived=2 refused=0 hand-built=0 | derived, no other row names it
-6.18.68 op         27 FUSE_OPENDIR | derived=1 refused=0 hand-built=0 | derived, no other row names it
-6.18.68 op         28 FUSE_READDIR | derived=2 refused=0 hand-built=0 | derived, no other row names it
-6.18.68 op         29 FUSE_RELEASEDIR | derived=2 refused=0 hand-built=0 | derived, no other row names it
-6.18.68 op         30 FUSE_FSYNCDIR | derived=1 refused=0 hand-built=0 | derived, no other row names it
-6.18.68 op         31 FUSE_GETLK | derived=1 refused=0 hand-built=0 | derived, no other row names it
-6.18.68 op         32 FUSE_SETLK | derived=1 refused=0 hand-built=0 | derived, no other row names it
-6.18.68 op         33 FUSE_SETLKW | derived=1 refused=0 hand-built=0 | derived, no other row names it
-6.18.68 op         34 FUSE_ACCESS | derived=1 refused=0 hand-built=0 | derived, no other row names it
-6.18.68 op         35 FUSE_CREATE | derived=2 refused=0 hand-built=0 | derived, no other row names it
-6.18.68 op         36 FUSE_INTERRUPT | derived=1 refused=0 hand-built=0 | derived, no other row names it
-6.18.68 op         37 FUSE_BMAP | derived=1 refused=0 hand-built=0 | derived, no other row names it
-6.18.68 op         38 FUSE_DESTROY | derived=1 refused=0 hand-built=0 | derived, no other row names it
-6.18.68 op         39 FUSE_IOCTL | derived=4 refused=0 hand-built=0 | derived, no other row names it
-6.18.68 op         40 FUSE_POLL | derived=1 refused=0 hand-built=0 | derived, no other row names it
-6.18.68 op         41 FUSE_NOTIFY_REPLY | derived=1 refused=0 hand-built=0 | derived, no other row names it
-6.18.68 op         42 FUSE_BATCH_FORGET | derived=1 refused=0 hand-built=0 | derived, no other row names it
-6.18.68 op         43 FUSE_FALLOCATE | derived=1 refused=0 hand-built=0 | derived, no other row names it
-6.18.68 op         44 FUSE_READDIRPLUS | derived=2 refused=0 hand-built=0 | derived, no other row names it
-6.18.68 op         45 FUSE_RENAME2 | derived=1 refused=0 hand-built=0 | derived, no other row names it
-6.18.68 op         46 FUSE_LSEEK | derived=1 refused=0 hand-built=0 | derived, no other row names it
-6.18.68 op         47 FUSE_COPY_FILE_RANGE | derived=1 refused=0 hand-built=0 | derived, no other row names it
-6.18.68 op         48 FUSE_SETUPMAPPING | derived=0 refused=0 hand-built=0 | no row names it
-6.18.68 op         49 FUSE_REMOVEMAPPING | derived=0 refused=0 hand-built=0 | no row names it
-6.18.68 op         50 FUSE_SYNCFS | derived=1 refused=0 hand-built=0 | derived, no other row names it
-6.18.68 op         51 FUSE_TMPFILE | derived=2 refused=0 hand-built=0 | derived, no other row names it
-6.18.68 op         52 FUSE_STATX | derived=1 refused=0 hand-built=0 | derived, no other row names it
-6.18.68 op         53 FUSE_COPY_FILE_RANGE_64 | derived=1 refused=0 hand-built=0 | derived, no other row names it
-6.18.68 op       4096 CUSE_INIT | derived=0 refused=0 hand-built=0 | no row names it
-6.18.68 op    1048576 CUSE_INIT_BSWAP_RESERVED | derived=0 refused=0 hand-built=0 | no row names it
-6.18.68 op  436207616 FUSE_INIT_BSWAP_RESERVED | derived=0 refused=0 hand-built=0 | no row names it
+6.18.68 op          1 FUSE_LOOKUP | derived=2
+6.18.68 op          2 FUSE_FORGET | derived=2
+6.18.68 op          3 FUSE_GETATTR | derived=1
+6.18.68 op          4 FUSE_SETATTR | derived=2
+6.18.68 op          5 FUSE_READLINK | derived=1
+6.18.68 op          6 FUSE_SYMLINK | derived=2
+6.18.68 op          8 FUSE_MKNOD | derived=2
+6.18.68 op          9 FUSE_MKDIR | derived=2
+6.18.68 op         10 FUSE_UNLINK | derived=1
+6.18.68 op         11 FUSE_RMDIR | derived=1
+6.18.68 op         12 FUSE_RENAME | derived=1
+6.18.68 op         13 FUSE_LINK | derived=2
+6.18.68 op         14 FUSE_OPEN | derived=1
+6.18.68 op         15 FUSE_READ | derived=9
+6.18.68 op         16 FUSE_WRITE | derived=18
+6.18.68 op         17 FUSE_STATFS | derived=1
+6.18.68 op         18 FUSE_RELEASE | derived=2
+6.18.68 op         20 FUSE_FSYNC | derived=1
+6.18.68 op         21 FUSE_SETXATTR | derived=2
+6.18.68 op         22 FUSE_GETXATTR | derived=2
+6.18.68 op         23 FUSE_LISTXATTR | derived=2
+6.18.68 op         24 FUSE_REMOVEXATTR | derived=1
+6.18.68 op         25 FUSE_FLUSH | derived=1
+6.18.68 op         26 FUSE_INIT | derived=2
+6.18.68 op         27 FUSE_OPENDIR | derived=1
+6.18.68 op         28 FUSE_READDIR | derived=2
+6.18.68 op         29 FUSE_RELEASEDIR | derived=2
+6.18.68 op         30 FUSE_FSYNCDIR | derived=1
+6.18.68 op         31 FUSE_GETLK | derived=1
+6.18.68 op         32 FUSE_SETLK | derived=1
+6.18.68 op         33 FUSE_SETLKW | derived=1
+6.18.68 op         34 FUSE_ACCESS | derived=1
+6.18.68 op         35 FUSE_CREATE | derived=2
+6.18.68 op         36 FUSE_INTERRUPT | derived=1
+6.18.68 op         37 FUSE_BMAP | derived=1
+6.18.68 op         38 FUSE_DESTROY | derived=1
+6.18.68 op         39 FUSE_IOCTL | derived=4
+6.18.68 op         40 FUSE_POLL | derived=1
+6.18.68 op         41 FUSE_NOTIFY_REPLY | derived=1
+6.18.68 op         42 FUSE_BATCH_FORGET | derived=1
+6.18.68 op         43 FUSE_FALLOCATE | derived=1
+6.18.68 op         44 FUSE_READDIRPLUS | derived=2
+6.18.68 op         45 FUSE_RENAME2 | derived=1
+6.18.68 op         46 FUSE_LSEEK | derived=1
+6.18.68 op         47 FUSE_COPY_FILE_RANGE | derived=1
+6.18.68 op         48 FUSE_SETUPMAPPING | derived=0
+6.18.68 op         49 FUSE_REMOVEMAPPING | derived=0
+6.18.68 op         50 FUSE_SYNCFS | derived=1
+6.18.68 op         51 FUSE_TMPFILE | derived=2
+6.18.68 op         52 FUSE_STATX | derived=1
+6.18.68 op         53 FUSE_COPY_FILE_RANGE_64 | derived=1
+6.18.68 op       4096 CUSE_INIT | derived=0
+6.18.68 op    1048576 CUSE_INIT_BSWAP_RESERVED | derived=0
+6.18.68 op  436207616 FUSE_INIT_BSWAP_RESERVED | derived=0
 6.18.68 ops compared with 6.12.122 | added: FUSE_COPY_FILE_RANGE_64(53) | removed: none | renamed: none
 6.18.68 read fs/fuse/dev.c:fuse_dev_do_read | in.h | in_args, in order, the last by pages with in_pages | returns in.h.len, or fails
 6.18.68 ring fs/fuse/dev_uring.c:fuse_uring_copy_to_ring | in_out=in.h | op_in=in_args[0], where it has a size | payload=in_args[1] and on, the last by pages with in_pages | ring_ent_in_out=commit_id:in.h.unique,flags:0 | zero copy=-
@@ -1691,62 +1653,61 @@
 7.3.9 fs/fuse/xattr.c:fuse_setxattr#1 derived | via=fuse_simple_request | op=21[FUSE_SETXATTR] | in=16[sizeof(inarg)];cstr[name];bytes[len == arg0.fuse_setxattr_in.size] | out=- | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=fuse_conn.setxattr_ext && opaque
 7.3.9 fs/fuse/xattr.c:fuse_setxattr#1 derived | via=fuse_simple_request | op=21[FUSE_SETXATTR] | in=8[FUSE_COMPAT_SETXATTR_IN_SIZE];cstr[name];bytes[len == arg0.fuse_setxattr_in.size] | out=- | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=!(fuse_conn.setxattr_ext) && opaque
 7.3.9 fs/fuse/xattr.c:fuse_verify_xattr_list reply#1 if `!thislen || thislen == size || thislen > XATTR_NAME_MAX`, which is `!thislen || thislen == size || thislen > 255` where `size` | then returns -EIO | else goes on | for=FUSE_LISTXATTR
-7.3.9 incomplete opcodes: - | rows naming no opcode: 0
 7.3.9 interrupts fs/fuse/dev.c:fuse_dev_queue_interrupt | awaited | waited for in fs/fuse/dev.c:request_wait_answer
-7.3.9 op          1 FUSE_LOOKUP | derived=2 refused=0 hand-built=0 | derived, no other row names it
-7.3.9 op          2 FUSE_FORGET | derived=2 refused=0 hand-built=0 | derived, no other row names it
-7.3.9 op          3 FUSE_GETATTR | derived=1 refused=0 hand-built=0 | derived, no other row names it
-7.3.9 op          4 FUSE_SETATTR | derived=2 refused=0 hand-built=0 | derived, no other row names it
-7.3.9 op          5 FUSE_READLINK | derived=1 refused=0 hand-built=0 | derived, no other row names it
-7.3.9 op          6 FUSE_SYMLINK | derived=2 refused=0 hand-built=0 | derived, no other row names it
-7.3.9 op          8 FUSE_MKNOD | derived=2 refused=0 hand-built=0 | derived, no other row names it
-7.3.9 op          9 FUSE_MKDIR | derived=2 refused=0 hand-built=0 | derived, no other row names it
-7.3.9 op         10 FUSE_UNLINK | derived=1 refused=0 hand-built=0 | derived, no other row names it
-7.3.9 op         11 FUSE_RMDIR | derived=1 refused=0 hand-built=0 | derived, no other row names it
-7.3.9 op         12 FUSE_RENAME | derived=1 refused=0 hand-built=0 | derived, no other row names it
-7.3.9 op         13 FUSE_LINK | derived=2 refused=0 hand-built=0 | derived, no other row names it
-7.3.9 op         14 FUSE_OPEN | derived=1 refused=0 hand-built=0 | derived, no other row names it
-7.3.9 op         15 FUSE_READ | derived=11 refused=0 hand-built=0 | derived, no other row names it
-7.3.9 op         16 FUSE_WRITE | derived=18 refused=0 hand-built=0 | derived, no other row names it
-7.3.9 op         17 FUSE_STATFS | derived=1 refused=0 hand-built=0 | derived, no other row names it
-7.3.9 op         18 FUSE_RELEASE | derived=2 refused=0 hand-built=0 | derived, no other row names it
-7.3.9 op         20 FUSE_FSYNC | derived=1 refused=0 hand-built=0 | derived, no other row names it
-7.3.9 op         21 FUSE_SETXATTR | derived=2 refused=0 hand-built=0 | derived, no other row names it
-7.3.9 op         22 FUSE_GETXATTR | derived=2 refused=0 hand-built=0 | derived, no other row names it
-7.3.9 op         23 FUSE_LISTXATTR | derived=2 refused=0 hand-built=0 | derived, no other row names it
-7.3.9 op         24 FUSE_REMOVEXATTR | derived=1 refused=0 hand-built=0 | derived, no other row names it
-7.3.9 op         25 FUSE_FLUSH | derived=1 refused=0 hand-built=0 | derived, no other row names it
-7.3.9 op         26 FUSE_INIT | derived=2 refused=0 hand-built=0 | derived, no other row names it
-7.3.9 op         27 FUSE_OPENDIR | derived=1 refused=0 hand-built=0 | derived, no other row names it
-7.3.9 op         28 FUSE_READDIR | derived=2 refused=0 hand-built=0 | derived, no other row names it
-7.3.9 op         29 FUSE_RELEASEDIR | derived=2 refused=0 hand-built=0 | derived, no other row names it
-7.3.9 op         30 FUSE_FSYNCDIR | derived=1 refused=0 hand-built=0 | derived, no other row names it
-7.3.9 op         31 FUSE_GETLK | derived=1 refused=0 hand-built=0 | derived, no other row names it
-7.3.9 op         32 FUSE_SETLK | derived=1 refused=0 hand-built=0 | derived, no other row names it
-7.3.9 op         33 FUSE_SETLKW | derived=1 refused=0 hand-built=0 | derived, no other row names it
-7.3.9 op         34 FUSE_ACCESS | derived=1 refused=0 hand-built=0 | derived, no other row names it
-7.3.9 op         35 FUSE_CREATE | derived=2 refused=0 hand-built=0 | derived, no other row names it
-7.3.9 op         36 FUSE_INTERRUPT | derived=1 refused=0 hand-built=0 | derived, no other row names it
-7.3.9 op         37 FUSE_BMAP | derived=1 refused=0 hand-built=0 | derived, no other row names it
-7.3.9 op         38 FUSE_DESTROY | derived=1 refused=0 hand-built=0 | derived, no other row names it
-7.3.9 op         39 FUSE_IOCTL | derived=4 refused=0 hand-built=0 | derived, no other row names it
-7.3.9 op         40 FUSE_POLL | derived=1 refused=0 hand-built=0 | derived, no other row names it
-7.3.9 op         41 FUSE_NOTIFY_REPLY | derived=1 refused=0 hand-built=0 | derived, no other row names it
-7.3.9 op         42 FUSE_BATCH_FORGET | derived=1 refused=0 hand-built=0 | derived, no other row names it
-7.3.9 op         43 FUSE_FALLOCATE | derived=1 refused=0 hand-built=0 | derived, no other row names it
-7.3.9 op         44 FUSE_READDIRPLUS | derived=2 refused=0 hand-built=0 | derived, no other row names it
-7.3.9 op         45 FUSE_RENAME2 | derived=1 refused=0 hand-built=0 | derived, no other row names it
-7.3.9 op         46 FUSE_LSEEK | derived=1 refused=0 hand-built=0 | derived, no other row names it
-7.3.9 op         47 FUSE_COPY_FILE_RANGE | derived=1 refused=0 hand-built=0 | derived, no other row names it
-7.3.9 op         48 FUSE_SETUPMAPPING | derived=0 refused=0 hand-built=0 | no row names it
-7.3.9 op         49 FUSE_REMOVEMAPPING | derived=0 refused=0 hand-built=0 | no row names it
-7.3.9 op         50 FUSE_SYNCFS | derived=1 refused=0 hand-built=0 | derived, no other row names it
-7.3.9 op         51 FUSE_TMPFILE | derived=2 refused=0 hand-built=0 | derived, no other row names it
-7.3.9 op         52 FUSE_STATX | derived=1 refused=0 hand-built=0 | derived, no other row names it
-7.3.9 op         53 FUSE_COPY_FILE_RANGE_64 | derived=1 refused=0 hand-built=0 | derived, no other row names it
-7.3.9 op       4096 CUSE_INIT | derived=0 refused=0 hand-built=0 | no row names it
-7.3.9 op    1048576 CUSE_INIT_BSWAP_RESERVED | derived=0 refused=0 hand-built=0 | no row names it
-7.3.9 op  436207616 FUSE_INIT_BSWAP_RESERVED | derived=0 refused=0 hand-built=0 | no row names it
+7.3.9 op          1 FUSE_LOOKUP | derived=2
+7.3.9 op          2 FUSE_FORGET | derived=2
+7.3.9 op          3 FUSE_GETATTR | derived=1
+7.3.9 op          4 FUSE_SETATTR | derived=2
+7.3.9 op          5 FUSE_READLINK | derived=1
+7.3.9 op          6 FUSE_SYMLINK | derived=2
+7.3.9 op          8 FUSE_MKNOD | derived=2
+7.3.9 op          9 FUSE_MKDIR | derived=2
+7.3.9 op         10 FUSE_UNLINK | derived=1
+7.3.9 op         11 FUSE_RMDIR | derived=1
+7.3.9 op         12 FUSE_RENAME | derived=1
+7.3.9 op         13 FUSE_LINK | derived=2
+7.3.9 op         14 FUSE_OPEN | derived=1
+7.3.9 op         15 FUSE_READ | derived=11
+7.3.9 op         16 FUSE_WRITE | derived=18
+7.3.9 op         17 FUSE_STATFS | derived=1
+7.3.9 op         18 FUSE_RELEASE | derived=2
+7.3.9 op         20 FUSE_FSYNC | derived=1
+7.3.9 op         21 FUSE_SETXATTR | derived=2
+7.3.9 op         22 FUSE_GETXATTR | derived=2
+7.3.9 op         23 FUSE_LISTXATTR | derived=2
+7.3.9 op         24 FUSE_REMOVEXATTR | derived=1
+7.3.9 op         25 FUSE_FLUSH | derived=1
+7.3.9 op         26 FUSE_INIT | derived=2
+7.3.9 op         27 FUSE_OPENDIR | derived=1
+7.3.9 op         28 FUSE_READDIR | derived=2
+7.3.9 op         29 FUSE_RELEASEDIR | derived=2
+7.3.9 op         30 FUSE_FSYNCDIR | derived=1
+7.3.9 op         31 FUSE_GETLK | derived=1
+7.3.9 op         32 FUSE_SETLK | derived=1
+7.3.9 op         33 FUSE_SETLKW | derived=1
+7.3.9 op         34 FUSE_ACCESS | derived=1
+7.3.9 op         35 FUSE_CREATE | derived=2
+7.3.9 op         36 FUSE_INTERRUPT | derived=1
+7.3.9 op         37 FUSE_BMAP | derived=1
+7.3.9 op         38 FUSE_DESTROY | derived=1
+7.3.9 op         39 FUSE_IOCTL | derived=4
+7.3.9 op         40 FUSE_POLL | derived=1
+7.3.9 op         41 FUSE_NOTIFY_REPLY | derived=1
+7.3.9 op         42 FUSE_BATCH_FORGET | derived=1
+7.3.9 op         43 FUSE_FALLOCATE | derived=1
+7.3.9 op         44 FUSE_READDIRPLUS | derived=2
+7.3.9 op         45 FUSE_RENAME2 | derived=1
+7.3.9 op         46 FUSE_LSEEK | derived=1
+7.3.9 op         47 FUSE_COPY_FILE_RANGE | derived=1
+7.3.9 op         48 FUSE_SETUPMAPPING | derived=0
+7.3.9 op         49 FUSE_REMOVEMAPPING | derived=0
+7.3.9 op         50 FUSE_SYNCFS | derived=1
+7.3.9 op         51 FUSE_TMPFILE | derived=2
+7.3.9 op         52 FUSE_STATX | derived=1
+7.3.9 op         53 FUSE_COPY_FILE_RANGE_64 | derived=1
+7.3.9 op       4096 CUSE_INIT | derived=0
+7.3.9 op    1048576 CUSE_INIT_BSWAP_RESERVED | derived=0
+7.3.9 op  436207616 FUSE_INIT_BSWAP_RESERVED | derived=0
 7.3.9 ops compared with 6.18.68 | added: none | removed: none | renamed: none
 7.3.9 read fs/fuse/dev.c:fuse_dev_do_read | in.h | in_args, in order, the last by pages with in_pages | returns in.h.len, or fails
 7.3.9 ring fs/fuse/dev_uring.c:fuse_uring_copy_to_ring | in_out=in.h | op_in=in_args[0], where it has a size | payload=in_args[1] and on, the last by pages with in_pages | ring_ent_in_out=commit_id:in.h.unique,flags:0 | zero copy=flags:1, and a registered buffer in the place of the pages
