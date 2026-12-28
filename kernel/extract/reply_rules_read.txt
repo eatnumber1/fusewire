@@ -2,24 +2,29 @@
 # derives (replies.h), as a person read them, since what decides each is not in
 # the code of fs/fuse that is built: the VFS refuses the offset of a seek and
 # the open of a backing file, and DAX is not built for the guests' kernels.
-# read_functions.h has the grammar and what is checked: a
-# line of a kernel is the digest of the text read, all of the third field, and a
-# function that changed fails the rows' genrule with the line to write once it
-# is read again. table.txt has a row for each.
+# read_functions.h has the grammar and what is checked: a `digest` line is of a
+# text read, all of the third field, and a function that a kernel has otherwise
+# fails the action that makes its rows with the line to write once it is read.
+# table.txt has a row for each.
 #
 # Not a list of what is let by: it grows when a rule is found.
 # shrink-only: no
 
-read open-backing-file-opens | rule | fs/fuse/iomode.c:fuse_file_io_open fs/fuse/iomode.c:fuse_file_passthrough_open fs/fuse/passthrough.c:fuse_passthrough_open fs/backing-file.c:backing_file_open fs/open.c:vfs_open fs/open.c:do_dentry_open | for each open answered with FOPEN_PASSTHROUGH the kernel opens the backing file anew, with the flags of the program and the credentials of FUSE_DEV_IOC_BACKING_OPEN, and that open succeeds; else, whatever its error is, the open is EIO. It refuses a writer of an immutable or append-only file too, which dcfs asks for before (FS_IOC_GETFLAGS)
+read open-backing-file-opens | rule | fs/fuse/iomode.c:fuse_file_io_open fs/fuse/iomode.c:fuse_file_passthrough_open fs/fuse/passthrough.c:fuse_passthrough_open fs/backing-file.c:backing_file_open fs/open.c:vfs_open fs/open.c:do_dentry_open | for each open answered with FOPEN_PASSTHROUGH the kernel opens the backing file anew, with the flags of the program and the credentials of FUSE_DEV_IOC_BACKING_OPEN, and that open succeeds; else, whatever its error is, the open is EIO. Of a backing of extent maps, which v7.4 has too, it opens nothing. A release whose backing_file_open asks IS_IMMUTABLE refuses a writer of an immutable or append-only file too, which dcfs asks for before (FS_IOC_GETFLAGS); another lets it write
 read lseek-offset | rule | fs/fuse/file.c:fuse_lseek fs/read_write.c:vfs_setpos fs/read_write.c:vfs_setpos_cookie | the offset LSEEK is answered with is not negative and no more than s_maxbytes; else the lseek is EINVAL
-read init-map-alignment | rule | fs/fuse/inode.c:process_init_reply fs/fuse/dax.c:fuse_dax_check_alignment | with FUSE_MAP_ALIGNMENT granted, map_alignment is one that DAX takes; else the mount has a connection error
+read init-map-alignment | rule | fs/fuse/dax.c:fuse_dax_check_alignment? fs/fuse/dax.c:fuse_vdax_check_alignment? | with FUSE_MAP_ALIGNMENT granted, map_alignment is one that DAX takes; else the mount has a connection error
 
-6.12.122 init-map-alignment aad35b00922d228c4a3fd5fe3ce448f01330bd9eb21257ee473a679b3aa81c0e
-6.12.122 lseek-offset d988dbe7c13a098753347b3af8fc8d0cd7d2aaf3d4dcc9724ea112befb9eb27f
-6.12.122 open-backing-file-opens 650889f35aa62befbd1fd94255149da440339335596c7f3ea35e4a70dc68fe30
-6.18.68 init-map-alignment a6ca4fed5bb054536ff26cb60609f6afde50771820c1735199b567360a01849c
-6.18.68 lseek-offset d988dbe7c13a098753347b3af8fc8d0cd7d2aaf3d4dcc9724ea112befb9eb27f
-6.18.68 open-backing-file-opens 698d07a530b158fb71bbf1e7fc01469eb72b1f2c6b8129ea7afa593cb3fbcd67
-7.3.9 init-map-alignment 59e9f341c35fb4fa950b714204548bd17648636293fe78d34883855f16d0d903
-7.3.9 lseek-offset d988dbe7c13a098753347b3af8fc8d0cd7d2aaf3d4dcc9724ea112befb9eb27f
-7.3.9 open-backing-file-opens 7c967e6ab1134a69e616f04aa6d675cab82b1df8272b3551c7b0b3f994030d66
+digest init-map-alignment 347722cd5f15d449963a7ba6e4a15ff2af68505f74c72d460789e3ba4f9d9087
+digest init-map-alignment aaad687ce91516395cbfbe18b82b91d7a0b18b1f7852f92bc4e79a010e3173b5
+digest lseek-offset d988dbe7c13a098753347b3af8fc8d0cd7d2aaf3d4dcc9724ea112befb9eb27f
+digest open-backing-file-opens 1ed27bc835ac592644f2f9f9915b6cff19bbbe1f908f066c4f550b01477f61f2
+digest open-backing-file-opens 31aae863ac8277583cde6668a3ad1acf75713e379db895790f887d82f966d495
+digest open-backing-file-opens 4b750f2a318359536df60c562f30de307494836b6a0f6131251ef1e320565371
+digest open-backing-file-opens 650889f35aa62befbd1fd94255149da440339335596c7f3ea35e4a70dc68fe30
+digest open-backing-file-opens 698d07a530b158fb71bbf1e7fc01469eb72b1f2c6b8129ea7afa593cb3fbcd67
+digest open-backing-file-opens 7c967e6ab1134a69e616f04aa6d675cab82b1df8272b3551c7b0b3f994030d66
+digest open-backing-file-opens 965f030a1754ec76dbea1769f939034a12ddad7329fce9712bbfd7bbe170edd7
+digest open-backing-file-opens a2677f549c5563f7c0fff898c6486e6328945d99294e54a18ebf969bfb322c91
+digest open-backing-file-opens a3be06513b9bd53ada0ba1b8ff9e1033b38f7cb95dd2433d4a1522608d14a3be
+digest open-backing-file-opens c7180224afba8cd6d6c2d75567b7aaf40ef4c3ab6047d0f93412f04aaec3217a
+digest open-backing-file-opens d8b19e9f59d9a8b4114299d493836b7cd1d3be874c0eeadba34de6d0b95d8c87

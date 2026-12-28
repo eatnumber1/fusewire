@@ -60,7 +60,7 @@ std::vector<std::string> Consumers(std::string_view code) {
   return Surveyed({{.name = "fs/fuse/dev.c", .code = std::string(code)}},
                   [](const std::vector<clang::ASTContext *> &units) {
                     return ConsumerRows("k", units, "",
-                                        {{"fuse_dev_do_read", "wire:dev"}});
+                                        {{"fuse_dev_do_read", "wire:dev"}}, {});
                   });
 }
 
@@ -74,7 +74,8 @@ std::vector<std::string> Compat(std::string_view code) {
 // dev.c's fuse_dev_do_read and virtio_fs.c's copy: reads of the request's
 // argument counts and arrays. A function that only fills them is not one.
 TEST(SurveyTest, AFunctionThatReadsInArgsIsAConsumerAndOneThatFillsIsNot) {
-  EXPECT_THAT(Consumers(R"(
+  EXPECT_THAT(
+      Consumers(R"(
 long copy(void *, int, struct fuse_in_arg *);
 long fuse_dev_do_read(struct fuse_req *req) {
   struct fuse_args *args = req->args;
@@ -90,9 +91,30 @@ void fill(struct fuse_args *args) {
   args->in_args[0].size += 2;
 }
 )"),
-              ElementsAre("k fs/fuse/dev.c:fuse_dev_do_read consumer modelled: "
-                          "wire:dev",
-                          "k fs/fuse/dev.c:virtio_copy consumer not modelled"));
+      ElementsAre("k fs/fuse/dev.c:fuse_dev_do_read consumer modelled: "
+                  "wire:dev",
+                  "k fs/fuse/dev.c:virtio_copy consumer copies nothing"));
+}
+
+// The rows of its header and of its copies say what any other does.
+TEST(SurveyTest, AConsumerIsWhatItsOtherRowsSay) {
+  constexpr std::string_view kCode = R"(
+unsigned fuse_len_args(struct fuse_args *args) { return args->in_numargs; }
+unsigned fuse_len(struct fuse_args *args) { return args->in_numargs; }
+unsigned send_one(struct fuse_args *args) { return args->in_numargs; }
+)";
+  EXPECT_THAT(
+      Surveyed({{.name = "fs/fuse/dev.c", .code = std::string(kCode)}},
+               [](const std::vector<clang::ASTContext *> &units) {
+                 return ConsumerRows(
+                     "k", units, "", {},
+                     std::vector<std::string>{
+                         "k fs/fuse/dev.c:send_one header len is 40 and ...",
+                         "k fs/fuse/dev.c:fuse_len_args copy#1 out: ..."});
+               }),
+      ElementsAre("k fs/fuse/dev.c:fuse_len consumer copies nothing",
+                  "k fs/fuse/dev.c:fuse_len_args consumer not modelled",
+                  "k fs/fuse/dev.c:send_one consumer modelled: header"));
 }
 
 // dev.c's fuse_adjust_compat: the minors below which a request is rewritten.
@@ -504,13 +526,13 @@ TEST(SurveyTest, TheRootIsStrippedFromTheFileNames) {
 unsigned copy(struct fuse_args *args) { return args->in_numargs; }
 )"}},
                     [&](const std::vector<clang::ASTContext *> &units) {
-                      return ConsumerRows("k", units, root, {});
+                      return ConsumerRows("k", units, root, {}, {});
                     });
   };
   EXPECT_THAT(consumers("fs"),
-              ElementsAre("k fuse/dev.c:copy consumer not modelled"));
+              ElementsAre("k fuse/dev.c:copy consumer copies nothing"));
   EXPECT_THAT(consumers("elsewhere"),
-              ElementsAre("k fs/fuse/dev.c:copy consumer not modelled"));
+              ElementsAre("k fs/fuse/dev.c:copy consumer copies nothing"));
 }
 
 // A use of in_args or in_numargs that is not a store's target reads it: in
@@ -542,11 +564,11 @@ const struct fuse_in_arg *constant(struct fuse_args *args) {
   return c;
 }
 )"),
-              ElementsAre("k fs/fuse/dev.c:constant consumer not modelled",
-                          "k fs/fuse/dev.c:held consumer not modelled",
-                          "k fs/fuse/dev.c:kept consumer not modelled",
-                          "k fs/fuse/dev.c:next consumer not modelled",
-                          "k fs/fuse/dev.c:sized consumer not modelled"));
+              ElementsAre("k fs/fuse/dev.c:constant consumer copies nothing",
+                          "k fs/fuse/dev.c:held consumer copies nothing",
+                          "k fs/fuse/dev.c:kept consumer copies nothing",
+                          "k fs/fuse/dev.c:next consumer copies nothing",
+                          "k fs/fuse/dev.c:sized consumer copies nothing"));
 }
 
 // Other stores and guards of a compat stage: the array decayed to a

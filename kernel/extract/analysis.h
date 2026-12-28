@@ -20,6 +20,8 @@
 #include "absl/status/statusor.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/Frontend/ASTUnit.h"
+#include "llvm/ADT/IntrusiveRefCntPtr.h"
+#include "llvm/Support/VirtualFileSystem.h"
 
 namespace dcfs {
 
@@ -49,10 +51,13 @@ absl::StatusOr<std::vector<std::string>> KernelRows(
     std::string_view root, const SliceOptions &options);
 
 // The parse of one C source, or why it failed: an attribute Clang does not
-// know is an error too, and so is a `-w` that would hide it.
+// know is an error too, and so is a `-w` that would hide it. What it includes
+// is read from `files`.
 absl::StatusOr<std::unique_ptr<clang::ASTUnit>> ParseUnit(
     std::string_view code, const std::vector<std::string> &arguments,
-    std::string_view file_name);
+    std::string_view file_name,
+    llvm::IntrusiveRefCntPtr<llvm::vfs::FileSystem> files =
+        llvm::vfs::getRealFileSystem());
 
 struct SourceFile {
   std::string name;

@@ -3,6 +3,7 @@
 // What a person read is bound to the text that was read (read_functions.h).
 #include "kernel/extract/read_functions.h"
 
+#include <cstddef>
 #include <string>
 #include <string_view>
 
@@ -55,7 +56,7 @@ TEST(ReadFunctionsTest, ADefinitionIsItsTextWhateverItsSpaces) {
 
 absl::StatusOr<ReadFunctions> Read(std::string_view list,
                                    std::string_view source = kSource) {
-  return ReadIn(list, "k", [&](const std::string &file) {
+  return ReadIn(list, [&](const std::string &file) {
     return file == "a.c"
                ? absl::StatusOr<std::string>(source)
                : absl::StatusOr<std::string>(NotFoundErrorBuilder() << file);
@@ -67,9 +68,8 @@ std::string Asked(std::string_view list) {
   absl::StatusOr<ReadFunctions> read = Read(list);
   EXPECT_THAT(read, StatusIs(absl::StatusCode::kFailedPrecondition));
   std::string text = absl::StrCat(read.status());
-  return text.substr(
-      text.find("\nk ") + 1,
-      text.find('\n', text.find("\nk ") + 1) - text.find("\nk ") - 1);
+  size_t start = text.find("\ndigest ") + 1;
+  return text.substr(start, text.find('\n', start) - start);
 }
 
 constexpr std::string_view kCopy = "read copy | out 1 | a.c:copy | copies\n";
@@ -117,12 +117,15 @@ TEST(ReadFunctionsTest, AFunctionIsReadAsItIs) {
   ASSERT_TRUE(read->contains("copy"));
   EXPECT_EQ(read->at("copy").does, ReadFunction::Does::kOut);
   EXPECT_EQ(read->at("copy").bytes, 1U);
-  // Another body, and another kernel's digest.
-  EXPECT_THAT(
-      Read(list, "int copy(char *to)\n{\n\treturn 1;\n}\n"),
-      StatusIs(absl::StatusCode::kFailedPrecondition, HasSubstr("k copy ")));
-  EXPECT_THAT(Read(absl::StrCat(kCopy, "other copy 00")),
+  // Another body, and the digest of another.
+  EXPECT_THAT(Read(list, "int copy(char *to)\n{\n\treturn 1;\n}\n"),
+              StatusIs(absl::StatusCode::kFailedPrecondition,
+                       HasSubstr("digest copy ")));
+  EXPECT_THAT(Read(absl::StrCat(kCopy, "digest copy 00")),
               StatusIs(absl::StatusCode::kFailedPrecondition));
+  // Each text that was read is one a kernel may have.
+  EXPECT_THAT(Read(absl::StrCat(list, "\ndigest copy 00")),
+              absl_testing::IsOk());
 }
 
 // What it calls is read with it, and asks to be read again as well.
@@ -135,9 +138,7 @@ TEST(ReadFunctionsTest, WhatWasReadWithItCounts) {
 
 TEST(ReadFunctionsTest, AKernelMayHaveNoSuchFunction) {
   constexpr std::string_view kNone = "read other | nothing | a.c:other? | x\n";
-  EXPECT_EQ(Asked(kNone), "k other absent");
-  EXPECT_THAT(Read(absl::StrCat(kNone, "k other absent")),
-              absl_testing::IsOkAndHolds(IsEmpty()));
+  EXPECT_THAT(Read(kNone), absl_testing::IsOkAndHolds(IsEmpty()));
   for (std::string_view source : {"a.c:other", "b.c:copy"}) {
     EXPECT_THAT(
         Read(absl::StrCat("read other | nothing | ", source, " | x")),
@@ -149,8 +150,8 @@ TEST(ReadFunctionsTest, ALineOfNoFormIsAnError) {
   for (std::string_view line :
        {"read copy | out 1 | a.c:copy", "read copy | out | a.c:copy | x",
         "read copy | in 1 | a.c:copy | x", "read copy | out x | a.c:copy | x",
-        "read copy | sideways | a.c:copy | x", "k copy", "k copy 1 2",
-        "k copy 1"}) {
+        "read copy | sideways | a.c:copy | x", "digest copy", "digest copy 1 2",
+        "k copy 1", "digest copy 1"}) {
     EXPECT_THAT(Read(line), StatusIs(absl::StatusCode::kInvalidArgument))
         << line;
   }

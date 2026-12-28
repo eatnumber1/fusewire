@@ -130,8 +130,9 @@ constexpr auto kRead = std::to_array<std::string_view>(
 // those as they are.
 constexpr auto kLeaveBytes = std::to_array<std::string_view>(
     {"__kunmap_local", "_compound_head", "flush_dcache_folio",
-     "flush_dcache_page", "folio_get_checked", "folio_put", "kmap_local_folio",
-     "kmap_local_page", "put_page", "set_page_dirty_lock"});
+     "flush_dcache_page", "folio_get", "folio_get_checked", "folio_put",
+     "folio_size", "get_page", "kmap_local_folio", "kmap_local_page",
+     "put_page", "set_page_dirty_lock"});
 
 // These change no more than they are given, which must be of the request.
 constexpr auto kOfRequest =

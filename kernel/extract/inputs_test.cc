@@ -51,7 +51,7 @@ TEST(CompileArgumentsTest, EachFileHasItsOwnCommand) {
 // A command line as `make V=1` prints it, `clang ` and then WORDS and the
 // source, and the arguments the extractor gets from it.
 absl::StatusOr<std::vector<std::string>> ArgumentsOf(const std::string &words) {
-  return CompileArguments(absl::StrCat("clang ", words, " /s/fs/fuse/x.c\n"),
+  return CompileArguments(absl::StrCat("clang -c ", words, " /s/fs/fuse/x.c\n"),
                           "fs/fuse/x.c");
 }
 
@@ -73,6 +73,18 @@ TEST(CompileArgumentsTest, ABackslashThatEndsTheLineQuotesNothing) {
               StatusIs(absl::StatusCode::kNotFound));
   EXPECT_THAT(CompileArguments("clang -DA=\"b\\\n", "fs/fuse/x.c"),
               StatusIs(absl::StatusCode::kNotFound));
+}
+
+TEST(CompileCommandsTest, OnlyALineThatCompilesASourceIsOne) {
+  std::vector<CompileCommand> commands = CompileCommands(
+      "clang -S -o bounds.s /s/kernel/bounds.c\n"
+      "clang -c -o fuse.o built-in.a\n"
+      "  clang -Wp,-MMD,.x.d -DA -c -o x.o /s/fs/fuse/x.c\n");
+  ASSERT_THAT(commands, testing::SizeIs(1));
+  EXPECT_EQ(commands[0].line,
+            "  clang -Wp,-MMD,.x.d -DA -c -o x.o /s/fs/fuse/x.c");
+  EXPECT_EQ(commands[0].source, "/s/fs/fuse/x.c");
+  EXPECT_THAT(commands[0].arguments, ElementsAre("-DA"));
 }
 
 TEST(CompileArgumentsTest, TwoCommandsForOneFileAreRefused) {
@@ -126,18 +138,15 @@ TEST(SplitUnitsTest, EveryFileNeitherBuiltNorListedIsNamedInTheFailure) {
                                                  "fs/fuse/cuse.c")));
 }
 
-TEST(SplitUnitsTest, AnExcludedFileThatWasBuiltIsRefused) {
-  EXPECT_THAT(SplitUnits({"fs/fuse/file.c"},
-                         {absl::StrCat("fs/fuse/file.c", kNotBuilt)}, kLog),
-              StatusIs(absl::StatusCode::kFailedPrecondition,
-                       testing::HasSubstr("fs/fuse/file.c")));
-}
-
-TEST(SplitUnitsTest, AnExcludedFileThatIsNotInTheTreeIsRefused) {
-  EXPECT_THAT(SplitUnits({"fs/fuse/file.c"},
-                         {absl::StrCat("fs/fuse/gone.c", kNotBuilt)}, kLog),
-              StatusIs(absl::StatusCode::kFailedPrecondition,
-                       testing::HasSubstr("fs/fuse/gone.c")));
+TEST(SplitUnitsTest, AKernelMayBuildAFileOfTheListOrLackIt) {
+  absl::StatusOr<UnitSplit> split =
+      SplitUnits({"fs/fuse/file.c"},
+                 {absl::StrCat("fs/fuse/file.c", kNotBuilt),
+                  absl::StrCat("fs/fuse/gone.c", kNotBuilt)},
+                 kLog);
+  ASSERT_THAT(split, absl_testing::IsOk());
+  EXPECT_THAT(split->analysed, ElementsAre("fs/fuse/file.c"));
+  EXPECT_THAT(split->excluded, testing::IsEmpty());
 }
 
 TEST(SplitUnitsTest, ALineWithNoReasonIsRefused) {

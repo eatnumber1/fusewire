@@ -41,18 +41,21 @@ using clang::VarDecl;
 constexpr std::string_view kHeader = "include/uapi/linux/fuse.h";
 // Where the daemon reads, writes and asks of /dev/fuse.
 constexpr std::string_view kDevice = "fs/fuse/dev.c:";
-// The structs of that header whose names end in neither `_in`, which the kernel
-// writes, nor `_out`; and whether the daemon writes one.
+// The structs of that header whose names do not say who writes them, as `_in`
+// does of the kernel but for an ioctl's, and `_out` of the daemon; and whether
+// the daemon writes one.
 struct Record {
   std::string_view name;
   bool is_said;
 };
 constexpr auto kRecords = std::to_array<Record>({
     {.name = "fuse_attr", .is_said = true},
-    {.name = "fuse_backing_map", .is_said = true},  // an ioctl's
+    {.name = "fuse_backing_create_in", .is_said = true},  // an ioctl's
+    {.name = "fuse_backing_map", .is_said = true},        // an ioctl's
     {.name = "fuse_dirent", .is_said = true},
     {.name = "fuse_direntplus", .is_said = true},
     {.name = "fuse_ext_header", .is_said = false},
+    {.name = "fuse_extent", .is_said = true},
     {.name = "fuse_file_lock", .is_said = true},
     {.name = "fuse_forget_one", .is_said = false},
     {.name = "fuse_in_header", .is_said = false},
@@ -80,6 +83,39 @@ std::optional<bool> IsWritten(std::string_view name) {
     return true;
   }
   return absl::EndsWith(name, "_in") ? std::optional(false) : std::nullopt;
+}
+
+// The struct that copy_from_user makes of the user's memory by `s`; null for
+// anything else.
+const clang::RecordDecl *absl_nullable CopiedIn(const Stmt *absl_nonnull s) {
+  const auto *call = llvm::dyn_cast<clang::CallExpr>(s);
+  const clang::FunctionDecl *callee = CalleeOf(s);
+  if (callee == nullptr || call->getNumArgs() == 0 ||
+      NameOf(callee) != "copy_from_user") {
+    return nullptr;
+  }
+  return call->getArg(0)
+      ->IgnoreParenCasts()
+      ->getType()
+      ->getPointeeOrArrayElementType()
+      ->getAsRecordDecl();
+}
+
+// Which function copies a struct of the header in that is not in `said`, and
+// which struct; empty for none.
+std::string CopiedInUnsaid(const FuseProgram &program,
+                           const absl::flat_hash_set<std::string> &said) {
+  for (const auto &f : program.functions()) {
+    for (const Stmt *s : f->stmts) {
+      const clang::RecordDecl *record = CopiedIn(s);
+      if (record != nullptr && program.FileOf(record) == kHeader &&
+          !said.contains(record->getName())) {
+        return absl::StrCat(f->where, " copies a struct ",
+                            record->getName().str());
+      }
+    }
+  }
+  return "";
 }
 
 // The expression that the value of `e` is, past parentheses, casts, a statement
@@ -191,6 +227,14 @@ bool SaysItRan(const Stmt *absl_nonnull s, const ASTContext &context) {
   const auto *assign = llvm::dyn_cast<clang::BinaryOperator>(s);
   return assign == nullptr || (!assign->getRHS()->getType()->isPointerType() &&
                                assign->getRHS()->isEvaluatable(context));
+}
+
+// Whether `field` is of an object that the VFS keeps between requests, which
+// has what fs/fuse stores in it: other code changes it too, as an unlink does
+// the inode's i_nlink, so what is there may be the daemon's.
+bool IsOfTheVfs(const clang::FieldDecl *absl_nonnull field) {
+  std::string_view owner = OwnerOf(field);
+  return owner == "inode" || owner == "super_block" || owner == "dentry";
 }
 
 }  // namespace
@@ -419,22 +463,23 @@ bool Said::IsOfOneRequest(const clang::RecordDecl *absl_nonnull record) const {
   return false;
 }
 
-// Notes the fields of fs/fuse's own that `s` stores what the daemon wrote in,
-// or anything where a condition on that says so.
+// Notes the fields of fs/fuse's own, or of the VFS's, that `s` stores what the
+// daemon wrote in, and those of its own where it stores anything because a
+// condition on that says so.
 bool Said::Keep(const Stmt *absl_nonnull s, const FuseFunction &f) {
   const auto *assign = llvm::dyn_cast<clang::BinaryOperator>(s);
   bool grew = false;
   for (const clang::FieldDecl *field : StoredBy(s)) {
     std::string name = NameOfField(field);
+    bool own = absl::StartsWith(program_.FileOf(field), "fs/fuse/");
     if (records_.contains(std::string(OwnerOf(field))) ||
-        kept_.contains(name) ||
-        !absl::StartsWith(program_.FileOf(field), "fs/fuse/") ||
+        kept_.contains(name) || (!own && !IsOfTheVfs(field)) ||
         absl::EndsWith(program_.FileOf(field), "/fuse_trace.h")) {
       continue;
     }
     bool says = assign != nullptr && MayCarry(field->getType()) &&
                 Look(assign->getRHS(), f, /*for_flow=*/true);
-    if (says || (SaysItRan(s, f.decl->getASTContext()) &&
+    if (says || (own && SaysItRan(s, f.decl->getASTContext()) &&
                  !IsOfOneRequest(field->getParent()) && IsUnder(s, f))) {
       kept_.insert(std::move(name));
       grew = true;
@@ -479,6 +524,10 @@ absl::StatusOr<absl::flat_hash_set<std::string>> SaidRecords(
         said.insert(std::move(name));
       }
     }
+  }
+  if (std::string unlisted = CopiedInUnsaid(program, said); !unlisted.empty()) {
+    return FailedPreconditionErrorBuilder()
+           << kernel << ": " << unlisted << " in. Say it in kRecords (said.cc)";
   }
   return said;
 }

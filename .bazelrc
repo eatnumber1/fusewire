@@ -114,9 +114,9 @@ build --@bedrock//checks:host_programs_allowed=@@fsgauntlet+//third_party/debian
 # in the machine's shell: Debian's packages, their trees, the kernels'
 # configurations, and headers of LLVM's own build. The rows are made in that
 # build.
-build --@bedrock//checks:host_programs_allowed=//kernel/rows:rows_6_12
-build --@bedrock//checks:host_programs_allowed=//kernel/rows:rows_6_18
-build --@bedrock//checks:host_programs_allowed=//kernel/rows:rows_7_3
+build --@bedrock//checks:host_programs_allowed=//kernel/rows:tree_6_12
+build --@bedrock//checks:host_programs_allowed=//kernel/rows:tree_6_18
+build --@bedrock//checks:host_programs_allowed=//kernel/rows:tree_7_3
 build --@bedrock//checks:host_programs_allowed=@@dircachefs++pinned+*
 build --@bedrock//checks:host_programs_allowed=@@dircachefs+//third_party/debian
 build --@bedrock//checks:host_programs_allowed=@@dircachefs+//third_party/linux

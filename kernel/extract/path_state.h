@@ -27,7 +27,7 @@ struct PathValue {
   enum class Kind : uint8_t {
     kAny,
     kInt,      // `n`
-    kNonZero,  // some number but 0
+    kNonZero,  // some number but 0, of `n` bits; of any where `n` is 0
     kError,    // ERR_PTR of one
     kPointer,  // `n` bytes past the start of `base`, or a number not known
     kWithin,   // somewhere in `base`
@@ -41,7 +41,9 @@ struct PathValue {
   const clang::ValueDecl *absl_nullable decl = nullptr;
 
   static PathValue Int(int64_t n) { return {.kind = Kind::kInt, .n = n}; }
-  static PathValue NonZero() { return {.kind = Kind::kNonZero}; }
+  static PathValue NonZero(int64_t bits = 0) {
+    return {.kind = Kind::kNonZero, .n = bits};
+  }
   static PathValue At(int base, int64_t n) {
     return {.kind = Kind::kPointer, .n = n, .base = base};
   }

@@ -1,15 +1,13 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // The rows of one kernel (analysis.h):
-//   fuse_extract --kernel=LABEL --root=SRC --excluded=FILE --compile-log=FILE
-//       --synchronous=FUNCTION --callers=FILE,FILE
-// `--read` is user_memory_read.txt and `--rules` reply_rules_read.txt
-// (read_functions.h). `--callers` are sources outside fs/fuse whose functions
-// call back its own with a reference to a file (references.h).
-// `--excluded` lists the fs/fuse sources the config does not build (inputs.h),
-// `--compile-log` is `make V=1`'s output for the rest, `--synchronous` the
-// funnel member that waits for the reply (analysis.h). Run in the kernel's
-// build directory. Rows to standard output, facts to standard error.
+//   fuse_extract --kernel=LABEL --bundle=FILE --excluded=FILE --read=FILE
+//       --rules=FILE --callers=FILE,FILE --out=FILE --stats=FILE
+// `--bundle` has what is read of the kernel (gather.h). `--read` and `--rules`
+// are for read_functions.h, `--callers` sources outside fs/fuse whose functions
+// call back its own with a reference to a file (references.h). `--excluded`
+// lists the fs/fuse sources the config does not build (inputs.h).
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <memory>
 #include <span>
@@ -27,17 +25,23 @@
 #include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_format.h"
+#include "absl/strings/str_join.h"
 #include "absl/strings/str_split.h"
 #include "absl/strings/strip.h"
 #include "bedrock/span_of.h"
 #include "bedrock/status.h"
 #include "clang/AST/ASTContext.h"
+#include "clang/AST/Decl.h"
+#include "clang/AST/DeclBase.h"
 #include "clang/Frontend/ASTUnit.h"
 #include "kernel/extract/analysis.h"
 #include "kernel/extract/answers.h"
+#include "kernel/extract/bundle.h"
 #include "kernel/extract/copies.h"
 #include "kernel/extract/copy_whole.h"
 #include "kernel/extract/counts.h"
+#include "kernel/extract/gather.h"
+#include "kernel/extract/header_fields.h"
 #include "kernel/extract/inputs.h"
 #include "kernel/extract/opcodes.h"
 #include "kernel/extract/read_functions.h"
@@ -46,20 +50,34 @@
 #include "kernel/extract/ring.h"
 #include "kernel/extract/survey.h"
 #include "kernel/extract/table.h"
+#include "llvm/ADT/IntrusiveRefCntPtr.h"
 #include "llvm/ADT/StringRef.h"
+#include "llvm/Support/Casting.h"
 #include "llvm/Support/CommandLine.h"
 #include "llvm/Support/ErrorOr.h"
-#include "llvm/Support/FileSystem.h"
 #include "llvm/Support/MemoryBuffer.h"
-#include "llvm/Support/Path.h"
+#include "llvm/Support/MemoryBufferRef.h"
 #include "llvm/Support/Signals.h"
+#include "llvm/Support/VirtualFileSystem.h"
+#include "llvm/Support/raw_ostream.h"
 
+// `--synchronous` is the funnel member that waits for the reply (analysis.h).
+// The rows go to `--out`, facts of the run to `--stats`.
 namespace {
 
 constexpr char kUsage[] =
-    "usage: fuse_extract --kernel=LABEL --root=DIR --excluded=FILE "
-    "--read=FILE --rules=FILE --compile-log=FILE --synchronous=FUNCTION "
-    "--callers=FILE,FILE\n";
+    "usage: fuse_extract --kernel=LABEL --bundle=FILE --excluded=FILE "
+    "--read=FILE --rules=FILE --callers=FILE,FILE --out=FILE --stats=FILE\n";
+
+// The funnel members that wait for the reply before they return (analysis.h,
+// SliceOptions::synchronous), as read from fs/fuse: each calls
+// __fuse_request_send, which sleeps in request_wait_answer until the request is
+// finished. A kernel's is the first that it has: from 7.2 on
+// __fuse_simple_request calls fuse_chan_send.
+constexpr std::array<std::string_view, 2> kSynchronous = {
+    "fuse_chan_send", "__fuse_simple_request"};
+
+constexpr std::string_view kRoot = dcfs::kSourceName;
 
 // The post-funnel stage the call-site rows leave unapplied (the fact check:
 // dev.c's fuse_adjust_compat, called by the synchronous funnel only).
@@ -76,15 +94,13 @@ absl::btree_map<std::string, std::string> Modelled() {
 
 struct Flags {
   std::string kernel;
-  std::string root;
+  std::string bundle;
   std::string excluded;
   std::string read;     // user_memory_read.txt (read_functions.h)
   std::string rules;    // reply_rules_read.txt, the same
   std::string callers;  // sources in the kernel's tree, by commas
-  std::string compile_log;
-  // The funnel member of this kernel that waits for the reply (analysis.h,
-  // SliceOptions::synchronous): there is no default.
-  std::string synchronous;
+  std::string out;
+  std::string stats;
 };
 
 absl::StatusOr<Flags> ParseFlags(const std::vector<std::string> &arguments) {
@@ -98,18 +114,18 @@ absl::StatusOr<Flags> ParseFlags(const std::vector<std::string> &arguments) {
       into = std::string(rest);
       return true;
     };
-    if (!value("--kernel=", flags.kernel) && !value("--root=", flags.root) &&
+    if (!value("--kernel=", flags.kernel) &&
+        !value("--bundle=", flags.bundle) &&
         !value("--excluded=", flags.excluded) &&
         !value("--read=", flags.read) && !value("--rules=", flags.rules) &&
-        !value("--callers=", flags.callers) &&
-        !value("--compile-log=", flags.compile_log) &&
-        !value("--synchronous=", flags.synchronous)) {
+        !value("--callers=", flags.callers) && !value("--out=", flags.out) &&
+        !value("--stats=", flags.stats)) {
       return absl::InvalidArgumentError(absl::StrCat("unknown ", argument));
     }
   }
-  if (flags.kernel.empty() || flags.root.empty() || flags.excluded.empty() ||
+  if (flags.kernel.empty() || flags.bundle.empty() || flags.excluded.empty() ||
       flags.read.empty() || flags.rules.empty() || flags.callers.empty() ||
-      flags.compile_log.empty() || flags.synchronous.empty()) {
+      flags.out.empty() || flags.stats.empty()) {
     return absl::InvalidArgumentError("every flag is required");
   }
   return flags;
@@ -127,22 +143,62 @@ absl::StatusOr<std::string> ReadFile(const std::string &path) {
   return (*buffer)->getBuffer().str();
 }
 
-// The `.c` files directly in `directory`, as `prefix/NAME`, sorted.
-absl::StatusOr<std::vector<std::string>> ListSources(
-    const std::string &directory, std::string_view prefix) {
-  std::vector<std::string> files;
+absl::Status WriteFile(const std::string &path, std::string_view text) {
   std::error_code error;
-  for (llvm::sys::fs::directory_iterator entry(directory, error), end;
-       !error && entry != end; entry.increment(error)) {
-    std::string name = llvm::sys::path::filename(entry->path()).str();
-    if (absl::EndsWith(name, ".c")) {
-      files.push_back(absl::StrCat(prefix, "/", name));
-    }
+  llvm::raw_fd_ostream file(path, error);
+  if (!error) {
+    file << text;
+    file.close();
+    error = file.error();
   }
-  if (error) return dcfs::ErrnoToStatus(error.value(), directory);
-  std::ranges::sort(files);
-  return files;
+  return error ? dcfs::ErrnoToStatus(error.value(), path) : absl::OkStatus();
 }
+
+// A kernel's files, from its bundle.
+struct Tree {
+  dcfs::Files files;
+
+  // The text of `name` of the kernel's source.
+  absl::StatusOr<std::string> Source(std::string_view name) const {
+    auto file = files.find(absl::StrCat(kRoot, "/", name));
+    if (file == files.end()) {
+      return dcfs::NotFoundErrorBuilder() << "the kernel has no " << name;
+    }
+    return file->second;
+  }
+
+  // The `.c` files directly in `directory`, sorted.
+  std::vector<std::string> Sources(std::string_view directory) const {
+    std::vector<std::string> names;
+    for (const auto &[path, text] : files) {
+      std::string_view name = path;
+      if (absl::ConsumePrefix(&name, absl::StrCat(kRoot, "/")) &&
+          absl::EndsWith(name, ".c") &&
+          name.substr(0, name.rfind('/')) == directory) {
+        names.emplace_back(name);
+      }
+    }
+    return names;
+  }
+
+  // The files where Clang looks for them, from the directory of the build. They
+  // are not copied.
+  absl::StatusOr<llvm::IntrusiveRefCntPtr<llvm::vfs::FileSystem>> ForClang()
+      const {
+    auto system = llvm::makeIntrusiveRefCnt<llvm::vfs::InMemoryFileSystem>();
+    for (const auto &[path, text] : files) {
+      if (!system->addFileNoOwn(path, /*ModificationTime=*/0,
+                                llvm::MemoryBufferRef(text, path))) {
+        return dcfs::AlreadyExistsErrorBuilder() << "another file is " << path;
+      }
+    }
+    if (std::error_code error =
+            system->setCurrentWorkingDirectory(dcfs::kBuildName)) {
+      return dcfs::ErrnoToStatus(error.value(), dcfs::kBuildName);
+    }
+    return system;
+  }
+};
 
 // Whether LLVM's asserts are on in this program, in the code compiled here
 // and in the LLVM libraries it links, each decided by NDEBUG at its own
@@ -163,10 +219,12 @@ struct Units {
 };
 
 // The units of `files`, compiled as `log` says, with `__user` in their types.
-absl::StatusOr<Units> ParseUnits(const Flags &flags,
+absl::StatusOr<Units> ParseUnits(const Tree &tree,
                                  const std::vector<std::string> &files,
                                  std::string_view log) {
   Units parsed;
+  ASSIGN_OR_RETURN(llvm::IntrusiveRefCntPtr<llvm::vfs::FileSystem> includes,
+                   tree.ForClang());
   for (const std::string &file : files) {
     ASSIGN_OR_RETURN(std::vector<std::string> compile,
                      dcfs::CompileArguments(log, file));
@@ -174,41 +232,60 @@ absl::StatusOr<Units> ParseUnits(const Flags &flags,
     arguments.insert(arguments.end(), compile.begin(), compile.end());
     arguments.insert(arguments.end(), dcfs::kUserTags.begin(),
                      dcfs::kUserTags.end());
-    std::string path = absl::StrCat(flags.root, "/", file);
-    ASSIGN_OR_RETURN(std::string code, ReadFile(path));
+    std::string path = absl::StrCat(kRoot, "/", file);
+    ASSIGN_OR_RETURN(std::string code, tree.Source(file));
     ASSIGN_OR_RETURN(std::unique_ptr<clang::ASTUnit> unit,
-                     dcfs::ParseUnit(code, arguments, path));
+                     dcfs::ParseUnit(code, arguments, path, includes));
     parsed.contexts.push_back(&unit->getASTContext());
     parsed.units.push_back(std::move(unit));
   }
   return parsed;
 }
 
+// The one of kSynchronous that waits in the kernel of `units`.
+absl::StatusOr<std::string> Synchronous(
+    std::span<clang::ASTContext *const> units) {
+  absl::btree_set<std::string> defined;
+  for (const clang::ASTContext *unit : units) {
+    for (const clang::Decl *decl : unit->getTranslationUnitDecl()->decls()) {
+      const auto *function = llvm::dyn_cast<clang::FunctionDecl>(decl);
+      if (function != nullptr && function->doesThisDeclarationHaveABody()) {
+        defined.insert(function->getNameAsString());
+      }
+    }
+  }
+  for (std::string_view name : kSynchronous) {
+    if (defined.contains(name)) return std::string(name);
+  }
+  return dcfs::NotFoundErrorBuilder()
+         << "no function that waits for a reply is known: "
+         << absl::StrJoin(kSynchronous, ", ");
+}
+
 absl::StatusOr<std::vector<std::string>> Run(const Flags &flags) {
-  ASSIGN_OR_RETURN(std::string log, ReadFile(flags.compile_log));
+  ASSIGN_OR_RETURN(std::string bundle, ReadFile(flags.bundle));
+  Tree tree;
+  ASSIGN_OR_RETURN(tree.files, dcfs::Unbundled(bundle));
+  const std::string &log = tree.files[std::string(dcfs::kCommandsName)];
   ASSIGN_OR_RETURN(std::string excluded, ReadFile(flags.excluded));
-  ASSIGN_OR_RETURN(
-      std::vector<std::string> present,
-      ListSources(absl::StrCat(flags.root, "/fs/fuse"), "fs/fuse"));
   ASSIGN_OR_RETURN(dcfs::UnitSplit split,
-                   dcfs::SplitUnits(present, dcfs::ListLines(excluded), log));
-  absl::FPrintF(stderr, "assertions: %s\n",
-                LlvmAssertionsAreOn() ? "on" : "off");
-  absl::FPrintF(stderr, "units: %u analysed, %u excluded\n",
-                split.analysed.size(), split.excluded.size());
+                   dcfs::SplitUnits(tree.Sources("fs/fuse"),
+                                    dcfs::ListLines(excluded), log));
+  RETURN_IF_ERROR(WriteFile(
+      flags.stats,
+      absl::StrFormat("assertions: %s\nunits: %u analysed, %u excluded\n",
+                      LlvmAssertionsAreOn() ? "on" : "off",
+                      split.analysed.size(), split.excluded.size())));
   ASSIGN_OR_RETURN(std::string read_list, ReadFile(flags.read));
   ASSIGN_OR_RETURN(std::string rules_list, ReadFile(flags.rules));
-  auto file = [&](const std::string &name) {
-    return ReadFile(absl::StrCat(flags.root, "/", name));
-  };
-  ASSIGN_OR_RETURN(dcfs::ReadFunctions read,
-                   dcfs::ReadIn(read_list, flags.kernel, file));
-  ASSIGN_OR_RETURN(dcfs::ReadFunctions rules,
-                   dcfs::ReadIn(rules_list, flags.kernel, file));
-  ASSIGN_OR_RETURN(Units parsed, ParseUnits(flags, split.analysed, log));
+  auto file = [&](const std::string &name) { return tree.Source(name); };
+  ASSIGN_OR_RETURN(dcfs::ReadFunctions read, dcfs::ReadIn(read_list, file));
+  ASSIGN_OR_RETURN(dcfs::ReadFunctions rules, dcfs::ReadIn(rules_list, file));
+  ASSIGN_OR_RETURN(Units parsed, ParseUnits(tree, split.analysed, log));
   std::vector<clang::ASTContext *> &contexts = parsed.contexts;
+  ASSIGN_OR_RETURN(std::string synchronous, Synchronous(contexts));
   std::vector<std::string> by_hand =
-      dcfs::HandBuiltRows(flags.kernel, contexts, flags.root);
+      dcfs::HandBuiltRows(flags.kernel, contexts, kRoot);
   // The functions that build a request by hand, by the rows that say how.
   absl::btree_set<std::string> hand_built;
   for (const std::string &row : by_hand) {
@@ -219,34 +296,36 @@ absl::StatusOr<std::vector<std::string>> Run(const Flags &flags) {
     }
   }
   dcfs::WholeCopies whole =
-      dcfs::FollowWholeCopies(flags.kernel, contexts, flags.root);
+      dcfs::FollowWholeCopies(flags.kernel, contexts, kRoot);
   read.insert(whole.functions.begin(), whole.functions.end());
   ASSIGN_OR_RETURN(
       std::vector<std::string> copies,
-      dcfs::CopyRows(flags.kernel, contexts, flags.root, hand_built, read));
+      dcfs::CopyRows(flags.kernel, contexts, kRoot, hand_built, read));
   ASSIGN_OR_RETURN(std::vector<std::string> rows,
-                   dcfs::KernelRows(flags.kernel, contexts, flags.root,
+                   dcfs::KernelRows(flags.kernel, contexts, kRoot,
                                     {.stages = {kCompatStage},
-                                     .synchronous = {flags.synchronous}}));
+                                     .synchronous = {synchronous}}));
   ASSIGN_OR_RETURN(Units callers,
-                   ParseUnits(flags, absl::StrSplit(flags.callers, ','), log));
-  rows = dcfs::Counted(flags.kernel, contexts, callers.contexts, flags.root,
+                   ParseUnits(tree, absl::StrSplit(flags.callers, ','), log));
+  rows = dcfs::Counted(flags.kernel, contexts, callers.contexts, kRoot,
                        std::move(rows));
   ASSIGN_OR_RETURN(std::vector<dcfs::Opcode> declared,
                    dcfs::DeclaredOpcodes(flags.kernel, contexts));
-  ASSIGN_OR_RETURN(std::vector<std::string> replies,
-                   dcfs::ReplyRows(flags.kernel, contexts, flags.root, rules,
-                                   rows, declared));
+  ASSIGN_OR_RETURN(
+      std::vector<std::string> replies,
+      dcfs::ReplyRows(flags.kernel, contexts, kRoot, rules, rows, declared));
+  std::vector<std::string> headers =
+      dcfs::HeaderRows(flags.kernel, contexts, kRoot);
+  headers.insert(headers.end(), copies.begin(), copies.end());
   for (std::vector<std::string> more :
-       {dcfs::ConsumerRows(flags.kernel, contexts, flags.root, Modelled()),
-        dcfs::CompatRows(flags.kernel, contexts, flags.root, kCompatStage),
-        dcfs::RingRows(flags.kernel, contexts, flags.root),
-        std::move(whole.rows),
-        dcfs::ReadRequestRows(flags.kernel, contexts, flags.root),
-        std::move(by_hand), std::move(copies), std::move(replies)}) {
+       {dcfs::ConsumerRows(flags.kernel, contexts, kRoot, Modelled(), headers),
+        dcfs::CompatRows(flags.kernel, contexts, kRoot, kCompatStage),
+        dcfs::RingRows(flags.kernel, contexts, kRoot), std::move(whole.rows),
+        dcfs::ReadRequestRows(flags.kernel, contexts, kRoot),
+        std::move(by_hand), std::move(headers), std::move(replies)}) {
     rows.insert(rows.end(), more.begin(), more.end());
   }
-  rows = dcfs::WithAnswers(flags.kernel, contexts, flags.root, std::move(rows));
+  rows = dcfs::WithAnswers(flags.kernel, contexts, kRoot, std::move(rows));
   // The incomplete row and the opcode rows are both made from the rows so
   // far, so that they agree.
   ASSIGN_OR_RETURN(std::vector<std::string> opcode_rows,
@@ -277,8 +356,11 @@ int main(int argc, char **argv) {
     absl::FPrintF(stderr, "fuse_extract: %s\n", rows.status().ToString());
     return 1;
   }
-  for (const std::string &row : *rows) {
-    absl::FPrintF(stdout, "%s\n", row);
+  absl::Status written =
+      WriteFile(flags->out, absl::StrCat(absl::StrJoin(*rows, "\n"), "\n"));
+  if (!written.ok()) {
+    absl::FPrintF(stderr, "fuse_extract: %v\n", written);
+    return 1;
   }
   return 0;
 }

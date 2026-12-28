@@ -12,7 +12,8 @@ with the asserts: an engine invariant that a kernel breaks must fail the
 build, not go on with a state the engine did not mean to reach. So the
 dependency is set to fastbuild by an outgoing transition, which is applied on
 top of the exec configuration and keeps its platform: nothing depends on a
-command line flag.
+command line flag. fastbuild does not optimise, and the analysis of a kernel
+takes some ten times as long without, so `-O2` is added.
 
 How a transition is written is from https://bazel.build/extending/config
 ("User-defined transitions"; `ctx.attr` of a transitioned attribute is a
@@ -20,13 +21,20 @@ list).
 """
 
 def _fastbuild_impl(settings, attr):
-    _ignore = (settings, attr)
-    return {"//command_line_option:compilation_mode": "fastbuild"}
+    _ignore = attr
+    return {
+        "//command_line_option:compilation_mode": "fastbuild",
+        "//command_line_option:copt": settings["//command_line_option:copt"] +
+                                      ["-O2"],
+    }
 
 _fastbuild = transition(
     implementation = _fastbuild_impl,
-    inputs = [],
-    outputs = ["//command_line_option:compilation_mode"],
+    inputs = ["//command_line_option:copt"],
+    outputs = [
+        "//command_line_option:compilation_mode",
+        "//command_line_option:copt",
+    ],
 )
 
 def _with_assertions_impl(ctx):

@@ -36,6 +36,7 @@ constexpr std::string_view kDev = R"(
 # 1 "include/linux/kernel.h"
 typedef unsigned long size_t;
 int ask(void);
+void *other_list(void);
 void look(void *p);
 extern int limit;
 void done(int *n);
@@ -43,11 +44,11 @@ void *ERR_PTR(long error); long PTR_ERR(const void *ptr);
 _Bool IS_ERR(const void *ptr);
 enum { ___GFP_IO_BIT, ___GFP_ZERO_BIT };
 void *kmem_cache_alloc_noprof(void *cache, unsigned flags);
-struct list { struct list *next, *prev; };
-void INIT_LIST_HEAD(struct list *list);
-void list_add_tail(struct list *one, struct list *head);
-void list_del_init(struct list *one);
-_Bool list_empty(const struct list *head);
+struct list_head { struct list_head *next, *prev; };
+void INIT_LIST_HEAD(struct list_head *list);
+void list_add_tail(struct list_head *one, struct list_head *head);
+void list_del_init(struct list_head *one);
+_Bool list_empty(const struct list_head *head);
 void set_bit(long nr, volatile unsigned long *addr);
 _Bool test_and_set_bit(long nr, volatile unsigned long *addr);
 _Bool test_and_clear_bit(long nr, volatile unsigned long *addr);
@@ -72,16 +73,17 @@ enum fuse_req_flag { FR_ISREPLY, FR_FORCE, FR_BACKGROUND, FR_PENDING, FR_SENT,
                      FR_INTERRUPTED };
 struct fuse_args { unsigned opcode; _Bool force:1; _Bool noreply:1; };
 struct fuse_req {
-  struct list list; struct list intr_entry; struct fuse_args *args;
-  unsigned long flags; int error;
+  struct list_head list; struct list_head intr_entry; struct fuse_args *args;
+  unsigned long flags; int error; unsigned long unique;
 };
+struct fuse_pqueue { struct list_head *processing; };
 struct fuse_iqueue;
 struct fuse_iqueue_ops {
   void (*send_interrupt)(struct fuse_iqueue *fiq, struct fuse_req *req);
   void (*send_req)(struct fuse_iqueue *fiq, struct fuse_req *req);
 };
 struct fuse_iqueue {
-  const struct fuse_iqueue_ops *ops; struct list pending, interrupts, bg;
+  const struct fuse_iqueue_ops *ops; struct list_head pending, interrupts, bg;
   void *cache;
 };
 static struct fuse_req *fuse_request_alloc(struct fuse_iqueue *fiq,
@@ -345,6 +347,71 @@ TEST(AnswersTest, WhatChangesNoFlagChangesNoRow) {
   }
 }
 
+constexpr std::string_view kAsksForSent = " && test_bit(FR_SENT, &req->flags)";
+
+std::string Without(std::string_view code, std::string_view part,
+                    std::string_view with = "") {
+  std::string changed(code);
+  EXPECT_EQ(absl::StrReplaceAll({{part, with}}, &changed), 1) << part;
+  return changed;
+}
+
+// v6.14's to v7.1's, but for v6.18's, which leaves that to who calls.
+TEST(AnswersTest, WhoCallsMayAskWhetherADaemonWasGivenIt) {
+  std::string code = Without(kDev, kAsksForSent);
+  EXPECT_THAT(RowsOf(code), Not(Contains(HasSubstr(kNotDerived))));
+  EXPECT_THAT(
+      RowsOf(
+          Without(code, "if (test_bit(FR_SENT, &req->flags)) queue", "queue")),
+      Contains(HasSubstr("fuse_simple_request not derived: whether a request "
+                         "is answered: it interrupts what no daemon was "
+                         "given")));
+  EXPECT_THAT(
+      RowsOf(absl::StrCat(Without(code, "  set_bit(FR_SENT, &req->flags);\n"),
+                          kRing)),
+      Contains(HasSubstr("fuse_dev_do_read not derived: whether a request is "
+                         "answered: it interrupts what no daemon was given")));
+}
+
+// Its answer to an INTERRUPT may ask for another, of a request it was given.
+TEST(AnswersTest, WhatADaemonWasGivenIsFoundInItsList) {
+  constexpr std::string_view kWrite = R"(
+static struct fuse_req *fuse_request_find(struct fuse_pqueue *fpq,
+                                          unsigned long unique) {
+  struct fuse_req *req;
+  for (req = ({ void *at = (void *)(&fpq->processing[unique % 256])->next;
+                (struct fuse_req *)(at - __builtin_offsetof(struct fuse_req,
+                                                            list)); });
+       &req->list != &fpq->processing[unique % 256];
+       req = ({ void *at = (void *)req->list.next;
+                (struct fuse_req *)(at - __builtin_offsetof(struct fuse_req,
+                                                            list)); })) {
+    if (req->unique == unique) return req;
+  }
+  return (void *)0;
+}
+long fuse_dev_do_write(struct fuse_iqueue *fiq, struct fuse_pqueue *fpq) {
+  struct fuse_req *req = fuse_request_find(fpq, ask());
+  if (!req) return -2;
+  return queue_interrupt(fiq, req);
+}
+void fuse_ring_give(struct fuse_pqueue *fpq, struct fuse_req *req) {
+  list_add_tail(&req->list, &fpq->processing[req->unique % 256]);
+}
+)";
+  std::string code = absl::StrCat(Without(kDev, kAsksForSent), kWrite);
+  std::vector<std::string> rows = RowsOf(code);
+  EXPECT_THAT(rows, Not(Contains(HasSubstr(kNotDerived))));
+  EXPECT_THAT(rows, Contains("k awaits fs/fuse/dev.c:fuse_ring_give | "
+                             "reply=yes,no"));
+  // One from another list is not known to be.
+  EXPECT_THAT(
+      RowsOf(Without(code, "(void *)(&fpq->processing[unique % 256])->next",
+                     "(void *)((struct list_head *)other_list())->next")),
+      Contains(HasSubstr("fuse_dev_do_write not derived: whether a request is "
+                         "answered: it interrupts what no daemon was given")));
+}
+
 // What is not as it is followed makes each send one that may be answered and
 // interrupted, and says why.
 TEST(AnswersTest, WhatIsNotFollowedIsSaidAndMayBeAnything) {
@@ -366,9 +433,6 @@ TEST(AnswersTest, WhatIsNotFollowedIsSaidAndMayBeAnything) {
             "req->args = args; if (ask()) fuse_args_to_req(req, args);"
             " set_bit(FR_ISREPLY, &req->flags);",
             "which calls it"},
-           {"if (list_empty(&req->intr_entry) && test_bit(FR_SENT, "
-            "&req->flags))",
-            "", "it interrupts what no daemon was given"},
            {"if (__builtin_expect(!test_bit(FR_INTERRUPTED, &req->flags), 0)) "
             "return -22;",
             "", "it interrupts one whose sender was not"},

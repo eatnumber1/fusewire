@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "absl/container/btree_map.h"
+#include "absl/container/btree_set.h"
 #include "absl/functional/function_ref.h"
 #include "absl/status/status.h"
 #include "absl/status/status_macros.h"
@@ -114,15 +115,14 @@ absl::StatusOr<ReadFunction> ParseDoes(std::string_view line,
   return read;
 }
 
-// What the list says: each function a person read, and by its name the digest
-// of the text that was, for one kernel.
+// What the list says: each function a person read, and by its name the digests
+// of the texts that were.
 struct List {
   ReadFunctions functions = {};
-  absl::btree_map<std::string, std::string> digests = {};
+  absl::btree_map<std::string, absl::btree_set<std::string>> digests = {};
 };
 
-absl::Status AddLine(std::string_view line, std::string_view kernel,
-                     List &list) {
+absl::Status AddLine(std::string_view line, List &list) {
   std::string_view rest = line;
   if (absl::ConsumePrefix(&rest, "read ")) {
     std::vector<std::string> fields = absl::StrSplit(rest, " | ");
@@ -138,21 +138,19 @@ absl::Status AddLine(std::string_view line, std::string_view kernel,
     return absl::OkStatus();
   }
   std::vector<std::string> words = absl::StrSplit(line, ' ');
-  constexpr size_t kWords = 3;  // `KERNEL NAME DIGEST`
-  if (words.size() != kWords) {
+  constexpr size_t kWords = 3;  // `digest NAME DIGEST`
+  if (words.size() != kWords || words[0] != "digest") {
     return InvalidArgumentErrorBuilder()
-           << "not `KERNEL NAME DIGEST`: " << line;
+           << "not `digest NAME DIGEST`: " << line;
   }
-  if (words[0] == kernel) {
-    list.digests[words[1]] = words[2];
-  }
+  list.digests[words[1]].insert(words[2]);
   return absl::OkStatus();
 }
 
 using FileReader =
     absl::FunctionRef<absl::StatusOr<std::string>(const std::string &)>;
 
-// The digest of the text of `sources`; `absent` when the kernel has none.
+// The digest of the text of `sources`; empty when the kernel has none.
 absl::StatusOr<std::string> DigestOf(const std::vector<std::string> &sources,
                                      FileReader file) {
   std::string text;
@@ -167,7 +165,7 @@ absl::StatusOr<std::string> DigestOf(const std::vector<std::string> &sources,
     }
     absl::StrAppend(&text, definition, "\n");
   }
-  return absl::StripAsciiWhitespace(text).empty() ? "absent" : Digest(text);
+  return absl::StripAsciiWhitespace(text).empty() ? "" : Digest(text);
 }
 
 }  // namespace
@@ -188,24 +186,28 @@ std::string DefinitionsOf(std::string_view source, std::string_view name) {
 }
 
 absl::StatusOr<ReadFunctions> ReadIn(
-    std::string_view list, std::string_view kernel,
+    std::string_view list,
     absl::FunctionRef<absl::StatusOr<std::string>(const std::string &)> file) {
   List read;
   for (const std::string &line : ListLines(list)) {
-    RETURN_IF_ERROR(AddLine(line, kernel, read));
+    RETURN_IF_ERROR(AddLine(line, read));
   }
-  for (const auto &[name, digest] : read.digests) {
+  for (const auto &[name, digests] : read.digests) {
     if (!read.functions.contains(name)) {
       return InvalidArgumentErrorBuilder()
-             << "no `read` line of `" << kernel << " " << name << "`";
+             << "no `read` line of `digest " << name << "`";
     }
   }
   std::vector<std::string> unread;
-  for (const auto &[name, function] : read.functions) {
+  ReadFunctions present;
+  for (auto &[name, function] : read.functions) {
     ASSIGN_OR_RETURN(std::string digest, DigestOf(function.sources, file));
-    if (read.digests[name] != digest) {
-      unread.push_back(absl::StrCat(kernel, " ", name, " ", digest));
+    // One that the kernel has no such function of is given by no caller.
+    if (digest.empty()) continue;
+    if (!read.digests[name].contains(digest)) {
+      unread.push_back(absl::StrCat("digest ", name, " ", digest));
     }
+    present.emplace(name, std::move(function));
   }
   if (!unread.empty()) {
     return FailedPreconditionErrorBuilder()
@@ -214,11 +216,7 @@ absl::StatusOr<ReadFunctions> ReadIn(
            << "mend that line if it does something else, then write\n"
            << absl::StrJoin(unread, "\n");
   }
-  // One that the kernel has no such function of is given by no caller.
-  absl::erase_if(read.functions, [&](const auto &function) {
-    return read.digests[function.first] == "absent";
-  });
-  return std::move(read.functions);
+  return present;
 }
 
 }  // namespace dcfs

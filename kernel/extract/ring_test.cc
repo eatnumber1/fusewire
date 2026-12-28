@@ -230,6 +230,28 @@ TEST(RingTest, EachPartHasItsPlace) {
   EXPECT_THAT(RowsOf(kRing), ElementsAre(absl::StrCat(kDerived, kZeroCopy)));
 }
 
+// v6.14's to v7.1's copies the header itself, and keeps in an int how many
+// bytes were left.
+TEST(RingTest, TheHeaderMayBeCopiedAsItIs) {
+  constexpr std::string_view kBefore =
+      "  in_header = req->in.h;\n"
+      "  return copy_header_to_ring(ent, IN_OUT, &in_header, "
+      "sizeof(in_header));\n";
+  constexpr std::string_view kAsItIs =
+      "  err = copy_to_user(&ent->headers->in_out, &req->in.h, "
+      "sizeof(req->in.h));\n"
+      "  if (err) { err = -14; return err; }\n"
+      "  return 0;\n";
+  EXPECT_THAT(RowsOf(With(kRing, kBefore, kAsItIs)),
+              ElementsAre(absl::StrCat(kDerived, kZeroCopy)));
+  // One that is too small for the number may be 0 where some were left.
+  std::string narrow =
+      With(kAsItIs, "  err = copy_to_user", "  short left = copy_to_user");
+  narrow = With(narrow, "if (err)", "if (left)");
+  EXPECT_THAT(RowsOf(With(kRing, kBefore, narrow)),
+              ElementsAre(HasSubstr("it copies ")));
+}
+
 TEST(RingTest, AKernelWithNoZeroCopyHasNone) {
   std::string code =
       With(kRing, "!ent->queue->zero_copy || !args->zero_copy", "1");

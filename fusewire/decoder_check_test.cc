@@ -399,7 +399,7 @@ LineKind KindOfLine(std::string_view line,
     return LineKind::kCompat;
   }
   for (std::string_view known :
-       {" consumer modelled: ", " consumer not modelled",
+       {" consumer modelled: ", " consumer copies nothing", " header ",
         " not modelled: hand-built request", " incomplete opcodes: ",
         " ops compared with ", " compat unconditional", " compat not derived",
         " copy#", " copy: ", " reply#", " rule ", " counted ", " ring fs/",

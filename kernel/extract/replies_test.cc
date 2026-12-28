@@ -17,6 +17,7 @@
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_split.h"
+#include "absl/strings/substitute.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/Frontend/ASTUnit.h"
 #include "gmock/gmock.h"
@@ -659,6 +660,31 @@ TEST(RepliesTest, ANumberOfAnIoctlIsTheDaemons) {
       IsOkAndHolds(ElementsAre(HasSubstr("f reply#1 if `fd == 2` | then"))));
 }
 
+// inode.c's fuse_iget keeps the generation in the VFS's inode, and
+// fuse_get_dentry refuses another one. An object of any other struct of the
+// kernel's own is made for a call.
+TEST(RepliesTest, WhatIsKeptInAnObjectOfTheVfsIsFollowed) {
+  for (std::string_view object : {"inode", "dentry", "super_block"}) {
+    EXPECT_THAT(
+        RowsIn(absl::Substitute(
+                   "\n# 1 \"include/linux/fs.h\"\n"
+                   "struct $0 { unsigned kept; }; extern struct $0 *at;\n"
+                   "# 1 \"fs/fuse/inode.c\"\n"
+                   "int next(void) { return at->kept != 3 ? -5 : 0; }",
+                   object),
+               "at->kept = o->nodeid;"),
+        IsOkAndHolds(Contains(HasSubstr(":next reply#1 if `at->kept != 3`"))))
+        << object;
+  }
+  EXPECT_THAT(RowsIn("\n# 1 \"include/linux/fs.h\"\n"
+                     "struct kiocb { unsigned kept; };"
+                     " extern struct kiocb *at;\n"
+                     "# 1 \"fs/fuse/inode.c\"\n"
+                     "int next(void) { return at->kept != 3 ? -5 : 0; }",
+                     "at->kept = o->nodeid;"),
+              IsOkAndHolds(IsEmpty()));
+}
+
 // What is not followed, each a way for a rule to have no row (design: "The
 // rules of a reply"): reply_rules_read.txt is for these.
 TEST(RepliesTest, TheLimitsOfWhatIsFollowed) {
@@ -697,6 +723,28 @@ TEST(RepliesTest, AStructNobodyListedFails) {
                      "struct fuse_new { int n; };"),
               StatusIs(absl::StatusCode::kFailedPrecondition,
                        HasSubstr("who writes a struct fuse_new?")));
+}
+
+// v7.4's fuse_backing_create_in is an ioctl's: the daemon writes it.
+TEST(RepliesTest, AStructThatIsCopiedInIsTheDaemons) {
+  auto rows_with = [](std::string_view name) {
+    return RowsOf(absl::Substitute(
+        "\n# 1 \"include/uapi/linux/fuse.h\"\n"
+        "struct $0 { int fd; };\n"
+        "# 1 \"fs/fuse/dev.c\"\n"
+        "unsigned long copy_from_user(void *to, const void *from, "
+        "unsigned long n);\n"
+        "long fuse_dev_ioctl(void *argp) {\n"
+        "  struct $0 map;\n"
+        "  if (copy_from_user(&map, argp, sizeof(map))) return -14;\n"
+        "  return 0;\n}\n",
+        name));
+  };
+  EXPECT_THAT(rows_with("fuse_new_in"),
+              StatusIs(absl::StatusCode::kFailedPrecondition,
+                       HasSubstr("fuse_dev_ioctl copies a struct fuse_new_in "
+                                 "in. Say it")));
+  EXPECT_THAT(rows_with("fuse_backing_create_in"), IsOk());
 }
 
 }  // namespace
