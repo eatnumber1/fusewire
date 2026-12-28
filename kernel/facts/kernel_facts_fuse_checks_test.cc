@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // What the kernel checks of its own on a FUSE mount, and what it asks the
-// server first: the ground of a chmod that runs as its caller (docs/design.md,
-// "Caller credentials"), and of a LOOKUP that answers though the attributes
-// cannot be read ("A name whose attributes cannot be read"). The server is this
-// file's own, mounted as dcfs is, with no code of dcfs's protocol in it. Read
-// at Linux v7.3-rc7, v6.18 and v6.12, and run on each.
+// server first: the ground of a chmod that runs as its caller
+// (dircachefs/docs/design.md, "Caller credentials"), and of a LOOKUP that
+// answers though the attributes cannot be read ("A name whose attributes cannot
+// be read"). The server is this file's own, mounted as dcfs is, with no code of
+// dcfs's protocol in it. Read at Linux v7.3-rc7, v6.18 and v6.12, and run on
+// each.
 // include-cleaner has ESTALE from here, not from <cerrno>.
 #include <asm-generic/errno.h>
 #include <fcntl.h>

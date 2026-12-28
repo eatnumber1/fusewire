@@ -2,9 +2,8 @@
 #ifndef FUSEWIRE_FUSE_MOUNT_H_
 #define FUSEWIRE_FUSE_MOUNT_H_
 
-// The FUSE mount of dcfs, which dcfs makes with mount(2) (it requires root:
-// docs/rules/design/root-required.md; main.cc's MountFuse makes the
-// call, in a mount namespace of its own).
+// The FUSE mount of dcfs, which dcfs makes with mount(2) (it requires root;
+// dcfs/main.cc's MountFuse makes the call, in a mount namespace of its own).
 // It is the call libfuse 3.18.2's fuse_session_mount made for dcfs's
 // options until row F440 (lib/mount.c, fuse_kern_mount and fuse_mount_sys),
 // byte for byte: test/qemu/guest/mount_flags_mirror_test.cc pins the call

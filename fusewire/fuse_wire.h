@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-// The FUSE wire format: the one place that reads and writes the structs of
-// the kernel's include/uapi/linux/fuse.h (protocol 7.46). Pure: no syscalls,
-// no libfuse, no state (docs/plan/notes/own-fuse-protocol-2026-12-19.md,
-// section 2). Structs are copied by std::memcpy, never cast from a buffer,
-// so alignment never matters. The uapi names stay in fuse_wire.cc, so this
-// header can be included beside another that defines them too. Decoding
+// The FUSE wire format: the one place that reads and writes the structs of the
+// kernel's include/uapi/linux/fuse.h (protocol 7.46). Pure: no syscalls, no
+// libfuse, no state. Structs are copied by std::memcpy, never cast from a
+// buffer, so alignment never matters. The uapi names stay in fuse_wire.cc, so
+// this header can be included beside another that defines them too. Decoding
 // refuses, never guesses: a message whose lengths disagree with its structs is
 // a ProducedErrnoToStatus EIO, which no correct kernel causes.
 // Read, not pinned: fuse_layout_test compares the headers of the kernels.
@@ -93,7 +92,7 @@ WireTimeout ToWireTimeout(absl::Duration timeout);
 // v7.3-rc7 and v6.12). Zero is no error: a success is EncodeReplyHeader(unique,
 // 0), so FromErrno refuses it (InvalidArgument). ENOSYS becomes EOPNOTSUPP: at
 // an ENOSYS the kernel stops asking for the op, and FSYNC and FLUSH then
-// succeed without dcfs (docs/design.md, "Errors the kernel remembers").
+// succeed without the file system (DESIGN.md, "The wire format").
 // Pinned: FuseReplyFactsTest.AnErrorOutOfRangeLeavesTheRequestWaiting
 // Pinned: FuseEnosysFactsTest.AnOpAnsweredEnosysIsAskedForNoMore
 class ReplyError {
@@ -205,7 +204,7 @@ struct OpenReply {
   // a new one first only with FUSE_AUTO_INVAL_DATA
   // (fs/fuse/readdir.c:fuse_readdir_cached, Linux v6.18). Any other drop is the
   // server's part, by EncodeInvalInode with an offset of 0:
-  // formal/kept_listing.tla of dircachefs has when.
+  // dircachefs/formal/kept_listing.tla has when.
   bool keep_listing = false;
 };
 

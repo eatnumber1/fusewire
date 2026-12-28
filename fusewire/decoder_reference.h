@@ -6,14 +6,13 @@
 // with fusewire/fuse_wire.cc, so it shares no code with it and none with the
 // extractor's row parser (wire_key.h): it reads the field's text itself.
 
-// The rules are those of the table's grammar and of
-// docs/rules/design/older-build-newer-kernel.md. A struct is exactly its
-// size. A string is the bytes up to the first NUL, which it consumes. A
-// payload is exactly as many bytes, or structs of a size the row gives, as a
-// field of the first struct says. Where
-// the last item is a struct, or there is none, the kernel may have grown that
-// struct, so bytes after it are ignored; after a string or a payload the
-// message must end, because they cannot be told from its own.
+// The rules are those of the table's grammar. A struct is exactly its size. A
+// string is the bytes up to the first NUL, which it consumes. A payload is
+// exactly as many bytes, or structs of a size the row gives, as a field of the
+// first struct says. Where the last item is a struct, or there is none, the
+// kernel may have grown that struct, so bytes after it are ignored; after a
+// string or a payload the message must end, because they cannot be told from
+// its own.
 #ifndef FUSEWIRE_DECODER_REFERENCE_H_
 #define FUSEWIRE_DECODER_REFERENCE_H_
 
