@@ -18,6 +18,7 @@
 #include "clang/AST/Decl.h"
 #include "clang/AST/Expr.h"
 #include "clang/AST/Stmt.h"
+#include "kernel/extract/path_body.h"
 
 namespace dcfs {
 
@@ -73,6 +74,8 @@ struct PathBase {
   std::optional<PathCell> from = std::nullopt;
   // Or, where who runs it names memory, its name.
   std::string field = {};
+  // What was stored over, and is not known; PathState::Put.
+  std::vector<PathRange> lost = {};
 };
 
 struct PathFrame {
@@ -93,6 +96,7 @@ struct PathDebt {
 struct PathState {
   absl::btree_map<int, PathBase> bases = {};
   absl::btree_map<PathCell, PathValue> cells = {};
+  absl::btree_map<PathCell, int64_t> widths = {};  // in bits, by Put
   std::vector<PathFrame> frames = {};
   std::vector<PathDebt> stored = {};  // to find a reference for
   std::vector<PathDebt> unfreed = {};
@@ -117,6 +121,15 @@ struct PathState {
   void EraseCells(Predicate so) {
     absl::erase_if(cells, so);
   }
+  // Stores `v`, of `bits` bits, in `cell`: what it is over in part is not known
+  // from then on.
+  void Put(PathCell cell, int64_t bits, const PathValue &v);
+  // Something was stored somewhere in `base`.
+  void Lose(int base);
+  // What the `bits` bits in `cell` have by Put, or as they were zeroed; kAny
+  // where some of them were stored over; nothing where they are as they were.
+  std::optional<PathValue> Held(PathCell cell, int64_t bits) const;
+
   // Forgets what memory that others may have holds.
   void DropShared();
 

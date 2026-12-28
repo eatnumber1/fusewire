@@ -65,9 +65,9 @@ class PathRunner {
   // `lvalue`, which is at `address`.
   virtual PathValue Load(PathState &s, const PathValue &address,
                          const clang::Expr *absl_nonnull lvalue) = 0;
-  // Stores `v`, of `type`, at `address`, `name` of a struct or empty.
+  // Stores `v` in `lvalue`, which is at `address`.
   virtual void Store(PathState &s, const PathValue &address, PathValue v,
-                     clang::QualType type, const std::string &name) = 0;
+                     const clang::Expr *absl_nonnull lvalue) = 0;
   virtual Outcomes Call(PathState s, const clang::CallExpr *absl_nonnull e) = 0;
   // Assembly that is given `given`.
   virtual void Assembly(PathState &s, const std::vector<PathValue> &given) = 0;
@@ -104,6 +104,7 @@ class PathRunner {
   void StepAssembly(PathState &s, const clang::AsmStmt *absl_nonnull assembly);
 
   PathValue Evaluate(PathState &s, const clang::Expr *absl_nonnull e);
+  PathValue EvaluateOne(PathState &s, const clang::Expr *absl_nonnull e);
   PathValue EvaluateOther(PathState &s, const clang::Expr *absl_nonnull e);
   PathValue Element(PathState &s,
                     const clang::ArraySubscriptExpr *absl_nonnull e);

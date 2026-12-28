@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #include "kernel/extract/ring.h"
 
+#include <climits>
 #include <cstdint>
 #include <iterator>
 #include <optional>
@@ -69,6 +70,7 @@ const FieldDecl *absl_nullable FieldNamed(
 struct Layout {
   std::string args;     // the name of the request's `args`
   std::string headers;  // that of the entry's
+  std::string payload;  // the same
   int64_t header = 0;   // in the request
   int64_t header_size = 0;
   int64_t in_args = 0;   // in `args`
@@ -87,7 +89,9 @@ std::optional<Layout> LayoutOf(const clang::RecordDecl *absl_nullable request,
   const FieldDecl *in = FieldNamed(request, "in");
   const FieldDecl *args = FieldNamed(request, "args");
   const FieldDecl *headers = FieldNamed(entry, "headers");
-  if (in == nullptr || args == nullptr || headers == nullptr) {
+  const FieldDecl *payload = FieldNamed(entry, "payload");
+  if (in == nullptr || args == nullptr || headers == nullptr ||
+      payload == nullptr) {
     return std::nullopt;
   }
   const FieldDecl *header = FieldNamed(RecordOf(in->getType()), "h");
@@ -110,6 +114,7 @@ std::optional<Layout> LayoutOf(const clang::RecordDecl *absl_nullable request,
   }
   return Layout{.args = Loaded(kRequest, OffsetOf(args)),
                 .headers = Loaded(kEntry, OffsetOf(headers)),
+                .payload = Loaded(kEntry, OffsetOf(payload)),
                 .header = OffsetOf(in) + OffsetOf(header),
                 .header_size = SizeOf(header->getType(), context),
                 .in_args = OffsetOf(in_args),
@@ -130,15 +135,6 @@ struct Shape {
   bool no_first = false;   // the first argument has no size
   bool zero_copy = false;  // zero_copy, and that of the queue
 };
-
-// Some other function, assembly or cleanup, that is given `given`, runs.
-Val CallOther(State &s, const std::vector<Val> &given) {
-  absl::btree_set<int> had = s.Give(given);
-  s.EraseCells(
-      [&](const auto &cell) { return had.contains(cell.first.first); });
-  s.DropShared();
-  return s.New();
-}
 
 class RingRunner : private PathRunner {
  public:
@@ -164,20 +160,26 @@ class RingRunner : private PathRunner {
 
   Val Load(State &s, const Val &address,
            const Expr *absl_nonnull lvalue) override;
-  void Store(State &s, const Val &address, Val v, clang::QualType type,
-             const std::string &name) override;
+  void Store(State &s, const Val &address, Val v,
+             const Expr *absl_nonnull lvalue) override;
   Outcomes Call(State s, const CallExpr *absl_nonnull e) override;
   void Assembly(State &s, const std::vector<Val> &given) override {
-    CallOther(s, given);
+    CallOther(s, "assembly", given);
   }
-  void Cleanup(State &s) override { CallOther(s, {}); }
+  void Cleanup(State &s) override { CallOther(s, "", {}); }
+
+  // Some other function, or assembly, `name`, that is given `given`, runs.
+  Val CallOther(State &s, std::string_view name, const std::vector<Val> &given);
+  // Whether the memory `name` has some of what was copied, or will.
+  bool IsOfRing(const State &s, std::string_view name) const;
 
   // What `size` bytes at `from` are; empty when that is not known.
   std::string WhatIs(const State &s, const Val &from, const Val &size) const;
   std::string ArgumentAt(const std::string &from,
                          const std::string &size) const;
-  // What the entry's own part of the headers, `at`, says.
-  std::string OfEntry(const State &s, int at,
+  // What the entry's own part of the headers, of which `size` bytes `at` are
+  // copied, says; empty when that is not all of it.
+  std::string OfEntry(const State &s, int at, const Val &size,
                       const clang::RecordDecl *absl_nonnull record) const;
   // fuse_copy_one, or where `pages` fuse_copy_folios.
   Outcomes CopyToPayload(State s, bool pages, const CallExpr *absl_nonnull e,
@@ -198,23 +200,49 @@ class RingRunner : private PathRunner {
   std::string why_;
 };
 
-// The name of the memory that `v` is at the start of or in; empty for none.
+// The name of the memory that `v` is somewhere in; empty for none.
 std::string NameOfMemory(const State &s, const Val &v) {
-  return v.kind == Kind::kPointer ? s.bases.at(v.base).field : "";
+  return v.kind == Kind::kPointer || v.kind == Kind::kWithin
+             ? s.bases.at(v.base).field
+             : "";
 }
 
-// What `cell` has, by a store or as it was made; nothing when that is not
-// known.
-std::optional<Val> Held(const State &s, PathCell cell) {
-  if (auto it = s.cells.find(cell); it != s.cells.end()) {
-    return it->second;
-  }
-  return s.bases.at(cell.first).zeroed ? std::optional<Val>(Val::Int(0))
-                                       : std::nullopt;
+// The name of what `v` is, and not of a number more; empty for none.
+std::string NameOfValue(const State &s, const Val &v) {
+  return v.kind == Kind::kPointer && v.n == 0 ? s.bases.at(v.base).field : "";
+}
+
+// What `field` of the variable or memory `base` has.
+Val FieldOfBase(const State &s, int base, const FieldDecl *absl_nonnull field) {
+  return s.Held({base, PlaceOf(field)}, WidthOf(field)).value_or(Val{});
 }
 
 bool IsOfRequest(std::string_view name, const Layout &layout) {
   return name == kRequest || name == layout.args;
+}
+
+bool RingRunner::IsOfRing(const State &s, std::string_view name) const {
+  return name == layout_.headers ||
+         (name == layout_.payload &&
+          absl::c_any_of(s.copied, [](std::string_view part) {
+            return part.starts_with(kPayload);
+          }));
+}
+
+Val RingRunner::CallOther(State &s, std::string_view name,
+                          const std::vector<Val> &given) {
+  for (int base : s.Give(given)) {
+    const std::string &had = s.bases.at(base).field;
+    if (IsOfRequest(had, layout_)) {
+      Refuse(absl::StrCat("it gives a request to ", name,
+                          ", whose source is not here"));
+    } else if (IsOfRing(s, had)) {
+      Refuse(absl::StrCat("it gives the ring's memory to ", name));
+    }
+    s.Lose(base);
+  }
+  s.DropShared();
+  return s.New();
 }
 
 std::optional<Val> RingRunner::OfShape(std::string_view field) const {
@@ -232,15 +260,15 @@ std::optional<Val> RingRunner::OfShape(std::string_view field) const {
 
 Val RingRunner::Load(State &s, const Val &address,
                      const Expr *absl_nonnull lvalue) {
-  if (const clang::MemberExpr *member = MemberOf(lvalue)) {
-    std::string field = NameOfField(FieldOf(member));
-    if (std::optional<Val> said = OfShape(field)) {
-      return *said;
+  if (address.kind == Kind::kPointer) {
+    if (std::optional<Val> known =
+            s.Held({address.base, address.n}, WidthOf(lvalue, Context()))) {
+      return *known;
     }
-    if (field == "fuse_ring_ent.zero_copied" &&
-        !s.cells.contains({address.base, address.n})) {
-      return Val::Int(0);  // ring.h
-    }
+  }
+  std::string field = NameOfLvalue(lvalue);
+  if (std::optional<Val> said = OfShape(field)) {
+    return *said;
   }
   if (address.kind == Kind::kStatic) {
     return LoadStatic(address);
@@ -248,8 +276,8 @@ Val RingRunner::Load(State &s, const Val &address,
   if (address.kind != Kind::kPointer) {
     return {};
   }
-  if (std::optional<Val> known = Held(s, {address.base, address.n})) {
-    return *known;
+  if (field == "fuse_ring_ent.zero_copied") {
+    return Val::Int(0);  // ring.h
   }
   const PathBase &in = s.bases.at(address.base);
   if (in.field.empty() || in.field.starts_with('=')) {
@@ -267,7 +295,8 @@ Val RingRunner::Load(State &s, const Val &address,
 }
 
 void RingRunner::Store(State &s, const Val &address, Val v,
-                       clang::QualType type, const std::string &name) {
+                       const Expr *absl_nonnull lvalue) {
+  std::string name = NameOfLvalue(lvalue);
   std::string_view owner = std::string_view(name).substr(0, name.find('.'));
   bool local =
       (address.kind == Kind::kPointer || address.kind == Kind::kWithin) &&
@@ -277,23 +306,23 @@ void RingRunner::Store(State &s, const Val &address, Val v,
                  owner == "fuse_in_arg" || owner == "fuse_in_header")) {
     Refuse(absl::StrCat("it stores in a request: ", name));
   }
+  if (IsOfRing(s, NameOfMemory(s, address))) {
+    Refuse(absl::StrCat("it stores in the ring's memory: ", name));
+  }
   if (address.kind != Kind::kPointer && address.kind != Kind::kWithin) {
     s.DropShared();
     return;
   }
-  int64_t size = SizeOf(type, Context());
-  int64_t pointer = SizeOf(Context().VoidPtrTy, Context());
   s.EraseCells([&](const auto &cell) {
-    auto [base, at] = cell.first;
-    return base == address.base ? address.kind == Kind::kWithin ||
-                                      Overlaps(address.n, size, at, pointer)
-                                : !local && s.IsShared(base);
+    int base = cell.first.first;
+    return base != address.base && !local && s.IsShared(base);
   });
   if (address.kind == Kind::kWithin) {
-    s.bases.at(address.base).zeroed = false;
+    s.Lose(address.base);
     return;
   }
-  s.cells[{address.base, address.n}] = v.kind == Kind::kAny ? s.New() : v;
+  s.Put({address.base, address.n}, WidthOf(lvalue, Context()),
+        v.kind == Kind::kAny ? s.New() : v);
 }
 
 std::string RingRunner::ArgumentAt(const std::string &from,
@@ -309,16 +338,16 @@ std::string RingRunner::ArgumentAt(const std::string &from,
 }
 
 std::string RingRunner::OfEntry(
-    const State &s, int at,
+    const State &s, int at, const Val &size,
     const clang::RecordDecl *absl_nonnull record) const {
   const FieldDecl *id = FieldNamed(record, "commit_id");
   const FieldDecl *flags = FieldNamed(record, "flags");
-  if (id == nullptr || flags == nullptr) {
+  if (id == nullptr || flags == nullptr || size.kind != Kind::kInt ||
+      size.n != SizeOf(s.bases.at(at).var->getType(), Context())) {
     return "";
   }
-  Val said = Held(s, {at, PlaceOf(flags)}).value_or(Val{});
-  std::string name =
-      NameOfMemory(s, Held(s, {at, PlaceOf(id)}).value_or(Val{}));
+  Val said = FieldOfBase(s, at, flags);
+  std::string name = NameOfValue(s, FieldOfBase(s, at, id));
   return name == Loaded(kRequest, layout_.unique) && said.kind == Kind::kInt
              ? absl::StrCat("commit_id:in.h.unique,flags:", said.n)
              : "";
@@ -335,7 +364,7 @@ std::optional<bool> Skips(const State &s, const Val &to) {
   if (skip == nullptr) {
     return false;
   }
-  return s.Truth(Held(s, {to.base, PlaceOf(skip)}).value_or(Val{}));
+  return s.Truth(FieldOfBase(s, to.base, skip));
 }
 
 std::string RingRunner::WhatIs(const State &s, const Val &from,
@@ -347,12 +376,16 @@ std::string RingRunner::WhatIs(const State &s, const Val &from,
   std::string name = in.field;
   std::string at = absl::StrCat(name, "+", from.n);
   if (in.var != nullptr) {
-    auto it = s.cells.find({from.base, from.n});
-    std::string copied = it == s.cells.end() ? "" : NameOfMemory(s, it->second);
+    std::optional<Val> held;
+    if (size.kind == Kind::kInt) {
+      held = s.Held({from.base, from.n}, size.n * CHAR_BIT);
+    }
+    std::string copied = NameOfValue(s, held.value_or(Val{}));
     if (!copied.starts_with('=')) {
       const clang::RecordDecl *record = RecordOf(in.var->getType());
-      return record == nullptr || from.n != 0 ? ""
-                                              : OfEntry(s, from.base, record);
+      return record == nullptr || from.n != 0
+                 ? ""
+                 : OfEntry(s, from.base, size, record);
     }
     at = copied.substr(1);
   }
@@ -361,11 +394,11 @@ std::string RingRunner::WhatIs(const State &s, const Val &from,
                ? std::string(kHeader)
                : "";
   }
-  return from.n == 0 ? ArgumentAt(name, NameOfMemory(s, size)) : "";
+  return from.n == 0 ? ArgumentAt(name, NameOfValue(s, size)) : "";
 }
 
 std::string RingRunner::WhereIs(const State &s, const Val &to) const {
-  if (NameOfMemory(s, to) != layout_.headers) {
+  if (to.kind != Kind::kPointer || NameOfMemory(s, to) != layout_.headers) {
     return "";
   }
   for (const FieldDecl *field : layout_.ring->getDefinition()->fields()) {
@@ -400,6 +433,7 @@ bool Clears(State &s, const std::vector<Val> &given,
   }
   s.EraseCells([&](const auto &cell) { return cell.first.first == to.base; });
   s.bases.at(to.base).zeroed = true;
+  s.bases.at(to.base).lost.clear();
   return true;
 }
 
@@ -412,7 +446,7 @@ std::optional<RingRunner::Outcomes> RingRunner::Known(
     return Copy(std::move(s), to, what);
   }
   if (name == "io_buffer_register_bvec") {
-    CallOther(s, given);
+    CallOther(s, name, given);
     return Copy(std::move(s), std::string(kBuffer), std::string(kPages));
   }
   if ((name == "memset" || name == "__builtin_memset") &&
@@ -438,7 +472,7 @@ RingRunner::Outcomes RingRunner::CopyToPayload(State s, bool pages,
         Loaded(layout_.args, layout_.in_args +
                                  ((shape_.arguments - 1) * layout_.argument) +
                                  layout_.size);
-    what = NameOfMemory(s, given[1]) == last ? std::string(kPages) : "";
+    what = NameOfValue(s, given[1]) == last ? std::string(kPages) : "";
   } else {
     what = WhatIs(s, given[1], given[2]);
   }
@@ -446,10 +480,17 @@ RingRunner::Outcomes RingRunner::CopyToPayload(State s, bool pages,
     Refuse("whether it copies the pages is not known");
     return {};
   }
-  CallOther(s, given);
+  // It stores in the copy state, and in the ring where that says (ring.h).
+  for (int base : s.Give(given)) {
+    if (s.IsLocal(base)) {
+      s.Lose(base);
+    }
+  }
+  s.DropShared();
   if (const FieldDecl *skip =
           FieldNamed(RecordOf(e->getArg(0)->getType()), "skip_folio_copy")) {
-    s.cells[{given[0].base, PlaceOf(skip)}] = Val::Int(*skips ? 1 : 0);
+    s.Put({given[0].base, PlaceOf(skip)}, WidthOf(skip),
+          Val::Int(*skips ? 1 : 0));
   }
   if (!pages || !*skips) {
     return Copy(std::move(s), std::string(kPayload), what);
@@ -472,15 +513,8 @@ RingRunner::Outcomes RingRunner::Call(State s, const CallExpr *absl_nonnull e) {
   if (ours != nullptr) {
     return Run(ours->decl, given, std::move(s));
   }
-  if (absl::c_any_of(given,
-                     [&](const Val &v) {
-                       return IsOfRequest(NameOfMemory(s, v), layout_);
-                     }) &&
-      name != "__builtin_expect") {
-    Refuse(absl::StrCat("it gives a request to ", name,
-                        ", whose source is not here"));
-  }
-  Val returned = name == "__builtin_expect" ? given[0] : CallOther(s, given);
+  Val returned =
+      name == "__builtin_expect" ? given[0] : CallOther(s, name, given);
   Outcomes out;
   out.push_back({.state = std::move(s), .returned = returned});
   return out;

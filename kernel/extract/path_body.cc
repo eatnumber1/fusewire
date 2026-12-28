@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #include "kernel/extract/path_body.h"
 
+#include <climits>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -245,6 +246,32 @@ bool Overlaps(int64_t to, int64_t size, int64_t place, int64_t pointer) {
 
 std::string NameOfField(const clang::FieldDecl *absl_nonnull field) {
   return absl::StrCat(OwnerOf(field), ".", field->getName().str());
+}
+
+std::string NameOfLvalue(const Expr *absl_nonnull lvalue) {
+  const clang::MemberExpr *member = MemberOf(lvalue);
+  return member == nullptr ? "" : NameOfField(FieldOf(member));
+}
+
+PathRange RangeOf(int64_t place, int64_t bits) {
+  // A byte may be before the start.
+  int64_t bit = (place + (kBitPlaces / 2)) / kBitPlaces;
+  int64_t from = (place - (bit * kBitPlaces)) * CHAR_BIT;
+  from += bit == 0 ? 0 : bit - 1;
+  return {.from = from, .to = from + bits};
+}
+
+int64_t WidthOf(const clang::FieldDecl *absl_nonnull field) {
+  return field->isBitField()
+             ? int64_t{field->getBitWidthValue()}
+             : SizeOf(field->getType(), field->getASTContext()) * CHAR_BIT;
+}
+
+int64_t WidthOf(const Expr *absl_nonnull lvalue,
+                const clang::ASTContext &context) {
+  const clang::MemberExpr *member = MemberOf(lvalue);
+  return member == nullptr ? SizeOf(lvalue->getType(), context) * CHAR_BIT
+                           : WidthOf(FieldOf(member));
 }
 
 }  // namespace dcfs
