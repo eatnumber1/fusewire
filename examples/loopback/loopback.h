@@ -138,9 +138,9 @@ class Loopback final : public fusewire::FileSystem {
       const dcfs::FallocateRequest &request) override;
   co::Co<absl::Status> Fsync(const Header &header, fusewire::OpenFile &file,
                              const dcfs::FsyncRequest &request) override;
-  // Has nothing to do. The kernel is asked to send it all the same: without it
-  // a close would not write what the program changed through a mapping
-  // (dcfs::OpenReply::no_flush).
+  // Has nothing to do. The kernel is asked to send that of a writer all the
+  // same: without it a close would not write what the program changed through a
+  // mapping (dcfs::OpenReply::no_flush).
   co::Co<absl::Status> Flush(const Header &header, fusewire::OpenFile &file,
                              const dcfs::FlushRequest &request) override;
   co::Co<absl::Status> Release(
@@ -182,6 +182,7 @@ class Loopback final : public fusewire::FileSystem {
       const dcfs::ReleasedirRequest &request) override;
 
  private:
+  void CloseFile(absl_nonnull std::unique_ptr<fusewire::OpenFile> file);
   // What `name` leads to in `parent`, if the kernel can name that object
   // already. An entry with no node if not.
   co::Co<absl::StatusOr<fusewire::Entry>> KnownEntry(const SourceNode &parent,

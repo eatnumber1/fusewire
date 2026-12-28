@@ -907,12 +907,14 @@ void CheckOp(Checker check, OpTag<FUSE_WRITE>, const RequestBody &body,
              std::span<const char> args, const RowLayout &layout) {
   const auto *r = std::get_if<WriteRequest>(&body);
   check(r != nullptr, "type");
-  const auto &[fh, offset, data, flags, cache] = *r;
+  const auto &[fh, offset, data, flags, cache, kill_suidgid] = *r;
   auto in = At<fuse_write_in>(args, layout[0].offset);
   check(fh == in.fh, "fh");
   check(offset == in.offset, "offset");
   check(flags == in.flags, "flags");
   check(cache == ((in.write_flags & FUSE_WRITE_CACHE) != 0), "cache");
+  check(kill_suidgid == ((in.write_flags & FUSE_WRITE_KILL_SUIDGID) != 0),
+        "kill_suidgid");
   check(data.data() == Where(args, layout[1].offset), "data");
   check(data.size() == layout[1].size, "data");
 }
