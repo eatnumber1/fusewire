@@ -660,6 +660,10 @@ TEST(FuseWireEncodeTest, OpenIsPassthroughOnlyWithABackingId) {
   EXPECT_EQ(passthrough.fh, kOtherFh);
   EXPECT_EQ(passthrough.open_flags, FOPEN_PASSTHROUGH);
   EXPECT_EQ(passthrough.backing_id, kBackingId);
+
+  auto unflushed = As<fuse_open_out>(
+      EncodeOpen({.fh = kFh, .backing_id = kBackingId, .no_flush = true}));
+  EXPECT_EQ(unflushed.open_flags, FOPEN_PASSTHROUGH | FOPEN_NOFLUSH);
 }
 
 TEST(FuseWireEncodeTest, CreateIsAnEntryThenAnOpen) {

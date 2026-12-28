@@ -94,6 +94,8 @@ void CheckOpen() {
     id = static_cast<int32_t>(CrucibleInt64("backing_id"));
     open.backing_id = id;
   }
+  open.no_flush = (CrucibleInt8("no_flush") & 1) != 0;
+  if (open.no_flush) flags |= FOPEN_NOFLUSH;
   auto out = Load<fuse_open_out>(EncodeOpen(open));
   Check(out.fh == open.fh, "fh");
   Check(out.open_flags == flags, "open-flags");

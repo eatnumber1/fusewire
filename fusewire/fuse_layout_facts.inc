@@ -433,6 +433,7 @@ inline constexpr std::array kFacts = {
       ConstantFact("FATTR_CTIME", FATTR_CTIME),
       ConstantFact("FATTR_KILL_SUIDGID", FATTR_KILL_SUIDGID),
       ConstantFact("FOPEN_PASSTHROUGH", FOPEN_PASSTHROUGH),
+      ConstantFact("FOPEN_NOFLUSH", FOPEN_NOFLUSH),
       ConstantFact("FUSE_RELEASE_FLUSH", FUSE_RELEASE_FLUSH),
       ConstantFact("FUSE_RELEASE_FLOCK_UNLOCK", FUSE_RELEASE_FLOCK_UNLOCK),
       ConstantFact("FUSE_FSYNC_FDATASYNC", FUSE_FSYNC_FDATASYNC),
