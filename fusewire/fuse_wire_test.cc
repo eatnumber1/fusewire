@@ -841,6 +841,7 @@ TEST(FuseWireInitTest, TheReplyCarriesTheGrantsAndTheLimits) {
   // pages (lib/fuse_lowlevel.c:_do_init, libfuse 3.18.2).
   constexpr uint32_t kMaxWrite = 1u << 20;
   constexpr uint16_t kMaxPages = 256;
+  constexpr uint16_t kMaxBackground = 65535;  // chosen: the most there is
   // A minor above dcfs's own: the reply names dcfs's, never the kernel's.
   InitOffer offer = {.major = FUSE_KERNEL_VERSION,
                      .minor = kFuseProtocolMinor + 1,
@@ -853,6 +854,7 @@ TEST(FuseWireInitTest, TheReplyCarriesTheGrantsAndTheLimits) {
   }
   auto out =
       As<fuse_init_out>(EncodeInit(grants, {.max_readahead = kMaxReadahead,
+                                            .max_background = kMaxBackground,
                                             .max_write = kMaxWrite,
                                             .max_pages = kMaxPages,
                                             .time_gran = 1,
@@ -862,7 +864,7 @@ TEST(FuseWireInitTest, TheReplyCarriesTheGrantsAndTheLimits) {
   EXPECT_EQ(out.max_readahead, kMaxReadahead);
   EXPECT_EQ(out.flags, FUSE_ASYNC_READ | FUSE_MAX_PAGES | FUSE_INIT_EXT);
   EXPECT_EQ(out.flags2, FUSE_PASSTHROUGH >> kFlags2Shift);
-  EXPECT_EQ(out.max_background, 0u);
+  EXPECT_EQ(out.max_background, kMaxBackground);
   EXPECT_EQ(out.congestion_threshold, 0u);
   EXPECT_EQ(out.max_write, kMaxWrite);
   EXPECT_EQ(out.time_gran, 1u);

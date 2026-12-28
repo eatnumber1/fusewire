@@ -825,6 +825,7 @@ WireBytes<kFuseInitOutSize> EncodeInit(const InitGrants &grants,
   // An upper flag is granted only if offered, and offered only with
   // FUSE_INIT_EXT, so this is 0 where libfuse leaves flags2 unset.
   out.flags2 = static_cast<uint32_t>(grants.flags() >> kFlags2Shift);
+  out.max_background = limits.max_background;
   out.max_write = limits.max_write;
   out.time_gran = limits.time_gran;
   out.max_pages = limits.max_pages;
