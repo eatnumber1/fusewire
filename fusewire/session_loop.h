@@ -121,9 +121,11 @@ class SessionLoop final : public Interrupts, public KernelCache {
   // flag the daemon's termination-signal handlers set
   // (bedrock/termination_signals.h), and Run sets it on a signal it reads.
   // `proc` tells of the callers' signals (Killed): with none opened, nothing.
+  // It has no default: a server that left it out would not see that Killed
+  // always says no.
   SessionLoop(MessageSource &source, uint64_t &unique_out, ReplySink &sink,
               RequestHandler &handler, TerminationFlag &termination,
-              ProcDir proc = ProcDir());
+              ProcDir proc);
   ~SessionLoop() override = default;
   SessionLoop(const SessionLoop &) = delete;
   SessionLoop &operator=(const SessionLoop &) = delete;
