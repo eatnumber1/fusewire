@@ -145,12 +145,19 @@ WireBytes<kFuseAttrOutSize> EncodeAttr(const struct stat &attr,
 
 // OPEN's and OPENDIR's reply, and half of CREATE's. dcfs sets none of
 // libfuse's other open flags (direct_io, keep_cache and the rest are never
-// set in dcfs/dir_cache_fs.cc), so only passthrough is carried.
+// set in dcfs/dir_cache_fs.cc), so only these two are carried.
 struct OpenReply {
   uint64_t fh = 0;
   // The id FUSE_DEV_IOC_BACKING_OPEN returned, which makes the open a
   // passthrough one (FOPEN_PASSTHROUGH); none for a declined open.
   std::optional<int32_t> backing_id;
+  // No close of the open is to send a FLUSH (FOPEN_NOFLUSH). The kernel then
+  // writes none of its own cached pages of the file at a close either, nor
+  // tells of one that it could not write (fs/fuse/file.c:fuse_flush, Linux
+  // v6.18): for a passthrough open, which has none.
+  // Pinned in dircachefs:
+  // PassthroughRightsFactsTest.ACloseSendsNoFlushWhereTheOpenSaidSo
+  bool no_flush = false;
 };
 
 WireBytes<kFuseOpenOutSize> EncodeOpen(const OpenReply &open);

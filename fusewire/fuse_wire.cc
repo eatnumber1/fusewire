@@ -163,6 +163,7 @@ fuse_open_out ToOpenOut(const OpenReply &open) {
     out.backing_id = *open.backing_id;
     out.open_flags |= FOPEN_PASSTHROUGH;
   }
+  if (open.no_flush) out.open_flags |= FOPEN_NOFLUSH;
   return out;
 }
 

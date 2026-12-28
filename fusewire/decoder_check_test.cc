@@ -1383,7 +1383,9 @@ TEST(DecoderCheckTest, AnObjectSentUnfilledIsNoOpFusewireServes) {
   for (const OpenReply &reply :
        {OpenReply{.fh = std::numeric_limits<uint64_t>::max(),
                   .backing_id = std::nullopt},
-        OpenReply{.backing_id = std::numeric_limits<int32_t>::max()}}) {
+        OpenReply{.backing_id = std::numeric_limits<int32_t>::max()},
+        OpenReply{.backing_id = std::nullopt, .no_flush = true},
+        OpenReply{.backing_id = 1, .no_flush = true}}) {
     auto encoded = EncodeOpen(reply);
     in_reply.push_back(std::bit_cast<fuse_open_out>(encoded).open_flags);
   }
