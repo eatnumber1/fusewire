@@ -166,6 +166,8 @@ std::string With(std::string_view text, std::string_view from,
   return changed;
 }
 
+constexpr std::string_view kPart = "it copies a part of a request, or what is";
+
 // Changes of kRead, one at a time: what, to what, and why that is refused.
 using Changes = std::vector<
     std::tuple<std::string_view, std::string_view, std::string_view>>;
@@ -192,20 +194,18 @@ TEST(ReadRequestTest, EachArgumentIsCopiedWhole) {
       {{"i = 0; !err", "i = 1; !err", "of 1 arguments: it copies nothing"},
        {"!err && i", "i", "of 2 arguments: it copies args[1]"},
        {"i < numargs", "i + 1 < numargs", "it copies nothing"},
-       {"i < numargs", "i <= numargs", "something else"},
+       {"i < numargs", "i <= numargs", kPart},
        {"&args[i]", "&args[0]", "it copies args[0], args[0]"},
-       {"arg->value, arg->size", "arg->value, arg->size - 1", "something else"},
-       {"arg->value, arg->size", "arg->value, 8", "something else"},
-       {"arg->value, arg->size", "arg->value + 1, arg->size", "something else"},
-       {"arg->value, arg->size", "&arg->value, arg->size", "something else"},
-       {"arg->value, arg->size", "arg->value, args->size",
-        "it copies args[0], something else"},
+       {"arg->value, arg->size", "arg->value, arg->size - 1", kPart},
+       {"arg->value, arg->size", "arg->value, 8", kPart},
+       {"arg->value, arg->size", "arg->value + 1, arg->size", kPart},
+       {"arg->value, arg->size", "&arg->value, arg->size", kPart},
+       {"arg->value, arg->size", "arg->value, args->size", kPart},
        {"numargs - 1 && argpages", "numargs - 1", "of 1 arguments: "},
        {"numargs - 1 && argpages", "numargs && argpages",
         "of 1 arguments with pages: it copies args[0]"},
-       {"arg->size, zeroing", "args->size, zeroing",
-        "of 2 arguments with pages: it copies args[0], something else"},
-       {"arg->size, zeroing", "arg->size, 0", "something else"},
+       {"arg->size, zeroing", "args->size, zeroing", kPart},
+       {"arg->size, zeroing", "arg->size, 0", kPart},
        {"  return err;\n}\nstatic void fuse_copy_finish",
         "  return 0;\n}\nstatic void fuse_copy_finish",
         "of 1 arguments: it copies nothing"},
@@ -213,8 +213,7 @@ TEST(ReadRequestTest, EachArgumentIsCopiedWhole) {
         "  return ask();\n}\nstatic void fuse_copy_finish",
         "does not say how much"},
        {"    struct fuse_arg *arg = &args[i];\n",
-        "    struct fuse_arg *arg = &args[i];\n    arg->size = 1;\n",
-        "something else"},
+        "    struct fuse_arg *arg = &args[i];\n    arg->size = 1;\n", kPart},
        {"unsigned argpages, struct", "void *argpages, struct",
         "a parameter, is not as it was known"},
        {"    struct fuse_arg *arg = &args[i];\n",
@@ -226,10 +225,9 @@ TEST(ReadRequestTest, EachArgumentIsCopiedWhole) {
 TEST(ReadRequestTest, TheRequestIsCopiedWhole) {
   ExpectRefused(
       "fuse_dev_do_read",
-      {{"&req->in.h, sizeof(req->in.h)", "&req->in.h, 8",
-        "of 0 arguments: it copies something else"},
+      {{"&req->in.h, sizeof(req->in.h)", "&req->in.h, 8", kPart},
        {"&req->in.h, sizeof(req->in.h)", "&req->in.h.opcode, sizeof(req->in.h)",
-        "of 0 arguments: it copies something else"},
+        kPart},
        {"  err = fuse_copy_one(cs, &req->in.h, sizeof(req->in.h));\n", "",
         "of 0 arguments: it copies nothing"},
        {"  if (!err)\n    err = fuse_copy_args", "  err = fuse_copy_args",
@@ -240,18 +238,15 @@ TEST(ReadRequestTest, TheRequestIsCopiedWhole) {
        {"args->in_numargs,", "args->in_numargs - 1,", ""},
        {"args->in_numargs,", "ask(),", ""},
        {"args->in_pages,", "0,", "with pages: it copies in.h, args[0]"},
-       {")args->in_args, 0)", ")(args->in_args + 1), 0)", "something else"},
+       {")args->in_args, 0)", ")(args->in_args + 1), 0)", kPart},
        {"(struct fuse_arg *)args->in_args, 0)", "(struct fuse_arg *)req, 0)",
-        "something else"},
-       {")args->in_args, 0)", ")args->in_args, 1)",
-        "with pages: it copies in.h, something else"},
-       {"  cs->req = req;\n", "", "with pages: it copies in.h, something else"},
-       {"  cs->req = req;\n", "  cs->req = req + 1;\n",
-        "with pages: it copies in.h, something else"},
-       {"  cs->req = req;\n", "  cs->req = req;\n  look(cs);\n",
-        "with pages: it copies in.h, something else"},
+        kPart},
+       {")args->in_args, 0)", ")args->in_args, 1)", kPart},
+       {"  cs->req = req;\n", "", kPart},
+       {"  cs->req = req;\n", "  cs->req = req + 1;\n", kPart},
+       {"  cs->req = req;\n", "  cs->req = req;\n  look(cs);\n", kPart},
        {"  args = req->args;\n",
-        "  args = ((struct fuse_req *)wait(q))->args;\n", "something else"},
+        "  args = ((struct fuse_req *)wait(q))->args;\n", kPart},
        {"  if (err) {\n    req->out", "  if (err && ask()) {\n    req->out",
         "it copies nothing"},
        {"  return reqsize;\nout_end", "  return reqsize + 1;\nout_end",
@@ -268,6 +263,31 @@ TEST(ReadRequestTest, TheRequestIsCopiedWhole) {
         "it copies nothing, and does not say how much"}});
 }
 
+// A part of a request is no message of its own.
+TEST(ReadRequestTest, APartOfARequestAloneIsRefused) {
+  for (std::string_view part :
+       {"&req->in.h, 8", "&req->in.h.opcode, 4", "args->in_args[0].value, 8",
+        "(struct fuse_forget_one *)&req->in.h, 8", "req, 8",
+        "(void *)(long)ask(), 8", "((void *)0), 8"}) {
+    ExpectRefused("fuse_dev_do_read",
+                  {{"  cs->req = req;\n",
+                    absl::StrCat("  cs->req = req;\n  if (ask()) {\n"
+                                 "    err = fuse_copy_one(cs, ",
+                                 part, ");\n    return err ? err : 8;\n  }\n"),
+                    kPart}});
+  }
+  // Nor is some of a variable; one that a FORGET has is.
+  ExpectRefused("fuse_dev_do_read",
+                {{"cs, &ih, sizeof(ih)", "cs, &ih, 8", kPart}});
+  EXPECT_THAT(
+      Rows(absl::StrCat(
+          "struct fuse_forget_one { u64 nodeid, nlookup; };",
+          With(kRead, "  int err = fuse_copy_one(cs, &ih, sizeof(ih));\n",
+               "  struct fuse_forget_one *one = wait(0);\n"
+               "  int err = fuse_copy_one(cs, one, sizeof(*one));\n"))),
+      ElementsAre(kArgsRow, kReadRow));
+}
+
 // Who is given a request, or changes one, may change what is copied.
 TEST(ReadRequestTest, ARequestThatIsChangedIsRefused) {
   for (std::string_view change :
@@ -282,10 +302,10 @@ TEST(ReadRequestTest, ARequestThatIsChangedIsRefused) {
           absl::StrCat("  ", change, "\n  if (!err)\n    err = fuse_copy_args"),
           ""}});
   }
-  ExpectRefused("fuse_dev_do_read",
-                {{"  if (!err)\n    err = fuse_copy_args",
-                  "  look(&req->in.h);\n  if (!err)\n    err = fuse_copy_args",
-                  "something else"}});
+  ExpectRefused(
+      "fuse_dev_do_read",
+      {{"  if (!err)\n    err = fuse_copy_args",
+        "  look(&req->in.h);\n  if (!err)\n    err = fuse_copy_args", kPart}});
 }
 
 TEST(ReadRequestTest, WhatIsBesideTheCopyDoesNotMatter) {
@@ -294,6 +314,7 @@ TEST(ReadRequestTest, WhatIsBesideTheCopyDoesNotMatter) {
         "  if (__builtin_expect(ask(), 0)) return -5;\n",
         "  __asm__(\"\" : : \"r\"(&req->flags));\n",
         "  *(int *)(unsigned long)ask() = 1;\n",
+        "  { int two[2]; if (two[ask()]) return -5; }\n",
         "  static int seen; seen = 1;\n",
         "  { int two[2] = {1, 2}; two[ask()] = 3; look(two); }\n"}) {
     EXPECT_THAT(Rows(With(kRead, "  cs->req = req;\n",

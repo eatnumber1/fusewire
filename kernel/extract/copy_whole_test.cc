@@ -39,8 +39,16 @@ void look(void *p);
 struct page { unsigned long flags; };
 struct folio { struct page page; };
 void *kmap_local_page(struct page *page);
+void __kunmap_local(const void *address);
+void flush_dcache_folio(struct folio *folio);
+void put_page(struct page *page);
+void folio_put(struct folio *folio);
+_Bool folio_get_checked(struct folio *folio);
+_Bool test_bit(long bit, const unsigned long *flags);
 void *kmap_local_folio(struct folio *folio, size_t offset);
+# 1 "/src/include/linux/highmem.h"
 static inline _Bool folio_test_highmem(struct folio *folio) { return 0; }
+# 1 "/src/fs/fuse/dev.c"
 size_t folio_size(struct folio *folio);
 void folio_zero_range(struct folio *folio, size_t start, size_t length);
 struct fuse_args { unsigned opcode; _Bool user_pages; };
@@ -49,10 +57,11 @@ struct fuse_args_pages {
   struct fuse_args args; struct folio **folios; struct fuse_folio_desc *descs;
   unsigned num_folios;
 };
-struct fuse_req { struct fuse_args *args; };
+struct fuse_req { struct fuse_args *args; unsigned long flags; };
 struct pipe_buffer { struct page *page; unsigned offset, len; };
 struct fuse_copy_state {
   struct fuse_req *req; void *iter; struct pipe_buffer *pipebufs;
+  struct pipe_buffer *currbuf;
   unsigned long nr_segs; struct page *pg; unsigned len; unsigned offset;
   _Bool write:1; _Bool move_folios:1; _Bool is_uring:1; _Bool skip_folio_copy:1;
   struct { unsigned copied_sz; } ring;
@@ -61,7 +70,23 @@ struct fuse_copy_state {
 
 // v7.3's.
 constexpr std::string_view kCopies = R"(
-static int lock_request(struct fuse_req *req) { return ask(); }
+static int lock_request(struct fuse_req *req) {
+  int err = 0;
+  if (req) {
+    if (test_bit(1, &req->flags)) err = -2;
+  }
+  return err;
+}
+void fuse_copy_finish(struct fuse_copy_state *cs) {
+  if (cs->currbuf) {
+    struct pipe_buffer *buf = cs->currbuf;
+    if (cs->write) buf->len = 4096 - cs->len;
+    cs->currbuf = ((void *)0);
+  } else if (cs->pg) {
+    put_page(cs->pg);
+  }
+  cs->pg = ((void *)0);
+}
 static int fuse_copy_fill(struct fuse_copy_state *cs) {
   if (ask()) return -5;
   cs->len = ask(); cs->offset = ask(); cs->pg = ((void *)0);
@@ -77,7 +102,7 @@ static int fuse_copy_do(struct fuse_copy_state *cs, void **val, unsigned *size) 
       memcpy(buf, *val, ncpy);
     else
       memcpy(*val, buf, ncpy);
-    look(pgaddr);
+    __kunmap_local(pgaddr);
     *val += ncpy;
   }
   *size -= ncpy;
@@ -93,7 +118,8 @@ static int fuse_ref_folio(struct fuse_copy_state *cs, struct folio *folio,
                           unsigned offset, unsigned count) {
   struct pipe_buffer *buf;
   if (cs->nr_segs >= 16) return -5;
-  look(folio);
+  if (!folio_get_checked(folio)) return -14;
+  fuse_copy_finish(cs);
   buf = cs->pipebufs;
   buf->page = &folio->page;
   buf->offset = offset;
@@ -132,14 +158,14 @@ int fuse_copy_folio(struct fuse_copy_state *cs, struct folio **foliop,
       if (folio_test_highmem(folio) && count > 4096 - (offset & 4095))
         copy = 4096 - (offset & 4095);
       bytes_copied = fuse_copy_do(cs, &buf, &copy);
-      look(mapaddr);
+      __kunmap_local(mapaddr);
       offset += bytes_copied;
       count -= bytes_copied;
     } else {
       offset += fuse_copy_do(cs, ((void *)0), &count);
     }
   }
-  if (folio && !cs->write) look(folio);
+  if (folio && !cs->write) flush_dcache_folio(folio);
   return 0;
 }
 static int fuse_copy_folios(struct fuse_copy_state *cs, unsigned nbytes,
@@ -386,11 +412,23 @@ TEST(CopyWholeTest, TheStatesPageIsUsedAsItSays) {
   constexpr std::string_view kNotes = "does not note what it used";
   constexpr std::string_view kWhere = "it copies where the state does not say";
   constexpr std::string_view kMore = "that may be more than are left";
+  constexpr std::string_view kStores = "what does not follow from what was";
   ExpectRefused(
       "fuse_copy_one",
       {{"  cs->len -= ncpy;\n", "", kNotes},
+       // Worked out, and not stored.
+       {"  cs->offset += ncpy;\n", "  (void)(cs->offset + ncpy);\n", kNotes},
+       {"  cs->len -= ncpy;\n", "  if (cs->len - ncpy == 0) ask();\n", kNotes},
+       {"  cs->offset += ncpy;\n",
+        "  cs->offset += ncpy;\n  if (!*size) cs->offset += 8;\n", kStores},
+       {"  cs->offset += ncpy;\n", "  cs->offset += ncpy;\n  cs->len = 8;\n",
+        kStores},
+       {"  cs->offset += ncpy;\n",
+        "  cs->offset += ncpy;\n  *(char *)&cs->len = 0;\n", kStores},
+       {"  cs->offset += ncpy;\n",
+        "  cs->offset += ncpy;\n  cs->pg = (void *)*val;\n", kStores},
        {"  cs->offset += ncpy;\n", "", kNotes},
-       {"  cs->offset += ncpy;\n", "  cs->offset -= ncpy;\n", kNotes},
+       {"  cs->offset += ncpy;\n", "  cs->offset -= ncpy;\n", kStores},
        {"pgaddr + cs->offset", "pgaddr", kWhere},
        {"kmap_local_page(cs->pg)", "kmap_local_page(cs->pg + 1)", kWhere},
        // One that may be more than the page has room for.
@@ -404,6 +442,8 @@ TEST(CopyWholeTest, TheStatesPageIsUsedAsItSays) {
 
 TEST(CopyWholeTest, ThePipeIsGivenWhatIsLeft) {
   constexpr std::string_view kPipe = "it gives the pipe what is not all";
+  constexpr std::string_view kGiven = "the buffer that the pipe was given";
+  constexpr std::string_view kCount = "it does not count the buffer";
   ExpectRefused(
       "fuse_copy_folio",
       {{"buf->offset = offset;", "buf->offset = 0;", kPipe},
@@ -413,9 +453,84 @@ TEST(CopyWholeTest, ThePipeIsGivenWhatIsLeft) {
         "  buf->page = &folio->page;\n  *(unsigned *)&buf->page = 0;\n", kPipe},
        {"  buf->offset = offset;\n", "  buf->offset = offset;\n  look(buf);\n",
         kPipe},
-       {"  cs->len = 0;\n", "  buf->len--;\n", kPipe},
+       {"  cs->len = 0;\n", "  buf->len--;\n", kGiven},
+       {"  cs->pipebufs++;\n", "  buf->offset = 0;\n  cs->pipebufs++;\n",
+        kGiven},
+       {"  cs->pipebufs++;\n",
+        "  buf->page = ((void *)0);\n  cs->pipebufs++;\n", kGiven},
        {"buf->len = count;", "((char *)buf)[ask()] = 1; buf->len = count;",
-        kPipe}});
+        "it stores in what may be the bytes"},
+       {"  buf = cs->pipebufs;\n",
+        "  struct pipe_buffer mine;\n  buf = &mine;\n", kCount},
+       {"  buf = cs->pipebufs;\n", "  buf = cs->pipebufs + 1;\n", kPipe},
+       {"  cs->nr_segs++;\n", "", kCount},
+       {"  cs->pipebufs++;\n", "", kCount},
+       {"  cs->nr_segs++;\n", "  cs->nr_segs++;\n  cs->nr_segs++;\n",
+        "the state's nr_segs"},
+       {"  cs->nr_segs++;\n", "  cs->nr_segs += 2;\n", "the state's nr_segs"},
+       {"  cs->pipebufs++;\n", "  cs->pipebufs += 2;\n",
+        "the state's pipebufs"},
+       {"  cs->pipebufs++;\n", "  cs->pipebufs++;\n  cs->pipebufs++;\n",
+        "the state's pipebufs"}});
+}
+
+// What was copied is not changed after.
+TEST(CopyWholeTest, TheBytesStayAsTheyWereCopied) {
+  constexpr std::string_view kStores = "it stores in what may be the bytes";
+  constexpr std::string_view kGives = "which may change them";
+  ExpectRefused(
+      "fuse_copy_one",
+      {{"    __kunmap_local(pgaddr);\n",
+        "    *(char *)*val = 0;\n    __kunmap_local(pgaddr);\n", kStores},
+       {"    __kunmap_local(pgaddr);\n",
+        "    *(char *)buf = 0;\n    __kunmap_local(pgaddr);\n", kStores},
+       {"    __kunmap_local(pgaddr);\n",
+        "    ((char *)pgaddr)[ask()] = 0;\n    __kunmap_local(pgaddr);\n",
+        kStores},
+       {"    __kunmap_local(pgaddr);\n",
+        "    *(char *)8 = 0;\n    __kunmap_local(pgaddr);\n",
+        "it stores where that is not known"},
+       {"    __kunmap_local(pgaddr);\n", "    look(buf);\n", kGives},
+       {"    __kunmap_local(pgaddr);\n", "    look(*val);\n", kGives},
+       {"    __kunmap_local(pgaddr);\n", "    look(val);\n", kGives},
+       {"    __kunmap_local(pgaddr);\n", "    look(cs->pg);\n", kGives},
+       {"    fuse_copy_do(cs, &val, &size);\n  }\n  return 0;",
+        "    fuse_copy_do(cs, &val, &size);\n  }\n"
+        "  *(char *)val = 0;\n  return 0;",
+        kStores}});
+  ExpectRefused(
+      "fuse_copy_folio",
+      {{"  if (folio && !cs->write) flush_dcache_folio(folio);\n",
+        "  folio_zero_range(folio, 0, 4096);\n", kGives},
+       {"  if (folio && !cs->write) flush_dcache_folio(folio);\n",
+        "  if (!cs->write) folio_zero_range(folio, 0, 4096);\n", kGives},
+       {"  if (folio && !cs->write) flush_dcache_folio(folio);\n",
+        "  *foliop = ((void *)0);\n", kStores}});
+  // The page that was copied, or, for the daemon, one that is yet to be.
+  ExpectRefused(
+      "fuse_copy_folios",
+      {{"    nbytes -= count;\n",
+        "    nbytes -= count;\n    folio_zero_range(folio, 0, 4096);\n",
+        kGives},
+       {"    if (folio && zeroing && count < length)",
+        "    if (folio && count < length)", kGives}});
+}
+
+// Who calls these takes that for granted (read_request.h).
+TEST(CopyWholeTest, TheRequestStaysAndAFailureIsBelow0) {
+  constexpr std::string_view kNoError = "it may return what is no error";
+  ExpectRefused(
+      "fuse_copy_one",
+      {{"  while (size) {", "  cs->req = ((void *)0);\n  while (size) {",
+        "it stores in the state's req"},
+       {"  while (size) {", "  if (ask()) return 1;\n  while (size) {",
+        kNoError},
+       {"  while (size) {",
+        "  int n = ask();\n  if (n) return n;\n  while (size) {", kNoError}});
+  ExpectRefused("fuse_copy_folio", {{"err = -2;", "err = 2;", kNoError}});
+  ExpectRefused("fuse_copy_folios",
+                {{"    if (err) return err;\n    nbytes",
+                  "    if (err) return 1;\n    nbytes", kNoError}});
 }
 
 TEST(CopyWholeTest, WhatSaysWhatToCopyStays) {
@@ -439,6 +554,7 @@ TEST(CopyWholeTest, WhatIsBesideTheCopyDoesNotMatter) {
        {"  __attribute__((cleanup(look))) int held = 0;\n",
         "  if (__builtin_expect(!cs->iter, 0)) return -5;\n",
         "  __asm__(\"\" : : \"r\"(cs));\n", "  static int seen; seen = 1;\n",
+        "  { int two[2] = {1, 2}; two[ask()] = 3; }\n",
         "  struct fuse_copy_state other = *cs; look(&other);\n",
         "  look(&cs->req->args->opcode);\n"}) {
     EXPECT_THAT(Found(With(kCopies, "  while (size) {",
@@ -474,8 +590,9 @@ TEST(CopyWholeTest, ACopyOfSomethingElseIsRefused) {
       "static void leads(struct fuse_copy_state *cs) { more(cs); more(cs); }",
       With(kCopies, "    fuse_copy_do(cs, &val, &size);\n",
            "    fuse_copy_do(cs, &val, &size);\n    leads(cs);\n"));
-  EXPECT_THAT(Found(more).rows,
-              Contains(HasSubstr("it calls leads, which copies something")));
+  EXPECT_THAT(
+      Found(more).rows,
+      Contains(HasSubstr("more: it copies what is not the next that is left")));
 }
 
 TEST(CopyWholeTest, AFunctionThatIsNotAsItWasKnownIsRefused) {

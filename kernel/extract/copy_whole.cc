@@ -20,6 +20,7 @@
 #include "absl/container/btree_map.h"
 #include "absl/container/btree_set.h"
 #include "absl/strings/match.h"
+#include "absl/strings/numbers.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/strip.h"
 #include "clang/AST/ASTContext.h"
@@ -45,6 +46,7 @@ using State = PathState;
 using Val = PathValue;
 using Kind = PathValue::Kind;
 
+// As in references.h: one that no kernel comes near.
 constexpr int kMaxSteps = 1'000'000;
 
 // The names of what is followed. The first byte that is not copied yet, and how
@@ -69,6 +71,9 @@ constexpr std::string_view kIsMore = "is more";
 constexpr std::string_view kPage = "page";
 constexpr std::string_view kNextAt = "next at";
 constexpr std::string_view kMapped = "mapped";
+// What is some of those bytes, or of the state's page, but no more what is said
+// above:
+constexpr std::string_view kUsed = "used";
 
 // The names of the memory that leads to those: the copy state, its request and
 // that one's arguments, with the arrays of its pages and of where in them the
@@ -80,6 +85,14 @@ constexpr std::string_view kPages = "/pages";
 constexpr std::string_view kPlaces = "/places";
 constexpr std::string_view kHolder = "/holder";
 constexpr std::string_view kNumber = "/number";  // how many pages it has
+// The buffer of the pipe that the state fills next, how many it has filled, and
+// the one that its page is of.
+constexpr std::string_view kBuffer = "/buffer";
+constexpr std::string_view kFilled = "/filled";
+constexpr std::string_view kCurrent = "/current";
+constexpr std::string_view kOneMore = "/one more";  // than kFilled
+// A number below 0, unless it is 0.
+constexpr std::string_view kError = "/error";
 // What the state has: its page, the address of that one's start, where in it
 // the next byte goes, the address of that, and how much room is left:
 constexpr std::string_view kStatePage = "@page";
@@ -99,6 +112,25 @@ constexpr std::string_view kWithin = "within ";
 constexpr std::string_view kOne = "one";
 // The same for each of kSpot and kRoom that does not say yet what was copied.
 constexpr std::string_view kStale = "stale ";
+// Some was copied; the pipe was given some; and the state goes on to the next
+// buffer, or counts it.
+constexpr std::string_view kSome = "some";
+constexpr std::string_view kPiped = "piped";
+constexpr std::string_view kToNext = "to next";
+constexpr std::string_view kCounted = "counted";
+
+// The functions that are not run, whose text a person read
+// (user_memory_read.txt). They leave the request that the state has, and return
+// an error or 0; or 1, for a page that was not moved, and none is here.
+constexpr auto kRead = std::to_array<std::string_view>(
+    {"fuse_copy_fill", "fuse_try_move_folio", "fuse_try_move_page"});
+
+// The functions of the kernel that may be given a page, or where its bytes are,
+// and leave those as they are.
+constexpr auto kLeaveBytes = std::to_array<std::string_view>(
+    {"__kunmap_local", "_compound_head", "flush_dcache_folio",
+     "flush_dcache_page", "folio_get_checked", "folio_put", "kmap_local_folio",
+     "kmap_local_page", "put_page", "set_page_dirty_lock"});
 
 // The most pages a request is run with.
 constexpr int kMostPages = 3;
@@ -118,11 +150,6 @@ std::string_view NameOfValue(const State &s, const Val &v) {
              : "";
 }
 
-// Whether `name` is of what a copy is of, and not of what leads there.
-bool IsFollowed(std::string_view name) {
-  return !name.empty() && !name.starts_with('/') && !name.starts_with('@');
-}
-
 bool IsMemcpy(std::string_view name) {
   return name == "memcpy" || name == "__builtin_memcpy";
 }
@@ -134,6 +161,50 @@ bool IsAnyOf(std::string_view name,
 
 bool Has(const State &s, std::string_view event) {
   return absl::c_linear_search(s.copied, event);
+}
+
+// Whether memory called `name` has bytes that are copied, or of the state's
+// page.
+bool IsOfBytes(std::string_view name) {
+  absl::ConsumePrefix(&name, kOld);
+  return name.starts_with(kPageOf) ||
+         IsAnyOf(name, {kNext, kPage, kMapped, kUsed, kStatePage, kStateMapped,
+                        kSpotAt});
+}
+
+// Whether `v` leads to such bytes, by itself or by a variable.
+bool LeadsToBytes(const State &s, const Val &v) {
+  auto is_so = [&](const Val &one) {
+    return (one.kind == Kind::kPointer || one.kind == Kind::kWithin) &&
+           IsOfBytes(s.bases.at(one.base).field);
+  };
+  return is_so(v) || absl::c_any_of(s.LocalsFrom(v), [&](int local) {
+           return absl::c_any_of(s.CellsOf(local), [&](const auto &cell) {
+             return is_so(cell.second);
+           });
+         });
+}
+
+// What `b` was called is of before.
+void Forget(PathBase &b) {
+  b.field = IsOfBytes(b.field) ? std::string(kUsed) : "";
+}
+
+// Whether `v`, which is not 0, is an error.
+bool IsAnError(const State &s, const Val &v) {
+  return v.kind == Kind::kError || (v.kind == Kind::kInt && v.n < 0) ||
+         NameOfValue(s, v) == kError;
+}
+
+// The field of the memory that the pointer in `lvalue` leads to that `lvalue`
+// is, or is in; null when it is none.
+const clang::FieldDecl *absl_nullable OutermostField(
+    const Expr *absl_nonnull lvalue) {
+  const clang::MemberExpr *member = MemberOf(lvalue);
+  while (member != nullptr && !member->isArrow()) {
+    member = MemberOf(member->getBase()->IgnoreParens());
+  }
+  return member == nullptr ? nullptr : FieldOf(member);
 }
 
 // Whether `size` is the less of what is left and `room`, or either.
@@ -237,6 +308,12 @@ class CopyRunner : private PathRunner {
                      const Expr *absl_nonnull lvalue) const;
   std::string NameInArray(std::string_view in, int64_t n,
                           const Expr *absl_nonnull lvalue) const;
+  std::string WhyNoStore(const State &s, const Val &address,
+                         const Expr *absl_nonnull lvalue) const;
+  void StoreInState(State &s, int64_t n, const Val &v,
+                    const Expr *absl_nonnull lvalue);
+  static void HasAnotherPage(State &s);
+  bool MayChange(const State &s, const Val &v) const;
   // What is given `given` stores where that leads.
   static void Lose(State &s, const std::vector<Val> &given);
   // `size` bytes, no more than are left, were taken.
@@ -249,11 +326,12 @@ class CopyRunner : private PathRunner {
                 const clang::MemberExpr *absl_nonnull lvalue);
   // A function of pages_, which is given `given`.
   Outcomes CopyPage(State s, const std::vector<Val> &given);
+  static std::optional<Val> Mapped(State &s, std::string_view name,
+                                   const std::vector<Val> &given);
   // A function that is not run.
   Val CallOther(State &s, const FunctionDecl *absl_nullable callee,
                 const std::vector<Val> &given);
-  // Whether `f`, or what it calls, copies bytes.
-  bool LeadsToACopy(const FuseFunction &f) const;
+  std::string WhyNotSo(const Outcome &one) const;
   // Notes that the function that runs copies what its caller gave it.
   void NoteCopier(const State &s);
 
@@ -329,6 +407,9 @@ std::string CopyRunner::NameIn(std::string_view in, int64_t n,
       {kState, "pg", kStatePage},
       {kState, "offset", kSpot},
       {kState, "len", kRoom},
+      {kState, "pipebufs", kBuffer},
+      {kState, "nr_segs", kFilled},
+      {kState, "currbuf", kCurrent},
       {kRequest, "args", kArguments},
       {kArguments, "pages", kPages},
       {kArguments, "folios", kPages},
@@ -366,24 +447,107 @@ Val CopyRunner::Load(State &s, const Val &address,
   if (Has(s, absl::StrCat(kStale, name))) {
     name = absl::StrCat(kOld, name);
   }
-  bool leads = !name.empty() && lvalue->getType()->isPointerType();
+  // It may have no buffer.
+  bool leads = !name.empty() && lvalue->getType()->isPointerType() &&
+               !IsAnyOf(name, {kBuffer, kCurrent});
   return s.New({.nonzero = leads, .field = std::move(name)});
 }
 
-void CopyRunner::Store(State &s, const Val &address, Val v,
-                       const Expr *absl_nonnull lvalue) {
-  if (address.kind != Kind::kPointer && address.kind != Kind::kWithin) {
-    s.DropShared();
+// What of the state's page is noted when `name`, or 0, is stored in the state's
+// `field`; empty for nothing.
+std::string_view NotedBy(std::string_view field, std::string_view name,
+                         bool zero) {
+  if (field == "offset" && name == kSpot) {
+    return kSpot;
+  }
+  return field == "len" && (zero || name == kRoom) ? kRoom : "";
+}
+
+// What counts the pipe's buffer, when `name`, or the buffer after it, is stored
+// in the state's `field`; empty for nothing.
+std::string_view CountedBy(std::string_view field, std::string_view name,
+                           bool is_next) {
+  if (field == "pipebufs" && is_next) {
+    return kToNext;
+  }
+  return field == "nr_segs" && name == kOneMore ? kCounted : "";
+}
+
+// `v` is to be stored in the state's `lvalue`, which is `n` bytes into it.
+void CopyRunner::StoreInState(State &s, int64_t n, const Val &v,
+                              const Expr *absl_nonnull lvalue) {
+  const clang::FieldDecl *in = OutermostField(lvalue);
+  std::string_view field = in == nullptr || StartOf(lvalue, n) != 0
+                               ? ""
+                               : std::string_view(in->getName());
+  bool is_next = v.kind == Kind::kPointer &&
+                 s.bases.at(v.base).field == kBuffer &&
+                 lvalue->getType()->isPointerType() &&
+                 v.n == SizeOf(lvalue->getType()->getPointeeType(), Context());
+  if (field == "ring") {
+    return;  // it counts what was copied for others
+  }
+  if (IsAnyOf(field, {"pg", "currbuf"}) && v.IsZero()) {
+    if (field == "pg") {
+      HasAnotherPage(s);
+    }
     return;
+  }
+  std::string_view name = NameOfValue(s, v);
+  if (std::string_view noted = NotedBy(field, name, v.IsZero());
+      !noted.empty()) {
+    std::erase(s.copied, absl::StrCat(kStale, noted));
+    return;
+  }
+  std::string_view counted = CountedBy(field, name, is_next);
+  if (counted.empty() || Has(s, counted)) {
+    Refuse(absl::StrCat("it stores in the state's ", field,
+                        " what does not follow from what was copied"));
+    return;
+  }
+  s.copied.emplace_back(counted);
+}
+
+// Why a store in `lvalue`, which is at `address`, is refused; empty where it
+// is not.
+std::string CopyRunner::WhyNoStore(const State &s, const Val &address,
+                                   const Expr *absl_nonnull lvalue) const {
+  if (address.kind != Kind::kPointer && address.kind != Kind::kWithin) {
+    return "it stores where that is not known";
   }
   std::string_view in = s.bases.at(address.base).field;
   if (IsAnyOf(in, {kRequest, kArguments, kPages, kPlaces}) ||
       (in == kState && OfState(lvalue).has_value())) {
-    Refuse(absl::StrCat("it stores in what says what to copy: ",
-                        NameOfLvalue(lvalue)));
+    return absl::StrCat("it stores in what says what to copy: ",
+                        NameOfLvalue(lvalue));
+  }
+  bool known =
+      s.IsLocal(address.base) || (address.kind == Kind::kPointer &&
+                                  IsAnyOf(in, {kState, kBuffer, kCurrent}));
+  if (!known) {
+    return absl::StrCat("it stores in what may be the bytes: ",
+                        NameOfLvalue(lvalue));
+  }
+  return in == kBuffer && Has(s, kPiped)
+             ? "it changes the buffer that the pipe was given"
+             : "";
+}
+
+void CopyRunner::Store(State &s, const Val &address, Val v,
+                       const Expr *absl_nonnull lvalue) {
+  if (address.kind == Kind::kStatic) {
+    s.DropShared();
     return;
   }
+  if (std::string why = WhyNoStore(s, address, lvalue); !why.empty()) {
+    Refuse(why);
+    return;
+  }
+  std::string_view in = s.bases.at(address.base).field;
   bool local = s.IsLocal(address.base);
+  if (in == kState) {
+    StoreInState(s, address.n, v, lvalue);
+  }
   s.EraseCells([&](const auto &cell) {
     int base = cell.first.first;
     return base != address.base && !local && s.IsShared(base);
@@ -395,7 +559,8 @@ void CopyRunner::Store(State &s, const Val &address, Val v,
   s.Put({address.base, address.n}, WidthOf(lvalue, Context()),
         v.kind == Kind::kAny ? s.New() : v);
   if (const clang::MemberExpr *member = MemberOf(lvalue);
-      member != nullptr && NameOfField(FieldOf(member)) == "pipe_buffer.len") {
+      in == kBuffer && member != nullptr &&
+      NameOfField(FieldOf(member)) == "pipe_buffer.len") {
     GivePipe(s, address, member);
   }
 }
@@ -407,13 +572,12 @@ void CopyRunner::GivePipe(State &s, const Val &length,
     const clang::FieldDecl *other = FieldNamed(field->getParent(), name);
     return other == nullptr
                ? Val{}
-               : s.Held(
-                      {length.base, length.n - PlaceOf(field) + PlaceOf(other)},
-                      WidthOf(other))
+               : s.Held({length.base, PlaceOf(other)}, WidthOf(other))
                      .value_or(Val{});
   };
   Val size = of("len");
-  if (!way_.write || NameOfValue(s, of("page")) != kPage ||
+  if (!way_.write || StartOf(lvalue, length.n) != 0 ||
+      NameOfValue(s, of("page")) != kPage ||
       NameOfValue(s, of("offset")) != kNextAt ||
       NameOfValue(s, size) != kLeft || Has(s, kAll)) {
     Refuse("it gives the pipe what is not all that is left");
@@ -421,6 +585,7 @@ void CopyRunner::GivePipe(State &s, const Val &length,
   }
   NoteCopier(s);
   Take(s, size);
+  s.copied.emplace_back(kPiped);
 }
 
 // What the address `by` past `start`, that of a page, is; empty for none.
@@ -437,6 +602,9 @@ std::optional<Val> CopyRunner::Added(State &s, clang::BinaryOperatorKind op,
   std::string_view to = NameOfValue(s, left);
   std::string_view by = NameOfValue(s, right);
   bool adds = op == clang::BO_Add;
+  if (adds && to == kFilled && right.kind == Kind::kInt && right.n == 1) {
+    return s.New({.field = std::string(kOneMore)});
+  }
   if (adds && IsAnyOf(to, {kMapped, kStateMapped})) {
     std::string_view at = InPage(to, by);
     return at.empty() ? std::nullopt
@@ -456,9 +624,7 @@ std::optional<Val> CopyRunner::Added(State &s, clang::BinaryOperatorKind op,
   if (all && to == kLeft) {
     return Val::Int(0);
   }
-  std::string name(to);
-  std::erase(s.copied, absl::StrCat(kStale, name));
-  return s.New({.field = std::move(name)});
+  return s.New({.field = std::string(to)});
 }
 
 std::optional<Val> CopyRunner::Ordered(
@@ -531,12 +697,12 @@ void CopyRunner::Take(State &s, const Val &size) {
   for (auto &[id, b] : s.bases) {
     if (id == size.base && by != kLeft) {
       b.field = kTaken;
-    } else if (IsAnyOf(b.field, {kNext, kNextAt, kLeft})) {
+    } else if (IsAnyOf(b.field, {kNext, kNextAt, kLeft, kSpot, kRoom})) {
       b.field = absl::StrCat(kOld, b.field);
     } else if (b.field.starts_with(kOld) || b.field.starts_with(kFits) ||
                b.field.starts_with('@') ||
                IsAnyOf(b.field, {kTaken, kIsLess, kIsMore})) {
-      b.field.clear();  // of what was left before
+      Forget(b);  // it is of what was left before
     }
   }
   std::erase_if(s.copied, [](std::string_view event) {
@@ -544,6 +710,9 @@ void CopyRunner::Take(State &s, const Val &size) {
   });
   if (by == kLeft) {
     s.copied.emplace_back(kAll);
+  }
+  if (!Has(s, kSome)) {
+    s.copied.emplace_back(kSome);
   }
 }
 
@@ -564,14 +733,18 @@ void CopyRunner::Copy(State &s, const Val &to, const Val &from,
   NoteCopier(s);
   Take(s, size);
   for (std::string_view one : {kSpot, kRoom}) {
-    s.copied.push_back(absl::StrCat(kStale, one));
+    std::string stale = absl::StrCat(kStale, one);
+    if (!Has(s, stale)) {
+      s.copied.push_back(std::move(stale));
+    }
   }
 }
 
 CopyRunner::Outcomes CopyRunner::CopyPage(State s,
                                           const std::vector<Val> &given) {
-  // The state, the page, the offset and how many.
+  // The third parameter of fuse_copy_folio (dev.c), after state and page.
   constexpr size_t kOffset = 2;
+  // Its fourth.
   constexpr size_t kSize = 3;
   int64_t pointer = SizeOf(Context().VoidPtrTy, Context());
   int64_t i = absl::c_count(s.copied, kOne);
@@ -595,7 +768,9 @@ CopyRunner::Outcomes CopyRunner::CopyPage(State s,
       return out;
     }
   }
-  out.push_back({.state = s, .returned = Val::NonZero()});
+  out.push_back({.state = s, .returned = {}});
+  out.back().returned =
+      out.back().state.New({.nonzero = true, .field = std::string(kError)});
   if (!size.IsZero()) {
     s.copied.emplace_back(kOne);
     Take(s, size);
@@ -603,6 +778,18 @@ CopyRunner::Outcomes CopyRunner::CopyPage(State s,
   s.DropShared();
   out.push_back({.state = std::move(s), .returned = Val::Int(0)});
   return out;
+}
+
+// The state may have another page from here on.
+void CopyRunner::HasAnotherPage(State &s) {
+  for (auto &[id, b] : s.bases) {
+    if (absl::StrContains(b.field, '@')) {
+      Forget(b);
+    }
+  }
+  std::erase_if(s.copied, [](std::string_view event) {
+    return absl::StrContains(event, '@');
+  });
 }
 
 void CopyRunner::Lose(State &s, const std::vector<Val> &given) {
@@ -614,17 +801,44 @@ void CopyRunner::Lose(State &s, const std::vector<Val> &given) {
     }
   }
   if (state) {
-    // It may have another page from here on.
-    for (auto &[id, b] : s.bases) {
-      if (absl::StrContains(b.field, '@')) {
-        b.field.clear();
-      }
-    }
-    std::erase_if(s.copied, [](std::string_view event) {
-      return absl::StrContains(event, '@');
-    });
+    HasAnotherPage(s);
   }
   s.DropShared();
+}
+
+// Whether a function that may store in what `v` leads to does no harm: it has
+// none of the bytes, or some that are yet to be copied over.
+bool CopyRunner::MayChange(const State &s, const Val &v) const {
+  if (!LeadsToBytes(s, v)) {
+    return true;
+  }
+  if (way_.write || v.kind != Kind::kPointer) {
+    return false;
+  }
+  std::string_view name = s.bases.at(v.base).field;
+  int page = 0;
+  if (absl::ConsumePrefix(&name, kPageOf) && absl::SimpleAtoi(name, &page)) {
+    return page >= absl::c_count(s.copied, kOne);
+  }
+  return name == kPage && !Has(s, kSome);
+}
+
+// Where the function `name` maps the page that it is given.
+std::optional<Val> CopyRunner::Mapped(State &s, std::string_view name,
+                                      const std::vector<Val> &given) {
+  std::string_view page = given.empty() ? "" : NameOfValue(s, given[0]);
+  std::string_view at;
+  if (name == "kmap_local_page" && page == kPage) {
+    at = kMapped;
+  } else if (name == "kmap_local_page" && page == kStatePage) {
+    at = kStateMapped;
+  } else if (name == "kmap_local_folio" && page == kPage &&
+             NameOfValue(s, given[1]) == kNextAt) {
+    at = kNext;
+  }
+  return at.empty() ? std::nullopt
+                    : std::optional(
+                          s.New({.nonzero = true, .field = std::string(at)}));
 }
 
 Val CopyRunner::CallOther(State &s, const FunctionDecl *absl_nullable callee,
@@ -641,32 +855,19 @@ Val CopyRunner::CallOther(State &s, const FunctionDecl *absl_nullable callee,
   if (std::optional<int64_t> only = OnlyReturns(callee)) {
     return Val::Int(*only);
   }
-  bool of_page = !given.empty() && NameOfValue(s, given[0]) == kPage;
-  if (of_page && name == "kmap_local_page") {
-    return s.New({.nonzero = true, .field = std::string(kMapped)});
+  if (std::optional<Val> mapped = Mapped(s, name, given)) {
+    return *mapped;
   }
-  if (!given.empty() && NameOfValue(s, given[0]) == kStatePage &&
-      name == "kmap_local_page") {
-    return s.New({.nonzero = true, .field = std::string(kStateMapped)});
-  }
-  if (of_page && name == "kmap_local_folio" &&
-      NameOfValue(s, given[1]) == kNextAt) {
-    return s.New({.nonzero = true, .field = std::string(kNext)});
+  if (!absl::c_linear_search(kLeaveBytes, name) &&
+      !absl::c_all_of(given, [&](const Val &v) { return MayChange(s, v); })) {
+    Refuse(absl::StrCat("it gives the bytes to ",
+                        name.empty() ? "a function that is not known" : name,
+                        ", which may change them"));
+    return {};
   }
   Lose(s, given);
-  return s.New();
-}
-
-bool CopyRunner::LeadsToACopy(const FuseFunction &f) const {
-  return absl::c_any_of(
-      program_.LedToBy(f), [&](const FuseFunction *absl_nonnull one) {
-        return absl::c_any_of(
-            one->stmts, [&](const clang::Stmt *absl_nonnull s) {
-              const FunctionDecl *callee = CalleeOf(s);
-              return callee != nullptr && program_.Ours(callee) == nullptr &&
-                     IsMemcpy(NameOf(callee));
-            });
-      });
+  return s.New(
+      {.field = std::string(absl::c_linear_search(kRead, name) ? kError : "")});
 }
 
 CopyRunner::Outcomes CopyRunner::Call(State s, const CallExpr *absl_nonnull e) {
@@ -674,20 +875,12 @@ CopyRunner::Outcomes CopyRunner::Call(State s, const CallExpr *absl_nonnull e) {
   absl::c_transform(e->arguments(), std::back_inserter(given),
                     [&](const Expr *absl_nonnull one) { return s.Get(one); });
   const FunctionDecl *callee = e->getDirectCallee();
-  if (const FuseFunction *ours = program_.Ours(callee)) {
-    if (pages_.contains(NameOf(callee))) {
-      return CopyPage(std::move(s), given);
-    }
-    // One of those that are followed, or a variable that may lead to one.
-    if (absl::c_any_of(given, [&](const Val &v) {
-          return IsFollowed(NameOfValue(s, v)) || !s.LocalsFrom(v).empty();
-        })) {
-      return Run(ours->decl, given, std::move(s));
-    }
-    if (LeadsToACopy(*ours)) {
-      Refuse(absl::StrCat("it calls ", NameOf(ours->decl),
-                          ", which copies something else"));
-    }
+  const FuseFunction *ours = program_.Ours(callee);
+  if (ours != nullptr && pages_.contains(NameOf(ours->decl))) {
+    return CopyPage(std::move(s), given);
+  }
+  if (ours != nullptr && !absl::c_linear_search(kRead, NameOf(ours->decl))) {
+    return Run(ours->decl, given, std::move(s));
   }
   Val returned = CallOther(s, callee, given);
   Outcomes out;
@@ -695,27 +888,42 @@ CopyRunner::Outcomes CopyRunner::Call(State s, const CallExpr *absl_nonnull e) {
   return out;
 }
 
+// Why a path must not end so; empty for none.
+std::string CopyRunner::WhyNotSo(const Outcome &one) const {
+  const State &end = one.state;
+  if (end.Truth(one.returned) == true) {
+    if (!IsAnError(end, one.returned)) {
+      return "it may return what is no error, and not 0";
+    }
+    return "";
+  }
+  if (way_.skips) {
+    if (!end.copied.empty()) {
+      return "it copies some where it is told to skip them";
+    }
+    return "";
+  }
+  if (absl::c_any_of(end.copied, [](std::string_view event) {
+        return event.starts_with(kStale);
+      })) {
+    return "it does not note what it used of the state's page";
+  }
+  if (Has(end, kPiped) != Has(end, kToNext) ||
+      Has(end, kPiped) != Has(end, kCounted)) {
+    return "it does not count the buffer that it filled";
+  }
+  // Nothing is left, or no page.
+  if (!Has(end, kAll) && absl::c_count(end.copied, kOne) != way_.pages) {
+    return "it may return 0 with some left";
+  }
+  return "";
+}
+
 std::string CopyRunner::WhyNot(const FuseFunction &f, State s,
                                const std::vector<Val> &arguments) {
   for (const Outcome &one : Run(f.decl, arguments, std::move(s))) {
-    const State &end = one.state;
-    if (end.Truth(one.returned) == true) {
-      continue;  // it fails
-    }
-    if (way_.skips) {
-      if (!end.copied.empty()) {
-        return "it copies some where it is told to skip them";
-      }
-      continue;
-    }
-    if (absl::c_any_of(end.copied, [](std::string_view event) {
-          return event.starts_with(kStale);
-        })) {
-      return "it does not note what it used of the state's page";
-    }
-    // Nothing is left, or no page.
-    if (!Has(end, kAll) && absl::c_count(end.copied, kOne) != way_.pages) {
-      return "it may return 0 with some left";
+    if (std::string why = WhyNotSo(one); !why.empty()) {
+      return why;
     }
   }
   return why_;
