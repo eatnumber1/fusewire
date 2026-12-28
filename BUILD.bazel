@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+load("@bedrock//tools/banned_symbols:banned_symbols_test.bzl", "NO_TIMERS", "banned_symbols_in_libraries_test")
 
 # For the notices of a release that links fusewire.
 exports_files(["LICENSE"])
@@ -13,4 +14,20 @@ exports_files(
         "MODULE.bazel",
     ],
     visibility = ["//docs/rules:__pkg__"],
+)
+
+# Nothing of fusewire waits by the clock (docs/rules/style/no-timers.md of
+# bedrock).
+banned_symbols_in_libraries_test(
+    name = "no_timers_test",
+    size = "small",
+    timeout = "moderate",
+    libraries = [
+        "//fusewire:connection",
+        "//fusewire:fuse_mount",
+        "//fusewire:init_answer",
+        "//fusewire:ring_server",
+        "//fusewire:ring_threads",
+    ],
+    shared_lists = [NO_TIMERS],
 )

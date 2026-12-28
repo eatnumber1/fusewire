@@ -127,7 +127,7 @@ class Caller {
  private:
   // The thread, or none for the pid 0 the kernel sends for a caller outside the
   // pid namespace the daemon mounted in (fuse_request_init's pid_nr_ns,
-  // fs/fuse/req.c:13 (Linux v7.3-rc7)), which names no process.
+  // fs/fuse/req.c, Linux v7.3-rc7), which names no process.
   // Pinned: KernelFactsFuseInterruptTest.ACallerOutsideTheServersPidNamespaceHasPidZero
   std::optional<pid_t> Pid() const;
 

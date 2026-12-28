@@ -125,7 +125,7 @@ class IdleThread {
 
   pid_t id() const { return id_; }
   // The kernel hands ids out cyclically (alloc_pid's idr_alloc_cyclic,
-  // kernel/pid.c:262 (Linux v7.3-rc7)), so this one names no task from here on.
+  // kernel/pid.c, Linux v7.3-rc7), so this one names no task from here on.
   void End() {
     done_.Notify();
     JoinUntilGone(thread_, id_);
@@ -175,7 +175,7 @@ TEST_F(CallerTest, HasTheIdsOfTheRequestAndTheGroupsOfItsThread) {
 }
 
 // The kernel sends pid 0 for a caller outside the daemon's pid namespace
-// (fuse_request_init's pid_nr_ns, fs/fuse/req.c:13 (Linux v7.3-rc7)). It names
+// (fuse_request_init's pid_nr_ns, fs/fuse/req.c, Linux v7.3-rc7). It names
 // no process, so nothing is looked up. Each warning comes once in 60 s, so no
 // other test here may cause one of these.
 TEST_F(CallerTest, WithoutAThreadHasNothingAndIsWarnedAbout) {
