@@ -207,7 +207,8 @@ std::optional<int64_t> ConstantOf(const Expr *absl_nonnull e,
       !e->EvaluateAsInt(result, context)) {
     return std::nullopt;
   }
-  return result.Val.getInt().getExtValue();
+  // Nothing for one that is too much for it.
+  return result.Val.getInt().tryExtValue();
 }
 
 int64_t SizeOf(clang::QualType type, const clang::ASTContext &context) {
