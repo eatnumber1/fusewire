@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -102,9 +103,9 @@ class Loopback final {
   static co::Co<absl::StatusOr<fusewire::AttrReply>> Setattr(
       const Header &header, SourceNode &node, SourceFile *absl_nullable file,
       const dcfs::SetattrRequest &request);
-  static co::Co<absl::StatusOr<std::string>> Readlink(
+  static co::Co<absl::StatusOr<size_t>> Readlink(
       const Header &header, SourceNode &node,
-      const dcfs::ReadlinkRequest &request);
+      const dcfs::ReadlinkRequest &request, std::span<char> out);
   static co::Co<absl::StatusOr<struct statvfs>> Statfs(
       const Header &header, SourceNode &node,
       const dcfs::StatfsRequest &request);
@@ -113,12 +114,12 @@ class Loopback final {
   static co::Co<absl::Status> Syncfs(const Header &header, SourceNode &node,
                                      const dcfs::SyncfsRequest &request);
 
-  static co::Co<absl::StatusOr<std::string>> Getxattr(
+  static co::Co<absl::StatusOr<size_t>> Getxattr(
       const Header &header, SourceNode &node,
-      const dcfs::GetxattrRequest &request);
-  static co::Co<absl::StatusOr<std::string>> Listxattr(
+      const dcfs::GetxattrRequest &request, std::span<char> out);
+  static co::Co<absl::StatusOr<size_t>> Listxattr(
       const Header &header, SourceNode &node,
-      const dcfs::ListxattrRequest &request);
+      const dcfs::ListxattrRequest &request, std::span<char> out);
   static co::Co<absl::Status> Setxattr(const Header &header, SourceNode &node,
                                        const dcfs::SetxattrRequest &request);
   static co::Co<absl::Status> Removexattr(

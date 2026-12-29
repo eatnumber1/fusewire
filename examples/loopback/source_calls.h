@@ -87,14 +87,15 @@ constexpr mode_t WithoutSetids(mode_t mode) {
 // Makes the changes, and gives the attributes after them.
 absl::StatusOr<struct stat> ChangeAttributes(
     const SourceNode &node, const dcfs::SetattrRequest &request);
-absl::StatusOr<std::string> ReadLink(const SourceNode &node);
+// These put what they read into `out` and give its size, as the system calls.
+absl::StatusOr<size_t> ReadLink(const SourceNode &node, std::span<char> out);
 absl::StatusOr<struct statvfs> StatFileSystem(const SourceNode &node);
 // Makes durable all of the file system that the directory `node` is on.
 absl::Status SyncFileSystem(const SourceNode &node);
 
-absl::StatusOr<std::string> GetXattr(const SourceNode &node,
-                                     std::string_view name);
-absl::StatusOr<std::string> ListXattrs(const SourceNode &node);
+absl::StatusOr<size_t> GetXattr(const SourceNode &node, std::string_view name,
+                                std::span<char> out);
+absl::StatusOr<size_t> ListXattrs(const SourceNode &node, std::span<char> out);
 absl::Status SetXattr(const SourceNode &node,
                       const dcfs::SetxattrRequest &request);
 absl::Status RemoveXattr(const SourceNode &node, std::string_view name);

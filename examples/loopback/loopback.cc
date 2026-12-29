@@ -14,6 +14,7 @@
 #include <ctime>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -320,10 +321,10 @@ co::Co<absl::StatusOr<AttrReply>> Loopback::Setattr(
   co_return AttrOf(*st);
 }
 
-co::Co<absl::StatusOr<std::string>> Loopback::Readlink(
+co::Co<absl::StatusOr<size_t>> Loopback::Readlink(
     const Header & /*header*/, SourceNode &node,
-    const dcfs::ReadlinkRequest & /*request*/) {
-  co_return co_await OnPool([&] { return ReadLink(node); });
+    const dcfs::ReadlinkRequest & /*request*/, std::span<char> out) {
+  co_return co_await OnPool([&] { return ReadLink(node, out); });
 }
 
 co::Co<absl::StatusOr<struct statvfs>> Loopback::Statfs(
@@ -338,16 +339,16 @@ co::Co<absl::Status> Loopback::Syncfs(const Header & /*header*/,
   co_return co_await OnPool([&] { return SyncFileSystem(node); });
 }
 
-co::Co<absl::StatusOr<std::string>> Loopback::Getxattr(
+co::Co<absl::StatusOr<size_t>> Loopback::Getxattr(
     const Header & /*header*/, SourceNode &node,
-    const dcfs::GetxattrRequest &request) {
-  co_return co_await OnPool([&] { return GetXattr(node, request.name); });
+    const dcfs::GetxattrRequest &request, std::span<char> out) {
+  co_return co_await OnPool([&] { return GetXattr(node, request.name, out); });
 }
 
-co::Co<absl::StatusOr<std::string>> Loopback::Listxattr(
+co::Co<absl::StatusOr<size_t>> Loopback::Listxattr(
     const Header & /*header*/, SourceNode &node,
-    const dcfs::ListxattrRequest & /*request*/) {
-  co_return co_await OnPool([&] { return ListXattrs(node); });
+    const dcfs::ListxattrRequest & /*request*/, std::span<char> out) {
+  co_return co_await OnPool([&] { return ListXattrs(node, out); });
 }
 
 co::Co<absl::Status> Loopback::Setxattr(const Header & /*header*/,

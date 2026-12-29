@@ -5,7 +5,6 @@
 accept|dcfs::ArgReader::Name|a name of one message, whose size its buffer limits
 accept|dcfs::DecodeBody|the names and the forgets of one message, whose size its buffer limits
 accept|dcfs::DirentWriter::Add|a name that the size left of one reply limits
-accept|fusewire::EncodeSized|the bytes of one reply, whose size the payload of a slot limits
 accept|fusewire::PutBytes|the bytes of one reply, whose size the payload of a slot limits
 accept|fusewire::PutReply|the bytes of one reply, whose size the payload of a slot limits
 accept|fusewire::KernelHolds::Forget|DeviceMessages gives it no more than 64 forgets in one go, each with a SteadyMap::Take, below

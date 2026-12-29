@@ -11,7 +11,6 @@
 #include <cstdint>
 #include <optional>
 #include <span>
-#include <string>
 #include <string_view>
 
 #include "absl/status/status.h"
@@ -23,21 +22,6 @@
 #include "fusewire/fuse_wire.h"
 
 namespace fusewire {
-namespace {
-
-// getxattr(2)'s and listxattr(2)'s rule for a program's buffer of `size`.
-absl::StatusOr<size_t> EncodeSized(std::string_view value, uint32_t size,
-                                   std::span<char> out) {
-  if (size == 0) {
-    return PutBytes(dcfs::EncodeXattrSize(static_cast<uint32_t>(value.size())),
-                    out);
-  }
-  if (value.size() > size) return bedrock::ErrnoToStatus(ERANGE, "xattr");
-  return PutBytes(value, out);
-}
-
-}  // namespace
-
 absl::StatusOr<size_t> PutBytes(std::span<const char> reply,
                                 std::span<char> out) {
   if (reply.size() > out.size()) {
@@ -45,6 +29,13 @@ absl::StatusOr<size_t> PutBytes(std::span<const char> reply,
   }
   std::ranges::copy(reply, out.begin());
   return reply.size();
+}
+
+absl::StatusOr<size_t> CheckSize(size_t size, size_t most) {
+  if (size > most) {
+    return bedrock::ErrnoToStatus(EIO, "a reply larger than its room");
+  }
+  return size;
 }
 
 absl::StatusOr<size_t> PutReply(const AttrReply &reply,
@@ -98,23 +89,6 @@ absl::StatusOr<size_t> PutReply(const IoctlReply &reply,
   }
   return PutBytes(dcfs::EncodeIoctl(reply.result, reply.out), out);
 }
-absl::StatusOr<size_t> PutReply(const std::string &target,
-                                const dcfs::ReadlinkRequest &,
-                                std::span<char> out) {
-  return PutBytes(target, out);
-}
-
-absl::StatusOr<size_t> PutReply(const std::string &value,
-                                const dcfs::GetxattrRequest &request,
-                                std::span<char> out) {
-  return EncodeSized(value, request.size, out);
-}
-absl::StatusOr<size_t> PutReply(const std::string &list,
-                                const dcfs::ListxattrRequest &request,
-                                std::span<char> out) {
-  return EncodeSized(list, request.size, out);
-}
-
 struct statvfs NoStatistics() {
   // As libfuse (lib/fuse_lowlevel.c:do_statfs, libfuse 3.18.3).
   constexpr uint64_t kBlock = 512;

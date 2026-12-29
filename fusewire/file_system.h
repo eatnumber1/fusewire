@@ -245,13 +245,15 @@ concept HasSetattr = requires(Call<F, dcfs::SetattrRequest> call) {
     call.files.Setattr(call.header, call.node, call.maybe_file, call.request)
   } -> std::same_as<Reply<AttrReply>>;
 };
-// Without it: EINVAL.
+// Puts the target into `out` and gives its size, as readlink(2). Without it:
+// EINVAL.
 template <typename F>
-concept HasReadlink = requires(Call<F, dcfs::ReadlinkRequest> call) {
-  {
-    call.files.Readlink(call.header, call.node, call.request)
-  } -> std::same_as<Reply<std::string>>;
-};
+concept HasReadlink =
+    requires(Call<F, dcfs::ReadlinkRequest> call, std::span<char> out) {
+      {
+        call.files.Readlink(call.header, call.node, call.request, out)
+      } -> std::same_as<Reply<size_t>>;
+    };
 // The kernel asks it only of a mount without `default_permissions`. Without it
 // access(2) says yes to every program, and the kernel asks no more.
 template <typename F>
@@ -281,22 +283,26 @@ concept HasSyncfs = requires(Call<F, dcfs::SyncfsRequest> call) {
   } -> std::same_as<Done>;
 };
 
-// Extended attributes. The first two give the whole value or list, whatever
-// size the program asked for: it gets that, or ERANGE, or only the size.
+// Extended attributes. The first two are as getxattr(2) and listxattr(2): each
+// puts the whole value or list into `out` and gives its size. If that is more
+// than `out` has it gives ERANGE, but only the size if `out` is empty
+// (put_whole.h). `out` is not the memory of `request.name`.
 // Without one: EOPNOTSUPP, and the kernel asks no more, which saves a request
 // for security.capability before each write.
 template <typename F>
-concept HasGetxattr = requires(Call<F, dcfs::GetxattrRequest> call) {
-  {
-    call.files.Getxattr(call.header, call.node, call.request)
-  } -> std::same_as<Reply<std::string>>;
-};
+concept HasGetxattr =
+    requires(Call<F, dcfs::GetxattrRequest> call, std::span<char> out) {
+      {
+        call.files.Getxattr(call.header, call.node, call.request, out)
+      } -> std::same_as<Reply<size_t>>;
+    };
 template <typename F>
-concept HasListxattr = requires(Call<F, dcfs::ListxattrRequest> call) {
-  {
-    call.files.Listxattr(call.header, call.node, call.request)
-  } -> std::same_as<Reply<std::string>>;
-};
+concept HasListxattr =
+    requires(Call<F, dcfs::ListxattrRequest> call, std::span<char> out) {
+      {
+        call.files.Listxattr(call.header, call.node, call.request, out)
+      } -> std::same_as<Reply<size_t>>;
+    };
 template <typename F>
 concept HasSetxattr = requires(Call<F, dcfs::SetxattrRequest> call) {
   {
