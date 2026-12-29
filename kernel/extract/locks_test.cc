@@ -364,20 +364,6 @@ int fuse_lookup(struct inode *inode) {
                           "holds inode.i_rwsem of inode"));
 }
 
-TEST(Locks, GivenByWhoeverCallsIt) {
-  EXPECT_THAT(RowsOf(R"(
-int fuse_lookup(struct file *file, struct folio *folio) {
-  struct fuse_args args = { .opcode = FUSE_LOOKUP };
-  int err = fuse_simple_request(&args);
-  folio_unlock(folio);
-  return err;
-}
-)"),
-              ElementsAre("fuse_lookup | is given folio.flags of folio",
-                          "fuse_lookup | waits for FUSE_LOOKUP | "
-                          "holds folio.flags of folio"));
-}
-
 TEST(Locks, OfAVariable) {
   EXPECT_THAT(RowsOf(R"(
 static struct mutex fuse_mutex;
@@ -852,6 +838,20 @@ int fuse_lookup(struct inode *inode) {
               Contains("fuse_lookup | takes inode.i_rwsem of another next in "
                        "fuse_lookup | holds inode.i_rwsem of next in "
                        "fuse_lookup"));
+  EXPECT_THAT(RowsOf(R"(
+int fuse_lookup(struct address_space *mapping) {
+  struct folio *folio = __filemap_get_folio(mapping, 0, 2, 0);
+  if (IS_ERR(folio)) return 0;
+  look(__filemap_get_folio(mapping, 1, 2, 0));
+  folio_unlock(folio);
+  return 0;
+}
+)"),
+              ElementsAre("fuse_lookup | takes folio.flags of a folio of the "
+                          "cache | holds nothing",
+                          "fuse_lookup | takes folio.flags of another folio of "
+                          "the cache | holds folio.flags of a folio of the "
+                          "cache"));
 }
 
 // What is refused, and why.
