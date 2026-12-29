@@ -99,10 +99,11 @@ struct statvfs NoStatistics() {
 }
 
 absl::Status Failure(const absl::Status &failed) {
-  std::optional<dcfs::ReplyError> error =
-      dcfs::ReplyError::IfError(bedrock::StatusToErrno(failed));
-  return bedrock::ErrnoToStatus(error.has_value() ? error->errnum() : EIO,
-                                "a file system's answer");
+  int errnum = bedrock::StatusToErrno(failed);
+  std::optional<dcfs::ReplyError> error = dcfs::ReplyError::IfError(errnum);
+  int answer = error.has_value() ? error->errnum() : EIO;
+  if (answer == errnum) return failed;
+  return bedrock::ErrnoToStatus(answer, "a file system's answer");
 }
 
 bool HasInvalidAttributes(const struct stat &attr) {
