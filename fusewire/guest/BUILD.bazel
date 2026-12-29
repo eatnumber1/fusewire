@@ -45,7 +45,6 @@ ring_guest_test(
         "@absl//absl/base:log_severity",
         "@absl//absl/base:nullability",
         "@absl//absl/cleanup",
-        "@absl//absl/container:btree",
         "@absl//absl/log:scoped_mock_log",
         "@absl//absl/status",
         "@absl//absl/status:status_macros",

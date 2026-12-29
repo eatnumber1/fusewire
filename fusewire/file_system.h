@@ -557,9 +557,9 @@ concept HasForgetsFirst = requires(const F &files, const Header &header) {
 
 // What the file system does beside its requests. It starts when the kernel can
 // send requests, and runs as they do, on one of their threads, which it must
-// not block. So with kOneThread it never runs at the same moment as another
-// method, though others may be at a co_await of theirs. It may wait for
-// descriptors of its own (co::OnRing) and for a co::Event that a method sets.
+// not block. Other methods may run at the same moment, on other threads, and
+// others be at a co_await of theirs. It may wait for descriptors of its own
+// (co::OnRing) and for a co::Event that a method sets.
 //
 // What it fails with ends the connection and is what Connection::Serve returns.
 // If the connection ends first it is cancelled, and Serve waits for it, except
@@ -568,24 +568,6 @@ template <typename F>
 concept HasWork = requires(F &files) {
   { files.Work() } -> std::same_as<Done>;
 };
-
-// Whether one thread is to run all of the file system's code, so that it needs
-// no locks against itself: `static constexpr bool kOneThread = true;`.
-// Coroutines still take turns at each co_await. The methods, the destructors of
-// nodes and open files, and whatever else the connection calls are then never
-// run at the same moment. It is slower where programs call from several CPUs.
-// While they call from one, the thread is bound to that CPU, and so is a thread
-// or a program that a method starts: it sets its own affinity
-// (sched_setaffinity(2)) or is started on the pool. Without it: false.
-template <typename F>
-concept HasOneThread = requires {
-  { F::kOneThread } -> std::same_as<const bool &>;
-};
-template <typename F>
-consteval bool WantsOneThread() {
-  if constexpr (HasOneThread<F>) return F::kOneThread;
-  return false;
-}
 
 // What a connection serves. `F::Node` is what it keeps for a node, and
 // `F::OpenFile` for a file or directory that a program has open: any types. A
@@ -649,7 +631,6 @@ concept FileSystem =
       requires HasForgotten<F> || !requires { &F::Forgotten; };
       requires HasForgetsFirst<F> || !requires { &F::ForgetsFirst; };
       requires HasWork<F> || !requires { &F::Work; };
-      requires HasOneThread<F> || !requires { &F::kOneThread; };
     };
 
 // Whether the methods of `F` are those that `names` has and no other of the
@@ -707,7 +688,6 @@ consteval bool ServesOnly(std::initializer_list<std::string_view> names) {
       {.name = "Forgotten", .served = HasForgotten<F>},
       {.name = "ForgetsFirst", .served = HasForgetsFirst<F>},
       {.name = "Work", .served = HasWork<F>},
-      {.name = "kOneThread", .served = WantsOneThread<F>()},
   });
   auto is_named = [&names](const Method &method) {
     return std::ranges::find(names, method.name) != names.end();
