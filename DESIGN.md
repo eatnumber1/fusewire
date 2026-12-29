@@ -686,6 +686,73 @@ and goes on beside the one above:
 The example uses each of the two when it is there. The benchmark measures it
 with and without passthrough.
 
+### Calls that block
+
+Not built yet. A create, an unlink and some lookups may wait for the disk, so a
+ring's thread has the pool make the call, and waits for its answer. On one CPU
+that is four switches for one request: the program, the ring's thread, the
+pool's, the ring's again, the program. A create, close and unlink on the example
+takes 533,000 instructions (Linux 7.3, emulated), and 379,000 if the ring's
+thread makes the calls. But then a slow disk holds up all requests of that CPU:
+beside a busy disk the longest stat took 15.6 ms, instead of 1.2.
+
+russ's design of 2026-12-29 has neither fault. The thread of the pool goes on
+with the request where it has made the call, and answers the kernel over a ring
+of its own. The kernel takes a reply from any ring, and the slot then belongs to
+that one, as the reply is also the wait for the next request. The kernel gives a
+request to the slot that was free last. So the next one comes straight to that
+thread, which may make the call itself, and nothing is handed over. The ring's
+thread still never blocks, and serves whatever finds no such thread free.
+
+A prototype on Linux 6.18.44, ext4 and 4 CPUs, in microseconds:
+
+| | Today | Prototype | libfuse |
+| --- | --- | --- | --- |
+| Create, close and unlink, one program | 91 | 65 | 55 |
+| The same, 4 programs at once | 215 | 128 | 96 |
+| The same, 32 programs at once | 216 | 139 | 96 |
+| `stat`, 32 programs at once | 3.6 | 3.5 | 2.8 |
+
+With 32 programs 37 requests of 300,000 moved, and the threads that had taken a
+slot served almost all others.
+
+What the prototype leaves out, and how it is to be:
+
+- **When a request moves.** Only from a call of the pool that is the one thing
+  its request waits for. With a `WhenAll` another part of it may still be on the
+  old ring, so the answer goes back there, as today. So does that of a call that
+  is made on a `co::Stack`: a C library may keep locks by thread.
+- **Interrupts.** A slot has one owner, the lane whose thread runs its
+  coroutine, and changes it under a lock that whoever interrupts takes too. An
+  interrupt goes to the owner that it finds there. One that came before the move
+  is seen by the new owner. A thread that is in a call sees it after that call,
+  as with the pool today. What can be cancelled while it waits, such as a read
+  of a pipe, goes through the ring on these threads too. This is a change of the
+  model in `formal/` first.
+- **The slots of the ring's thread.** One that has moved is no longer counted
+  there, and the thread adds another when it has none free, as it does today.
+- **Zero copy.** The kernel puts the pages of a request at the place in the
+  ring's table that the slot was registered with. So the new ring has a table
+  that is as large, and the slot keeps its place. The queue's pool of payloads
+  is memory of the process, and stays.
+- **The CPU.** The thread stays on the CPU of its queue. Elsewhere the kernel
+  has to wake another CPU for each request: 310 microseconds instead of 65. A
+  call that computes for long, such as a copy of a large range, goes to the pool
+  also from there.
+- **The end of a thread.** A thread that has a slot stays until the connection
+  ends. It could only give the slot back by closing its ring, and a request that
+  the kernel has just given to the slot would then fail with `ECANCELED`
+  (`fs/fuse/dev_uring.c:fuse_uring_send_in_task`, Linux v7.3). There are at most
+  as many as calls that ever blocked at once.
+- **State of a thread.** Two requests of one CPU may then run on two threads, so
+  what a `Lane` keeps without a lock needs one, or an owner. For a file system
+  nothing changes: its methods run on several threads today.
+
+**`kOneThread` goes.** russ, 2026-12-29: "I want it removed, and I want
+dircachefs to become multithreaded". A request of such a file system could not
+move. It stays until dircachefs no longer needs it, and requests stay on one
+thread there until then.
+
 ### Zero copy
 
 Built, and tested on Linux 7.3, but its speed is not measured yet. What this
