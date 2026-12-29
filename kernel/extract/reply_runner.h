@@ -45,6 +45,8 @@ inline constexpr int64_t kNumberBits = 64;
 inline constexpr std::string_view kRequest = "a request";
 // A pointer that is no error; what says more of it starts with this:
 inline constexpr std::string_view kNoError = "no error";
+// And whether it is one, where that is not known.
+inline constexpr std::string_view kIsError = "whether it is an error";
 // The two fields of a reply that tell what it gives, as they are loaded:
 inline constexpr std::string_view kNodeid = "@fuse_entry_out.nodeid";
 inline constexpr std::string_view kFh = "@fuse_open_out.fh";
@@ -264,10 +266,12 @@ class ReplyRunner : public PathRunner {
   }
   void Assigning(State &s, const clang::BinaryOperator *absl_nonnull e,
                  const Val &v) override;
-  Val Narrowed(State &s, const Val &v) override;
+  Val Narrowed(State &s, const Val &v, const clang::Expr &from) override;
 
   // Others have `given`, and may do with memory what they like.
   void GiveOthers(State &s, const std::vector<Val> &given) const;
+  // A path is about to know no longer what `base` has: a call may change it.
+  virtual void Losing(State & /*s*/, int /*base*/) const {}
   // The path is done with what the reply gave, as `what` says. `twice` is why
   // it is refused when it already was.
   void Ended(State &s, std::string_view what, std::string_view twice);

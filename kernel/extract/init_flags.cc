@@ -487,7 +487,7 @@ class InitRunner : public PathRunner {
               const Val &left, const Val &right) override {
     return Computed(s, e, v, left, right);
   }
-  Val Narrowed(State &s, const Val &v) override {
+  Val Narrowed(State &s, const Val &v, const Expr & /*from*/) override {
     std::string text = TextOf(s, v);
     return text.empty() ? Val{} : Known(s, absl::StrCat("narrow ", Part(text)));
   }

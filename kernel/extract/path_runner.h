@@ -80,6 +80,9 @@ class PathRunner {
   }
   // A variable's cleanup function runs.
   virtual void Cleanup(PathState &s, const clang::VarDecl &var) = 0;
+  // `s` comes to a block for the `times`th time in one run of its function. Who
+  // runs it may forget what it knows, so that states that differ in it are one.
+  virtual void Arrived(PathState & /*s*/, int /*times*/) {}
   // `e` is about to store `v`.
   virtual void Assigning(PathState & /*s*/,
                          const clang::BinaryOperator *absl_nonnull /*e*/,
@@ -98,7 +101,8 @@ class PathRunner {
     return std::nullopt;
   }
   // What is left of `v`, a number that is not known, in a type with fewer bits.
-  virtual PathValue Narrowed(PathState & /*s*/, const PathValue & /*v*/) {
+  virtual PathValue Narrowed(PathState & /*s*/, const PathValue & /*v*/,
+                             const clang::Expr & /*from*/) {
     return {};
   }
   // As Added, of an order between numbers that are not both known.

@@ -71,7 +71,8 @@ struct PathBase {
   bool dropped = false;  // the reference it was made with was, on this path
   bool in_file = false;  // it was stored in a file's private_data
   bool own = false;      // nobody else stores in this memory
-  int sent_by = -1;      // of what such an object sends, that object
+  bool was_read = false;  // on this path, which an error cannot be
+  int sent_by = -1;       // of what such an object sends, that object
   // Where in memory that others have it was loaded from, and the field.
   std::optional<PathCell> from = std::nullopt;
   // Or, where who runs it names memory, its name.

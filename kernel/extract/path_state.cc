@@ -145,7 +145,7 @@ std::string TextOf(const PathBase &b) {
   return absl::StrCat(
       absl::Hex(reinterpret_cast<uintptr_t>(b.var)), ",",
       BitsOf({b.nonzero, b.zeroed, b.allocated, b.counted, b.filled, b.empty,
-              b.ended, b.dropped, b.in_file, b.own}),
+              b.ended, b.dropped, b.in_file, b.own, b.was_read}),
       ",", b.at.value_or(-1), ",", b.first, ",", b.taken, ",", b.sent_by, ",",
       from.first, ",", from.second, ",", b.field, ",",
       absl::StrJoin(b.lost, " ",

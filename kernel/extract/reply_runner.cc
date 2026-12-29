@@ -65,7 +65,6 @@ constexpr int kMaxSteps = 1'000'000;
 constexpr std::string_view kWillBe = "will be ";
 constexpr std::string_view kReply = "the reply's ";
 // Whether a pointer, which is at `from`, is an error:
-constexpr std::string_view kIsError = "whether it is an error";
 // The bytes of a reply, which are not below 0:
 constexpr std::string_view kBytes = "bytes";
 // A value that the reply alone decides starts with this, and one that it
@@ -712,6 +711,7 @@ void ReplyRunner::GiveOthers(State &s, const std::vector<Val> &given) const {
   }
   for (int base : s.Give(given)) {
     if (!s.IsShared(base) && !stays(base)) {
+      Losing(s, base);
       s.Lose(base);
     }
   }
@@ -726,7 +726,7 @@ void ReplyRunner::GiveOthers(State &s, const std::vector<Val> &given) const {
 
 // --- Values.
 
-Val ReplyRunner::Narrowed(State &s, const Val &v) {
+Val ReplyRunner::Narrowed(State &s, const Val &v, const Expr & /*from*/) {
   // The number of an error fits any, and so does the length of a reply.
   if (v.kind == Kind::kError || SaidOf(s, v) == kBytes) {
     return v;

@@ -640,7 +640,7 @@ Val PathRunner::Cast(State &s, const clang::CastExpr *absl_nonnull e) {
       return v.kind == Kind::kInt || to_size == from_size || fits ||
                      (to_size > from_size && v.n == 0)
                  ? v
-                 : Narrowed(s, v);
+                 : Narrowed(s, v, *from);
     }
     case clang::CK_BitCast:
     case clang::CK_NoOp:
@@ -904,6 +904,7 @@ PathRunner::Outcomes PathRunner::Run(const FunctionDecl *absl_nonnull f,
   Enter(s, f, arguments);
   Outcomes outcomes;
   Rounds rounds;
+  absl::flat_hash_map<const clang::CFGBlock *, int> times;
   // With where each comes from, of `rounds`.
   std::vector<std::tuple<State, const clang::CFGBlock *, int>> work;
   work.emplace_back(std::move(s), &code.cfg->getEntry(), -1);
@@ -911,6 +912,9 @@ PathRunner::Outcomes PathRunner::Run(const FunctionDecl *absl_nonnull f,
     auto [state, block, from] = std::move(work.back());
     work.pop_back();
     Forget(state, code.live.at(block));
+    int &before = times[block];
+    before += static_cast<int>(code.in_loops.contains(block));
+    Arrived(state, before);
     state.Rename();
     auto [at, is_new] =
         rounds.Come(from, absl::StrCat(block->getBlockID(), " ", state.Key()));

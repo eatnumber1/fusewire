@@ -6,6 +6,7 @@
 #ifndef KERNEL_EXTRACT_PROGRAM_H_
 #define KERNEL_EXTRACT_PROGRAM_H_
 
+#include <array>
 #include <memory>
 #include <span>
 #include <string>
@@ -68,8 +69,12 @@ struct FuseFunction {
 
 class FuseProgram {
  public:
-  // `root` is the kernel's tree, which the units' files are named in.
-  FuseProgram(std::span<clang::ASTContext *const> units, std::string_view root);
+  static constexpr std::array<std::string_view, 1> kFuseFiles = {"fs/fuse/"};
+
+  // `root` is the kernel's tree, which the units' files are named in. The
+  // functions are those in the files that begin with one of `within`.
+  FuseProgram(std::span<clang::ASTContext *const> units, std::string_view root,
+              std::span<const std::string_view> within = kFuseFiles);
 
   // The file of `d`, in the kernel's tree.
   std::string FileOf(const clang::Decl *absl_nonnull d) const;

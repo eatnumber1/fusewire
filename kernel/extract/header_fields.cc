@@ -272,7 +272,7 @@ class LengthRunner : private PathRunner {
   void Cleanup(State & /*s*/, const clang::VarDecl & /*var*/) override {}
   std::optional<Val> Added(State &s, clang::BinaryOperatorKind op,
                            const Val &left, const Val &right) override;
-  Val Narrowed(State &s, const Val &v) override {
+  Val Narrowed(State &s, const Val &v, const Expr & /*from*/) override {
     std::optional<Total> sum = SumOf(s, v);
     return sum.has_value() && v.kind == Kind::kPointer
                ? s.New({.from = s.bases.at(v.base).from,

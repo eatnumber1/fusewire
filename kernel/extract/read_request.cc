@@ -186,7 +186,7 @@ class ReadRunner : private PathRunner {
     GiveOthers(s, {});
   }
   // What a call returned stays that.
-  Val Narrowed(State &s, const Val &v) override {
+  Val Narrowed(State &s, const Val &v, const Expr & /*from*/) override {
     return v.kind == Kind::kPointer && s.bases.at(v.base).field == kResult
                ? s.New({.field = std::string(kResult)})
                : Val{};
