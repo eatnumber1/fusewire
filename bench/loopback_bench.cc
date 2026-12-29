@@ -1,24 +1,28 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // How fast is a file system on fusewire? This runs the same operations on one
-// directory in three ways: on the directory itself ("source"), through
-// //examples/loopback ("fusewire"), and through passthrough_hp, libfuse's
-// high-performance example ("libfuse"), which serves over io_uring too.
+// directory in five ways: on the directory itself ("source"), through the
+// loopback file system of //examples/loopback, and through passthrough_hp,
+// libfuse's high-performance example, which serves over io_uring too. Each of
+// the two serves once with FUSE passthrough ("fusewire_passthrough",
+// "libfuse_passthrough"), with which the kernel reads and writes without the
+// server, and once without ("fusewire", "libfuse").
 //
-//   loopback_bench LOOPBACK PASSTHROUGH_HP DIRECTORY [--benchmark_...]
+//   loopback_bench LOOPBACK LOOPBACK_BY_SERVER PASSTHROUGH_HP DIRECTORY
+//       [--benchmark_...]
 //
 // It makes its files in a new directory in DIRECTORY, and removes them. It runs
 // as root on a machine with /sys/module/fuse/parameters/enable_uring on.
 // README.md says how to compare two servers with it.
 //
-// Every operation reaches the server: neither lets the kernel keep attributes
-// or names, and reads and writes pass the kernel's cache by (O_DIRECT). What
-// they reach in the source is in memory. FUSE passthrough, with which the
-// kernel reads and writes without the server, is off in libfuse's.
+// Without passthrough every operation reaches the server: neither lets the
+// kernel keep attributes or names, and reads and writes pass the kernel's cache
+// by (O_DIRECT). What they reach in the source is in memory.
 
 #include <benchmark/benchmark.h>
 #include <fcntl.h>
 #include <linux/stat.h>
 #include <sched.h>
+#include <sys/mman.h>
 #include <sys/types.h>
 #include <unistd.h>
 
@@ -29,10 +33,12 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
 #include <memory>
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "absl/base/nullability.h"
@@ -42,6 +48,7 @@
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_format.h"
+#include "bedrock/backing_syscalls.h"
 #include "bedrock/fd.h"
 #include "bedrock/proc_file.h"
 #include "bedrock/span_of.h"
@@ -82,8 +89,8 @@ constexpr size_t kFileBytes = 16 * kMiB;
 struct Subject {
   std::string name;
   std::string directory;
-  // Of a file for reads and writes: O_DIRECT on a mount, so that every request
-  // reaches the server, and none on the source, where it would read the disk.
+  // Of a file for reads and writes: O_DIRECT where a server gets them, so that
+  // it gets each. None where the source does, which would read the disk.
   int transfer_flags = 0;
 };
 
@@ -286,16 +293,22 @@ void RegisterAll(const std::vector<Subject> &subjects, const Cpus &cpus) {
 struct Place {
   std::string source;
   std::string fusewire;
+  std::string fusewire_passthrough;
   std::string libfuse;
+  std::string libfuse_passthrough;
 };
 
 // Makes them in `root`, and a file in the source for each of `threads`.
 absl::StatusOr<Place> MakePlace(std::string_view root, size_t threads) {
-  Place place = {.source = absl::StrCat(root, "/source"),
-                 .fusewire = absl::StrCat(root, "/fusewire"),
-                 .libfuse = absl::StrCat(root, "/libfuse")};
+  Place place = {
+      .source = absl::StrCat(root, "/source"),
+      .fusewire = absl::StrCat(root, "/fusewire"),
+      .fusewire_passthrough = absl::StrCat(root, "/fusewire_passthrough"),
+      .libfuse = absl::StrCat(root, "/libfuse"),
+      .libfuse_passthrough = absl::StrCat(root, "/libfuse_passthrough")};
   for (const std::string &directory :
-       {place.source, place.fusewire, place.libfuse}) {
+       {place.source, place.fusewire, place.fusewire_passthrough, place.libfuse,
+        place.libfuse_passthrough}) {
     RETURN_IF_ERROR(syscalls::mkdir(directory, kDirectoryMode));
   }
   std::string contents(kFileBytes, 'x');
@@ -309,12 +322,12 @@ absl::StatusOr<Place> MakePlace(std::string_view root, size_t threads) {
 using Server = std::unique_ptr<dcfs::DaemonMount> absl_nonnull;
 
 absl::StatusOr<Server> StartFusewire(const std::string &program,
-                                     const Place &place) {
-  return dcfs::DaemonMount::Start(
-      {.program = program,
-       .argv = {"loopback", place.source, place.fusewire},
-       .type = "fuse.loopback",
-       .mountpoint = place.fusewire});
+                                     const std::string &source,
+                                     const std::string &mountpoint) {
+  return dcfs::DaemonMount::Start({.program = program,
+                                   .argv = {"loopback", source, mountpoint},
+                                   .type = "fuse.loopback",
+                                   .mountpoint = mountpoint});
 }
 
 // Whether the process `pid` has a thread that serves a ring, as libfuse calls
@@ -332,15 +345,18 @@ absl::StatusOr<bool> HasRingThread(pid_t pid) {
 }
 
 absl::StatusOr<Server> StartLibfuse(const std::string &program,
-                                    const Place &place) {
+                                    const std::string &source,
+                                    const std::string &mountpoint,
+                                    bool passthrough) {
+  std::vector<std::string> argv = {"passthrough_hp", "--foreground",
+                                   "--nocache"};
+  if (!passthrough) argv.emplace_back("--nopassthrough");
+  argv.insert(argv.end(), {"-o", "io_uring", source, mountpoint});
   ASSIGN_OR_RETURN(Server server,
-                   dcfs::DaemonMount::Start(
-                       {.program = program,
-                        .argv = {"passthrough_hp", "--foreground", "--nocache",
-                                 "--nopassthrough", "-o", "io_uring",
-                                 place.source, place.libfuse},
-                        .type = "fuse",
-                        .mountpoint = place.libfuse}));
+                   dcfs::DaemonMount::Start({.program = program,
+                                             .argv = std::move(argv),
+                                             .type = "fuse",
+                                             .mountpoint = mountpoint}));
   ASSIGN_OR_RETURN(pid_t pid, server->Running());
   ASSIGN_OR_RETURN(bool ring, HasRingThread(pid));
   if (!ring) {
@@ -363,6 +379,32 @@ absl::Status RequireExtendedAttributes(const Subject &subject) {
          << subject.name << " has no extended attributes: " << got;
 }
 
+// Whether the kernel reads the files of `subject` in the source `source` by
+// itself: then a mapping has the source's own pages. A server whose files the
+// kernel does not take, such as those of an overlayfs, serves them without
+// saying so, and what is measured would be the kernel's cache of the mount.
+absl::Status RequirePassthrough(const Subject &subject, const Subject &source) {
+  constexpr char kBefore = 'x';
+  constexpr char kAfter = 'y';
+  ASSIGN_OR_RETURN(FileDescriptor direct,
+                   syscalls::open(FileOf(source, 0), O_RDWR));
+  ASSIGN_OR_RETURN(FileDescriptor file,
+                   syscalls::open(FileOf(subject, 0), O_RDWR));
+  RETURN_IF_ERROR(bedrock::BackingPwrite(direct, &kBefore, 1, 0).status());
+  ASSIGN_OR_RETURN(void *mapped,
+                   syscalls::mmap(nullptr, 1, PROT_READ, MAP_SHARED, file, 0));
+  absl::Cleanup unmap = [mapped] {
+    bedrock::LogIfFailed(syscalls::munmap(mapped, 1), "a page is left mapped");
+  };
+  const volatile char &first = *static_cast<const volatile char *>(mapped);
+  char before = first;
+  RETURN_IF_ERROR(bedrock::BackingPwrite(direct, &kAfter, 1, 0).status());
+  char after = first;
+  if (before == kBefore && after == kAfter) return absl::OkStatus();
+  return bedrock::FailedPreconditionErrorBuilder()
+         << subject.name << " has no passthrough";
+}
+
 // A new directory in `parent`, as the mount table will name it.
 absl::StatusOr<std::string> MakeRoot(const std::string &parent) {
   ASSIGN_OR_RETURN(std::string real, syscalls::realpath(parent));
@@ -376,32 +418,55 @@ absl::StatusOr<std::string> MakeRoot(const std::string &parent) {
 
 absl::Status Run(std::span<const std::string> args) {
   // chosen: those that the usage names.
-  constexpr size_t kArgs = 3;
+  constexpr size_t kArgs = 4;
   if (args.size() != kArgs) {
     return bedrock::InvalidArgumentErrorBuilder()
-           << "wants LOOPBACK PASSTHROUGH_HP DIRECTORY";
+           << "wants LOOPBACK LOOPBACK_BY_SERVER PASSTHROUGH_HP DIRECTORY";
   }
+  const std::string &loopback = args[0];
+  const std::string &by_server = args[1];
+  const std::string &passthrough_hp = args[2];
   ASSIGN_OR_RETURN(Cpus cpus, fusewire::RingThreadsHere());
-  ASSIGN_OR_RETURN(std::string root, MakeRoot(args[2]));
+  ASSIGN_OR_RETURN(std::string root, MakeRoot(args.back()));
   absl::Cleanup remove = [&root] { bedrock::RemoveAll(root); };
   ASSIGN_OR_RETURN(Place place, MakePlace(root, cpus.size()));
-  ASSIGN_OR_RETURN(Server fusewire, StartFusewire(args[0], place));
-  ASSIGN_OR_RETURN(Server libfuse, StartLibfuse(args[1], place));
+  ASSIGN_OR_RETURN(Server fusewire,
+                   StartFusewire(by_server, place.source, place.fusewire));
+  ASSIGN_OR_RETURN(
+      Server fusewire_passthrough,
+      StartFusewire(loopback, place.source, place.fusewire_passthrough));
+  ASSIGN_OR_RETURN(Server libfuse,
+                   StartLibfuse(passthrough_hp, place.source, place.libfuse,
+                                /*passthrough=*/false));
+  ASSIGN_OR_RETURN(
+      Server libfuse_passthrough,
+      StartLibfuse(passthrough_hp, place.source, place.libfuse_passthrough,
+                   /*passthrough=*/true));
   std::vector<Subject> subjects = {
       {.name = "source", .directory = place.source},
       {.name = "fusewire",
        .directory = place.fusewire,
        .transfer_flags = O_DIRECT},
+      {.name = "fusewire_passthrough", .directory = place.fusewire_passthrough},
       {.name = "libfuse",
        .directory = place.libfuse,
-       .transfer_flags = O_DIRECT}};
+       .transfer_flags = O_DIRECT},
+      {.name = "libfuse_passthrough", .directory = place.libfuse_passthrough}};
   for (const Subject &subject : subjects) {
     RETURN_IF_ERROR(RequireExtendedAttributes(subject));
   }
+  for (const Subject &subject : subjects) {
+    if (!subject.name.ends_with("_passthrough")) continue;
+    RETURN_IF_ERROR(RequirePassthrough(subject, subjects.front()));
+  }
   RegisterAll(subjects, cpus);
   benchmark::RunSpecifiedBenchmarks();
-  RETURN_IF_ERROR(fusewire->Unmount());
-  return libfuse->Unmount();
+  for (const Server &server :
+       {std::cref(fusewire), std::cref(fusewire_passthrough),
+        std::cref(libfuse), std::cref(libfuse_passthrough)}) {
+    RETURN_IF_ERROR(server->Unmount());
+  }
+  return absl::OkStatus();
 }
 
 }  // namespace

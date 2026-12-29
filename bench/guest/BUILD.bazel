@@ -27,6 +27,7 @@ qemu_cc_test(
     kernel_series = "a guest test here declares its kernels itself",
     programs = {
         "loopback_bench": "//bench:loopback_bench",
+        "loopback_by_server": "//examples/loopback/by_server:loopback",
         "passthrough_hp": "@libfuse//:passthrough_hp",
     },
     # The address sanitizer ends passthrough_hp as it starts: libnuma frees what
@@ -35,7 +36,8 @@ qemu_cc_test(
     tags = ["libfuse"],
     deps = [
         "//fusewire:kernel_ring",
-        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:status_macros",
+        "@absl//absl/status:statusor",
         "@absl//absl/strings",
         "@bedrock//bedrock:whole_file",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
