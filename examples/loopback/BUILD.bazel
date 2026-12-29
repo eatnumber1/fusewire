@@ -72,6 +72,7 @@ cc_library(
         "@absl//absl/synchronization",
         "@absl//absl/time",
         "@bedrock//bedrock:blocking",
+        "@bedrock//bedrock:blocking_pool",
         "@bedrock//bedrock:dirents",
         "@bedrock//bedrock:span_of",
         "@bedrock//bedrock:status",
@@ -80,6 +81,7 @@ cc_library(
         "@bedrock//bedrock:thread",
         "@ringwork//ringwork:co",
         "@ringwork//ringwork:inbox",
+        "@ringwork//ringwork:io",
         "@ringwork//ringwork:status_macros",
         "@ringwork//ringwork:syscalls",
     ],
@@ -142,6 +144,22 @@ cc_test(
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "closer_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["closer_test.cc"],
+    deps = [
+        ":file_system",
+        "@absl//absl/base:nullability",
+        "@absl//absl/status:status_matchers",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
