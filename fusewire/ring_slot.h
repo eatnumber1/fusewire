@@ -86,9 +86,6 @@ class RequestServer : public SlotServer {
   // the connection, except for ECANCELED after its cancel. Without it: nothing.
   virtual co::Co<absl::Status> Work();
 
-  // Whether one thread is to make all of these calls.
-  virtual bool one_thread() const { return false; }
-
   // Whether it can serve a request whose data is in the pages of a program
   // (RingSlot::pages). The queues are then made for that where the kernel does
   // it: Linux 7.3 and CAP_SYS_ADMIN. Each has then at most as many slots as

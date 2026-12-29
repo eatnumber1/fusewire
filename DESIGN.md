@@ -173,15 +173,6 @@ request on the queue of the CPU that the program ran on. `PlanRingThreads` makes
 one thread for each CPU that the process may use, fixed to that CPU. The queue
 of any other CPU goes to the thread with the nearest number.
 
-A file system that says `kOneThread` has one thread for all of the queues, so
-that its code needs no locks against itself. dircachefs wants it, because its
-state is written for one thread. That thread is not fixed to a CPU, but follows
-the programs (`NearCallers`): once 16 requests in a row came from one CPU it is
-bound to that one, until others come. The kernel would otherwise wake it on
-another, idle CPU for each request. On the example loopback with one thread, 4
-CPUs and one program, that is 3.3 us instead of 26 for a getattr, and 18 instead
-of 113 for an open and close.
-
 A `RingSlot` is memory for one request at a time, and its reply is written over
 the request. Each slot has one coroutine, which hands the slot to the kernel,
 serves what comes, and replies. The reply and the wait for the next request are
@@ -336,9 +327,9 @@ A file system may have work that no request asks for, such as a sync at times of
 its own choosing, or the end that a signal asks for. It writes that as one
 coroutine, `Work`. The first thread runs it beside its requests from the start
 to the end of the connection. It waits for descriptors through the ring, and for
-requests by a `co::Event`. With `kOneThread` it therefore runs only between the
-steps of requests, and needs no lock. It does not wait until no request is half
-done: one that hangs would then stop it for ever.
+requests by a `co::Event`. Other requests run at the same moment, on other
+threads. It does not wait until no request is half done: one that hangs would
+then stop it for ever.
 
 What it fails with ends the connection, and `Serve` returns that. dircachefs
 needs this for a cache whose disk has failed.
@@ -602,6 +593,8 @@ dircachefs will be the first real user. Its move is planned and has not started.
 What the ring server lacks for it is not all known until it is tried. These are
 the differences that the code shows:
 
+- **Threads.** Its state is written for one thread, and a file system's methods
+  run on one for each CPU. It gets its locks first.
 - **`Killed`.** The removed loop could say whether a signal ends the
   program. The ring server only cancels.
 - **Notices that take locks.** They need a queue, and a thread that serves no

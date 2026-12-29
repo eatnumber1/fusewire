@@ -19,7 +19,6 @@
 #include "absl/algorithm/container.h"
 #include "absl/base/nullability.h"
 #include "absl/base/thread_annotations.h"
-#include "absl/container/fixed_array.h"
 #include "absl/debugging/leak_check.h"
 #include "absl/functional/function_ref.h"
 #include "absl/log/log.h"
@@ -34,7 +33,6 @@
 #include "bedrock/syscalls.h"
 #include "bedrock/thread.h"
 #include "fusewire/device_messages.h"
-#include "fusewire/near_callers.h"
 #include "fusewire/own_requests.h"
 #include "fusewire/payload_pool.h"
 #include "fusewire/ring_slot.h"
@@ -54,17 +52,11 @@ namespace {
 constexpr unsigned kRingEntries = 256;
 
 // Has `own` answer its requests of one queue, and `others` serve the rest. Sets
-// `none_free` when all slots of the queue serve one, and notes each in
-// `callers`. All four outlive this.
+// `none_free` when all slots of the queue serve one. All three outlive this.
 class OwnFirst final : public SlotServer {
  public:
-  OwnFirst(uint16_t queue, OwnRequests &own, AfterForgets &others,
-           bool &none_free, NearCallers &callers)
-      : queue_(queue),
-        own_(own),
-        others_(others),
-        none_free_(none_free),
-        callers_(callers) {}
+  OwnFirst(OwnRequests &own, AfterForgets &others, bool &none_free)
+      : own_(own), others_(others), none_free_(none_free) {}
   OwnFirst(const OwnFirst &) = delete;
   OwnFirst &operator=(const OwnFirst &) = delete;
   OwnFirst(OwnFirst &&) = delete;
@@ -74,7 +66,6 @@ class OwnFirst final : public SlotServer {
   // No coroutine, so that a request costs no other than the server's.
   [[clang::coro_wrapper]] co::Co<absl::StatusOr<size_t>> Serve(
       RingSlot &slot) override {
-    callers_.Note(queue_);
     ++serving_;
     if (AllServe()) none_free_ = true;
     return own_.IsOurs(slot.header()) ? OwnRequests::Answer(slot)
@@ -88,11 +79,9 @@ class OwnFirst final : public SlotServer {
   bool AllServe() const { return serving_ == slots_; }
 
  private:
-  const uint16_t queue_;
   OwnRequests &own_;
   AfterForgets &others_;
   bool &none_free_;
-  NearCallers &callers_;
   size_t slots_ = 0;
   size_t serving_ = 0;
 };
@@ -209,12 +198,11 @@ void ReportOnce(absl::FunctionRef<void(const absl::Status &)> on_failure,
 class RingServer::Lane {
  public:
   // `thread` is the number of its thread in `messages`, and `mount` is
-  // OwnRequests'. `stays` is whether the thread stays on one CPU.
+  // OwnRequests'.
   Lane(RequestServer &server, DeviceMessages &messages, size_t thread,
-       dev_t mount, bool stays)
+       dev_t mount)
       : messages_(messages),
         thread_(thread),
-        stays_(stays),
         in_order_(server, messages, thread),
         requests_(mount) {}
 
@@ -230,7 +218,7 @@ class RingServer::Lane {
 
   // Has this serve `queue`. Before AddFirstSlots.
   void Add(uint16_t queue) {
-    queues_.emplace_back(queue, requests_, in_order_, look_, callers_);
+    queues_.emplace_back(queue, requests_, in_order_, look_);
   }
 
   // Readies its queues for zero copy, as many as the kernel lets and the ring
@@ -321,10 +309,6 @@ class RingServer::Lane {
                          "a wake of a ring's thread");
   }
   absl::Status RunOnce() { return ring_->RunOnce(); }
-  // Has a thread that may move run where its requests come from.
-  void FollowCallers() {
-    if (!stays_) callers_.Follow();
-  }
 
   // Has the thread interrupt the request `unique` if it has it. From any
   // thread.
@@ -401,8 +385,8 @@ class RingServer::Lane {
   struct Queue {
     // OwnFirst's.
     Queue(uint16_t queue, OwnRequests &own, AfterForgets &others,
-          bool &none_free, NearCallers &callers)
-        : number(queue), server(queue, own, others, none_free, callers) {}
+          bool &none_free)
+        : number(queue), server(own, others, none_free) {}
 
     uint16_t number;
     OwnFirst server;
@@ -442,9 +426,8 @@ class RingServer::Lane {
   // Has a free slot of `queue` take a request that found none.
   void TakeWaiting(const Queue &queue, const bedrock::FileDescriptor &device) {
     // The cheap way needs a regular file, and the kernel puts what it asks for
-    // on the queue of this CPU. A thread that may move could be on another one
-    // by then.
-    if (stays_ && sched_getcpu() == queue.number) {
+    // on the queue of this CPU.
+    if (sched_getcpu() == queue.number) {
       for (const std::unique_ptr<Served> &slot : queue.slots) {
         if (slot->slot.serving() &&
             TakeWaitingRequest(device, slot->slot.header().nodeid, taken_++)
@@ -475,7 +458,6 @@ class RingServer::Lane {
 
   DeviceMessages &messages_;
   const size_t thread_;
-  const bool stays_;
   AfterForgets in_order_;
   // The queues are this thread's, so what it asks for comes to it.
   OwnRequests requests_;
@@ -486,7 +468,6 @@ class RingServer::Lane {
   std::optional<co::PoolIo> blocking_;
   absl_nullable std::unique_ptr<co::Ring> ring_;
   SlotEnds ends_;
-  NearCallers callers_;
   // Whether AddFreeSlots has to look at the queues: a slot was the last free
   // one, or was added.
   bool look_ = false;
@@ -526,28 +507,16 @@ absl::Status RingServer::Start(std::span<const RingThread> plan) {
   return WaitForStart();
 }
 
-absl::Status RingServer::StartOne(uint16_t queues) {
-  RETURN_IF_ERROR(Open(1));
-  absl::FixedArray<uint16_t> all(queues);
-  absl::c_iota(all, uint16_t{0});
-  RETURN_IF_ERROR(StartThread(all, /*number=*/0, /*cpu=*/std::nullopt));
-  return WaitForStart();
-}
-
 absl::Status RingServer::StartThread(std::span<const uint16_t> queues,
-                                     size_t number, std::optional<int> cpu) {
+                                     size_t number, int cpu) {
   {
     absl::MutexLock lock(mutex_);
     ++starting_;
   }
-  bedrock::Thread::Options options = {.name = "fuse"};
-  if (cpu.has_value()) {
-    options = {.name = absl::StrCat("fuse-", *cpu), .affinity = OnlyCpu(*cpu)};
-  }
+  bedrock::Thread::Options options = {.name = absl::StrCat("fuse-", cpu),
+                                      .affinity = OnlyCpu(cpu)};
   absl::StatusOr<bedrock::Thread> started = bedrock::Thread::Start(
-      std::move(options), [this, queues, number, stays = cpu.has_value()] {
-        Run(queues, number, stays);
-      });
+      std::move(options), [this, queues, number] { Run(queues, number); });
   if (!started.ok()) {
     Started(started.status());
     return started.status();
@@ -586,9 +555,8 @@ void RingServer::CancelAll() {
   for (Lane *lane : lanes_) lane->CancelAll();
 }
 
-void RingServer::Run(std::span<const uint16_t> queues, size_t number,
-                     bool stays) {
-  auto lane = std::make_unique<Lane>(server_, messages_, number, mount_, stays);
+void RingServer::Run(std::span<const uint16_t> queues, size_t number) {
+  auto lane = std::make_unique<Lane>(server_, messages_, number, mount_);
   if (absl::Status opened = lane->Open(pool_); !opened.ok()) {
     Started(opened);
     return;
@@ -649,7 +617,6 @@ absl::Status RingServer::RunToEnd(Lane &lane, bool reported) {
     if (lane.MetTheEnd() && !std::exchange(ended, true)) CancelAll();
     if (lane.AllEnded()) return absl::OkStatus();
     lane.AddFreeSlots(device_, payload_.bytes);
-    lane.FollowCallers();
     if (absl::Status ran = lane.RunOnce(); !ran.ok()) {
       if (!reported) on_failure_(ran);
       return ran;

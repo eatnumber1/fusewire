@@ -100,7 +100,6 @@ class FileSystemServer final : public RequestServer {
       return RequestServer::Work();
     }
   }
-  bool one_thread() const override { return WantsOneThread<F>(); }
   bool zero_copy() const override { return TakesTransfers<F>(); }
   bool ForgetsFirst(const RingSlot &slot) const override {
     if constexpr (HasForgetsFirst<F>) {

@@ -1430,21 +1430,13 @@ struct WrongResult : LeastFiles {
 };
 static_assert(!FileSystem<WrongResult>);
 
-struct WrongOneThread : LeastFiles {
-  static constexpr int kOneThread = 1;
-};
-static_assert(!FileSystem<WrongOneThread>);
 struct WorkingFiles : LeastFiles {
   static co::Co<absl::Status> Work() {
     co_return bedrock::ErrnoToStatus(EUCLEAN, "a disk's");
   }
 };
-struct OneThreadFiles : LeastFiles {
-  static constexpr bool kOneThread = true;
-};
 
 static_assert(ServesOnly<LeastFiles>({"Lookup", "Getattr"}));
-static_assert(ServesOnly<OneThreadFiles>({"Lookup", "Getattr", "kOneThread"}));
 static_assert(ServesOnly<WorkingFiles>({"Lookup", "Getattr", "Work"}));
 static_assert(!ServesOnly<LeastFiles>({"Lookup", "Getattr", "Open"}));
 static_assert(!ServesOnly<LeastFiles>({"Lookup", "Getattr", "Opne"}));
@@ -1686,15 +1678,6 @@ TEST(FileSystemServerTest, ZeroCopyIsForAFileSystemThatTakesTransfers) {
   EXPECT_FALSE(FileSystemServer(all, root).zero_copy());
   TransferFiles transfers;
   EXPECT_TRUE(FileSystemServer(transfers, root).zero_copy());
-}
-
-// No proof tried: a proof of a constant would repeat it.
-TEST(FileSystemServerTest, TheFileSystemSaysWhetherItWantsOneThread) {
-  FakeNode root(FUSE_ROOT_ID);
-  LeastFiles least;
-  EXPECT_FALSE(FileSystemServer(least, root).one_thread());
-  OneThreadFiles one;
-  EXPECT_TRUE(FileSystemServer(one, root).one_thread());
 }
 
 // What the work of an `F` ends with, which does not wait.

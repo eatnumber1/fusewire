@@ -24,8 +24,7 @@
 
 namespace fusewire {
 
-// Serves a mount with a ring on each CPU that the caller may run on, or with
-// one for all of them (RequestServer::one_thread):
+// Serves a mount with a ring on each CPU that the caller may run on:
 //
 //   RETURN_IF_ERROR(RequireKernelRing());
 //   ... opens /dev/fuse as `device`, and mounts it at `mountpoint` ...
@@ -43,8 +42,8 @@ class Connection {
  public:
   // Answers INIT with what `choose` returns (AnswerInit), and returns when the
   // kernel can send requests for every CPU. `server` answers them, on several
-  // threads at once unless it says one_thread(), and `pool` carries out what a
-  // ring cannot (RingServer). They and `device` outlive the connection.
+  // threads at once, and `pool` carries out what a ring cannot (RingServer).
+  // They and `device` outlive the connection.
   //
   // After an error the connection has ended, or ends when `device` is closed.
   static absl::StatusOr<absl_nonnull std::unique_ptr<Connection>> Start(
