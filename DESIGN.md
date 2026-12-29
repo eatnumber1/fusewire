@@ -173,6 +173,12 @@ request on the queue of the CPU that the program ran on. `PlanRingThreads` makes
 one thread for each CPU that the process may use, fixed to that CPU. The queue
 of any other CPU goes to the thread with the nearest number.
 
+A CPU may go offline and come back. The kernel then has its thread run on any
+CPU, and does not undo that. So a thread that wakes on another CPU than its own
+binds itself again, if it can. Without that a `stat` from the CPU took 80 us
+instead of 10 once it was back (Linux 6.18.44, 4 CPUs). The queue of a CPU that
+was offline at the start keeps the thread that it got then.
+
 A `RingSlot` is memory for one request at a time, and its reply is written over
 the request. Each slot has one coroutine, which hands the slot to the kernel,
 serves what comes, and replies. The reply and the wait for the next request are
