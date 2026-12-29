@@ -11,12 +11,15 @@
 #include <optional>
 #include <utility>
 
+#include "absl/base/call_once.h"
 #include "absl/base/nullability.h"
+#include "absl/log/log.h"
 #include "absl/memory/memory.h"
 #include "absl/status/status_macros.h"
 #include "absl/status/statusor.h"
 #include "absl/synchronization/mutex.h"
 #include "absl/time/time.h"
+#include "bedrock/blocking.h"
 #include "bedrock/fd.h"
 #include "bedrock/status.h"
 #include "bedrock/syscalls.h"
@@ -35,7 +38,32 @@ constexpr uint64_t kRoot = 1;
 
 }  // namespace
 
-SourceNode::~SourceNode() { nodes_.Drop(identity_, std::move(fd_)); }
+SourceNode::~SourceNode() {
+  // First: the last descriptor of an object is closer_'s to close.
+  backing_.reset();
+  nodes_.Drop(identity_, std::move(fd_));
+}
+
+std::optional<int32_t> SourceNode::BackingId() {
+  const FileDescriptor *device = nodes_.passthrough_;
+  if (device == nullptr) return std::nullopt;
+  bedrock::BlockOnPurpose(
+      "it waits at most for another thread that makes the same quick call",
+      [&] { absl::call_once(backed_, [&] { Back(*device); }); });
+  if (!backing_.has_value()) return std::nullopt;
+  return backing_->id();
+}
+
+void SourceNode::Back(const FileDescriptor &device) {
+  absl::StatusOr<fusewire::BackingFile> backing =
+      fusewire::BackingFile::Of(device, fd_);
+  if (backing.ok()) {
+    backing_.emplace(*std::move(backing));
+  } else {
+    LOG_FIRST_N(INFO, 1) << "Not every file is read and written by the kernel: "
+                         << backing.status();
+  }
+}
 
 absl::StatusOr<absl_nonnull std::unique_ptr<SourceNodes>> SourceNodes::Of(
     FileDescriptor root, std::optional<SourceHandles> handles, Closer &closer) {

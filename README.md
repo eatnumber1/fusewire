@@ -26,6 +26,7 @@ as they are, and what is missing.
 | `caller` | Who sent a request: its caller's credentials, from the request and `/proc` |
 | `proc_dir` | What `/proc` says of the thread that sent a request |
 | `init_choice` | What a file system answers to `FUSE_INIT` |
+| `backing_file` | A file that the kernel reads and writes itself, without the server (passthrough) |
 | `init_answer` | The answer to the kernel's INIT, which grants FUSE over io_uring |
 | `fuse_mount` | The data of the `mount(2)` of a FUSE file system |
 | `kernel_ring` | Whether the kernel has FUSE over io_uring and it is turned on |
@@ -106,6 +107,10 @@ it: `loopback.cc` has the requests. Both programs mount, serve and end with
 echo 1 >/sys/module/fuse/parameters/enable_uring
 bazel run //examples/loopback -- /srv/source /mnt
 ```
+
+The kernel reads and writes its files without asking the server, where it can.
+This has [a limitation](DESIGN.md#passthrough) for a file that is made setuid in
+the source itself while a user has it open for writing through the mount.
 
 The package `guest` in each has its tests, in guests with Linux 6.14 to 6.18 and
 7.3; `//examples/loopback`'s start at 6.17.

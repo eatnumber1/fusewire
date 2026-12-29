@@ -11,6 +11,7 @@
 #include <string>
 #include <utility>
 
+#include "absl/base/call_once.h"
 #include "absl/base/nullability.h"
 #include "absl/base/thread_annotations.h"
 #include "absl/status/statusor.h"
@@ -19,6 +20,7 @@
 #include "bedrock/steady_map.h"
 #include "examples/loopback/closer.h"
 #include "examples/loopback/source_handles.h"
+#include "fusewire/backing_file.h"
 #include "fusewire/file_system.h"
 #include "fusewire/node_ref.h"
 #include "ringwork/inbox.h"
@@ -63,13 +65,21 @@ class SourceNode final {
   const Identity &identity() const { return identity_; }
   uint64_t id() const { return id_; }
   uint32_t generation() const { return generation_; }
+  // What an open of this regular file gives as Opened::backing_id. The same
+  // each time, as the kernel wants of opens that last at the same time.
+  std::optional<int32_t> BackingId();
 
  private:
+  void Back(const bedrock::FileDescriptor &device);
+
   SourceNodes &nodes_;
   bedrock::FileDescriptor fd_;
   const Identity identity_;
   const uint64_t id_;
   const uint32_t generation_;
+  absl::once_flag backed_;
+  // Made by the first BackingId, if the kernel takes the file.
+  std::optional<fusewire::BackingFile> backing_;
 };
 
 // The objects that the kernel can name, each once: two names of a file lead to
@@ -87,6 +97,13 @@ class SourceNodes {
   SourceNodes(SourceNodes &&) = delete;
   SourceNodes &operator=(SourceNodes &&) = delete;
   ~SourceNodes() = default;
+
+  // Has the kernel read and write the files that are opened from now on itself,
+  // where it can. `device` is the FUSE device, whose kernel granted
+  // kPassthrough, and outlives this. Before a request is served.
+  void LetKernelRead(const bedrock::FileDescriptor &device) {
+    passthrough_ = &device;
+  }
 
   // The node of the served directory.
   SourceNode &root() { return root_; }
@@ -132,6 +149,8 @@ class SourceNodes {
   const dev_t device_;  // the root's
   const std::optional<SourceHandles> handles_;
   Closer &closer_;
+  // The FUSE device, or null without passthrough.
+  const bedrock::FileDescriptor *absl_nullable passthrough_ = nullptr;
   absl::Mutex mutex_;
   // All but the root.
   bedrock::SteadyMap<Identity, std::weak_ptr<SourceNode>> by_identity_

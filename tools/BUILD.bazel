@@ -14,6 +14,7 @@ style_checks_test(
         "//examples/hello:style_findings",
         "//examples/hello/guest:style_findings",
         "//examples/loopback:style_findings",
+        "//examples/loopback/by_server:style_findings",
         "//examples/loopback/guest:style_findings",
         "//examples/loopback/suites:style_findings",
         "//fusewire:style_findings",

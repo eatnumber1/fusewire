@@ -8,10 +8,13 @@
 #include <unistd.h>
 
 #include <cstddef>
+#include <cstdio>
 #include <cstdlib>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 
 #include "absl/base/nullability.h"
@@ -19,6 +22,8 @@
 #include "absl/status/status_macros.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/numbers.h"
+#include "absl/strings/str_format.h"
+#include "absl/types/optional_ref.h"
 #include "bedrock/fd.h"
 #include "bedrock/fork_split.h"
 #include "bedrock/proc_file.h"
@@ -108,7 +113,8 @@ absl::Status RaiseFileLimit() {
 absl::Status ServeSource(const MountRequest &request,
                          const FileDescriptor &device, FileDescriptor source,
                          std::optional<SourceHandles> handles,
-                         std::optional<FileDescriptor> parent) {
+                         std::optional<FileDescriptor> parent,
+                         Transfers transfers) {
   RETURN_IF_ERROR(RaiseFileLimit());
   ASSIGN_OR_RETURN(FileDescriptor stop, examples::BlockTerminationSignals());
   ASSIGN_OR_RETURN(absl_nonnull std::unique_ptr<Closer> closer,
@@ -116,7 +122,11 @@ absl::Status ServeSource(const MountRequest &request,
   ASSIGN_OR_RETURN(
       absl_nonnull std::unique_ptr<SourceNodes> nodes,
       SourceNodes::Of(std::move(source), std::move(handles), *closer));
-  Loopback file_system(*nodes, *closer);
+  absl::optional_ref<const FileDescriptor> passthrough =
+      transfers == Transfers::kKernel
+          ? absl::optional_ref<const FileDescriptor>(device)
+          : std::nullopt;
+  Loopback file_system(*nodes, *closer, passthrough);
   fusewire::FileSystemServer server(file_system, nodes->root());
   return examples::ServeMount(
       {.name = request.name,
@@ -136,7 +146,7 @@ absl::Status ServeSource(const MountRequest &request,
 
 }  // namespace
 
-absl::Status Serve(const MountRequest &request) {
+absl::Status Serve(const MountRequest &request, Transfers transfers) {
   if ((request.flags & MS_REMOUNT) != 0) {
     return syscalls::mount(request.name.c_str(), request.mountpoint, kType,
                            request.flags, /*data=*/"");
@@ -154,7 +164,16 @@ absl::Status Serve(const MountRequest &request) {
     ASSIGN_OR_RETURN(parent, GoToBackground());
   }
   return ServeSource(request, device, std::move(source), std::move(handles),
-                     std::move(parent));
+                     std::move(parent), transfers);
+}
+
+int RunProgram(std::span<const std::string_view> args, Transfers transfers) {
+  absl::StatusOr<MountRequest> request = ParseCommandLine(args);
+  absl::Status served =
+      request.ok() ? Serve(*request, transfers) : request.status();
+  if (served.ok()) return EXIT_SUCCESS;
+  absl::FPrintF(stderr, "loopback: %v\n", served);
+  return EXIT_FAILURE;
 }
 
 }  // namespace loopback

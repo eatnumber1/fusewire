@@ -102,14 +102,17 @@ AttrReply AttrOf(const struct stat &st) {
   return {.attr = st, .timeout = absl::ZeroDuration()};
 }
 
-Opened OpenedOf(FileDescriptor fd, uint32_t flags, bool local) {
+// With a `backing_id` the kernel reads and writes the file itself.
+Opened OpenedOf(FileDescriptor fd, uint32_t flags, bool local,
+                std::optional<int32_t> backing_id) {
   auto file = std::make_unique<SourceFile>(std::move(fd), flags, local);
-  return {.file = std::move(file)};
+  return {.file = std::move(file), .backing_id = backing_id};
 }
 
 Created CreatedOf(NewFile made, uint32_t flags, bool local) {
+  std::optional<int32_t> backing_id = made.entry.node->BackingId();
   return {.entry = std::move(made.entry),
-          .open = OpenedOf(std::move(made.file), flags, local)};
+          .open = OpenedOf(std::move(made.file), flags, local, backing_id)};
 }
 
 // Opens `path`, the /proc link of an object of ext4, whose inode is in memory
@@ -128,8 +131,8 @@ absl::StatusOr<FileDescriptor> OpenFromMemory(const std::string &path,
 
 // Opens the object behind an O_PATH descriptor. `local`: it is on a file system
 // that opens from memory.
-co::Co<absl::StatusOr<Opened>> OpenNode(const SourceNode &node, bool local,
-                                        uint32_t flags) {
+co::Co<absl::StatusOr<FileDescriptor>> OpenNode(const SourceNode &node,
+                                                bool local, uint32_t flags) {
   // O_NOFOLLOW would refuse the link in /proc.
   int source_flags = SourceFlags(flags) & ~(O_NOFOLLOW | O_CREAT | O_EXCL);
   std::string path = bedrock::ProcFdPath(node.fd());
@@ -141,8 +144,7 @@ co::Co<absl::StatusOr<Opened>> OpenNode(const SourceNode &node, bool local,
     fd = co_await co::Shielded(
         ring::openat(bedrock::DirFd::kCwd, path, source_flags));
   }
-  if (!fd.ok()) co_return fd.status();
-  co_return OpenedOf(*std::move(fd), flags, local);
+  co_return fd;
 }
 
 absl::Status ChangeMode(const FileDescriptor &fd, mode_t mode) {
@@ -184,6 +186,8 @@ absl::StatusOr<dcfs::InitChoice> Loopback::Init(
     grants.Grant(flag);
   }
   if (nodes_.Lasting()) grants.Grant(kExportSupport);
+  bool passthrough = passthrough_.has_value() && grants.Grant(kPassthrough);
+  if (passthrough) nodes_.LetKernelRead(*passthrough_);
   // Without MAX_PAGES a request has 32 pages at most
   // (FUSE_DEFAULT_MAX_PAGES_PER_REQ).
   constexpr uint16_t kDefaultPages = 32;
@@ -200,7 +204,9 @@ absl::StatusOr<dcfs::InitChoice> Loopback::Init(
                  .max_background = kMaxBackground,
                  .max_write = pages * page_size,
                  .max_pages = max_pages ? pages : uint16_t{0},
-                 .time_gran = 1}};
+                 .time_gran = 1,
+                 // A source that is stacked on no other file system.
+                 .max_stack_depth = passthrough ? 1U : 0U}};
 }
 
 co::Co<absl::StatusOr<Entry>> Loopback::Lookup(
@@ -366,7 +372,11 @@ co::Co<absl::Status> Loopback::Removexattr(
 co::Co<absl::StatusOr<Opened>> Loopback::Open(
     const Header & /*header*/, SourceNode &node,
     const dcfs::OpenRequest &request) {
-  co_return co_await OpenNode(node, nodes_.OnLocalRoot(node), request.flags);
+  bool local = nodes_.OnLocalRoot(node);
+  absl::StatusOr<FileDescriptor> fd =
+      co_await OpenNode(node, local, request.flags);
+  if (!fd.ok()) co_return fd.status();
+  co_return OpenedOf(*std::move(fd), request.flags, local, node.BackingId());
 }
 
 co::Co<absl::StatusOr<Created>> Loopback::Create(
@@ -466,7 +476,11 @@ void Loopback::CloseFile(absl_nonnull std::unique_ptr<SourceFile> file) {
 co::Co<absl::StatusOr<Opened>> Loopback::Opendir(
     const Header & /*header*/, SourceNode &node,
     const dcfs::OpendirRequest &request) {
-  co_return co_await OpenNode(node, nodes_.OnLocalRoot(node), request.flags);
+  bool local = nodes_.OnLocalRoot(node);
+  absl::StatusOr<FileDescriptor> fd =
+      co_await OpenNode(node, local, request.flags);
+  if (!fd.ok()) co_return fd.status();
+  co_return OpenedOf(*std::move(fd), request.flags, local, std::nullopt);
 }
 
 co::Generator<fusewire::DirEntry> Loopback::Readdir(
