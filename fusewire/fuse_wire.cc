@@ -720,7 +720,7 @@ absl::StatusOr<RequestBody> DecodeBody(ArgReader &reader, uint32_t opcode) {
 }  // namespace
 
 WireTimeout ToWireTimeout(absl::Duration timeout) {
-  if (timeout < absl::ZeroDuration()) return {};
+  if (timeout <= absl::ZeroDuration()) return {};
   if (timeout == absl::InfiniteDuration()) {
     return {.seconds = std::numeric_limits<uint64_t>::max(),
             .nanoseconds = kLargestNanoseconds};
