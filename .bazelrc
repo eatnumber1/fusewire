@@ -132,10 +132,11 @@ import %workspace%/buildbuddy.bazelrc
 
 try-import %workspace%/user.bazelrc
 
-# `bazel coverage //...` measures the code of fusewire/, with clang's own
-# counters (source-based coverage), by the tests on the host and in guests.
+# `bazel coverage //...` measures the code of fusewire/ and kernel/, with
+# clang's own counters (source-based coverage), by the tests on the host and in
+# guests.
 coverage --combined_report=lcov
-coverage --instrumentation_filter=^//fusewire[/:]
+coverage --instrumentation_filter=^//(fusewire|kernel)[/:]
 # Without these two Bazel takes the counters for gcov's and finds none.
 coverage --experimental_use_llvm_covmap
 coverage --experimental_generate_llvm_lcov

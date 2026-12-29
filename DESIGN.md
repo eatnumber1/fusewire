@@ -516,7 +516,7 @@ The source says what a kernel can send. Tests in guests say what it does:
 | Threads, slots, interrupts, forgets and the end go right in every order | [Models](/formal/README.md) in TLA+, each shown to find mistakes that are planted | 2 threads, 3 requests; nothing compares a model with the code |
 | No coroutine of a ring thread computes for long | [`bounded_work_test`](/examples/loopback/BUILD.bazel) proves it of the loopback's optimized code; [`request_work_test`](/fusewire/request_work_test.cc) counts the work of a message with many forgets | The lines of [work.txt](/fusewire/work.txt), and of ringwork's, are taken for granted |
 | A request does not get dearer unseen | [`instruction_counts_test`](/fusewire/instruction_counts_test.cc) counts fusewire's own instructions for 12 kinds of request | Not the kernel's, and not the time |
-| The tests reach the code | CI's `coverage`, with a floor that only rises | `fusewire/` only |
+| The tests reach the code | CI's `coverage`, with a floor that only rises | `fusewire/` and `kernel/` only |
 
 The proofs are of functions without threads. **No proof is of the concurrency of
 the ring server.** The models are of its design. That the code does what they
