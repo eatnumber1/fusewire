@@ -56,6 +56,8 @@ actions:
       - run: bazel coverage --keep_going //fusewire/... || echo "FAILED coverage" | tee -a /tmp/failed
       - run: git show origin/main:fusewire/coverage_floor.txt >/tmp/old_floor && git ls-files >/tmp/sources
       - run: bazel run @bedrock//tools/coverage:coverage_floor -- "$(bazel info output_path)/_coverage/_coverage_report.dat" "$PWD/fusewire/coverage_floor.txt" /tmp/old_floor /tmp/sources || echo "FAILED coverage_floor" | tee -a /tmp/failed
+      # And each line and branch that the commits add or change.
+      - run: bazel run @bedrock//tools/coverage:diff_coverage -- --base=origin/main --lcov="$(bazel info output_path)/_coverage/_coverage_report.dat" --prefix=fusewire/ --namespace=fusewire --floor=fusewire/coverage_floor.txt --exemptions=fusewire/coverage_exempt_lines.md || echo "FAILED diff_coverage" | tee -a /tmp/failed
       # Every file against the shared rules.
       - run: bazel run @bedrock//checks:tree_checks || echo "FAILED tree_checks" | tee -a /tmp/failed
       # The commits as the queue will submit them. On main there are none.

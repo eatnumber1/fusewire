@@ -193,6 +193,11 @@ file. For a number that rises, the commit needs a line
 `fusewire/coverage_floor.txt`, if no test measures a file there, or if a change
 lowers the floor. When tests raise it, raise the floor to what the check prints.
 
+CI also fails for each line or branch of `fusewire/` that a commit adds or
+changes and no test runs ([the rule](https://github.com/eatnumber1/bedrock/blob/main/docs/rules/style/never-lower-coverage.md)).
+For one that no test can run, add a row to
+`fusewire/coverage_exempt_lines.md`.
+
 ## BuildBuddy
 
 `--config=remote` builds and tests on [BuildBuddy](https://app.buildbuddy.io).
