@@ -6,47 +6,39 @@
 #include <utility>
 
 #include "absl/base/nullability.h"
-#include "absl/base/thread_annotations.h"
 #include "absl/memory/memory.h"
 #include "absl/status/status_macros.h"
 #include "absl/status/statusor.h"
 #include "absl/synchronization/mutex.h"
+#include "bedrock/blocking_pool.h"
 #include "bedrock/fd.h"
-#include "bedrock/thread.h"
 
 namespace loopback {
 
 absl::StatusOr<absl_nonnull std::unique_ptr<Closer>> Closer::Create() {
-  auto closer = absl::WrapUnique(new Closer());
-  ASSIGN_OR_RETURN(
-      bedrock::Thread thread,
-      bedrock::Thread::Start({.name = "closer"},
-                             [self = closer.get()] { self->Run(); }));
-  closer->thread_.emplace(std::move(thread));
-  return closer;
-}
-
-Closer::~Closer() {
-  absl::MutexLock lock(mutex_);
-  ending_ = true;
+  ASSIGN_OR_RETURN(absl_nonnull std::unique_ptr<bedrock::BlockingPool> pool,
+                   bedrock::BlockingPool::Create("closer"));
+  return absl::WrapUnique(new Closer(std::move(pool)));
 }
 
 void Closer::Close(bedrock::FileDescriptor fd) {
-  absl::MutexLock lock(mutex_);
-  waiting_.push_back(std::move(fd));
+  {
+    absl::MutexLock lock(mutex_);
+    waiting_.push_back(std::move(fd));
+    if (std::exchange(closes_, true)) return;
+  }
+  // The call before has begun, and so is done with `work_`.
+  pool_->SubmitNear(work_.emplace([this] { CloseAll(); }).work);
 }
 
-void Closer::Run() {
+void Closer::CloseAll() {
   while (!Next().empty()) {
   }
 }
 
 std::list<bedrock::FileDescriptor> Closer::Next() {
   absl::MutexLock lock(mutex_);
-  auto due = [this]() ABSL_SHARED_LOCKS_REQUIRED(mutex_) {
-    return ending_ || !waiting_.empty();
-  };
-  mutex_.Await(absl::Condition(&due));
+  closes_ = !waiting_.empty();
   return std::exchange(waiting_, {});
 }
 

@@ -5,23 +5,25 @@
 #include <list>
 #include <memory>
 #include <optional>
+#include <utility>
 
 #include "absl/base/nullability.h"
 #include "absl/base/thread_annotations.h"
 #include "absl/status/statusor.h"
 #include "absl/synchronization/mutex.h"
+#include "bedrock/blocking_pool.h"
 #include "bedrock/fd.h"
-#include "bedrock/thread.h"
 #include "ringwork/inbox.h"
+#include "ringwork/io.h"
 
 namespace loopback {
 
 // clang needs it for the `!mutex_` of an annotation.
 using co::operator!;
 
-// Closes descriptors on a thread of its own. The last close of a deleted file
-// frees its blocks, which can take long, and the threads of a ring must not
-// wait. Any thread may call it.
+// Closes descriptors on another thread, one after the other. The last close of
+// a deleted file frees its blocks, which can take long, and the threads of a
+// ring must not wait. Any thread may call it.
 class Closer {
  public:
   // The thread has the caller's signal mask.
@@ -31,24 +33,30 @@ class Closer {
   Closer(Closer &&) = delete;
   Closer &operator=(Closer &&) = delete;
   // Waits until all are closed.
-  ~Closer();
+  ~Closer() = default;
 
+  // For a caller that is about to sleep, as a thread of a ring is: the close is
+  // made on its CPU, if it can be.
   void Close(bedrock::FileDescriptor fd) ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_);
 
  private:
-  Closer() = default;
+  explicit Closer(absl_nonnull std::unique_ptr<bedrock::BlockingPool> pool)
+      : pool_(std::move(pool)) {}
 
-  // What the thread does.
-  void Run() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_);
-  // Waits for descriptors. None once the end has come and all are closed.
+  // What the pool calls. It ends when nothing waits.
+  void CloseAll() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_);
+  // Those that wait. None says that the call ends.
   std::list<bedrock::FileDescriptor> Next()
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_);
 
   absl::Mutex mutex_;
   std::list<bedrock::FileDescriptor> waiting_ ABSL_GUARDED_BY(mutex_);
-  bool ending_ ABSL_GUARDED_BY(mutex_) = false;
-  // Last: it uses the members above until it is joined.
-  std::optional<bedrock::Thread> thread_;
+  // Whether the pool has a CloseAll that has yet to look at waiting_.
+  bool closes_ ABSL_GUARDED_BY(mutex_) = false;
+  // That of CloseAll. Who sets closes_ has it to itself.
+  std::optional<co::PoolWork> work_;
+  // Last: its call uses the members above until it is destroyed.
+  const absl_nonnull std::unique_ptr<bedrock::BlockingPool> pool_;
 };
 
 }  // namespace loopback
