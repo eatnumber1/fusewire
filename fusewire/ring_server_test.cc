@@ -281,6 +281,66 @@ TEST_F(RingServerTest, AQueueWithAFreeSlotGetsNoOther) {
   threads.reset();
 }
 
+// Has its thread, at the first request, run on another CPU, as the kernel does
+// when a thread's own goes offline. Says where it runs a good many later.
+class MovingServer final : public RequestServer {
+ public:
+  explicit MovingServer(int elsewhere) : elsewhere_(elsewhere) {}
+
+  co::Co<absl::StatusOr<size_t>> Serve(RingSlot &) override
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    Count();
+    co_return size_t{0};
+  }
+  co::Co<absl::Status> Forget(std::span<const dcfs::ForgetOne>) override {
+    co_return absl::OkStatus();
+  }
+
+  // Where it runs, or why it could not be moved.
+  absl::StatusOr<int> Wait() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    absl::MutexLock lock(mutex_);
+    auto enough = [&]() ABSL_SHARED_LOCKS_REQUIRED(mutex_) {
+      return count_ >= kEnough;
+    };
+    mutex_.Await(absl::Condition(&enough));
+    if (!moved_.ok()) return moved_;
+    return cpu_;
+  }
+
+ private:
+  // chosen: several rounds of a thread with one queue.
+  static constexpr size_t kEnough = 10 * kSlotsOfQueue;
+
+  void Count() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    absl::MutexLock lock(mutex_);
+    if (++count_ == 1) {
+      moved_ = bedrock::syscalls::sched_setaffinity(0, OnlyCpu(elsewhere_));
+    }
+    if (count_ == kEnough) cpu_ = sched_getcpu();
+  }
+
+  const int elsewhere_;
+  absl::Mutex mutex_;
+  size_t count_ ABSL_GUARDED_BY(mutex_) = 0;
+  absl::Status moved_ ABSL_GUARDED_BY(mutex_) = absl::OkStatus();
+  int cpu_ ABSL_GUARDED_BY(mutex_) = -1;
+};
+
+// No proof tried: crux-llvm runs no coroutine and no kernel.
+TEST_F(RingServerTest, AThreadThatWasMovedGoesBackToItsCpu) {
+  ASSERT_OK_AND_ASSIGN(bedrock::FileDescriptor device,
+                       bedrock::syscalls::open("/dev/null", O_RDWR));
+  MovingServer server(plan_.back().cpu);
+  std::optional<RingServer> threads(std::in_place, device, kNoMount,
+                                    kPayloadSize, server, *pool_,
+                                    [](const absl::Status &) {});
+  std::vector<RingThread> plan = {{.cpu = plan_.front().cpu, .queues = {0}}};
+  ASSERT_THAT(threads->Start(plan), IsOk());
+  EXPECT_THAT(server.Wait(), IsOkAndHolds(plan_.front().cpu));
+  ASSERT_THAT(bedrock::syscalls::dup2(file_, device), IsOk());
+  threads.reset();
+}
+
 TEST_F(RingServerTest, AStartThatTheKernelRefusesFails) {
   auto on_failure = [](const absl::Status &status) {
     ADD_FAILURE() << "Start says it: " << status;

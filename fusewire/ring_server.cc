@@ -31,6 +31,7 @@
 #include "bedrock/fd.h"
 #include "bedrock/status.h"
 #include "bedrock/syscalls.h"
+#include "bedrock/syscalls_process.h"
 #include "bedrock/thread.h"
 #include "fusewire/device_messages.h"
 #include "fusewire/own_requests.h"
@@ -197,12 +198,13 @@ void ReportOnce(absl::FunctionRef<void(const absl::Status &)> on_failure,
 
 class RingServer::Lane {
  public:
-  // `thread` is the number of its thread in `messages`, and `mount` is
-  // OwnRequests'.
-  Lane(RequestServer &server, DeviceMessages &messages, size_t thread,
+  // `thread` is the number of its thread in `messages`, which stays on `cpu`,
+  // and `mount` is OwnRequests'.
+  Lane(RequestServer &server, DeviceMessages &messages, size_t thread, int cpu,
        dev_t mount)
       : messages_(messages),
         thread_(thread),
+        cpu_(cpu),
         in_order_(server, messages, thread),
         requests_(mount) {}
 
@@ -309,6 +311,16 @@ class RingServer::Lane {
                          "a wake of a ring's thread");
   }
   absl::Status RunOnce() { return ring_->RunOnce(); }
+  // Binds the thread again if it runs elsewhere than on its CPU: the kernel
+  // moves it when that one goes offline, and leaves it there when it is back.
+  // So it also undoes what taskset(1) does to it.
+  void ReturnToCpu() const {
+    if (sched_getcpu() == cpu_) return;
+    // EINVAL while the CPU is offline: it is tried again after the next wake.
+    if (bedrock::syscalls::sched_setaffinity(0, OnlyCpu(cpu_)).ok()) {
+      LOG(INFO) << "A ring's thread is back on CPU " << cpu_;
+    }
+  }
 
   // Has the thread interrupt the request `unique` if it has it. From any
   // thread.
@@ -458,6 +470,7 @@ class RingServer::Lane {
 
   DeviceMessages &messages_;
   const size_t thread_;
+  const int cpu_;
   AfterForgets in_order_;
   // The queues are this thread's, so what it asks for comes to it.
   OwnRequests requests_;
@@ -516,7 +529,8 @@ absl::Status RingServer::StartThread(std::span<const uint16_t> queues,
   bedrock::Thread::Options options = {.name = absl::StrCat("fuse-", cpu),
                                       .affinity = OnlyCpu(cpu)};
   absl::StatusOr<bedrock::Thread> started = bedrock::Thread::Start(
-      std::move(options), [this, queues, number] { Run(queues, number); });
+      std::move(options),
+      [this, queues, number, cpu] { Run(queues, number, cpu); });
   if (!started.ok()) {
     Started(started.status());
     return started.status();
@@ -555,8 +569,8 @@ void RingServer::CancelAll() {
   for (Lane *lane : lanes_) lane->CancelAll();
 }
 
-void RingServer::Run(std::span<const uint16_t> queues, size_t number) {
-  auto lane = std::make_unique<Lane>(server_, messages_, number, mount_);
+void RingServer::Run(std::span<const uint16_t> queues, size_t number, int cpu) {
+  auto lane = std::make_unique<Lane>(server_, messages_, number, cpu, mount_);
   if (absl::Status opened = lane->Open(pool_); !opened.ok()) {
     Started(opened);
     return;
@@ -609,6 +623,7 @@ absl::Status RingServer::RunToEnd(Lane &lane, bool reported) {
   bool work_reported = false;
   bool ended = false;
   while (true) {
+    lane.ReturnToCpu();
     lane.HandleInterrupts();
     lane.StartWorkIfAsked(server_);
     ReportOnce(on_failure_, lane.ends().failure(), reported);

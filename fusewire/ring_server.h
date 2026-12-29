@@ -117,7 +117,7 @@ class RingServer {
   // there is none, the server's Work begins.
   absl::Status WaitForStart() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_);
   // What a thread does. Says once, by Started, how its start went.
-  void Run(std::span<const uint16_t> queues, size_t number)
+  void Run(std::span<const uint16_t> queues, size_t number, int cpu)
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_);
   void Started(const absl::Status &status)
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_);
