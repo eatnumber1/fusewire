@@ -37,6 +37,14 @@ int SourceFlags(uint32_t flags);
 // handle.
 absl::StatusOr<Entry> LookUpName(SourceNodes &nodes, const SourceNode &parent,
                                  std::string_view name);
+// The same without a wait, for a `parent` on a file system that has its inodes
+// in memory (SourceNodes::OnLocalRoot). ENOENT is only for a name that the
+// kernel remembers as missing (fs/namei.c:lookup_fast and step_into, Linux
+// v6.18). After another failure LookUpName can tell: the name may not be in
+// memory, or be on another mount.
+absl::StatusOr<Entry> LookUpNameInMemory(SourceNodes &nodes,
+                                         const SourceNode &parent,
+                                         std::string_view name);
 
 // New objects. Each belongs to the caller, or to the group of a setgid
 // directory.
