@@ -191,15 +191,16 @@ of fusewire's own there: the ring makes one for all that it has.
 [The same test of the example](examples/loopback/instruction_counts_test.cc)
 holds which system calls the loopback makes for a request.
 
-`bazel coverage //fusewire/...` measures what the tests and the guests run of
-`fusewire/`. CI fails if that falls below
-`fusewire/coverage_floor.txt`, if no test measures a file there, or if a change
+`bazel coverage //fusewire/... //kernel/...` measures what the tests and the
+guests run of `fusewire/` and `kernel/`. CI fails if that falls below the
+`coverage_floor.txt` of either, if no test measures a file there, or if a change
 lowers the floor. When tests raise it, raise the floor to what the check prints.
 
-CI also fails for each line or branch of `fusewire/` that a commit adds or
+CI also fails for each line or branch of the two that a commit adds or
 changes and no test runs ([the rule](https://github.com/eatnumber1/bedrock/blob/main/docs/rules/style/never-lower-coverage.md)).
+Both pass over the files that a floor names as unmeasured.
 For one that no test can run, add a row to
-`fusewire/coverage_exempt_lines.md`.
+the directory's `coverage_exempt_lines.md`.
 
 ## BuildBuddy
 

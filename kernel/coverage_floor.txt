@@ -1,0 +1,11 @@
+# What the tests run of kernel/ (`bazel coverage //kernel/...`), which no change
+# may lower, as fusewire/coverage_floor.txt is for fusewire/.
+# They run 99.79 and 95.30 on 2026-12-29. The floor is lower, so that a change
+# can take tested code out.
+# shrink-only: no
+kernel/ lines 99.00 branches 94.50
+# Only a build or a person runs these:
+unmeasured kernel/extract/bundle_main.cc
+unmeasured kernel/extract/extract_main.cc
+unmeasured kernel/facts/observed_shapes_regen.cc
+unmeasured kernel/rows/table_regen.cc

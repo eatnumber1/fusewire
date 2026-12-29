@@ -51,13 +51,16 @@ actions:
       - run: bazel test --keep_going //... || echo "FAILED tests" | tee -a /tmp/failed
       # The address and undefined-behaviour sanitizers.
       - run: bazel test --keep_going --config=sanitize //... || echo "FAILED tests sanitize" | tee -a /tmp/failed
-      # How much of the library the tests run, which must not fall below
-      # fusewire/coverage_floor.txt.
-      - run: bazel coverage --keep_going //fusewire/... || echo "FAILED coverage" | tee -a /tmp/failed
+      # How much of fusewire/ and kernel/ the tests run, which must not fall below
+      # the coverage_floor.txt of each. A floor that main lacks is a new one.
+      - run: bazel coverage --keep_going //fusewire/... //kernel/... || echo "FAILED coverage" | tee -a /tmp/failed
       - run: git show origin/main:fusewire/coverage_floor.txt >/tmp/old_floor && git ls-files >/tmp/sources
+      - run: git show origin/main:kernel/coverage_floor.txt >/tmp/old_kernel_floor || true
       - run: bazel run @bedrock//tools/coverage:coverage_floor -- "$(bazel info output_path)/_coverage/_coverage_report.dat" "$PWD/fusewire/coverage_floor.txt" /tmp/old_floor /tmp/sources || echo "FAILED coverage_floor" | tee -a /tmp/failed
+      - run: bazel run @bedrock//tools/coverage:coverage_floor -- "$(bazel info output_path)/_coverage/_coverage_report.dat" "$PWD/kernel/coverage_floor.txt" /tmp/old_kernel_floor /tmp/sources || echo "FAILED coverage_floor kernel" | tee -a /tmp/failed
       # And each line and branch that the commits add or change.
       - run: bazel run @bedrock//tools/coverage:diff_coverage -- --base=origin/main --lcov="$(bazel info output_path)/_coverage/_coverage_report.dat" --prefix=fusewire/ --namespace=fusewire --floor=fusewire/coverage_floor.txt --exemptions=fusewire/coverage_exempt_lines.md || echo "FAILED diff_coverage" | tee -a /tmp/failed
+      - run: bazel run @bedrock//tools/coverage:diff_coverage -- --base=origin/main --lcov="$(bazel info output_path)/_coverage/_coverage_report.dat" --prefix=kernel/ --namespace=dcfs --floor=kernel/coverage_floor.txt --exemptions=kernel/coverage_exempt_lines.md || echo "FAILED diff_coverage kernel" | tee -a /tmp/failed
       # Every file against the shared rules.
       - run: bazel run @bedrock//checks:tree_checks || echo "FAILED tree_checks" | tee -a /tmp/failed
       # The commits as the queue will submit them. On main there are none.
