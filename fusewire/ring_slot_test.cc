@@ -146,50 +146,17 @@ TEST_F(RingSlotTest, WithoutMemoryForThePayloadThereIsNoCommand) {
   EXPECT_THAT(request.result(), EndedWith(ENOMEM));
 }
 
-TEST_F(RingSlotTest, ARequestIsReadAndItsReplySent) {
-  co::Request<absl::Status> first(queue_, slot_.Register());
-  first.Start();
+// No proof tried: see above.
+TEST_F(RingSlotTest, ARequestIsRead) {
+  co::Request<absl::Status> request(queue_, slot_.Register());
+  request.Start();
   queue_.Send(FUSE_WRITE, kUnique, "op", "written");
-  ASSERT_THAT(first.result(), Optional(IsOk()));
+  ASSERT_THAT(request.result(), Optional(IsOk()));
   EXPECT_THAT(slot_.header().opcode, Eq(FUSE_WRITE));
   EXPECT_THAT(slot_.header().unique, Eq(kUnique));
   EXPECT_THAT(std::string_view(slot_.op_header().data(), 2), Eq("op"));
   EXPECT_THAT(std::string_view(slot_.payload().data(), slot_.payload().size()),
               Eq("written"));
-
-  constexpr std::string_view kReply = "the reply";
-  std::ranges::copy(kReply, slot_.reply_payload().begin());
-  co::Request<absl::Status> second(queue_, slot_.Reply(kReply.size()));
-  second.Start();
-  EXPECT_THAT(queue_.entry().cmd_op, Eq(FUSE_IO_URING_CMD_COMMIT_AND_FETCH));
-  EXPECT_TRUE(IsOfTheDevice(queue_.entry()));
-  EXPECT_THAT(queue_.command().qid, Eq(kQueue));
-  EXPECT_THAT(queue_.command().commit_id, Eq(kCommitId));
-  EXPECT_THAT(queue_.reply_header().unique, Eq(kUnique));
-  EXPECT_THAT(queue_.reply_header().error, Eq(0));
-  EXPECT_THAT(queue_.reply_header().len,
-              Eq(sizeof(fuse_out_header) + kReply.size()));
-  EXPECT_THAT(queue_.reply(), Eq(kReply));
-
-  queue_.Send(FUSE_LOOKUP, kUnique + 1, "", "name");
-  ASSERT_THAT(second.result(), Optional(IsOk()));
-  EXPECT_THAT(slot_.header().opcode, Eq(FUSE_LOOKUP));
-  EXPECT_THAT(slot_.payload(), SizeIs(4));
-}
-
-TEST_F(RingSlotTest, AnErrnoGoesOutNegativeAndWithoutAPayload) {
-  co::Request<absl::Status> first(queue_, slot_.Register());
-  first.Start();
-  queue_.Send(FUSE_LOOKUP, kUnique, "", "name");
-  ASSERT_THAT(first.result(), Optional(IsOk()));
-  co::Request<absl::Status> second(queue_, slot_.ReplyErrno(ENOENT));
-  second.Start();
-  EXPECT_THAT(queue_.reply_header().error, Eq(-ENOENT));
-  EXPECT_THAT(queue_.reply_header().len, Eq(sizeof(fuse_out_header)));
-  EXPECT_THAT(queue_.reply_header().unique, Eq(kUnique));
-  EXPECT_THAT(queue_.reply(), SizeIs(0));
-  queue_.Fail(ENOTCONN);
-  EXPECT_THAT(second.result(), EndedWith(ENOTCONN));
 }
 
 // Those of a slot whose queue has a pool.
@@ -292,6 +259,7 @@ class ReadlinkServer final : public RequestServer {
   static constexpr std::string_view kTarget = "target";
 
   co::Co<absl::StatusOr<size_t>> Serve(RingSlot &slot) override {
+    payload_ = std::string(slot.payload().data(), slot.payload().size());
     if (slot.header().opcode != FUSE_READLINK) {
       co_return bedrock::ErrnoToStatus(ENOENT, "served");
     }
@@ -301,6 +269,12 @@ class ReadlinkServer final : public RequestServer {
   co::Co<absl::Status> Forget(std::span<const dcfs::ForgetOne>) override {
     co_return absl::OkStatus();
   }
+
+  // That of the last request.
+  const std::string &payload() const { return payload_; }
+
+ private:
+  std::string payload_;
 };
 
 TEST_F(RingSlotTest, ServeRepliesToEachRequestUntilTheConnectionEnds) {
@@ -311,13 +285,21 @@ TEST_F(RingSlotTest, ServeRepliesToEachRequestUntilTheConnectionEnds) {
 
   queue_.Send(FUSE_READLINK, kUnique, "", "");
   EXPECT_THAT(queue_.entry().cmd_op, Eq(FUSE_IO_URING_CMD_COMMIT_AND_FETCH));
+  EXPECT_TRUE(IsOfTheDevice(queue_.entry()));
+  EXPECT_THAT(queue_.command().qid, Eq(kQueue));
+  EXPECT_THAT(queue_.command().commit_id, Eq(kCommitId));
   EXPECT_THAT(queue_.reply_header().unique, Eq(kUnique));
   EXPECT_THAT(queue_.reply_header().error, Eq(0));
+  EXPECT_THAT(queue_.reply_header().len,
+              Eq(sizeof(fuse_out_header) + ReadlinkServer::kTarget.size()));
   EXPECT_THAT(queue_.reply(), Eq(ReadlinkServer::kTarget));
 
   queue_.Send(FUSE_LOOKUP, kUnique + 1, "", "name");
+  EXPECT_THAT(server.payload(), Eq("name"));
   EXPECT_THAT(queue_.reply_header().unique, Eq(kUnique + 1));
   EXPECT_THAT(queue_.reply_header().error, Eq(-ENOENT));
+  EXPECT_THAT(queue_.reply_header().len, Eq(sizeof(fuse_out_header)));
+  EXPECT_THAT(queue_.reply(), IsEmpty());
   EXPECT_THAT(serving.result(), Eq(std::nullopt));
 
   queue_.Fail(ENOTCONN);

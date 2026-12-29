@@ -98,14 +98,10 @@ class RequestServer : public SlotServer {
 // Memory that the kernel puts one request at a time into and takes its reply
 // from: an entry of FUSE over io_uring (fs/fuse/dev_uring.c, Linux v6.18).
 //
-//   absl::Status status = co_await slot.Register();
-//   while (status.ok()) {
-//     ... reads the request, and writes the reply over its payload ...
-//     status = co_await slot.Reply(size);
-//   }
+//   absl::Status ended = co_await slot.Serve(server);
 //
-// The kernel writes to it while one of the three coroutines waits, and
-// io_uring cannot cancel them: they end with a request, or with ENOTCONN or
+// The kernel writes to it while one of the two coroutines waits for it, and
+// io_uring cannot cancel that: it ends with a request, or with ENOTCONN or
 // ECONNABORTED once the connection has ended. One that starts in a scope that
 // is cancelled already gives ECANCELED, and the kernel sees no command.
 class RingSlot {
@@ -132,19 +128,12 @@ class RingSlot {
   // when there was no memory for the payload.
   co::Co<absl::Status> Register();
 
-  // Replies with the first `size` bytes of `reply_payload()`, and waits for the
-  // next request. The status is not about the reply: the kernel fails the call
-  // of a program with EIO or EINVAL when it cannot use the reply, and says
-  // nothing here.
-  co::Co<absl::Status> Reply(size_t size);
-  // The same with an errno, which is positive.
-  co::Co<absl::Status> ReplyErrno(int error);
-
-  // All of the above for as long as the connection lasts: has `server` serve
-  // each request, one after the other, and sends its replies. It answers a
-  // FUSE_NOTIFY_REPLY itself, which only a TakeWaitingRequest asks for. Returns
-  // how the last command ended. `server` and this outlive the co::Request that
-  // runs it.
+  // Registers this, and for as long as the connection lasts has `server` serve
+  // each request, one after the other, and sends its replies. The kernel fails
+  // the call of a program with EIO or EINVAL when it cannot use a reply, and
+  // says nothing here. It answers a FUSE_NOTIFY_REPLY itself, which only a
+  // TakeWaitingRequest asks for. Returns how the last command ended. `server`
+  // and this outlive the co::Request that runs it.
   co::Co<absl::Status> Serve(SlotServer &server);
 
   // Cancels the server's coroutine if Serve waits for one that answers the
@@ -187,8 +176,13 @@ class RingSlot {
   std::optional<co::syscalls::RegisteredBuffer> pages() const;
 
  private:
-  // Sends the reply, whose header has `error`, 0 or a negative errno.
-  co::Co<absl::Status> Commit(int error, size_t size);
+  // Makes the header of the reply that the server answered, or of its failure.
+  void PutReplyHeader(const absl::StatusOr<size_t> &size);
+  // Makes the header of a reply with the first `size` bytes of
+  // `reply_payload()` and with `error`, 0 or a negative errno.
+  void PutReplyHeader(int error, size_t size);
+  // Has `entry` send the reply and wait for the next request.
+  void PrepareCommit(co::RingEntry &entry) const;
   // Takes in the request that the kernel has written.
   void TakeRequest();
   // Whether the kernel has not copied the data of the request.

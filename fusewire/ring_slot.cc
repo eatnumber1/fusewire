@@ -81,37 +81,27 @@ co::Co<absl::Status> RingSlot::Register() {
   co_return absl::OkStatus();
 }
 
-co::Co<absl::Status> RingSlot::Reply(size_t size) {
-  co_return co_await Commit(0, size);
-}
-
-co::Co<absl::Status> RingSlot::ReplyErrno(int error) {
-  co_return co_await Commit(-error, 0);
-}
-
 co::Co<absl::Status> RingSlot::Serve(SlotServer &server) {
-  absl::Status next = co_await Register();
-  while (next.ok()) {
+  absl::Status registered = co_await Register();
+  if (!registered.ok()) co_return registered;
+  while (true) {
     if (header_.opcode == FUSE_NOTIFY_REPLY) {
-      next = co_await Reply(0);
-      continue;
-    }
-    serving_.emplace();
-    interrupted_ = false;
-    absl::StatusOr<size_t> size =
-        co_await co::Cancellable(*serving_, server.Serve(*this));
-    serving_.reset();
-    server.Served();
-    if (size.ok()) {
-      next = co_await Reply(*size);
+      PutReplyHeader(0, 0);
     } else {
-      int error = bedrock::StatusToErrno(size.status());
-      // What a system call that a signal ends early answers (signal(7)).
-      if (interrupted_ && error == ECANCELED) error = EINTR;
-      next = co_await ReplyErrno(error);
+      serving_.emplace();
+      interrupted_ = false;
+      absl::StatusOr<size_t> size =
+          co_await co::Cancellable(*serving_, server.Serve(*this));
+      serving_.reset();
+      server.Served();
+      PutReplyHeader(size);
     }
+    absl::StatusOr<int> committed = co_await co::OnRing(
+        "FUSE_IO_URING_CMD_COMMIT_AND_FETCH",
+        [&](co::RingEntry &entry) { PrepareCommit(entry); }, NoRing);
+    if (!committed.ok()) co_return committed.status();
+    TakeRequest();
   }
-  co_return next;
 }
 
 void RingSlot::Interrupt(uint64_t unique) {
@@ -128,7 +118,18 @@ bool RingSlot::Has(uint64_t unique) const {
   return std::atomic_ref(here).load(std::memory_order_relaxed) == unique;
 }
 
-co::Co<absl::Status> RingSlot::Commit(int error, size_t size) {
+void RingSlot::PutReplyHeader(const absl::StatusOr<size_t> &size) {
+  if (size.ok()) {
+    PutReplyHeader(0, *size);
+    return;
+  }
+  int error = bedrock::StatusToErrno(size.status());
+  // What a system call that a signal ends early answers (signal(7)).
+  if (interrupted_ && error == ECANCELED) error = EINTR;
+  PutReplyHeader(-error, 0);
+}
+
+void RingSlot::PutReplyHeader(int error, size_t size) {
   // The start of a fuse_out_header, whose `unique` is the request's. It is
   // there already, and another thread may read it (Has).
   std::array<uint32_t, 2> start = {
@@ -137,19 +138,13 @@ co::Co<absl::Status> RingSlot::Commit(int error, size_t size) {
   static_assert(sizeof(start) == offsetof(fuse_out_header, unique));
   bedrock::Store(buffers_->in_out, start);
   buffers_->ring_ent_in_out.payload_sz = static_cast<uint32_t>(size);
+}
+
+void RingSlot::PrepareCommit(co::RingEntry &entry) const {
   fuse_uring_cmd_req request = {};
   request.commit_id = buffers_->ring_ent_in_out.commit_id;
   request.qid = queue_;
-  absl::StatusOr<int> committed = co_await co::OnRing(
-      "FUSE_IO_URING_CMD_COMMIT_AND_FETCH",
-      [&](co::RingEntry &entry) {
-        PrepareCommand(entry, device_, FUSE_IO_URING_CMD_COMMIT_AND_FETCH,
-                       request);
-      },
-      NoRing);
-  if (!committed.ok()) co_return committed.status();
-  TakeRequest();
-  co_return absl::OkStatus();
+  PrepareCommand(entry, device_, FUSE_IO_URING_CMD_COMMIT_AND_FETCH, request);
 }
 
 void RingSlot::TakeRequest() {
