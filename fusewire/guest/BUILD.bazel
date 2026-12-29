@@ -50,6 +50,7 @@ ring_guest_test(
         "@absl//absl/synchronization",
         "@bedrock//bedrock:backing_syscalls",
         "@bedrock//bedrock:blocking_pool",
+        "@bedrock//bedrock:proc_file",
         "@bedrock//bedrock:span_of",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",

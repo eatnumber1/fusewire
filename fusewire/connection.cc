@@ -59,7 +59,7 @@ absl::StatusOr<absl_nonnull std::unique_ptr<Connection>> Connection::Start(
   ASSIGN_OR_RETURN(ConnectionAbort abort,
                    ConnectionAbort::Open(root.stx_dev_minor));
   // From here on its destructor ends the connection.
-  auto connection = absl::WrapUnique(new Connection(device, std::move(abort)));
+  auto connection = absl::WrapUnique(new Connection(std::move(abort)));
   ASSIGN_OR_RETURN(size_t payload_size, AnswerInit(device, choose));
   dev_t mount = makedev(root.stx_dev_major, root.stx_dev_minor);
   connection->threads_.emplace(device, mount, payload_size, server, pool,
@@ -75,11 +75,14 @@ void Connection::End() const {
 }
 
 absl::Status Connection::Serve(const bedrock::FileDescriptor &stop) {
-  if (absl::Status ended = WaitForEnd(device_, stop, abort_); !ended.ok()) {
-    // The threads wait for the end, which has not come.
-    Fail(ended);
+  if (threads_.has_value()) {
+    if (absl::Status ended = WaitForEnd(threads_->ended(), stop, abort_);
+        !ended.ok()) {
+      // The threads wait for the end, which has not come.
+      Fail(ended);
+    }
+    threads_.reset();
   }
-  threads_.reset();
   absl::MutexLock lock(mutex_);
   return failure_;
 }

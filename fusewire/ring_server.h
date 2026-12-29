@@ -54,10 +54,10 @@ class RingServer {
   // thread it started on, and must not block it. `pool` carries out what a ring
   // cannot. All of them outlive this.
   //
-  // `on_failure` gets what stopped a queue, a thread's reading of the device, or
-  // the server's Work, after a good Start, while the connection had not ended.
-  // Programs would wait for it for ever, so it ends the connection. It is
-  // called on any of the threads, perhaps on several at once, or while the
+  // `on_failure` gets what stopped a queue, a thread's reading of the device,
+  // or the server's Work, after a good Start, while the connection had not
+  // ended. Programs would wait for it for ever, so it ends the connection. It
+  // is called on any of the threads, perhaps on several at once, or while the
   // connection is already ending: a reply may then get ENOENT.
   RingServer(const bedrock::FileDescriptor &device, dev_t mount,
              size_t payload_size, RequestServer &server,
@@ -89,9 +89,16 @@ class RingServer {
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_);
   // The same with one thread for the kernel's queues, of which there are
   // `queues`. It may run where the caller may, so that the other threads of the
-  // process leave it a CPU. While all requests come from one of those CPUs it is
-  // bound to that one.
+  // process leave it a CPU. While all requests come from one of those CPUs it
+  // is bound to that one.
   absl::Status StartOne(uint16_t queues) ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_);
+
+  // Readable once a thread has ended after a good Start: the connection has
+  // ended, or on_failure ends it. Nothing else makes it readable, so a thread
+  // that waits for it sleeps while requests are served. One that waits for
+  // the device instead is woken by each message (fs/fuse/dev.c:fuse_dev_poll,
+  // Linux v6.18).
+  const bedrock::FileDescriptor &ended() const { return ended_; }
 
   // Cancels the coroutine that answers the request `unique`, on whichever
   // thread it is, and does nothing when none does. Only that thread is woken.
@@ -103,6 +110,8 @@ class RingServer {
   // What one thread serves with.
   class Lane;
 
+  // Makes what `threads` threads use.
+  absl::Status Open(size_t threads);
   // Starts a thread that serves `queues`, which stay until Started has said how
   // that went. `number` is its number in messages_, and `cpu` the one it stays
   // on, if it does.
@@ -133,6 +142,7 @@ class RingServer {
   RequestServer &server_;
   bedrock::BlockingPool &pool_;
   const absl::FunctionRef<void(const absl::Status &)> on_failure_;
+  bedrock::FileDescriptor ended_;
   absl::Mutex mutex_;
   // How many threads have not called Started.
   int starting_ ABSL_GUARDED_BY(mutex_) = 0;
