@@ -771,6 +771,8 @@ instruction_counts_test(
         "@googletest//:gtest",
         "@googletest//:gtest_main",
         "@ringwork//ringwork:co",
+        "@ringwork//ringwork:event",
+        "@ringwork//ringwork:status_macros",
     ],
 )
 

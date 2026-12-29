@@ -181,13 +181,14 @@ what needs it, add
 `--build_tag_filters=-clang_libraries --test_tag_filters=-clang_libraries`.
 
 [`instruction_counts_test`](fusewire/instruction_counts_test.cc) holds how many
-instructions fusewire takes for a request of each kind, without the kernel's, to
-[numbers in a file](fusewire/instruction_counts.txt)
-([how it works](https://github.com/eatnumber1/bedrock#instructions-of-each-operation)).
-When one changes by more than 1%, its failure has the command that corrects the
-file. For a number that rises, the commit needs a line
-`Grows: fusewire/instruction_counts.txt REASON`. A request takes no system call
-of fusewire's own there: the ring makes one for all that it has.
+instructions fusewire takes for a request of each kind, without the kernel's,
+how often it has memory from the heap for it, and how much of that a waiting
+request holds, to [numbers in a file](fusewire/instruction_counts.txt) ([how it
+works](https://github.com/eatnumber1/bedrock#instructions-of-each-operation)).
+When one changes by more than 1%, or how often memory is had at all, its failure
+has the command that corrects the file. For a number that rises, the commit
+needs a line `Grows: fusewire/instruction_counts.txt REASON`. A request takes no
+system call of fusewire's own there: the ring makes one for all that it has.
 [The same test of the example](examples/loopback/instruction_counts_test.cc)
 holds which system calls the loopback makes for a request.
 

@@ -1,6 +1,6 @@
 # What a bounded_work_test takes on trust in fusewire. @bedrock//tools/bounded
 # has the list that all share, and says what the lines mean.
-# shrink-only: no
+# shrink-only: bars:2 prefix=accept| prefix=never|
 
 accept|dcfs::ArgReader::Name|a name of one message, whose size its buffer limits
 accept|dcfs::DecodeBody|the names and the forgets of one message, whose size its buffer limits
