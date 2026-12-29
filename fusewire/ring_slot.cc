@@ -8,6 +8,7 @@
 
 #include <array>
 #include <atomic>
+#include <bit>
 #include <cerrno>
 #include <cstddef>
 #include <cstdint>
@@ -23,6 +24,7 @@
 #include "bedrock/status.h"
 #include "bedrock/unforked_memory.h"
 #include "fusewire/fuse_device.h"
+#include "fusewire/fuse_wire.h"
 #include "fusewire/payload_pool.h"
 #include "fusewire/ring_command.h"
 #include "ringwork/co.h"
@@ -158,6 +160,13 @@ void RingSlot::TakeRequest() {
                    : pool_->At(buffers_->ring_ent_in_out.offset);
   }
   bedrock::KernelWrote(payload().data(), payload().size());
+}
+
+const absl::StatusOr<dcfs::DecodedRequest> &RingSlot::Decode() {
+  auto header =
+      std::bit_cast<std::array<char, sizeof(fuse_in_header)>>(header_);
+  return decoded_.emplace(
+      dcfs::DecodeRingRequest(header, op_header(), payload()));
 }
 
 std::optional<co::syscalls::RegisteredBuffer> RingSlot::pages() const {

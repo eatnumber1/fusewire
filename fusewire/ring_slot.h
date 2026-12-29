@@ -163,6 +163,10 @@ class RingSlot {
                                       : buffers_->ring_ent_in_out.payload_sz);
   }
 
+  // The request, decoded, or why it can't be (dcfs::DecodeRingRequest). It
+  // views the memory of this, and lasts until the next call or request.
+  const absl::StatusOr<dcfs::DecodedRequest> &Decode();
+
   // Where to write the reply. It is the memory of `payload()`. Nothing for a
   // read into `pages()`. In a queue that has a pool, a request that has no
   // payload and gets none in its reply, such as an FSYNC, must leave this
@@ -203,6 +207,8 @@ class RingSlot {
   // The memory for the payloads of the request and its reply.
   std::span<char> payload_;
   fuse_in_header header_ = {};
+  // What the last Decode made.
+  std::optional<absl::StatusOr<dcfs::DecodedRequest>> decoded_;
   // Of the request that Serve has the server answer. Empty between requests.
   std::optional<co::CancelSource> serving_;
   // Whether that request was interrupted.
