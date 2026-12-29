@@ -28,18 +28,20 @@ namespace {
 
 // What fs/fuse/dev_uring.c:fuse_uring_create asks of a slot (Linux v6.18), or
 // more: a kernel may lower the pages that the reply names.
-size_t SlotSize(const dcfs::InitLimits &limits) {
+PayloadSize SlotSize(const dcfs::InitLimits &limits) {
   // fs/fuse/fuse_i.h: FUSE_DEFAULT_MAX_PAGES_PER_REQ, when the reply names
   // none.
   constexpr size_t kDefaultPages = 32;
   size_t pages = std::max<size_t>(limits.max_pages, kDefaultPages);
-  return std::max({size_t{FUSE_MIN_READ_BUFFER}, size_t{limits.max_write},
-                   pages * bedrock::syscalls::page_size()});
+  size_t least = std::max(size_t{FUSE_MIN_READ_BUFFER},
+                          pages * bedrock::syscalls::page_size());
+  return {.bytes = std::max(least, size_t{limits.max_write}),
+          .exact = limits.max_write >= least};
 }
 
 }  // namespace
 
-absl::StatusOr<size_t> AnswerInit(
+absl::StatusOr<PayloadSize> AnswerInit(
     const bedrock::FileDescriptor &device,
     absl::FunctionRef<absl::StatusOr<dcfs::InitChoice>(const dcfs::InitOffer &)>
         choose) {

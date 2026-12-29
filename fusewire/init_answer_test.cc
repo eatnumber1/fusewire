@@ -35,6 +35,8 @@ namespace {
 using ::absl_testing::IsOk;
 using ::absl_testing::IsOkAndHolds;
 using ::absl_testing::StatusIs;
+using ::testing::AllOf;
+using ::testing::Field;
 using ::testing::HasSubstr;
 
 constexpr uint64_t kUnique = 2;
@@ -109,11 +111,17 @@ auto ChoosePages(uint16_t pages) {
   };
 }
 
+auto SizeIs(size_t bytes, bool exact) {
+  return AllOf(Field("bytes", &PayloadSize::bytes, bytes),
+               Field("exact", &PayloadSize::exact, exact));
+}
+
 TEST_F(AnswerInitTest, GrantsTheRingWithWhatTheFileSystemChose) {
   constexpr uint16_t kPages = 256;
   Offer(kMinor, kOffered);
   EXPECT_THAT(AnswerInit(device(), ChoosePages(kPages)),
-              IsOkAndHolds(kPages * bedrock::syscalls::page_size()));
+              IsOkAndHolds(SizeIs(kPages * bedrock::syscalls::page_size(),
+                                  /*exact=*/true)));
   ASSERT_OK_AND_ASSIGN(InitReply reply, Reply());
   EXPECT_EQ(reply.header.unique, kUnique);
   EXPECT_EQ(reply.header.error, 0);
@@ -128,9 +136,11 @@ TEST_F(AnswerInitTest, GrantsTheRingWithWhatTheFileSystemChose) {
 // it lets a request have, 32 when the reply names none.
 TEST_F(AnswerInitTest, ASlotIsNeverSmallerThanTheKernelsLeast) {
   Offer(kMinor, kOffered);
-  EXPECT_THAT(AnswerInit(device(), ChoosePages(1)),
-              IsOkAndHolds(std::max<size_t>(
-                  FUSE_MIN_READ_BUFFER, 32 * bedrock::syscalls::page_size())));
+  EXPECT_THAT(
+      AnswerInit(device(), ChoosePages(1)),
+      IsOkAndHolds(SizeIs(std::max<size_t>(FUSE_MIN_READ_BUFFER,
+                                           32 * bedrock::syscalls::page_size()),
+                          /*exact=*/false)));
 }
 
 TEST_F(AnswerInitTest, ASlotHoldsAWriteLargerThanThePages) {
@@ -143,7 +153,7 @@ TEST_F(AnswerInitTest, ASlotHoldsAWriteLargerThanThePages) {
             return dcfs::InitChoice{.grants = dcfs::InitGrants(offer),
                                     .limits = {.max_write = kMaxWrite}};
           }),
-      IsOkAndHolds(kMaxWrite));
+      IsOkAndHolds(SizeIs(kMaxWrite, /*exact=*/true)));
 }
 
 TEST_F(AnswerInitTest, AnswersNothingWithoutTheRing) {

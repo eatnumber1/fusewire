@@ -60,9 +60,9 @@ absl::StatusOr<absl_nonnull std::unique_ptr<Connection>> Connection::Start(
                    ConnectionAbort::Open(root.stx_dev_minor));
   // From here on its destructor ends the connection.
   auto connection = absl::WrapUnique(new Connection(std::move(abort)));
-  ASSIGN_OR_RETURN(size_t payload_size, AnswerInit(device, choose));
+  ASSIGN_OR_RETURN(PayloadSize payload, AnswerInit(device, choose));
   dev_t mount = makedev(root.stx_dev_major, root.stx_dev_minor);
-  connection->threads_.emplace(device, mount, payload_size, server, pool,
+  connection->threads_.emplace(device, mount, payload, server, pool,
                                connection->on_failure_);
   RETURN_IF_ERROR(StartHere(server, *connection->threads_));
   return connection;

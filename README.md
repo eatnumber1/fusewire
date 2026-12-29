@@ -33,6 +33,8 @@ as they are, and what is missing.
 | `own_requests` | Requests that the server has the kernel send it, so that one that waits gets a slot |
 | `ring_threads` | Which threads a server has, one for each CPU, and which queues of the kernel each serves |
 | `ring_slot` | The memory of one request at a time, and the commands that hand it to the kernel and back |
+| `payload_pool` | The memory that all slots of a queue share for zero copy, and the commands that make such a queue |
+| `ring_command` | How a command of FUSE over io_uring is written |
 | `device_messages` | The forgets and interrupts, which come through `/dev/fuse` even when a ring gets the requests |
 | `connection_end` | Ends a connection that a ring serves, on a signal |
 | `fuse_wire` | The wire format: requests decoded, replies encoded. No system calls |

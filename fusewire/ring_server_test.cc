@@ -34,6 +34,7 @@
 #include "bedrock/syscalls_process.h"
 #include "bedrock/testonly/assert_ok_and_assign.h"
 #include "fusewire/fuse_wire.h"
+#include "fusewire/init_answer.h"
 #include "fusewire/ring_slot.h"
 #include "fusewire/ring_threads.h"
 #include "gmock/gmock.h"
@@ -50,7 +51,7 @@ using ::testing::ElementsAre;
 using ::testing::Le;
 using ::testing::UnorderedElementsAreArray;
 
-constexpr size_t kPayloadSize = 8192;
+constexpr PayloadSize kPayloadSize = {.bytes = 8192, .exact = true};
 // No file system has this st_dev.
 constexpr dev_t kNoMount = 0;
 

@@ -15,12 +15,14 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
 #include <utility>
 
+#include "absl/base/nullability.h"
 #include "absl/status/status.h"
 #include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
@@ -33,12 +35,15 @@
 #include "bedrock/testonly/assert_ok_and_assign.h"
 #include "bedrock/testonly/process.h"
 #include "fusewire/fuse_wire.h"
+#include "fusewire/payload_pool.h"
 #include "fusewire/testonly/fake_queue.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "ringwork/co.h"
 #include "ringwork/event.h"
 #include "ringwork/inbox.h"
+#include "ringwork/io.h"
+#include "ringwork/registered_buffer.h"
 #include "ringwork/testonly/fake_io.h"
 
 namespace fusewire {
@@ -46,8 +51,12 @@ namespace {
 
 using ::absl_testing::IsOk;
 using ::absl_testing::IsOkAndHolds;
+using ::testing::AllOf;
 using ::testing::Eq;
+using ::testing::Field;
 using ::testing::Ge;
+using ::testing::IsEmpty;
+using ::testing::IsNull;
 using ::testing::Optional;
 using ::testing::SizeIs;
 
@@ -181,6 +190,100 @@ TEST_F(RingSlotTest, AnErrnoGoesOutNegativeAndWithoutAPayload) {
   EXPECT_THAT(queue_.reply(), SizeIs(0));
   queue_.Fail(ENOTCONN);
   EXPECT_THAT(second.result(), EndedWith(ENOTCONN));
+}
+
+// Those of a slot whose queue has a pool.
+class PooledRingSlotTest : public RingSlotTest {
+ public:
+  // chosen: not the first, which a forgotten place would be.
+  static constexpr uint16_t kPlace = 5;
+
+ protected:
+  // chosen: not the first buffer.
+  static constexpr size_t kOffset = 2 * kPayloadSize;
+
+  void SetUp() override {
+    RingSlotTest::SetUp();
+    ASSERT_OK_AND_ASSIGN(PayloadPool pool,
+                         PayloadPool::ForPayloadsOf(kPayloadSize));
+    co::Request<absl::Status> given(queue_, pool.GiveTo(device_, kQueue));
+    given.Start();
+    queue_.Succeed();
+    ASSERT_THAT(given.result(), Optional(IsOk()));
+    pooled_ = std::make_unique<Pooled>(queue_, device_, std::move(pool));
+    pooled_->registered.Start();
+  }
+
+  struct Pooled {
+    Pooled(co::Io &io, const bedrock::FileDescriptor &device, PayloadPool given)
+        : pool(std::move(given)),
+          slot(device, kQueue, pool, kPlace),
+          registered(io, slot.Register()) {}
+
+    PayloadPool pool;
+    RingSlot slot;
+    co::Request<absl::Status> registered;
+  };
+
+  absl_nullable std::unique_ptr<Pooled> pooled_;
+};
+
+// The whole `size` bytes at the slot's place.
+auto PagesOf(size_t size) {
+  using Pages = co::syscalls::RegisteredBuffer;
+  return AllOf(Field("place", &Pages::place, PooledRingSlotTest::kPlace),
+               Field("offset", &Pages::offset, 0),
+               Field("size", &Pages::size, size));
+}
+
+// No proof tried, here and for the others of a pool: these are coroutines over
+// ringwork and liburing, as above.
+TEST_F(PooledRingSlotTest, RegisterGivesTheKernelItsPlaceAndNoPayload) {
+  EXPECT_THAT(queue_.entry().cmd_op, Eq(FUSE_IO_URING_CMD_REGISTER));
+  EXPECT_THAT(queue_.command().qid, Eq(kQueue));
+  EXPECT_THAT(queue_.command().ent_zero_copy_buf_index, Eq(kPlace));
+  // The kernel refuses any other (fuse_uring_get_iovec_from_sqe, Linux v7.3).
+  EXPECT_THAT(queue_.payload_buffer().data(), IsNull());
+  EXPECT_THAT(queue_.payload_buffer(), IsEmpty());
+  queue_.Fail(EAGAIN);
+}
+
+// No proof tried: see above.
+TEST_F(PooledRingSlotTest, APayloadAndItsReplyAreInTheBufferOfTheRequest) {
+  queue_.SendFromPool(FUSE_LOOKUP, kUnique, "name", kOffset);
+  ASSERT_THAT(pooled_->registered.result(), Optional(IsOk()));
+  EXPECT_THAT(pooled_->slot.pages(), Eq(std::nullopt));
+  EXPECT_THAT(std::string_view(pooled_->slot.payload().data(),
+                               pooled_->slot.payload().size()),
+              Eq("name"));
+  EXPECT_THAT(pooled_->slot.reply_payload().data(),
+              Eq(&queue_.pool()[kOffset]));
+  EXPECT_THAT(pooled_->slot.reply_payload(), SizeIs(kPayloadSize));
+}
+
+// No proof tried: see above.
+TEST_F(PooledRingSlotTest, AReadIntoPagesHasNoBuffer) {
+  fuse_read_in read = {};
+  // chosen: larger than a buffer, which has no part in it.
+  read.size = 2 * kPayloadSize;
+  queue_.SendPages(FUSE_READ,
+                   {reinterpret_cast<const char *>(&read), sizeof(read)},
+                   /*size=*/0, /*offset=*/0);
+  ASSERT_THAT(pooled_->registered.result(), Optional(IsOk()));
+  EXPECT_THAT(pooled_->slot.payload(), IsEmpty());
+  EXPECT_THAT(pooled_->slot.reply_payload(), IsEmpty());
+  EXPECT_THAT(pooled_->slot.pages(), Optional(PagesOf(read.size)));
+}
+
+// No proof tried: see above.
+TEST_F(PooledRingSlotTest, AWriteFromPagesHasABufferForItsReply) {
+  constexpr uint32_t kSize = 100;
+  queue_.SendPages(FUSE_WRITE, "", kSize, kOffset);
+  ASSERT_THAT(pooled_->registered.result(), Optional(IsOk()));
+  EXPECT_THAT(pooled_->slot.payload(), IsEmpty());
+  EXPECT_THAT(pooled_->slot.reply_payload().data(),
+              Eq(&queue_.pool()[kOffset]));
+  EXPECT_THAT(pooled_->slot.pages(), Optional(PagesOf(kSize)));
 }
 
 // Answers a READLINK, and nothing else.

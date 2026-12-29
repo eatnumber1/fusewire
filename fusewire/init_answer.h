@@ -13,16 +13,26 @@
 
 namespace fusewire {
 
+// How large the payload of a request or of its reply can be.
+struct PayloadSize {
+  // The kernel's own number, or more.
+  size_t bytes = 0;
+  // Whether it is just the kernel's. The kernel may allow a request fewer pages
+  // than the reply to FUSE_INIT names, and doesn't say so. That makes no
+  // difference where a write may be as large as all of them.
+  bool exact = false;
+};
+
 // Reads the FUSE_INIT that waits in `device` once the mount is made
 // (fs/fuse/inode.c:fuse_send_init, Linux v6.18), and answers it with what
 // `choose` returns and FUSE over io_uring. After this the kernel holds requests
 // back until every queue has a RingSlot. It also lets lookups and reads of one
 // directory run at the same time, as the threads of a RingServer do.
 //
-// Returns the `payload_size` that a RingSlot of the connection needs. When the
-// kernel does not offer the ring, or `choose` fails, nothing is answered, and
-// the caller ends the connection.
-absl::StatusOr<size_t> AnswerInit(
+// Returns the size that a RingSlot of the connection needs. When the kernel
+// does not offer the ring, or `choose` fails, nothing is answered, and the
+// caller ends the connection.
+absl::StatusOr<PayloadSize> AnswerInit(
     const bedrock::FileDescriptor &device,
     absl::FunctionRef<absl::StatusOr<dcfs::InitChoice>(const dcfs::InitOffer &)>
         choose);
