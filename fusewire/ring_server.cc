@@ -263,7 +263,7 @@ class RingServer::Lane {
   // Gives each queue whose slots all serve a request one more. After RunOnce.
   void AddFreeSlots(const bedrock::FileDescriptor &device, size_t payload_size)
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
-    if (!look_ || CancelsAll()) return;
+    if (!look_ || cancel_all_) return;
     look_ = false;
     for (Queue &queue : queues_) {
       if (queue.server.AllServe()) {
@@ -298,9 +298,8 @@ class RingServer::Lane {
   }
   // Starts it, that of `server`, if somebody has asked and the connection has
   // not ended.
-  void StartWorkIfAsked(RequestServer &server)
-      ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
-    if (!work_asked_ || work_.has_value() || CancelsAll()) return;
+  void StartWorkIfAsked(RequestServer &server) {
+    if (!work_asked_ || work_.has_value() || cancel_all_) return;
     work_.emplace(*ring_, server);
     work_->request.Start();
   }
@@ -333,16 +332,14 @@ class RingServer::Lane {
         return;
       }
       interrupts_.push_back(unique);
+      has_interrupts_ = true;
     }
     Wake();
   }
   // Has the thread cancel each request that it serves, and each that it still
   // gets, for the connection has ended. From any thread.
-  void CancelAll() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
-    {
-      absl::MutexLock lock(mutex_);
-      cancel_all_ = true;
-    }
+  void CancelAll() {
+    cancel_all_ = true;
     Wake();
   }
   // Does what those two asked for. After RunOnce and not within it: the kernel
@@ -356,7 +353,7 @@ class RingServer::Lane {
         }
       }
     }
-    if (!CancelsAll()) return;
+    if (!cancel_all_) return;
     for (const Queue &queue : queues_) {
       for (const std::unique_ptr<Served> &slot : queue.slots) {
         slot->slot.Interrupt(slot->slot.header().unique);
@@ -377,7 +374,7 @@ class RingServer::Lane {
   absl::Status WorkFailed() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
     if (!work_.has_value()) return absl::OkStatus();
     absl::Status ended = work_->request.result().value_or(absl::OkStatus());
-    if (bedrock::StatusToErrno(ended) == ECANCELED && CancelsAll()) {
+    if (bedrock::StatusToErrno(ended) == ECANCELED && cancel_all_) {
       return absl::OkStatus();
     }
     return ended;
@@ -460,12 +457,10 @@ class RingServer::Lane {
 
   std::vector<uint64_t> TakeInterrupts()
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    if (!has_interrupts_) return {};
     absl::MutexLock lock(mutex_);
+    has_interrupts_ = false;
     return std::exchange(interrupts_, {});
-  }
-  bool CancelsAll() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
-    absl::MutexLock lock(mutex_);
-    return cancel_all_;
   }
 
   DeviceMessages &messages_;
@@ -499,10 +494,13 @@ class RingServer::Lane {
   // Those of all of queues_, for other threads.
   std::vector<const RingSlot *> slots_ ABSL_GUARDED_BY(mutex_);
   std::vector<uint64_t> interrupts_ ABSL_GUARDED_BY(mutex_);
+  // Whether there are any. It changes under mutex_, and the thread reads it
+  // without that after each RunOnce. One that it misses has a Wake to come.
+  std::atomic<bool> has_interrupts_ = false;
   // Stays set: a slot may still get a request after this. The kernel wakes the
   // reader of the device before it stops the ring's queues
   // (fs/fuse/dev.c:fuse_abort_conn, Linux v6.18).
-  bool cancel_all_ ABSL_GUARDED_BY(mutex_) = false;
+  std::atomic<bool> cancel_all_ = false;
 };
 
 absl::Status RingServer::Open(size_t threads) {

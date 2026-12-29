@@ -223,19 +223,13 @@ co::Co<absl::StatusOr<Entry>> Loopback::Lookup(
       [&] { return LookUpName(nodes_, parent, request.name); });
 }
 
-co::Co<absl::StatusOr<StatxReply>> Loopback::Attributes(
-    const SourceNode &node) const {
+[[clang::coro_wrapper]] co::Co<absl::StatusOr<struct statx>>
+Loopback::Attributes(const SourceNode &node) const {
   constexpr unsigned int kMask = STATX_BASIC_STATS | STATX_BTIME;
   // Other file systems than the root's may ask a server.
-  absl::StatusOr<struct statx> stx =
-      nodes_.OnLocalRoot(node) ? co_await co::Shielded(ring::statx_from_memory(
-                                     node.fd(), "", AT_EMPTY_PATH, kMask))
-                               : co_await co::Shielded(ring::statx(
-                                     node.fd(), "", AT_EMPTY_PATH, kMask));
-  if (!stx.ok()) co_return stx.status();
-  co_return StatxReply{.attr = StatOf(*stx),
-                       .birth_time = BirthOf(*stx),
-                       .timeout = absl::ZeroDuration()};
+  return nodes_.OnLocalRoot(node)
+             ? ring::statx_from_memory(node.fd(), "", AT_EMPTY_PATH, kMask)
+             : ring::statx(node.fd(), "", AT_EMPTY_PATH, kMask);
 }
 
 co::Co<absl::StatusOr<Entry>> Loopback::LookupId(const Header & /*header*/,
@@ -271,13 +265,13 @@ co::Co<absl::StatusOr<Entry>> Loopback::Link(const Header & /*header*/,
   absl::Status linked = co_await co::Shielded(
       ring::linkat(node.fd(), "", parent.fd(), request.newname, AT_EMPTY_PATH));
   if (!linked.ok()) co_return linked;
-  absl::StatusOr<StatxReply> st = co_await Attributes(node);
-  if (!st.ok()) co_return st.status();
+  absl::StatusOr<struct statx> stx = co_await co::Shielded(Attributes(node));
+  if (!stx.ok()) co_return stx.status();
   NodeRef linked_node = nodes_.Find(node.identity());
   if (linked_node == nullptr) {
     co_return absl::InternalError("the kernel linked a node it does not know");
   }
-  co_return EntryOf(std::move(linked_node), st->attr);
+  co_return EntryOf(std::move(linked_node), StatOf(*stx));
 }
 
 co::Co<absl::Status> Loopback::Unlink(const Header & /*header*/,
@@ -306,16 +300,21 @@ co::Co<absl::StatusOr<AttrReply>> Loopback::Getattr(
     const Header & /*header*/, SourceNode &node,
     SourceFile *absl_nullable /*file*/,
     const dcfs::GetattrRequest & /*request*/) {
-  absl::StatusOr<StatxReply> st = co_await Attributes(node);
-  if (!st.ok()) co_return st.status();
-  co_return AttrOf(st->attr);
+  absl::StatusOr<struct statx> stx = co_await co::Shielded(Attributes(node));
+  if (!stx.ok()) co_return stx.status();
+  co_return AttrOf(StatOf(*stx));
 }
 
 co::Co<absl::StatusOr<StatxReply>> Loopback::Statx(
     const Header & /*header*/, SourceNode &node,
     SourceFile *absl_nullable /*file*/,
     const dcfs::StatxRequest & /*request*/) {
-  co_return co_await Attributes(node);
+  absl::StatusOr<struct statx> stx = co_await co::Shielded(Attributes(node));
+  if (!stx.ok()) co_return stx.status();
+  // No timeout: the source can change without the kernel hearing of it.
+  co_return StatxReply{.attr = StatOf(*stx),
+                       .birth_time = BirthOf(*stx),
+                       .timeout = absl::ZeroDuration()};
 }
 
 co::Co<absl::StatusOr<AttrReply>> Loopback::Setattr(

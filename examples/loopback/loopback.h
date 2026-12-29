@@ -173,7 +173,7 @@ class Loopback final {
   void CloseFile(absl_nonnull std::unique_ptr<SourceFile> file);
   // The kernel must not keep them: the source can change without its hearing of
   // it.
-  co::Co<absl::StatusOr<fusewire::StatxReply>> Attributes(
+  [[clang::coro_wrapper]] co::Co<absl::StatusOr<struct statx>> Attributes(
       const SourceNode &node) const;
 
   SourceNodes &nodes_;

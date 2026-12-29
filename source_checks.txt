@@ -5,7 +5,7 @@ fusewire/BUILD.bazel | BuildBuddy's machines have no io_uring | uncached_tests |
 fusewire/connection.h | written before the check came | long_comment_blocks | 1
 fusewire/guest/ring_mount.h | written before the check came | no_test_only_comments | 1
 fusewire/ring_server.h | written before the check came | long_comment_blocks | 1
-fusewire/ring_slot.h | written before the check came | long_comment_blocks | 2
+fusewire/ring_slot.h | written before the check came | long_comment_blocks | 1
 fusewire/served.h | written before the check came | no_test_only_comments | 1
 kernel/extract/BUILD.bazel | wrapped before the check came | long_lines | 1
 kernel/extract/analysis.cc | written before the check came | no_test_only_comments | 1

@@ -360,7 +360,7 @@ ReadDevice ==
   /\ interrupts' = [l \in Lanes |-> interrupts[l] \cup (device \cap Holds(l))]
   /\ wake' = [l \in Lanes |-> wake[l] \/ device \cap Holds(l) # {}]
 
-\* The coroutine of `s` has its answer: RingSlot::Commit.  What the slot had is
+\* The coroutine of `s` has its answer: RingSlot::Serve.  What the slot had is
 \* forgotten, so that states which differ in it alone are one.
 Reply(s) ==
   /\ serves' = [serves EXCEPT ![s] = None]
