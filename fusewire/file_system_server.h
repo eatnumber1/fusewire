@@ -5,9 +5,11 @@
 
 #include <asm-generic/errno.h>
 #include <linux/fuse.h>
+#include <linux/limits.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cerrno>
@@ -18,6 +20,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <string_view>
 #include <tuple>
 #include <type_traits>
 #include <utility>
@@ -48,6 +51,11 @@ namespace fusewire {
 template <typename Request>
 concept ListRequest = std::same_as<Request, dcfs::ReaddirRequest> ||
                       std::same_as<Request, dcfs::ReaddirplusRequest>;
+
+// A request for an extended attribute, or for the list of their names.
+template <typename Request>
+concept XattrRequest = std::same_as<Request, dcfs::GetxattrRequest> ||
+                       std::same_as<Request, dcfs::ListxattrRequest>;
 
 // Has `file_system`, which outlives this, answer the requests of a connection,
 // and keeps for it the nodes and open files that the kernel holds. It destroys
@@ -474,6 +482,13 @@ class FileSystemServer final : public RequestServer {
   co::Co<Size> ServePages(RingSlot &slot, co::syscalls::RegisteredBuffer pages);
   // The same for one that gives a directory's entries.
   template <auto kMethod, ListRequest Request>
+  co::Co<Size> Run(const Header &header, const Request &request,
+                   std::span<char> out);
+  // The same for those whose method puts the reply into the slot.
+  template <auto kMethod>
+  co::Co<Size> Run(const Header &header, const dcfs::ReadlinkRequest &request,
+                   std::span<char> out);
+  template <auto kMethod, XattrRequest Request>
   co::Co<Size> Run(const Header &header, const Request &request,
                    std::span<char> out);
   co::Co<Size> RunLookupId(const Header &header,
@@ -908,10 +923,7 @@ auto FileSystemServer<F>::RunRead(const Header &header,
   absl::StatusOr<size_t> size =
       co_await file_system_.Read(header, *file, request, into);
   if (!size.ok()) co_return Failure(size.status());
-  if (*size > into.size()) {
-    co_return bedrock::ErrnoToStatus(EIO, "a read of more than was asked");
-  }
-  co_return *size;
+  co_return CheckSize(*size, into.size());
 }
 
 template <FileSystem F>
@@ -946,6 +958,47 @@ auto FileSystemServer<F>::Run(const Header &header, const Request &request,
     co_return Failure(entries.status());
   }
   co_return writer.size();
+}
+
+template <FileSystem F>
+template <auto kMethod>
+auto FileSystemServer<F>::Run(const Header &header,
+                              const dcfs::ReadlinkRequest &request,
+                              std::span<char> out) -> co::Co<Size> {
+  absl::StatusOr<HeldNode> node = FindNode(header.nodeid);
+  if (!node.ok()) co_return node.status();
+  absl::StatusOr<size_t> size =
+      co_await CallMethod<kMethod>(header, *node, request, out);
+  if (!size.ok()) co_return Failure(size.status());
+  co_return CheckSize(*size, out.size());
+}
+
+template <FileSystem F>
+template <auto kMethod, XattrRequest Request>
+auto FileSystemServer<F>::Run(const Header &header, const Request &request,
+                              std::span<char> out) -> co::Co<Size> {
+  absl::StatusOr<HeldNode> node = FindNode(header.nodeid);
+  if (!node.ok()) co_return node.status();
+  absl::StatusOr<std::span<char>> room = Room(request.size, out);
+  if (!room.ok()) co_return room.status();
+  Request asked = request;
+  // The value goes where the slot has the name. chosen: to copy a name takes a
+  // nanosecond or two, and no file system has to know of this. It ends with a
+  // NUL, for a system call.
+  std::array<char, XATTR_NAME_MAX + 1> name = {};
+  if constexpr (std::same_as<Request, dcfs::GetxattrRequest>) {
+    // As the kernel (fs/xattr.c:import_xattr_name, Linux v7.3).
+    if (request.name.size() > XATTR_NAME_MAX) {
+      co_return bedrock::ErrnoToStatus(ERANGE, "an attribute's name");
+    }
+    std::ranges::copy(request.name, name.begin());
+    asked.name = std::string_view(name.data(), request.name.size());
+  }
+  absl::StatusOr<size_t> size =
+      co_await CallMethod<kMethod>(header, *node, asked, *room);
+  if (!size.ok()) co_return Failure(size.status());
+  if (request.size != 0) co_return CheckSize(*size, room->size());
+  co_return PutBytes(dcfs::EncodeXattrSize(static_cast<uint32_t>(*size)), out);
 }
 
 template <FileSystem F>

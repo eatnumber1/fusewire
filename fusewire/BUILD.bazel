@@ -599,6 +599,17 @@ cc_test(
 )
 
 cc_library(
+    name = "put_whole",
+    srcs = ["put_whole.cc"],
+    hdrs = ["put_whole.h"],
+    visibility = ["//visibility:public"],
+    deps = [
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:status",
+    ],
+)
+
+cc_library(
     name = "transfer",
     srcs = ["transfer.cc"],
     hdrs = ["transfer.h"],
@@ -705,6 +716,7 @@ cc_test(
         ":fuse_wire",
         ":linux_uapi_fuse",
         ":node_ref",
+        ":put_whole",
         ":replies",
         ":ring_slot",
         ":transfer",

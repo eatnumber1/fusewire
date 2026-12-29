@@ -41,6 +41,7 @@
 #include "fusewire/file_system_server.h"
 #include "fusewire/fuse_wire.h"
 #include "fusewire/node_ref.h"
+#include "fusewire/put_whole.h"
 #include "fusewire/replies.h"
 #include "fusewire/ring_slot.h"
 #include "fusewire/testonly/fake_queue.h"
@@ -143,6 +144,8 @@ class FakeFileSystem final {
   // What Read reads, and says that it read.
   std::string data;
   size_t read_size = 0;
+  // What Readlink and Listxattr say that they gave, if not what they did.
+  std::optional<size_t> value_size = std::nullopt;
   // The entries of a directory, and how many the reader took.
   std::vector<std::string> names;
   size_t taken = 0;
@@ -274,11 +277,13 @@ class FakeFileSystem final {
     if (!called.ok()) co_return called;
     co_return Attr();
   }
-  co::Co<absl::StatusOr<std::string>> Readlink(const Header &, Node &node,
-                                               const dcfs::ReadlinkRequest &) {
+  co::Co<absl::StatusOr<size_t>> Readlink(const Header &, Node &node,
+                                          const dcfs::ReadlinkRequest &,
+                                          std::span<char> out) {
     absl::Status called = Called("Readlink", {Name(node)});
     if (!called.ok()) co_return called;
-    co_return std::string(kText);
+    if (value_size.has_value()) co_return *value_size;
+    co_return PutWhole(kText, out);
   }
   co::Co<absl::StatusOr<struct statvfs>> Statfs(const Header &, Node &node,
                                                 const dcfs::StatfsRequest &) {
@@ -286,17 +291,22 @@ class FakeFileSystem final {
     if (!called.ok()) co_return called;
     co_return Stats();
   }
-  co::Co<absl::StatusOr<std::string>> Getxattr(const Header &, Node &node,
-                                               const dcfs::GetxattrRequest &) {
-    absl::Status called = Called("Getxattr", {Name(node)});
+  co::Co<absl::StatusOr<size_t>> Getxattr(const Header &, Node &node,
+                                          const dcfs::GetxattrRequest &request,
+                                          std::span<char> out) {
+    absl::StatusOr<size_t> size = PutWhole(kText, out);
+    absl::Status called =
+        Called("Getxattr", {Name(node), std::string(request.name)});
     if (!called.ok()) co_return called;
-    co_return std::string(kText);
+    co_return size;
   }
-  co::Co<absl::StatusOr<std::string>> Listxattr(
-      const Header &, Node &node, const dcfs::ListxattrRequest &) {
+  co::Co<absl::StatusOr<size_t>> Listxattr(const Header &, Node &node,
+                                           const dcfs::ListxattrRequest &,
+                                           std::span<char> out) {
     absl::Status called = Called("Listxattr", {Name(node)});
     if (!called.ok()) co_return called;
-    co_return std::string(kText);
+    if (value_size.has_value()) co_return *value_size;
+    co_return PutWhole(kText, out);
   }
   co::Co<absl::StatusOr<FakeOpened>> Open(const Header &, Node &node,
                                           const dcfs::OpenRequest &) {
@@ -698,7 +708,7 @@ TEST_F(FileSystemTest, EachRequestGetsTheReplyOfItsMethod) {
       {.opcode = FUSE_GETXATTR,
        .op_header = GetxattrHeader(kRoom),
        .payload = Name("n"),
-       .call = "Getxattr node 5",
+       .call = "Getxattr node 5 n",
        .reply = std::string(kText)},
       {.opcode = FUSE_LISTXATTR,
        .op_header = GetxattrHeader(kRoom),
@@ -951,8 +961,8 @@ TEST_F(FileSystemTest, AnEntryMayBeOfEachTypeThatLinuxHas) {
 // No proof tried, as above.
 TEST_F(FileSystemTest, AReplyThatItsRoomIsTooSmallForIsRefused) {
   dcfs::DecodedRequest request = {.header = {.nodeid = kNode},
-                                  .body = dcfs::ReadlinkRequest{}};
-  std::array<char, kText.size() - 1> room = {};
+                                  .body = dcfs::GetattrRequest{}};
+  std::array<char, 1> room = {};
   co::Request<absl::StatusOr<size_t>> answer(queue_,
                                              server_.Answer(request, room));
   answer.Start();
@@ -1076,6 +1086,11 @@ TEST_F(FileSystemTest, ARequestAboutWhatIsNotHeldComesToNoMethod) {
       {.opcode = FUSE_READLINK,
        .op_header = "",
        .payload = "",
+       .node = kNone,
+       .error = ESTALE},
+      {.opcode = FUSE_GETXATTR,
+       .op_header = GetxattrHeader(kRoom),
+       .payload = Name("n"),
        .node = kNone,
        .error = ESTALE},
       {.opcode = FUSE_RENAME2,
@@ -1239,6 +1254,24 @@ TEST_F(FileSystemTest, AnAttributeIsGivenByTheSizeAskedFor) {
   Send(FUSE_LISTXATTR, GetxattrHeader(kText.size()), "");
   EXPECT_THAT(queue_.reply(), Eq(kText));
   Send(FUSE_LISTXATTR, GetxattrHeader(kText.size() - 1), "");
+  EXPECT_THAT(Error(), Eq(ERANGE));
+  Send(FUSE_LISTXATTR, GetxattrHeader(kPayloadSize + 1), "");
+  EXPECT_THAT(Error(), Eq(EIO));
+  files_.value_size = kText.size() + 1;
+  Send(FUSE_LISTXATTR, GetxattrHeader(kText.size()), "");
+  EXPECT_THAT(Error(), Eq(EIO));
+  files_.value_size = kPayloadSize + 1;
+  Send(FUSE_READLINK, "", "");
+  EXPECT_THAT(Error(), Eq(EIO));
+}
+
+// No proof tried, as above. The kernel sends none that is longer.
+TEST_F(FileSystemTest, AnAttributesNameIsNoLongerThanTheLongest) {
+  std::string longest(XATTR_NAME_MAX, 'n');
+  Send(FUSE_GETXATTR, GetxattrHeader(kRoom), Name(longest));
+  EXPECT_THAT(files_.calls, ElementsAre("Getxattr node 5 " + longest));
+  EXPECT_THAT(queue_.reply(), Eq(kText));
+  Send(FUSE_GETXATTR, GetxattrHeader(kRoom), Name(longest + "n"));
   EXPECT_THAT(Error(), Eq(ERANGE));
 }
 

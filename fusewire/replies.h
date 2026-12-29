@@ -10,7 +10,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
-#include <string>
 #include <string_view>
 
 #include "absl/status/status.h"
@@ -25,6 +24,9 @@ namespace fusewire {
 // gives its size.
 absl::StatusOr<size_t> PutBytes(std::span<const char> reply,
                                 std::span<char> out);
+// The size of a reply that a method says it has put into the slot, where it had
+// room for `most` bytes.
+absl::StatusOr<size_t> CheckSize(size_t size, size_t most);
 
 // The reply of each type of result.
 absl::StatusOr<size_t> PutReply(const AttrReply &reply,
@@ -56,15 +58,6 @@ absl::StatusOr<size_t> PutReply(int64_t offset,
                                 std::span<char> out);
 absl::StatusOr<size_t> PutReply(const IoctlReply &reply,
                                 const dcfs::FuseIoctlRequest &request,
-                                std::span<char> out);
-absl::StatusOr<size_t> PutReply(const std::string &target,
-                                const dcfs::ReadlinkRequest &request,
-                                std::span<char> out);
-absl::StatusOr<size_t> PutReply(const std::string &value,
-                                const dcfs::GetxattrRequest &request,
-                                std::span<char> out);
-absl::StatusOr<size_t> PutReply(const std::string &list,
-                                const dcfs::ListxattrRequest &request,
                                 std::span<char> out);
 
 // What a file system without statistics has, as libfuse says it

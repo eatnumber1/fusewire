@@ -65,7 +65,6 @@ cc_library(
         "@absl//absl/base:core_headers",
         "@absl//absl/base:nullability",
         "@absl//absl/cleanup",
-        "@absl//absl/container:fixed_array",
         "@absl//absl/memory",
         "@absl//absl/status",
         "@absl//absl/status:status_macros",

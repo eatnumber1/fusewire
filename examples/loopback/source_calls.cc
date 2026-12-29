@@ -2,7 +2,6 @@
 #include "examples/loopback/source_calls.h"
 
 #include <fcntl.h>
-#include <linux/limits.h>
 #include <linux/openat2.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
@@ -14,13 +13,13 @@
 #include <cstdint>
 #include <cstdio>
 #include <ctime>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
 #include "absl/cleanup/cleanup.h"
-#include "absl/container/fixed_array.h"
 #include "absl/status/status.h"
 #include "absl/status/status_macros.h"
 #include "absl/status/statusor.h"
@@ -48,8 +47,8 @@ using ::dcfs::RequestHeader;
 // away are taken back. All of this is of the thread alone: each thread of the
 // pool has a umask of its own.
 template <typename Create>
-auto AsCaller(const RequestHeader &caller, mode_t umask,
-              Create create) -> decltype(create()) {
+auto AsCaller(const RequestHeader &caller, mode_t umask, Create create)
+    -> decltype(create()) {
   ASSIGN_OR_RETURN(syscalls::CapabilitySets sets, syscalls::capget());
   // Left to the source's file system, which applies it only where there is no
   // default ACL.
@@ -208,12 +207,8 @@ absl::StatusOr<struct stat> ChangeAttributes(
   return syscalls::fstat(node.fd());
 }
 
-absl::StatusOr<std::string> ReadLink(const SourceNode &node) {
-  absl::FixedArray<char> target(PATH_MAX, '\0');
-  ASSIGN_OR_RETURN(
-      size_t size,
-      syscalls::readlinkat(node.fd(), "", target.data(), target.size()));
-  return std::string(target.data(), size);
+absl::StatusOr<size_t> ReadLink(const SourceNode &node, std::span<char> out) {
+  return syscalls::readlinkat(node.fd(), "", out.data(), out.size());
 }
 
 absl::StatusOr<struct statvfs> StatFileSystem(const SourceNode &node) {
@@ -230,20 +225,14 @@ absl::Status SyncFileSystem(const SourceNode &node) {
 
 // An O_PATH descriptor takes no f*xattr(2) either: by its /proc link, as in
 // ChangeAttributes.
-absl::StatusOr<std::string> GetXattr(const SourceNode &node,
-                                     std::string_view name) {
-  absl::FixedArray<char> value(XATTR_SIZE_MAX, '\0');
-  ASSIGN_OR_RETURN(size_t size, syscalls::getxattr(ProcFdPath(node.fd()), name,
-                                                   value.data(), value.size()));
-  return std::string(value.data(), size);
+absl::StatusOr<size_t> GetXattr(const SourceNode &node, std::string_view name,
+                                std::span<char> out) {
+  return syscalls::getxattr(ProcFdPath(node.fd()), name, out.data(),
+                            out.size());
 }
 
-absl::StatusOr<std::string> ListXattrs(const SourceNode &node) {
-  absl::FixedArray<char> names(XATTR_LIST_MAX, '\0');
-  ASSIGN_OR_RETURN(
-      size_t size,
-      syscalls::listxattr(ProcFdPath(node.fd()), names.data(), names.size()));
-  return std::string(names.data(), size);
+absl::StatusOr<size_t> ListXattrs(const SourceNode &node, std::span<char> out) {
+  return syscalls::listxattr(ProcFdPath(node.fd()), out.data(), out.size());
 }
 
 absl::Status SetXattr(const SourceNode &node,
