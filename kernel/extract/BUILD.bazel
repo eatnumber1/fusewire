@@ -804,6 +804,49 @@ cc_library(
     ],
 )
 
+# Whether a request's `end` runs at most once, and never when sending failed.
+cc_library(
+    name = "end_once_lib",
+    srcs = ["end_once.cc"],
+    hdrs = ["end_once.h"],
+    tags = ["clang_libraries"],
+    visibility = ["//visibility:private"],
+    deps = [
+        ":bit_ops_lib",
+        ":cfg_worklist_lib",
+        ":kinds_lib",
+        ":path_runner_lib",
+        ":program_lib",
+        ":syntax_gate_lib",
+        "//third_party/clang:analysis",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/base:nullability",
+        "@absl//absl/container:btree",
+        "@absl//absl/container:flat_hash_map",
+        "@absl//absl/container:flat_hash_set",
+        "@absl//absl/functional:function_ref",
+        "@absl//absl/strings",
+    ],
+)
+
+cc_test(
+    name = "end_once_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["end_once_test.cc"],
+    tags = ["clang_libraries"],
+    deps = [
+        ":analysis_lib",
+        ":end_once_lib",
+        "//third_party/clang:analysis",
+        "//third_party/clang:tooling",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
 # What is put in the header of a request (header_fields.h).
 cc_library(
     name = "header_fields_lib",
@@ -1535,6 +1578,7 @@ cc_binary(
         ":copies_lib",
         ":copy_whole_lib",
         ":counts_lib",
+        ":end_once_lib",
         ":gather_lib",
         ":replies_lib",
         ":header_fields_lib",

@@ -15,9 +15,10 @@
 //
 // Taken for granted, of every kernel and no function of fs/fuse:
 //   memory is freed once and not used after. A reference that memory holds is
-//   dropped by who then frees that memory, so it is dropped once. It is this
-//   that says that a request's `end` runs at most once, and never when to send
-//   it failed.
+//   dropped by who then frees that memory, so it is dropped once. That a
+//   request's `end` runs at most once, and never when sending it failed, is
+//   derived from fs/fuse (end_once.h, end_once.md), where what remains taken
+//   for granted is stated.
 //   the VFS calls `release` once for a file whose `open` returned 0, or whose
 //   finish_open did, and for no other. An O_DIRECT open of a file with no
 //   direct_IO fails after that and is released still, so a file with none is
