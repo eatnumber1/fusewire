@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # The FUSE layer: it takes the kernel's requests, decodes each with code checked
 # against the kernel's source, hands it to a filesystem and encodes the answer.
+load("@bedrock//bedrock/testonly:instruction_counts_test.bzl", "instruction_counts_test")
 load("@bedrock//bedrock/testonly:work_count_test.bzl", "work_count_test")
 load("@bedrock//tools:style_checks.bzl", "style_findings_here")
 load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
@@ -736,6 +737,40 @@ cc_test(
         "@ringwork//ringwork:event",
         "@ringwork//ringwork:status_macros",
         "@ringwork//ringwork:turns",
+    ],
+)
+
+# What a request costs in fusewire itself.
+instruction_counts_test(
+    name = "instruction_counts_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["instruction_counts_test.cc"],
+    pins = "instruction_counts.txt",
+    deps = [
+        ":file_system",
+        ":file_system_server",
+        ":fuse_wire",
+        ":linux_uapi_fuse",
+        ":node_ref",
+        ":ring_slot",
+        "//fusewire/testonly:fake_queue",
+        "@absl//absl/base:nullability",
+        "@absl//absl/container:btree",
+        "@absl//absl/functional:any_invocable",
+        "@absl//absl/log:check",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@absl//absl/time",
+        "@bedrock//bedrock:cpu_set",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock:syscalls_process",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+        "@ringwork//ringwork:co",
     ],
 )
 

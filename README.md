@@ -180,6 +180,14 @@ Without BuildBuddy the first run compiles Clang, which takes long. To leave out
 what needs it, add
 `--build_tag_filters=-clang_libraries --test_tag_filters=-clang_libraries`.
 
+[`instruction_counts_test`](fusewire/instruction_counts_test.cc) holds how many
+instructions fusewire takes for a request of each kind, without the kernel's, to
+[numbers in a file](fusewire/instruction_counts.txt)
+([how it works](https://github.com/eatnumber1/bedrock#instructions-of-each-operation)).
+When one changes by more than 1%, its failure has the command that corrects the
+file. For a number that rises, the commit needs a line
+`Grows: fusewire/instruction_counts.txt REASON`.
+
 `bazel coverage //fusewire/...` measures what the tests and the guests run of
 `fusewire/`. CI fails if that falls below
 `fusewire/coverage_floor.txt`, if no test measures a file there, or if a change
