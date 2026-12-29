@@ -598,6 +598,42 @@ cc_test(
     ],
 )
 
+cc_library(
+    name = "transfer",
+    srcs = ["transfer.cc"],
+    hdrs = ["transfer.h"],
+    visibility = ["//visibility:public"],
+    deps = [
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:syscalls",
+        "@ringwork//ringwork:co",
+        "@ringwork//ringwork:registered_buffer",
+        "@ringwork//ringwork:syscalls",
+    ],
+)
+
+cc_test(
+    name = "transfer_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["transfer_test.cc"],
+    deps = [
+        ":transfer",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:backing_syscalls",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+        "@ringwork//ringwork:co",
+        "@ringwork//ringwork:registered_buffer",
+        "@ringwork//ringwork/testonly:fake_io",
+    ],
+)
+
 # What a file system is: a class of coroutines, one for each request.
 cc_library(
     name = "file_system",
@@ -606,12 +642,12 @@ cc_library(
     deps = [
         ":fuse_wire",
         ":node_ref",
+        ":transfer",
         "@absl//absl/base:nullability",
         "@absl//absl/status",
         "@absl//absl/status:statusor",
         "@absl//absl/time",
         "@ringwork//ringwork:co",
-        "@ringwork//ringwork:registered_buffer",
     ],
 )
 
@@ -644,6 +680,7 @@ cc_library(
         ":node_ref",
         ":replies",
         ":ring_slot",
+        ":transfer",
         "@absl//absl/base:core_headers",
         "@absl//absl/base:nullability",
         "@absl//absl/functional:function_ref",
@@ -670,6 +707,7 @@ cc_test(
         ":node_ref",
         ":replies",
         ":ring_slot",
+        ":transfer",
         "//fusewire/testonly:fake_queue",
         "@absl//absl/base:nullability",
         "@absl//absl/status",
@@ -684,7 +722,6 @@ cc_test(
         "@googletest//:gtest_main",
         "@ringwork//ringwork:co",
         "@ringwork//ringwork:event",
-        "@ringwork//ringwork:registered_buffer",
         "@ringwork//ringwork:status_macros",
         "@ringwork//ringwork:turns",
     ],

@@ -195,6 +195,11 @@ co::Co<absl::StatusOr<size_t>> Hello::Read(const Header & /*header*/,
 unless the file ends before that: the kernel takes a short read for the end of
 the file.
 
+A file system whose data is in other files takes a `fusewire::ReadTransfer`
+there, and gives what `co_await out.ReadFrom(fd, offset)` gives. From Linux 7.3
+on the kernel then reads that file into the program's memory, or into its cache,
+with no copy in between. The [loopback](/examples/loopback/loopback.cc) does so.
+
 ## Listing the directory
 
 `Readdir` is a generator: it gives the entries one at a time with `co_yield`.

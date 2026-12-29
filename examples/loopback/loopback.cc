@@ -14,7 +14,6 @@
 #include <ctime>
 #include <memory>
 #include <optional>
-#include <span>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -34,8 +33,8 @@
 #include "fusewire/file_system.h"
 #include "fusewire/fuse_wire.h"
 #include "fusewire/init_choice.h"
+#include "fusewire/transfer.h"
 #include "ringwork/co.h"
-#include "ringwork/registered_buffer.h"
 #include "ringwork/status_macros.h"
 #include "ringwork/syscalls.h"
 
@@ -46,7 +45,9 @@ namespace ring = ::co::syscalls;
 using ::bedrock::FileDescriptor;
 using ::fusewire::AttrReply;
 using ::fusewire::Header;
+using ::fusewire::ReadTransfer;
 using ::fusewire::StatxReply;
+using ::fusewire::WriteTransfer;
 
 template <typename Call>
 co::Co<std::invoke_result_t<Call &>> CallOnPool(Call call) {
@@ -100,13 +101,9 @@ AttrReply AttrOf(const struct stat &st) {
   return {.attr = st, .timeout = absl::ZeroDuration()};
 }
 
-// The kernel can't put pages into, or write them from, the few files whose
-// driver has none but the old methods, as /proc/self/mem: such a read or write
-// gets EFAULT where data is not copied (io_uring/rw.c:loop_rw_iter, Linux
-// v7.3). Nothing tells which files those are.
 Opened OpenedOf(FileDescriptor fd, uint32_t flags, bool local) {
   auto file = std::make_unique<SourceFile>(std::move(fd), flags, local);
-  return {.file = std::move(file), .zero_copy = true};
+  return {.file = std::move(file)};
 }
 
 Created CreatedOf(NewFile made, uint32_t flags, bool local) {
@@ -165,60 +162,6 @@ co::Co<absl::Status> ClearSetids(const SourceFile &file) {
   if (WithoutSetids(mode) == mode) co_return absl::OkStatus();
   co_return co_await OnPool(
       [&] { return ChangeMode(fd, WithoutSetids(mode)); });
-}
-
-// Reads at `offset` into all but the first `got` bytes of `out`.
-[[clang::coro_wrapper]] co::Co<absl::StatusOr<size_t>> ReadRest(
-    const SourceFile &file, std::span<char> out, size_t got, uint64_t offset) {
-  std::span<char> rest = out.subspan(got);
-  return ring::pread(file.fd(), rest.data(), rest.size(),
-                     static_cast<off_t>(offset));
-}
-[[clang::coro_wrapper]] co::Co<absl::StatusOr<size_t>> ReadRest(
-    const SourceFile &file, ring::RegisteredBuffer out, size_t got,
-    uint64_t offset) {
-  return ring::pread(file.fd(), out.After(got), static_cast<off_t>(offset));
-}
-
-// Reads what `request` asks for into `out`, which is as large.
-template <typename Buffer>
-co::Co<absl::StatusOr<size_t>> ReadInto(const SourceFile &file,
-                                        const dcfs::ReadRequest &request,
-                                        Buffer out) {
-  size_t got = 0;
-  // A short reply is the end of the file to the kernel, so only that ends it.
-  while (got < request.size) {
-    absl::StatusOr<size_t> n =
-        co_await co::Shielded(ReadRest(file, out, got, request.offset + got));
-    if (!n.ok()) co_return n.status();
-    if (*n == 0) break;
-    got += *n;
-  }
-  co_return got;
-}
-
-[[clang::coro_wrapper]] co::Co<absl::StatusOr<size_t>> WriteAt(
-    const SourceFile &file, std::span<const char> data, uint64_t offset) {
-  return ring::pwrite(file.fd(), data.data(), data.size(),
-                      static_cast<off_t>(offset));
-}
-[[clang::coro_wrapper]] co::Co<absl::StatusOr<size_t>> WriteAt(
-    const SourceFile &file, ring::RegisteredBuffer data, uint64_t offset) {
-  return ring::pwrite(file.fd(), data, static_cast<off_t>(offset));
-}
-
-// Writes `data`, which is that of `request`.
-template <typename Buffer>
-co::Co<absl::StatusOr<uint32_t>> WriteFrom(const SourceFile &file,
-                                           const dcfs::WriteRequest &request,
-                                           Buffer data) {
-  if (request.kill_suidgid) {
-    CO_RETURN_IF_ERROR(co_await ClearSetids(file));
-  }
-  absl::StatusOr<size_t> written =
-      co_await co::Shielded(WriteAt(file, data, request.offset));
-  if (!written.ok()) co_return written.status();
-  co_return static_cast<uint32_t>(*written);
 }
 
 co::Co<absl::Status> Sync(const FileDescriptor &fd, bool data_only) {
@@ -448,26 +391,30 @@ co::Co<absl::StatusOr<Created>> Loopback::Tmpfile(
 co::Co<absl::StatusOr<size_t>> Loopback::Read(const Header & /*header*/,
                                               SourceFile &file,
                                               const dcfs::ReadRequest &request,
-                                              std::span<char> out) {
-  return ReadInto(file, request, out);
-}
-
-co::Co<absl::StatusOr<size_t>> Loopback::ReadPages(
-    const Header & /*header*/, SourceFile &file,
-    const dcfs::ReadRequest &request, ring::RegisteredBuffer pages) {
-  return ReadInto(file, request, pages);
+                                              ReadTransfer out) {
+  size_t got = 0;
+  // A short reply is the end of the file to the kernel, so only that ends it.
+  while (got < request.size) {
+    auto offset = static_cast<off_t>(request.offset + got);
+    absl::StatusOr<size_t> n =
+        co_await co::Shielded(out.After(got).ReadFrom(file.fd(), offset));
+    if (!n.ok()) co_return n.status();
+    if (*n == 0) break;
+    got += *n;
+  }
+  co_return got;
 }
 
 co::Co<absl::StatusOr<uint32_t>> Loopback::Write(
     const Header & /*header*/, SourceFile &file,
-    const dcfs::WriteRequest &request) {
-  return WriteFrom(file, request, request.data);
-}
-
-co::Co<absl::StatusOr<uint32_t>> Loopback::WritePages(
-    const Header & /*header*/, SourceFile &file,
-    const dcfs::WriteRequest &request, ring::RegisteredBuffer pages) {
-  return WriteFrom(file, request, pages);
+    const dcfs::WriteRequest &request, WriteTransfer data) {
+  if (request.kill_suidgid) {
+    CO_RETURN_IF_ERROR(co_await ClearSetids(file));
+  }
+  absl::StatusOr<size_t> written = co_await co::Shielded(
+      data.WriteTo(file.fd(), static_cast<off_t>(request.offset)));
+  if (!written.ok()) co_return written.status();
+  co_return static_cast<uint32_t>(*written);
 }
 
 co::Co<absl::StatusOr<uint64_t>> Loopback::CopyFileRange(

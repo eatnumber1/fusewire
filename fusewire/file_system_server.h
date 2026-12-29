@@ -38,6 +38,7 @@
 #include "fusewire/node_ref.h"
 #include "fusewire/replies.h"
 #include "fusewire/ring_slot.h"
+#include "fusewire/transfer.h"
 #include "ringwork/co.h"
 #include "ringwork/registered_buffer.h"
 
@@ -92,7 +93,7 @@ class FileSystemServer final : public RequestServer {
     }
   }
   bool one_thread() const override { return WantsOneThread<F>(); }
-  bool zero_copy() const override { return ServesPages<F>(); }
+  bool zero_copy() const override { return TakesTransfers<F>(); }
   bool ForgetsFirst(const RingSlot &slot) const override {
     if constexpr (HasForgetsFirst<F>) {
       return file_system_.ForgetsFirst(
@@ -294,20 +295,6 @@ class FileSystemServer final : public RequestServer {
       return Absent<ENOSYS>();
     }
   }
-  static consteval auto MethodFor(std::type_identity<dcfs::ReadRequest>) {
-    if constexpr (HasRead<F>) {
-      return &F::Read;
-    } else {
-      return Absent<EINVAL>();
-    }
-  }
-  static consteval auto MethodFor(std::type_identity<dcfs::WriteRequest>) {
-    if constexpr (HasWrite<F>) {
-      return &F::Write;
-    } else {
-      return Absent<EINVAL>();
-    }
-  }
   static consteval auto MethodFor(
       std::type_identity<dcfs::CopyFileRangeRequest>) {
     if constexpr (HasCopyFileRange<F>) {
@@ -435,6 +422,12 @@ class FileSystemServer final : public RequestServer {
     }
   }
   [[clang::coro_wrapper]] co::Co<Size> Route(const Header &header,
+                                             const dcfs::ReadRequest &request,
+                                             std::span<char> out);
+  [[clang::coro_wrapper]] co::Co<Size> Route(const Header &header,
+                                             const dcfs::WriteRequest &request,
+                                             std::span<char> out);
+  [[clang::coro_wrapper]] co::Co<Size> Route(const Header &header,
                                              const dcfs::LookupRequest &request,
                                              std::span<char> out);
   [[clang::coro_wrapper]] co::Co<Size> Route(const Header &header,
@@ -466,14 +459,18 @@ class FileSystemServer final : public RequestServer {
   template <auto kMethod, typename Request>
   co::Co<Size> Run(const Header &header, const Request &request,
                    std::span<char> out);
-  template <auto kMethod>
-  co::Co<Size> Run(const Header &header, const dcfs::ReadRequest &request,
-                   std::span<char> out);
+  // Whether the reads and writes of the open file `handle` come with a
+  // transfer.
+  static bool IsByTransfer(uint64_t handle) {
+    return !TakesData<F>() || (handle & kByTransfer) != 0;
+  }
+  // Has `into`, a transfer or a span, filled.
+  co::Co<Size> RunRead(const Header &header, const dcfs::ReadRequest &request,
+                       auto into);
+  // Has the data of `request` written: `data` is its transfer, or nothing.
+  co::Co<Size> RunWrite(const Header &header, dcfs::WriteRequest request,
+                        std::span<char> out, auto... data);
   // The same for a read or a write whose data is in `pages`.
-  template <auto kMethod, typename Request>
-  co::Co<Size> RunPages(const Header &header, const Request &request,
-                        co::syscalls::RegisteredBuffer pages,
-                        std::span<char> out);
   co::Co<Size> ServePages(RingSlot &slot, co::syscalls::RegisteredBuffer pages);
   // The same for one that gives a directory's entries.
   template <auto kMethod, ListRequest Request>
@@ -644,6 +641,10 @@ class FileSystemServer final : public RequestServer {
     }
   }
 
+  // In the numbers of the open files whose data goes by transfer. holds_ counts
+  // up from 0, and never gets there.
+  static constexpr uint64_t kByTransfer = uint64_t{1} << 63;
+
   F &file_system_;
   Holds holds_;
 };
@@ -663,7 +664,7 @@ auto FileSystemServer<F>::FindNode(uint64_t id) const
 template <FileSystem F>
 auto FileSystemServer<F>::FindFile(uint64_t handle) const
     -> absl::StatusOr<HeldFile> {
-  OpenFile *file = holds_.FindOpenFile(handle);
+  OpenFile *file = holds_.FindOpenFile(handle & ~kByTransfer);
   if (file == nullptr) {
     return bedrock::ErrnoToStatus(EBADF, "a file that is not open");
   }
@@ -673,7 +674,7 @@ auto FileSystemServer<F>::FindFile(uint64_t handle) const
 template <FileSystem F>
 auto FileSystemServer<F>::TakeFile(uint64_t handle)
     -> absl::StatusOr<std::tuple<std::unique_ptr<OpenFile>>> {
-  std::unique_ptr<OpenFile> file = holds_.TakeOpenFile(handle);
+  std::unique_ptr<OpenFile> file = holds_.TakeOpenFile(handle & ~kByTransfer);
   if (file == nullptr) {
     return bedrock::ErrnoToStatus(EBADF, "a release of a file not open");
   }
@@ -786,13 +787,20 @@ absl::StatusOr<dcfs::OpenReply> FileSystemServer<F>::Hold(
   if (open.file == nullptr) {
     return bedrock::ErrnoToStatus(EIO, "an open without a file");
   }
-  return dcfs::OpenReply{.fh = holds_.AddOpenFile(std::move(open.file)),
-                         .backing_id = open.backing_id,
-                         .no_flush = open.no_flush,
-                         .direct_io = open.direct_io,
-                         .parallel_direct_writes = open.parallel_direct_writes,
-                         .zero_copy = open.zero_copy,
-                         .keep_listing = open.keep_listing};
+  bool by_transfer =
+      TakesTransfers<F>() && (!TakesData<F>() || open.by_transfer);
+  uint64_t number = holds_.AddOpenFile(std::move(open.file));
+  return dcfs::OpenReply{
+      .fh = by_transfer ? number | kByTransfer : number,
+      .backing_id = open.backing_id,
+      .no_flush = open.no_flush,
+      .direct_io = open.direct_io,
+      .parallel_direct_writes = open.parallel_direct_writes,
+      // The kernel refuses it beside a backing file
+      // (fs/fuse/iomode.c:fuse_file_passthrough_open, Linux
+      // v7.3).
+      .zero_copy = by_transfer && !open.backing_id.has_value(),
+      .keep_listing = open.keep_listing};
 }
 
 template <FileSystem F>
@@ -858,40 +866,65 @@ auto FileSystemServer<F>::Run(const Header &header, const Request &request,
 }
 
 template <FileSystem F>
-template <auto kMethod>
-auto FileSystemServer<F>::Run(const Header &header,
-                              const dcfs::ReadRequest &request,
-                              std::span<char> out) -> co::Co<Size> {
+auto FileSystemServer<F>::Route(const Header &header,
+                                const dcfs::ReadRequest &request,
+                                std::span<char> out) -> co::Co<Size> {
+  absl::StatusOr<std::span<char>> room = Room(request.size, out);
+  if (!room.ok()) return Just(room.status());
+  if constexpr (ReadsByTransfer<F>) {
+    if (IsByTransfer(request.fh)) {
+      return RunRead(header, request, ReadTransfer(*room));
+    }
+  }
+  if constexpr (ReadsData<F>) {
+    return RunRead(header, request, *room);
+  } else {
+    return Just(bedrock::ErrnoToStatus(EINVAL, "a file that nobody reads"));
+  }
+}
+
+template <FileSystem F>
+auto FileSystemServer<F>::Route(const Header &header,
+                                const dcfs::WriteRequest &request,
+                                std::span<char> out) -> co::Co<Size> {
+  if constexpr (WritesByTransfer<F>) {
+    if (IsByTransfer(request.fh)) {
+      return RunWrite(header, request, out, WriteTransfer(request.data));
+    }
+  }
+  if constexpr (WritesData<F>) {
+    return RunWrite(header, request, out);
+  } else {
+    return Just(bedrock::ErrnoToStatus(EINVAL, "a file that nobody writes"));
+  }
+}
+
+template <FileSystem F>
+auto FileSystemServer<F>::RunRead(const Header &header,
+                                  const dcfs::ReadRequest &request, auto into)
+    -> co::Co<Size> {
   absl::StatusOr<HeldFile> file = FindFile(request.fh);
   if (!file.ok()) co_return file.status();
-  absl::StatusOr<std::span<char>> room = Room(request.size, out);
-  if (!room.ok()) co_return room.status();
   absl::StatusOr<size_t> size =
-      co_await CallMethod<kMethod>(header, *file, request, *room);
+      co_await file_system_.Read(header, *file, request, into);
   if (!size.ok()) co_return Failure(size.status());
-  if (*size > room->size()) {
+  if (*size > into.size()) {
     co_return bedrock::ErrnoToStatus(EIO, "a read of more than was asked");
   }
   co_return *size;
 }
 
 template <FileSystem F>
-template <auto kMethod, typename Request>
-auto FileSystemServer<F>::RunPages(const Header &header, const Request &request,
-                                   co::syscalls::RegisteredBuffer pages,
-                                   std::span<char> out) -> co::Co<Size> {
+auto FileSystemServer<F>::RunWrite(const Header &header,
+                                   dcfs::WriteRequest request,
+                                   std::span<char> out, auto... data)
+    -> co::Co<Size> {
   absl::StatusOr<HeldFile> file = FindFile(request.fh);
   if (!file.ok()) co_return file.status();
-  auto size = co_await CallMethod<kMethod>(header, *file, request, pages);
-  if (!size.ok()) co_return Failure(size.status());
-  if (*size > pages.size) {
-    co_return bedrock::ErrnoToStatus(EIO, "more bytes than the pages have");
-  }
-  if constexpr (std::same_as<Request, dcfs::ReadRequest>) {
-    co_return *size;
-  } else {
-    co_return PutReply(*size, request, out);
-  }
+  // Empty also where there is something to see.
+  if constexpr (sizeof...(data) != 0) request.data = {};
+  co_return Answer(co_await file_system_.Write(header, *file, request, data...),
+                   request, out);
 }
 
 template <FileSystem F>
@@ -995,25 +1028,23 @@ auto FileSystemServer<F>::ServePages(RingSlot &slot,
           : dcfs::DecodeRingRequest(HeaderBytes(slot), slot.op_header(),
                                     slot.payload());
   if (!decoded.ok()) co_return decoded.status();
-  if constexpr (HasReadPages<F>) {
+  if constexpr (ReadsByTransfer<F>) {
     if (const auto *read = std::get_if<dcfs::ReadRequest>(&decoded->body)) {
-      co_return co_await RunPages<&F::ReadPages>(decoded->header, *read, pages,
-                                                 slot.reply_payload());
+      co_return co_await RunRead(decoded->header, *read, ReadTransfer(pages));
     }
   }
-  if constexpr (HasWritePages<F>) {
+  if constexpr (WritesByTransfer<F>) {
     if (const auto *write = std::get_if<dcfs::WriteRequest>(&decoded->body)) {
-      co_return co_await RunPages<&F::WritePages>(decoded->header, *write,
-                                                  pages, slot.reply_payload());
+      co_return co_await RunWrite(decoded->header, *write, slot.reply_payload(),
+                                  WriteTransfer(pages));
     }
   }
-  // As MethodFor's for a Read and a Write.
   co_return bedrock::ErrnoToStatus(EINVAL, "pages that no method serves");
 }
 
 template <FileSystem F>
 auto FileSystemServer<F>::Serve(RingSlot &slot) -> co::Co<Size> {
-  if constexpr (ServesPages<F>()) {
+  if constexpr (TakesTransfers<F>()) {
     if (std::optional<co::syscalls::RegisteredBuffer> pages = slot.pages();
         pages.has_value()) {
       co_return co_await ServePages(slot, *pages);
