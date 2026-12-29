@@ -12,7 +12,9 @@ PACKAGE = "//examples/loopback/suites"
 
 loopback_suites(
     lists = "//examples/loopback",
-    program = "//examples/loopback",
+    # With the other the kernel would make the reads and writes, and no suite
+    # would test the server's.
+    program = "//examples/loopback/by_server:loopback",
     tables = guest_tables(
         not_on = loopback_not_on(PACKAGE),
         unmeasured = [

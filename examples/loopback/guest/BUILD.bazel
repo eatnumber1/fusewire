@@ -16,55 +16,72 @@ KERNELS = {
     "latest": "_latest",
 }
 
+# The two programs, and the cases that are about the other one alone. With the
+# first the kernel reads and writes an open file itself, with the second the
+# server does, which has zero copy on the last kernel.
+PROGRAMS = {
+    "loopback_test": ("//examples/loopback", "*ByTheServer"),
+    "by_server_test": (
+        "//examples/loopback/by_server:loopback",
+        "*WithoutTheServer",
+    ),
+}
+
 LOOPBACK = guest_filesystem(
     name = "loopback",
     daemons = {"plain": "//examples/loopback"},
     tables = guest_tables(unmeasured = [
-        "//examples/loopback/guest:loopback_test" + suffix
+        "//examples/loopback/guest:" + name + suffix
+        for name in PROGRAMS
         for suffix in KERNELS.values()
     ]),
 )
 
+LOOPBACK_TEST_DEPS = [
+    "//examples/loopback:source_handles",
+    "//fusewire:kernel_ring",
+    "//fusewire:ring_threads",
+    "@absl//absl/base:nullability",
+    "@absl//absl/cleanup",
+    "@absl//absl/functional:function_ref",
+    "@absl//absl/status",
+    "@absl//absl/status:status_macros",
+    "@absl//absl/status:status_matchers",
+    "@absl//absl/status:statusor",
+    "@absl//absl/strings",
+    "@absl//absl/strings:str_format",
+    "@bedrock//bedrock:status",
+    "@bedrock//bedrock:syscalls",
+    "@bedrock//bedrock:syscalls_process",
+    "@bedrock//bedrock:thread",
+    "@bedrock//bedrock:whole_file",
+    "@bedrock//bedrock/testonly:assert_ok_and_assign",
+    "@bedrock//bedrock/testonly:case_name",
+    "@bedrock//bedrock/testonly:files",
+    "@bedrock//test/qemu:guest",
+    "@bedrock//test/qemu:spawn",
+    "@fsgauntlet//test/qemu:daemon_mount",
+    "@googletest//:gtest",
+    "@googletest//:gtest_main",
+]
+
 [
     qemu_cc_test(
-        name = "loopback_test" + suffix,
+        name = name + suffix,
         size = "small",
         srcs = ["loopback_test.cc"],
+        args = ["--gtest_filter=-" + others],
         # More than one ring thread.
         cpus = 4,
-        dcfs = True,
+        dcfs = program,
         disks = [("vdb", "ext4", "64M")],
         fs = LOOPBACK,
         kernel = "@bedrock//test/env:kernel_" + kernel,
         kernel_series = "a guest test here declares its kernels itself",
-        deps = [
-            "//examples/loopback:source_handles",
-            "//fusewire:kernel_ring",
-            "//fusewire:ring_threads",
-            "@absl//absl/base:nullability",
-            "@absl//absl/cleanup",
-            "@absl//absl/functional:function_ref",
-            "@absl//absl/status",
-            "@absl//absl/status:status_macros",
-            "@absl//absl/status:status_matchers",
-            "@absl//absl/status:statusor",
-            "@absl//absl/strings",
-            "@absl//absl/strings:str_format",
-            "@bedrock//bedrock:status",
-            "@bedrock//bedrock:syscalls",
-            "@bedrock//bedrock:syscalls_process",
-            "@bedrock//bedrock:thread",
-            "@bedrock//bedrock:whole_file",
-            "@bedrock//bedrock/testonly:assert_ok_and_assign",
-            "@bedrock//bedrock/testonly:case_name",
-            "@bedrock//bedrock/testonly:files",
-            "@bedrock//test/qemu:guest",
-            "@bedrock//test/qemu:spawn",
-            "@fsgauntlet//test/qemu:daemon_mount",
-            "@googletest//:gtest",
-            "@googletest//:gtest_main",
-        ],
+        modules = ["overlay"],
+        deps = LOOPBACK_TEST_DEPS,
     )
+    for name, (program, others) in PROGRAMS.items()
     for kernel, suffix in KERNELS.items()
 ]
 

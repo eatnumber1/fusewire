@@ -22,6 +22,7 @@
 #include "absl/base/nullability.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "absl/types/optional_ref.h"
 #include "bedrock/syscalls.h"
 #include "examples/loopback/closer.h"
 #include "examples/loopback/source_nodes.h"
@@ -65,9 +66,11 @@ class Loopback final {
   using OpenFile = SourceFile;
   using Header = fusewire::Header;
 
-  // Serves the root of `nodes`. Both outlive this.
-  Loopback(SourceNodes &nodes, Closer &closer)
-      : nodes_(nodes), closer_(closer) {}
+  // Serves the root of `nodes`. With `passthrough`, the FUSE device, the kernel
+  // reads and writes the files itself where it can. All outlive this.
+  Loopback(SourceNodes &nodes, Closer &closer,
+           absl::optional_ref<const bedrock::FileDescriptor> passthrough)
+      : nodes_(nodes), closer_(closer), passthrough_(passthrough) {}
 
   // What to answer the kernel's INIT with.
   absl::StatusOr<dcfs::InitChoice> Init(const dcfs::InitOffer &offer) const;
@@ -175,6 +178,7 @@ class Loopback final {
 
   SourceNodes &nodes_;
   Closer &closer_;
+  absl::optional_ref<const bedrock::FileDescriptor> passthrough_;
 };
 
 // Without locks: the kernel keeps those that programs take on this mount, and a

@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# //examples/loopback without passthrough, to test and measure the server's own
+# reads and writes. In a package of its own, since tests find the program by its
+# file's name.
+load("@bedrock//tools:style_checks.bzl", "style_findings_here")
+load("@rules_cc//cc:defs.bzl", "cc_binary")
+
+package(default_testonly = 1)
+
+cc_binary(
+    name = "loopback",
+    srcs = ["main.cc"],
+    visibility = [
+        "//bench:__subpackages__",
+        "//examples/loopback/guest:__pkg__",
+        "//examples/loopback/suites:__pkg__",
+    ],
+    deps = [
+        "//examples/loopback:serve",
+        "@bedrock//bedrock:span_of",
+    ],
+)
+
+# Last: it takes the targets declared above it.
+style_findings_here()

@@ -680,14 +680,11 @@ and goes on beside the one above:
    threads for long.
 2. Make creates and 4 KiB reads at least as fast as libfuse's.
 3. **Zero copy** of what a program reads and writes, from Linux 7.3 on: below.
-4. **Passthrough.** From Linux 6.9 on a file can be opened so that the kernel
-   itself reads and writes the backing file, and the server gets no READ or
-   WRITE for it. That is faster still, but the server cannot even see that
-   they happen. It takes `CAP_SYS_ADMIN` too, and a file system that is not
-   itself stacked too deep (`fs/fuse/backing.c`, Linux v7.3).
+4. **Passthrough**, with which the kernel itself reads and writes the backing
+   file: below.
 
-The example gets each of the two when it is there, and the benchmark measures it
-with and without.
+The example uses each of the two when it is there. The benchmark measures it
+with and without passthrough.
 
 ### Zero copy
 
@@ -759,9 +756,39 @@ are then never more slots than buffers, so a request that has a slot has a
 buffer too. More requests than that wait until one of them ends, and the log
 says so once. A thread with more queues than have room for their first slots
 copies for the rest. Without zero copy there is no such limit, so a file system
-whose requests wait for each other in such numbers must not take payloads.
+whose requests wait for each other in such numbers must not take transfers.
 
 **What it may cost.** The kernel allocates a list of the pages for each such
 request, and takes them back at the reply. For 4 KiB that can be more than the
 copy. The benchmark has to say from which size on it pays, and a guest without
 KVM cannot: that takes a computer with Linux 7.3.
+
+### Passthrough
+
+From Linux 6.9 on a file can be opened so that the kernel itself reads and
+writes a backing file, and the server gets no READ or WRITE for it. On a virtual
+machine with 4 CPUs, Linux 6.18 and ext4, a program reads 4 KiB from the example
+in 0.4 us instead of 7.5, and writes 1 MiB in 86 us instead of 258
+(`//bench:loopback_bench`, one thread, 2026-12-29). But the server cannot even
+see that they happen. It takes `CAP_SYS_ADMIN`, and a backing file whose file
+system is not itself stacked on another (`fs/fuse/backing.c`, Linux v7.3).
+`fusewire::BackingFile` tells the kernel of a file, and a file system names it
+in the reply to an open.
+
+The kernel wants all opens of a node that last at the same time to name one
+backing file, or none. So the example tells the kernel of a file when it is
+first opened, and keeps that for as long as the node: each open then has the
+same answer. A file that the kernel does not take is served as before.
+
+**A limitation.** A write by an ordinary user takes setuid and setgid away from
+a file. With passthrough FUSE does that before it writes, for the user that
+writes, but by the mode that it has seen last. The file system of the backing
+file looks at the true mode, but for the server, which is root and may keep the
+bits. So they stay if someone sets them in the source itself, not through the
+mount, while a user has the file open for writing, and nobody opens the file or
+asks for its attributes through the mount between that and the user's write.
+That takes someone who changes the source beside the mount, and a user who may
+write a file that is just being made setuid. A server without passthrough takes
+the bits away itself. The example does not work around it (russ, 2026-12-29:
+"Document that limitation and don't work around it. Let's plan a kernel patch
+eventually").

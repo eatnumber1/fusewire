@@ -889,6 +889,22 @@ cc_test(
     ],
 )
 
+# A file that the kernel reads and writes itself (passthrough).
+cc_library(
+    name = "backing_file",
+    srcs = ["backing_file.cc"],
+    hdrs = ["backing_file.h"],
+    visibility = ["//visibility:public"],
+    deps = [
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:backing_syscalls",
+        "@bedrock//bedrock:blocking",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+    ],
+)
+
 # The answer to the kernel's FUSE_INIT.
 cc_library(
     name = "init_answer",

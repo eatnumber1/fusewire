@@ -285,8 +285,22 @@ class LoopbackSetidTest : public LoopbackTest {
   }
 };
 
-TEST_F(LoopbackSetidTest, AWriteByAUserTakesThemAway) {
+// No proof is possible: it is about what the kernel asks for.
+TEST_F(LoopbackSetidTest, AWriteByAUserTakesThemAwayByTheServer) {
   auto write = [](const FileDescriptor &file) {
+    return syscalls::pwrite(file, "P", 1, 0).status();
+  };
+  EXPECT_THAT(ModeAfter(Alice(), write), IsOkAndHolds(kWithoutSetids));
+  EXPECT_THAT(ModeAfter(Root(), write), IsOkAndHolds(kSetids));
+}
+
+// A kernel that makes the write itself goes by the mode that it has seen last.
+// If it has not seen the bits, a user's write leaves them, unlike one on the
+// source (DESIGN.md, "Passthrough"). No proof tried: it is what the kernel
+// does.
+TEST_F(LoopbackSetidTest, AWriteByAUserTakesAwayWhatTheKernelHasSeen) {
+  auto write = [](const FileDescriptor &file) -> absl::Status {
+    RETURN_IF_ERROR(syscalls::fstat(file).status());
     return syscalls::pwrite(file, "P", 1, 0).status();
   };
   EXPECT_THAT(ModeAfter(Alice(), write), IsOkAndHolds(kWithoutSetids));
@@ -750,6 +764,47 @@ INSTANTIATE_TEST_SUITE_P(
                     bedrock::NamedInput<bool>{"AnothersMountStaysAfterASignal",
                                               true}),
     bedrock::CaseName());
+
+// No proof tried: it is the kernel that reads and writes.
+TEST_F(LoopbackTest, AnOpenFileIsReadAndWrittenWithoutTheServer) {
+  std::unique_ptr<DaemonMount> daemon = TakeDaemon();
+  ASSERT_THAT(WriteFile(Source("file"), "before"), IsOk());
+  ASSERT_OK_AND_ASSIGN(FileDescriptor open,
+                       syscalls::open(Mount("file"), O_RDWR));
+  EXPECT_THAT(syscalls::umount2(Mount(""), MNT_FORCE),
+              StatusIs(testing::_, testing::HasSubstr("busy")));
+  ASSERT_THAT(daemon->Reap(), IsOkAndHolds(0));
+  std::string text(std::string_view("before").size(), '\0');
+  EXPECT_THAT(syscalls::pread(open, text.data(), text.size(), 0),
+              IsOkAndHolds(text.size()));
+  EXPECT_EQ(text, "before");
+  constexpr std::string_view kAfter = "after";
+  EXPECT_THAT(syscalls::pwrite(open, kAfter.data(), kAfter.size(), 0),
+              IsOkAndHolds(kAfter.size()));
+  EXPECT_THAT(ReadFileToString(Source("file")), IsOkAndHolds("aftere"));
+}
+
+// The kernel takes no backing file that is itself on a stacked file system
+// (fs/fuse/backing.c:fuse_backing_open, Linux v6.18). No proof tried: it is the
+// kernel that refuses.
+TEST_F(LoopbackTest, AFileThatTheKernelDoesNotTakeIsLeftToTheServer) {
+  for (std::string_view name : {"lower", "upper", "work", "stacked"}) {
+    ASSERT_THAT(dcfs::Mkdir(Source(name)), IsOk());
+  }
+  std::string options =
+      absl::StrCat("lowerdir=", Source("lower"), ",upperdir=", Source("upper"),
+                   ",workdir=", Source("work"));
+  ASSERT_THAT(syscalls::mount("overlay", Source("stacked"), "overlay", 0,
+                              options.c_str()),
+              IsOk());
+  absl::Cleanup unmount = [&] {
+    EXPECT_THAT(syscalls::umount2(Source("stacked"), MNT_DETACH), IsOk());
+  };
+  ASSERT_THAT(WriteFile(Mount("stacked/file"), "written"), IsOk());
+  EXPECT_THAT(ReadFileToString(Source("stacked/file")),
+              IsOkAndHolds("written"));
+  EXPECT_THAT(ReadFileToString(Mount("stacked/file")), IsOkAndHolds("written"));
+}
 
 // `umount -f` of a busy mount ends the connection, and leaves the mount.
 TEST_F(LoopbackTest, AMountThatIsServedNoLongerIsTakenAway) {

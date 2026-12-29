@@ -43,6 +43,7 @@
 #include "absl/base/log_severity.h"
 #include "absl/base/nullability.h"
 #include "absl/base/thread_annotations.h"
+#include "absl/cleanup/cleanup.h"
 #include "absl/container/btree_set.h"
 #include "absl/log/scoped_mock_log.h"
 #include "absl/status/status.h"
@@ -59,6 +60,7 @@
 #include "bedrock/backing_syscalls.h"
 #include "bedrock/blocking_pool.h"
 #include "bedrock/fd.h"
+#include "bedrock/ioctl_fuse_backing_open.h"  // IWYU pragma: keep
 #include "bedrock/proc_file.h"
 #include "bedrock/span_of.h"
 #include "bedrock/status.h"
@@ -69,10 +71,12 @@
 #include "bedrock/thread.h"
 #include "bedrock/unforked_memory.h"
 #include "bedrock/whole_file.h"
+#include "fusewire/backing_file.h"
 #include "fusewire/connection.h"
 #include "fusewire/fuse_device.h"
 #include "fusewire/fuse_wire.h"
 #include "fusewire/guest/ring_mount.h"
+#include "fusewire/init_answer.h"
 #include "fusewire/init_choice.h"
 #include "fusewire/kernel_ring.h"
 #include "fusewire/notices.h"
@@ -86,6 +90,7 @@
 #include "ringwork/event.h"
 #include "ringwork/registered_buffer.h"
 #include "ringwork/syscalls.h"
+#include "test/qemu/guest/guest.h"
 
 namespace fusewire {
 namespace {
@@ -1221,6 +1226,55 @@ TEST(OwnRequestsTest, AskForACpuThatTheProcessMayNotUseIsEinval) {
   // No machine that runs this has the last CPU that a mask can name.
   EXPECT_THAT(bedrock::GetErrnoFromStatus(requests.Ask(CPU_SETSIZE - 1)),
               IsOkAndHolds(EINVAL));
+}
+
+// Whether the kernel of `device` knew a backing file `id`, which it then ends.
+absl::StatusOr<bool> EndBackingFile(const bedrock::FileDescriptor &device,
+                                    int32_t id) {
+  auto number = static_cast<uint32_t>(id);
+  absl::Status ended =
+      bedrock::BackingIoctl<FUSE_DEV_IOC_BACKING_CLOSE>(device, &number)
+          .status();
+  if (bedrock::StatusToErrno(ended) == ENOENT) return false;
+  if (!ended.ok()) return ended;
+  return true;
+}
+
+// No proof tried: it is about what the kernel keeps.
+TEST(BackingFileTest, TheKernelKnowsItForAsLongAsItLives) {
+  ASSERT_THAT(bedrock::WriteStringToFile(kKernelRingSwitch, "1"), IsOk());
+  ASSERT_OK_AND_ASSIGN(bedrock::FileDescriptor device, OpenDevice());
+  ASSERT_OK_AND_ASSIGN(std::string mountpoint, Mount(device));
+  absl::Cleanup unmount = [&] {
+    EXPECT_THAT(bedrock::BackingUmount2(mountpoint, MNT_DETACH), IsOk());
+  };
+  std::string path = absl::StrCat(dcfs::TestTmp(), "/backing");
+  ASSERT_THAT(bedrock::WriteStringToFile(path, "text"), IsOk());
+  ASSERT_OK_AND_ASSIGN(
+      bedrock::FileDescriptor file,
+      bedrock::BackingOpenat(bedrock::DirFd::Cwd(), path, O_PATH));
+  // Before the kernel is granted passthrough.
+  EXPECT_THAT(
+      bedrock::GetErrnoFromStatus(BackingFile::Of(device, file).status()),
+      IsOkAndHolds(EPERM));
+
+  auto grant = [](const dcfs::InitOffer &offer) {
+    dcfs::InitGrants grants(offer);
+    grants.Grant(dcfs::InitFlag::kPassthrough);
+    return absl::StatusOr<dcfs::InitChoice>(
+        {.grants = grants, .limits = {.max_stack_depth = 1}});
+  };
+  ASSERT_THAT(AnswerInit(device, grant), IsOk());
+  ASSERT_OK_AND_ASSIGN(BackingFile kept, BackingFile::Of(device, file));
+  ASSERT_OK_AND_ASSIGN(BackingFile other, BackingFile::Of(device, file));
+  int32_t id = other.id();
+  EXPECT_NE(id, kept.id());
+  std::optional<BackingFile> moved(std::move(other));
+  EXPECT_EQ(moved->id(), id);
+  moved.reset();
+  EXPECT_THAT(EndBackingFile(device, id), IsOkAndHolds(false));
+  // Its own end then finds nothing, which only the log tells.
+  EXPECT_THAT(EndBackingFile(device, kept.id()), IsOkAndHolds(true));
 }
 
 }  // namespace
