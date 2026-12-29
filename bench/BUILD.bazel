@@ -10,10 +10,12 @@ cc_binary(
     srcs = ["loopback_bench.cc"],
     args = [
         "$(rootpath //examples/loopback)",
+        "$(rootpath //examples/loopback/by_server:loopback)",
         "$(rootpath @libfuse//:passthrough_hp)",
     ],
     data = [
         "//examples/loopback",
+        "//examples/loopback/by_server:loopback",
         "@libfuse//:passthrough_hp",
     ],
     visibility = ["//bench/guest:__pkg__"],
@@ -26,6 +28,7 @@ cc_binary(
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
         "@absl//absl/strings:str_format",
+        "@bedrock//bedrock:backing_syscalls",
         "@bedrock//bedrock:proc_file",
         "@bedrock//bedrock:span_of",
         "@bedrock//bedrock:status",

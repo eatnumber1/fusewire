@@ -128,9 +128,11 @@ bazel test //examples/loopback/suites:xfstests_test
 `//bench:loopback_bench` runs the same operations on one directory, on the
 example's mount of it, and on a mount by libfuse's `passthrough_hp`
 ([third_party/libfuse](third_party/libfuse/README.md)), by one thread and by one
-for each CPU. Both servers use FUSE over io_uring, let the kernel keep no
-attributes, and get every read and write. `-c opt` leaves out the assertions of
-all three programs. As root, with `enable_uring` on as above:
+for each CPU. Both servers use FUSE over io_uring, and let the kernel keep no
+attributes. Each has two mounts: on `fusewire` and `libfuse` the server gets
+every read and write, and on `fusewire_passthrough` and `libfuse_passthrough`
+the kernel makes them itself. `-c opt` leaves out the assertions of all
+programs. As root, with `enable_uring` on as above:
 
 ```sh
 bazel run -c opt //bench:loopback_bench -- /a/directory \
@@ -145,8 +147,7 @@ mount also wait for each other: the kernel lets 12 be under way at once
 each write on libfuse's mount the kernel also asks for an extended attribute.
 fusewire's example takes setuid away from a file itself
 (`FUSE_HANDLE_KILLPRIV_V2`), so that it need not.
-`//bench/guest` tests that the benchmarks run. It says
-nothing of how fast.
+`//bench/guest` tests that the benchmarks run. It says nothing of how fast.
 
 ## Using it
 
