@@ -27,6 +27,7 @@
 #include "bedrock/blocking.h"
 #include "bedrock/dirents.h"
 #include "bedrock/fd.h"
+#include "bedrock/status.h"
 #include "bedrock/syscalls.h"
 #include "examples/loopback/source_calls.h"
 #include "examples/loopback/source_nodes.h"
@@ -202,41 +203,26 @@ absl::StatusOr<dcfs::InitChoice> Loopback::Init(
 co::Co<absl::StatusOr<Entry>> Loopback::Lookup(
     const Header & /*header*/, SourceNode &parent,
     const dcfs::LookupRequest &request) {
-  // A thread of the pool costs more than the attributes, which are in memory
-  // for whatever the kernel can name.
   if (nodes_.OnLocalRoot(parent)) {
-    absl::StatusOr<Entry> known = co_await KnownEntry(parent, request.name);
-    if (!known.ok() || known->node != nullptr) co_return known;
+    absl::StatusOr<Entry> entry =
+        LookUpNameInMemory(nodes_, parent, request.name);
+    if (entry.ok() || bedrock::StatusToErrno(entry.status()) == ENOENT) {
+      co_return entry;
+    }
   }
   co_return co_await OnPool(
       [&] { return LookUpName(nodes_, parent, request.name); });
 }
 
-co::Co<absl::StatusOr<Entry>> Loopback::KnownEntry(const SourceNode &parent,
-                                                   std::string_view name) {
-  absl::StatusOr<StatxReply> found = co_await Attributes(parent, name);
-  if (!found.ok()) co_return found.status();
-  NodeRef node = nodes_.Find(IdentityOf(found->attr));
-  if (node == nullptr) co_return Entry{};
-  // The object of `found` may have been deleted since, and its inode number
-  // given to the one of `node`. No other gets it from here on.
-  absl::StatusOr<StatxReply> still = co_await Attributes(parent, name);
-  if (!still.ok()) co_return still.status();
-  if (IdentityOf(still->attr) != node->identity()) co_return Entry{};
-  co_return EntryOf(std::move(node), still->attr);
-}
-
 co::Co<absl::StatusOr<StatxReply>> Loopback::Attributes(
-    const SourceNode &parent, std::string_view name) const {
-  constexpr int kFlags = AT_SYMLINK_NOFOLLOW | AT_EMPTY_PATH;
+    const SourceNode &node) const {
   constexpr unsigned int kMask = STATX_BASIC_STATS | STATX_BTIME;
   // Other file systems than the root's may ask a server.
   absl::StatusOr<struct statx> stx =
-      nodes_.OnLocalRoot(parent)
-          ? co_await co::Shielded(
-                ring::statx_from_memory(parent.fd(), name, kFlags, kMask))
-          : co_await co::Shielded(
-                ring::statx(parent.fd(), name, kFlags, kMask));
+      nodes_.OnLocalRoot(node) ? co_await co::Shielded(ring::statx_from_memory(
+                                     node.fd(), "", AT_EMPTY_PATH, kMask))
+                               : co_await co::Shielded(ring::statx(
+                                     node.fd(), "", AT_EMPTY_PATH, kMask));
   if (!stx.ok()) co_return stx.status();
   co_return StatxReply{.attr = StatOf(*stx),
                        .birth_time = BirthOf(*stx),
@@ -276,7 +262,7 @@ co::Co<absl::StatusOr<Entry>> Loopback::Link(const Header & /*header*/,
   absl::Status linked = co_await co::Shielded(
       ring::linkat(node.fd(), "", parent.fd(), request.newname, AT_EMPTY_PATH));
   if (!linked.ok()) co_return linked;
-  absl::StatusOr<StatxReply> st = co_await Attributes(node, "");
+  absl::StatusOr<StatxReply> st = co_await Attributes(node);
   if (!st.ok()) co_return st.status();
   NodeRef linked_node = nodes_.Find(node.identity());
   if (linked_node == nullptr) {
@@ -311,7 +297,7 @@ co::Co<absl::StatusOr<AttrReply>> Loopback::Getattr(
     const Header & /*header*/, SourceNode &node,
     SourceFile *absl_nullable /*file*/,
     const dcfs::GetattrRequest & /*request*/) {
-  absl::StatusOr<StatxReply> st = co_await Attributes(node, "");
+  absl::StatusOr<StatxReply> st = co_await Attributes(node);
   if (!st.ok()) co_return st.status();
   co_return AttrOf(st->attr);
 }
@@ -320,7 +306,7 @@ co::Co<absl::StatusOr<StatxReply>> Loopback::Statx(
     const Header & /*header*/, SourceNode &node,
     SourceFile *absl_nullable /*file*/,
     const dcfs::StatxRequest & /*request*/) {
-  co_return co_await Attributes(node, "");
+  co_return co_await Attributes(node);
 }
 
 co::Co<absl::StatusOr<AttrReply>> Loopback::Setattr(

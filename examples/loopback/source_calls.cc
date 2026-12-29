@@ -3,6 +3,7 @@
 
 #include <fcntl.h>
 #include <linux/limits.h>
+#include <linux/openat2.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <sys/types.h>
@@ -23,6 +24,7 @@
 #include "absl/status/status.h"
 #include "absl/status/status_macros.h"
 #include "absl/status/statusor.h"
+#include "bedrock/blocking.h"
 #include "bedrock/dirents.h"
 #include "bedrock/fd.h"
 #include "bedrock/span_of.h"
@@ -98,6 +100,20 @@ absl::StatusOr<Entry> LookUpName(SourceNodes &nodes, const SourceNode &parent,
       FileDescriptor fd,
       syscalls::openat(parent.fd(), name, O_PATH | O_NOFOLLOW | O_CLOEXEC));
   return nodes.Enter(std::move(fd));
+}
+
+absl::StatusOr<Entry> LookUpNameInMemory(SourceNodes &nodes,
+                                         const SourceNode &parent,
+                                         std::string_view name) {
+  return bedrock::BlockOnPurpose(
+      "RESOLVE_CACHED does not wait, and an open inode is in memory",
+      [&]() -> absl::StatusOr<Entry> {
+        ASSIGN_OR_RETURN(
+            FileDescriptor fd,
+            syscalls::openat2(parent.fd(), name, O_PATH | O_NOFOLLOW,
+                              RESOLVE_CACHED | RESOLVE_NO_XDEV));
+        return nodes.Enter(std::move(fd));
+      });
 }
 
 absl::StatusOr<Entry> MakeDirectory(SourceNodes &nodes,

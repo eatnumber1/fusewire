@@ -167,15 +167,10 @@ class Loopback final {
 
  private:
   void CloseFile(absl_nonnull std::unique_ptr<SourceFile> file);
-  // What `name` leads to in `parent`, if the kernel can name that object
-  // already. An entry with no node if not.
-  co::Co<absl::StatusOr<Entry>> KnownEntry(const SourceNode &parent,
-                                           std::string_view name);
-  // The attributes of `name` in `parent`, or of `parent` itself without one.
   // The kernel must not keep them: the source can change without its hearing of
   // it.
   co::Co<absl::StatusOr<fusewire::StatxReply>> Attributes(
-      const SourceNode &parent, std::string_view name) const;
+      const SourceNode &node) const;
 
   SourceNodes &nodes_;
   Closer &closer_;

@@ -11,6 +11,7 @@ accept|fusewire::PutReply|the bytes of one reply, whose size the payload of a sl
 accept|fusewire::KernelHolds::Forget|DeviceMessages gives it no more than 64 forgets in one go, each with a SteadyMap::Take, below
 accept|fusewire::FileSystemServer::Gone::~Gone|it lets go of the nodes of no more than 64 forgets, in the loopback each with a SteadyMap::Take, below
 accept|fusewire::DeviceMessages::NextUnderWay|it looks at each thread twice
+accept|loopback::FileHandle::Of|a handle has no more than MAX_HANDLE_SZ bytes, and a lookup asks only for one of an open inode of ext4, which reads no disk
 
 # Not bounded yet: they look at every slot, and a queue's slots have no maximum
 # (DESIGN.md, "In the ring server"). They read one number of each.
