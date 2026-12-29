@@ -22,6 +22,7 @@
 #include "clang/AST/Type.h"
 #include "clang/Analysis/CFG.h"
 #include "kernel/extract/program.h"
+#include "llvm/ADT/SCCIterator.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/Support/Casting.h"
 
@@ -184,6 +185,12 @@ absl_nonnull std::unique_ptr<PathBody> PathBodyOf(
       }
     }
     FindLive(*body, statements.all);
+    for (auto part = llvm::scc_begin(body->cfg.get()); !part.isAtEnd();
+         ++part) {
+      if (part.hasCycle()) {
+        body->in_loops.insert(part->begin(), part->end());
+      }
+    }
   }
   return body;
 }

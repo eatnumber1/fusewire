@@ -276,10 +276,25 @@
 # the fields that lead there from it, or else `EXPRESSION in FUNC`, as the
 # function that takes it writes it; `shared` for a reader's. `is given`: whoever
 # calls FUNC has it for it. `leaves`: a path returns with it.
-# These are only the locks that fs/fuse takes itself. What the rest of the kernel
-# holds when it calls FUNC is not there, as the inode_lock of the directory of a
-# FUSE_CREATE; nor what it takes when fs/fuse calls it, as the folios that
-# FUSE_NOTIFY_INVAL_INODE has to lock. What is taken for granted is in locks.cc.
+# These are only the locks that fs/fuse takes itself, not what the rest of the
+# kernel takes when fs/fuse calls it, as the folios that FUSE_NOTIFY_INVAL_INODE
+# has to lock. What is taken for granted is in lock_runner.cc.
+#   RELEASES locks FILE:FUNC | is called | holds LOCK and LOCK
+# what the rest of the kernel holds when it calls FUNC, which fs/fuse has in a
+# table of operations: a row for each set of locks that a path through the files
+# that are read may have then (_CALLERS in //kernel/rows:rows.bzl). So the locks
+# of a request are those of a row of this kind with those of the rows above.
+# LOCK is `of` a parameter of FUNC, or of no struct where no path leads there
+# from one: some inode's, or some super block's. `what calls F holds`: F is
+# called by code that is not read, a driver or another file system, with
+# whatever locks that has. fs/fuse is not read here either: fuse_fsync has
+# inode.i_rwsem when it calls file_write_and_wait_range, which calls
+# fuse_writepages.
+# The rows are no upper bound: a function that a read file calls may be called
+# by others too, with more locks, as nfsd calls vfs_fsync, and no row says so.
+# Page faults that end in mm/memory.c (fuse_page_mkwrite), and unmounting
+# (fs/namespace.c), are not in those files either, so a function without a row
+# is called with locks that are not known.
 #   RELEASES FILE:FUNC reply#N if `COND` where WHERE | then END | else END |
 #       for=NAME, NAME
 #   RELEASES FILE:FUNC reply#N holds if `COND` | for=NAME, NAME
@@ -1411,26 +1426,140 @@ releases 7.4
 6.14-7.3.11 init sets fs/fuse/inode.c:process_init_reply | super_block.s_stack_depth=fuse_init_out.max_stack_depth | if !FUSE_WRITEBACK_CACHE && FUSE_INIT_EXT && FUSE_PASSTHROUGH && fuse_init_out.max_stack_depth && fuse_init_out.max_stack_depth <= FILESYSTEM_MAX_STACK_DEPTH && fuse_init_out.minor >= 6
 6.14- init sets fs/fuse/inode.c:process_init_reply | super_block.s_time_gran=fuse_init_out.time_gran | if fuse_init_out.minor >= 6 && fuse_init_out.time_gran && fuse_init_out.time_gran <= 1000000000
 6.14- interrupts fs/fuse/dev.c:fuse_dev_queue_interrupt | awaited | waited for in fs/fuse/dev.c:request_wait_answer
+6.14- locks fs/fuse/acl.c:fuse_get_acl | is called | holds nothing
 6.14- locks fs/fuse/acl.c:fuse_get_acl | waits for FUSE_GETXATTR | holds nothing
+6.14- locks fs/fuse/acl.c:fuse_get_inode_acl | is called | holds inode.i_rwsem
+6.14- locks fs/fuse/acl.c:fuse_get_inode_acl | is called | holds inode.i_rwsem and inode.i_rwsem of inode and super_block.s_vfs_rename_mutex
+6.14- locks fs/fuse/acl.c:fuse_get_inode_acl | is called | holds inode.i_rwsem and super_block.s_vfs_rename_mutex
+6.14-6.16.12 locks fs/fuse/acl.c:fuse_get_inode_acl | is called | holds inode.i_rwsem and what calls exportfs_decode_fh holds
+6.14- locks fs/fuse/acl.c:fuse_get_inode_acl | is called | holds inode.i_rwsem and what calls generic_file_write_iter holds
+6.14- locks fs/fuse/acl.c:fuse_get_inode_acl | is called | holds inode.i_rwsem of inode
+6.14- locks fs/fuse/acl.c:fuse_get_inode_acl | is called | holds inode.i_rwsem of inode and what calls file_open_root holds
+6.14- locks fs/fuse/acl.c:fuse_get_inode_acl | is called | holds inode.i_rwsem of inode and what calls filp_open holds
+7.3- locks fs/fuse/acl.c:fuse_get_inode_acl | is called | holds inode.i_rwsem of inode and what calls vfs_lookup_open holds
+6.14- locks fs/fuse/acl.c:fuse_get_inode_acl | is called | holds nothing
+6.14-7.2.15 locks fs/fuse/acl.c:fuse_get_inode_acl | is called | holds shared inode.i_rwsem of inode
+6.14-7.2.15 locks fs/fuse/acl.c:fuse_get_inode_acl | is called | holds shared inode.i_rwsem of inode and what calls file_open_root holds
+6.14-7.2.15 locks fs/fuse/acl.c:fuse_get_inode_acl | is called | holds shared inode.i_rwsem of inode and what calls filp_open holds
+6.14- locks fs/fuse/acl.c:fuse_get_inode_acl | is called | holds what calls dentry_create holds
+6.14- locks fs/fuse/acl.c:fuse_get_inode_acl | is called | holds what calls exportfs_decode_fh holds
+6.14- locks fs/fuse/acl.c:fuse_get_inode_acl | is called | holds what calls file_modified holds
+6.14- locks fs/fuse/acl.c:fuse_get_inode_acl | is called | holds what calls file_open_root holds
+6.14- locks fs/fuse/acl.c:fuse_get_inode_acl | is called | holds what calls filp_open holds
+6.14- locks fs/fuse/acl.c:fuse_get_inode_acl | is called | holds what calls kern_path holds
+6.14-6.17.13 locks fs/fuse/acl.c:fuse_get_inode_acl | is called | holds what calls kern_path_create holds
+6.14-6.17.13 locks fs/fuse/acl.c:fuse_get_inode_acl | is called | holds what calls kern_path_locked holds
+6.15-6.17.13 locks fs/fuse/acl.c:fuse_get_inode_acl | is called | holds what calls kern_path_locked_negative holds
+6.18- locks fs/fuse/acl.c:fuse_get_inode_acl | is called | holds what calls kern_path_parent holds
+6.14- locks fs/fuse/acl.c:fuse_get_inode_acl | is called | holds what calls kernel_tmpfile_open holds
+6.14- locks fs/fuse/acl.c:fuse_get_inode_acl | is called | holds what calls kiocb_modified holds
+6.17- locks fs/fuse/acl.c:fuse_get_inode_acl | is called | holds what calls lookup_one holds
+6.14-6.15.11 locks fs/fuse/acl.c:fuse_get_inode_acl | is called | holds what calls lookup_one_len holds
+6.14-6.15.11 locks fs/fuse/acl.c:fuse_get_inode_acl | is called | holds what calls lookup_one_len_unlocked holds
+6.18- locks fs/fuse/acl.c:fuse_get_inode_acl | is called | holds what calls lookup_one_positive_killable holds
+6.16- locks fs/fuse/acl.c:fuse_get_inode_acl | is called | holds what calls lookup_one_positive_unlocked holds
+6.14-6.15.11 locks fs/fuse/acl.c:fuse_get_inode_acl | is called | holds what calls lookup_positive_unlocked holds
+6.14- locks fs/fuse/acl.c:fuse_get_inode_acl | is called | holds what calls posix_acl_chmod holds
+6.14- locks fs/fuse/acl.c:fuse_get_inode_acl | is called | holds what calls simple_acl_create holds
+6.19- locks fs/fuse/acl.c:fuse_get_inode_acl | is called | holds what calls start_creating holds
+6.19- locks fs/fuse/acl.c:fuse_get_inode_acl | is called | holds what calls start_creating_killable holds
+6.18- locks fs/fuse/acl.c:fuse_get_inode_acl | is called | holds what calls start_creating_path holds
+6.18- locks fs/fuse/acl.c:fuse_get_inode_acl | is called | holds what calls start_creating_user_path holds
+6.19- locks fs/fuse/acl.c:fuse_get_inode_acl | is called | holds what calls start_removing holds
+6.19- locks fs/fuse/acl.c:fuse_get_inode_acl | is called | holds what calls start_removing_killable holds
+6.18- locks fs/fuse/acl.c:fuse_get_inode_acl | is called | holds what calls start_removing_path holds
+6.18-7.1.13 locks fs/fuse/acl.c:fuse_get_inode_acl | is called | holds what calls start_removing_user_path_at holds
+6.19- locks fs/fuse/acl.c:fuse_get_inode_acl | is called | holds what calls start_renaming holds
+6.19- locks fs/fuse/acl.c:fuse_get_inode_acl | is called | holds what calls start_renaming_dentry holds
+6.14-6.15.11 locks fs/fuse/acl.c:fuse_get_inode_acl | is called | holds what calls try_lookup_one_len holds
+7.0- locks fs/fuse/acl.c:fuse_get_inode_acl | is called | holds what calls user_path_at holds
+6.14-6.17.13 locks fs/fuse/acl.c:fuse_get_inode_acl | is called | holds what calls user_path_create holds
+6.14-6.17.13 locks fs/fuse/acl.c:fuse_get_inode_acl | is called | holds what calls user_path_locked_at holds
+6.14- locks fs/fuse/acl.c:fuse_get_inode_acl | is called | holds what calls vfs_getxattr_alloc holds
+6.14- locks fs/fuse/acl.c:fuse_get_inode_acl | is called | holds what calls vfs_mkobj holds
+6.14- locks fs/fuse/acl.c:fuse_get_inode_acl | is called | holds what calls vfs_path_lookup holds
+6.14- locks fs/fuse/acl.c:fuse_get_inode_acl | is called | holds what calls vfs_path_parent_lookup holds
 6.14- locks fs/fuse/acl.c:fuse_get_inode_acl | waits for FUSE_GETXATTR | holds nothing
+6.14- locks fs/fuse/acl.c:fuse_set_acl | is called | holds inode.i_rwsem of dentry->d_inode
+6.14- locks fs/fuse/acl.c:fuse_set_acl | is called | holds what calls posix_acl_chmod holds
 6.14- locks fs/fuse/acl.c:fuse_set_acl | waits for FUSE_REMOVEXATTR | holds nothing
 6.14- locks fs/fuse/acl.c:fuse_set_acl | waits for FUSE_SETXATTR | holds nothing
+6.14- locks fs/fuse/control.c:fuse_conn_abort_write | is called | holds nothing
 6.14- locks fs/fuse/control.c:fuse_conn_abort_write | takes fuse_mutex | holds nothing
+6.14- locks fs/fuse/control.c:fuse_conn_congestion_threshold_read | is called | holds nothing
 6.14- locks fs/fuse/control.c:fuse_conn_congestion_threshold_read | takes fuse_mutex | holds nothing
+6.14- locks fs/fuse/control.c:fuse_conn_congestion_threshold_write | is called | holds nothing
 6.14- locks fs/fuse/control.c:fuse_conn_congestion_threshold_write | takes fuse_mutex | holds nothing
+6.14- locks fs/fuse/control.c:fuse_conn_max_background_read | is called | holds nothing
 6.14- locks fs/fuse/control.c:fuse_conn_max_background_read | takes fuse_mutex | holds nothing
+6.14- locks fs/fuse/control.c:fuse_conn_max_background_write | is called | holds nothing
 6.14- locks fs/fuse/control.c:fuse_conn_max_background_write | takes fuse_mutex | holds nothing
+6.14- locks fs/fuse/control.c:fuse_conn_waiting_read | is called | holds nothing
 6.14- locks fs/fuse/control.c:fuse_conn_waiting_read | takes fuse_mutex | holds nothing
 6.14- locks fs/fuse/control.c:fuse_ctl_fill_super | takes fuse_mutex | holds nothing
+6.14- locks fs/fuse/control.c:fuse_ctl_get_tree | is called | holds what calls vfs_get_tree holds
 6.14- locks fs/fuse/control.c:fuse_ctl_get_tree | leaves super_block.s_umount of fsc->root->d_sb
 6.14- locks fs/fuse/control.c:fuse_ctl_get_tree | takes super_block.s_umount of fsc->root->d_sb | holds nothing
+6.14-6.14.11 locks fs/fuse/control.c:fuse_ctl_kill_sb | is called | holds super_block.s_umount and what calls mount_single holds
+6.14- locks fs/fuse/control.c:fuse_ctl_kill_sb | is called | holds super_block.s_umount of sb
+6.14- locks fs/fuse/control.c:fuse_ctl_kill_sb | is called | holds super_block.s_umount of sb and what calls do_thaw_all_callback holds
+6.14- locks fs/fuse/control.c:fuse_ctl_kill_sb | is called | holds super_block.s_umount of sb and what calls fs_bdev_freeze holds
+6.14- locks fs/fuse/control.c:fuse_ctl_kill_sb | is called | holds super_block.s_umount of sb and what calls fs_bdev_thaw holds
+6.14- locks fs/fuse/control.c:fuse_ctl_kill_sb | is called | holds super_block.s_umount of sb and what calls get_tree_bdev holds
+6.14- locks fs/fuse/control.c:fuse_ctl_kill_sb | is called | holds super_block.s_umount of sb and what calls get_tree_keyed holds
+6.14- locks fs/fuse/control.c:fuse_ctl_kill_sb | is called | holds super_block.s_umount of sb and what calls get_tree_nodev holds
+6.14- locks fs/fuse/control.c:fuse_ctl_kill_sb | is called | holds super_block.s_umount of sb and what calls get_tree_single holds
+6.14-6.17.13 locks fs/fuse/control.c:fuse_ctl_kill_sb | is called | holds super_block.s_umount of sb and what calls mount_bdev holds
+6.14-6.17.13 locks fs/fuse/control.c:fuse_ctl_kill_sb | is called | holds super_block.s_umount of sb and what calls mount_nodev holds
+6.14-6.14.11 locks fs/fuse/control.c:fuse_ctl_kill_sb | is called | holds super_block.s_umount of sb and what calls mount_single holds
 6.14- locks fs/fuse/control.c:fuse_ctl_kill_sb | is given super_block.s_umount of sb
 6.14- locks fs/fuse/control.c:fuse_ctl_kill_sb | takes fuse_mutex | holds super_block.s_umount of sb
+6.14- locks fs/fuse/dev.c:fuse_dev_fasync | is called | holds nothing
+6.14- locks fs/fuse/dev.c:fuse_dev_fasync | is called | holds what calls ____fput holds
+6.15-6.18.62,6.19-7.3.3 locks fs/fuse/dev.c:fuse_dev_fasync | is called | holds what calls __fput_sync holds
+6.18.63-6.18.71,7.3.4- locks fs/fuse/dev.c:fuse_dev_fasync | is called | holds what calls exportfs_decode_fh holds
+6.14- locks fs/fuse/dev.c:fuse_dev_ioctl | is called | holds nothing
+6.14- locks fs/fuse/dev.c:fuse_dev_ioctl | is called | holds what calls compat_ptr_ioctl holds
 6.14-7.1.13 locks fs/fuse/dev.c:fuse_dev_ioctl | takes fuse_mutex | holds nothing
+6.14- locks fs/fuse/dev.c:fuse_dev_open | is called | holds nothing
+6.14- locks fs/fuse/dev.c:fuse_dev_open | is called | holds what calls dentry_create holds
+6.14- locks fs/fuse/dev.c:fuse_dev_open | is called | holds what calls dentry_open_nonotify holds
+6.14- locks fs/fuse/dev.c:fuse_dev_open | is called | holds what calls exportfs_decode_fh holds
+6.14- locks fs/fuse/dev.c:fuse_dev_open | is called | holds what calls file_open_root holds
+6.14- locks fs/fuse/dev.c:fuse_dev_open | is called | holds what calls filp_open holds
+6.14- locks fs/fuse/dev.c:fuse_dev_open | is called | holds what calls finish_open holds
+6.14- locks fs/fuse/dev.c:fuse_dev_open | is called | holds what calls kernel_file_open holds
+7.3- locks fs/fuse/dev.c:fuse_dev_open | is called | holds what calls vfs_lookup_open holds
+6.14- locks fs/fuse/dev.c:fuse_dev_read | is called | holds nothing
+6.14- locks fs/fuse/dev.c:fuse_dev_read | is called | holds pipe_inode_info.mutex
+6.14- locks fs/fuse/dev.c:fuse_dev_read | is called | holds what calls kernel_read holds
+6.14- locks fs/fuse/dev.c:fuse_dev_read | is called | holds what calls splice_file_range holds
+6.14- locks fs/fuse/dev.c:fuse_dev_read | is called | holds what calls vfs_iocb_iter_read holds
+6.14- locks fs/fuse/dev.c:fuse_dev_read | is called | holds what calls vfs_iter_read holds
+6.14- locks fs/fuse/dev.c:fuse_dev_read | is called | holds what calls vfs_splice_read holds
+7.4- locks fs/fuse/dev.c:fuse_dev_read | is called | holds what calls vfs_splice_to_actor holds
 6.14- locks fs/fuse/dev.c:fuse_dev_read | takes folio.flags of cs->pg in fuse_copy_finish | holds nothing
+6.14- locks fs/fuse/dev.c:fuse_dev_release | is called | holds nothing
+6.14- locks fs/fuse/dev.c:fuse_dev_release | is called | holds what calls ____fput holds
+6.15-6.18.62,6.19-7.3.3 locks fs/fuse/dev.c:fuse_dev_release | is called | holds what calls __fput_sync holds
+6.18.63-6.18.71,7.3.4- locks fs/fuse/dev.c:fuse_dev_release | is called | holds what calls exportfs_decode_fh holds
+6.14- locks fs/fuse/dev.c:fuse_dev_splice_read | is called | holds nothing
+6.14- locks fs/fuse/dev.c:fuse_dev_splice_read | is called | holds pipe_inode_info.mutex of pipe
+6.14- locks fs/fuse/dev.c:fuse_dev_splice_read | is called | holds what calls splice_file_range holds
+6.14- locks fs/fuse/dev.c:fuse_dev_splice_read | is called | holds what calls vfs_splice_read holds
+7.4- locks fs/fuse/dev.c:fuse_dev_splice_read | is called | holds what calls vfs_splice_to_actor holds
 6.14- locks fs/fuse/dev.c:fuse_dev_splice_read | takes folio.flags of cs->pg in fuse_copy_finish | holds nothing
+6.14- locks fs/fuse/dev.c:fuse_dev_splice_write | is called | holds nothing
+6.14- locks fs/fuse/dev.c:fuse_dev_splice_write | is called | holds what calls direct_splice_actor holds
+6.14- locks fs/fuse/dev.c:fuse_dev_splice_write | is called | holds what calls splice_file_range holds
+6.14- locks fs/fuse/dev.c:fuse_dev_splice_write | is called | holds what calls splice_file_range_actor holds
 6.14- locks fs/fuse/dev.c:fuse_dev_splice_write | takes folio.flags of cs->pg in fuse_copy_finish | holds nothing
 6.14- locks fs/fuse/dev.c:fuse_dev_splice_write | takes pipe_inode_info.mutex of pipe | holds nothing
+6.14- locks fs/fuse/dev.c:fuse_dev_write | is called | holds nothing
+6.14- locks fs/fuse/dev.c:fuse_dev_write | is called | holds pipe_inode_info.mutex and what calls iter_file_splice_write holds
+6.14- locks fs/fuse/dev.c:fuse_dev_write | is called | holds what calls kernel_write holds
+6.14- locks fs/fuse/dev.c:fuse_dev_write | is called | holds what calls vfs_iocb_iter_write holds
+6.14- locks fs/fuse/dev.c:fuse_dev_write | is called | holds what calls vfs_iter_write holds
 6.14- locks fs/fuse/dev.c:fuse_dev_write | takes folio.flags of cs->pg in fuse_copy_finish | holds nothing
 6.14-7.1.13 locks fs/fuse/dev.c:fuse_notify_delete for FUSE_NOTIFY_DELETE | takes folio.flags of cs->pg | holds nothing
 6.19-7.1.3 locks fs/fuse/dev.c:fuse_notify_delete for FUSE_NOTIFY_DELETE | takes inode.i_rwsem of d_inode(entry) in fuse_reverse_inval_entry | holds inode.i_rwsem of dir->d_inode in fuse_reverse_inval_entry and shared fuse_conn.killsb of fc
@@ -1450,44 +1579,322 @@ releases 7.4
 6.14-7.1.13 locks fs/fuse/dev.c:fuse_notify_retrieve for FUSE_NOTIFY_RETRIEVE | queues FUSE_NOTIFY_REPLY | holds shared fuse_conn.killsb of fc
 6.14-7.1.13 locks fs/fuse/dev.c:fuse_notify_retrieve for FUSE_NOTIFY_RETRIEVE | takes folio.flags of cs->pg | holds nothing
 6.14-7.1.13 locks fs/fuse/dev.c:fuse_notify_retrieve for FUSE_NOTIFY_RETRIEVE | takes shared fuse_conn.killsb of fc | holds nothing
-6.16-7.0.14 locks fs/fuse/dev.c:fuse_notify_store for FUSE_NOTIFY_STORE | takes folio.flags of a folio of the cache | holds folio.flags of a folio of the cache and shared fuse_conn.killsb of fc or shared fuse_conn.killsb of fc
-6.14-6.15.11,7.1-7.1.13 locks fs/fuse/dev.c:fuse_notify_store for FUSE_NOTIFY_STORE | takes folio.flags of a folio of the cache | holds shared fuse_conn.killsb of fc
-6.14-6.15.11,6.18-7.1.13 locks fs/fuse/dev.c:fuse_notify_store for FUSE_NOTIFY_STORE | takes folio.flags of cs->pg | holds nothing or folio.flags of a folio of the cache and shared fuse_conn.killsb of fc
-6.16-6.17.13 locks fs/fuse/dev.c:fuse_notify_store for FUSE_NOTIFY_STORE | takes folio.flags of cs->pg | holds nothing or folio.flags of a folio of the cache or folio.flags of a folio of the cache and shared fuse_conn.killsb of fc
+6.14-7.1.13 locks fs/fuse/dev.c:fuse_notify_store for FUSE_NOTIFY_STORE | takes folio.flags of a folio of the cache | holds shared fuse_conn.killsb of fc
+6.16-7.0.14 locks fs/fuse/dev.c:fuse_notify_store for FUSE_NOTIFY_STORE | takes folio.flags of another folio of the cache | holds folio.flags of a folio of the cache and shared fuse_conn.killsb of fc
+6.18-7.0.14 locks fs/fuse/dev.c:fuse_notify_store for FUSE_NOTIFY_STORE | takes folio.flags of cs->pg | holds nothing or folio.flags of a folio of the cache and folio.flags of another folio of the cache and shared fuse_conn.killsb of fc or folio.flags of a folio of the cache and shared fuse_conn.killsb of fc
+6.14-6.15.11,7.1-7.1.13 locks fs/fuse/dev.c:fuse_notify_store for FUSE_NOTIFY_STORE | takes folio.flags of cs->pg | holds nothing or folio.flags of a folio of the cache and shared fuse_conn.killsb of fc
+6.16-6.17.13 locks fs/fuse/dev.c:fuse_notify_store for FUSE_NOTIFY_STORE | takes folio.flags of cs->pg | holds nothing or folio.flags of a folio of the cache or folio.flags of a folio of the cache and folio.flags of another folio of the cache and shared fuse_conn.killsb of fc or folio.flags of a folio of the cache and shared fuse_conn.killsb of fc
 6.14-7.1.13 locks fs/fuse/dev.c:fuse_notify_store for FUSE_NOTIFY_STORE | takes shared fuse_conn.killsb of fc | holds nothing
 6.14- locks fs/fuse/dev_uring.c:fuse_uring_cmd | takes folio.flags of cs->pg in fuse_copy_finish | holds nothing
 6.14- locks fs/fuse/dev_uring.c:fuse_uring_send_in_task | takes folio.flags of cs->pg in fuse_copy_finish | holds nothing
+6.14- locks fs/fuse/dir.c:fuse_atomic_open | is called | holds inode.i_rwsem of dir
+6.14- locks fs/fuse/dir.c:fuse_atomic_open | is called | holds inode.i_rwsem of dir and what calls file_open_root holds
+6.14- locks fs/fuse/dir.c:fuse_atomic_open | is called | holds inode.i_rwsem of dir and what calls filp_open holds
+7.3- locks fs/fuse/dir.c:fuse_atomic_open | is called | holds inode.i_rwsem of dir and what calls vfs_lookup_open holds
+6.14- locks fs/fuse/dir.c:fuse_atomic_open | is called | holds shared inode.i_rwsem of dir
+6.14- locks fs/fuse/dir.c:fuse_atomic_open | is called | holds shared inode.i_rwsem of dir and what calls file_open_root holds
+6.14- locks fs/fuse/dir.c:fuse_atomic_open | is called | holds shared inode.i_rwsem of dir and what calls filp_open holds
+7.3- locks fs/fuse/dir.c:fuse_atomic_open | is called | holds shared inode.i_rwsem of dir and what calls vfs_lookup_open holds
+7.0- locks fs/fuse/dir.c:fuse_atomic_open | is called | holds what calls dentry_create holds
 6.14- locks fs/fuse/dir.c:fuse_atomic_open | takes fuse_inode.mutex of dir | holds nothing
 6.14- locks fs/fuse/dir.c:fuse_atomic_open | waits for FUSE_CREATE | holds nothing
 6.14- locks fs/fuse/dir.c:fuse_atomic_open | waits for FUSE_LOOKUP | holds nothing or fuse_inode.mutex of dir
 6.14- locks fs/fuse/dir.c:fuse_atomic_open | waits for FUSE_MKNOD | holds nothing
 6.14- locks fs/fuse/dir.c:fuse_atomic_open | waits for FUSE_RELEASE | holds nothing
 6.14- locks fs/fuse/dir.c:fuse_atomic_open | waits for FUSE_RELEASEDIR | holds nothing
+6.19- locks fs/fuse/dir.c:fuse_create | is called | holds inode.i_rwsem
+6.14- locks fs/fuse/dir.c:fuse_create | is called | holds inode.i_rwsem of dir
+6.14- locks fs/fuse/dir.c:fuse_create | is called | holds inode.i_rwsem of dir and what calls file_open_root holds
+6.14- locks fs/fuse/dir.c:fuse_create | is called | holds inode.i_rwsem of dir and what calls filp_open holds
+7.3- locks fs/fuse/dir.c:fuse_create | is called | holds inode.i_rwsem of dir and what calls vfs_lookup_open holds
+6.14-7.2.15,7.4- locks fs/fuse/dir.c:fuse_create | is called | holds shared inode.i_rwsem of dir
+6.14-7.2.15,7.4- locks fs/fuse/dir.c:fuse_create | is called | holds shared inode.i_rwsem of dir and what calls file_open_root holds
+6.14-7.2.15,7.4- locks fs/fuse/dir.c:fuse_create | is called | holds shared inode.i_rwsem of dir and what calls filp_open holds
+7.4- locks fs/fuse/dir.c:fuse_create | is called | holds shared inode.i_rwsem of dir and what calls vfs_lookup_open holds
+6.14- locks fs/fuse/dir.c:fuse_create | is called | holds what calls dentry_create holds
 6.14- locks fs/fuse/dir.c:fuse_create | waits for FUSE_MKNOD | holds nothing
+6.14- locks fs/fuse/dir.c:fuse_dentry_automount | is called | holds nothing
+6.14- locks fs/fuse/dir.c:fuse_dentry_automount | is called | holds what calls file_open_root holds
+6.14- locks fs/fuse/dir.c:fuse_dentry_automount | is called | holds what calls filp_open holds
+6.14- locks fs/fuse/dir.c:fuse_dentry_automount | is called | holds what calls kern_path holds
+6.14-6.17.13 locks fs/fuse/dir.c:fuse_dentry_automount | is called | holds what calls kern_path_create holds
+6.14-6.17.13 locks fs/fuse/dir.c:fuse_dentry_automount | is called | holds what calls kern_path_locked holds
+6.15-6.17.13 locks fs/fuse/dir.c:fuse_dentry_automount | is called | holds what calls kern_path_locked_negative holds
+6.18- locks fs/fuse/dir.c:fuse_dentry_automount | is called | holds what calls kern_path_parent holds
+6.14- locks fs/fuse/dir.c:fuse_dentry_automount | is called | holds what calls path_pts holds
+6.18- locks fs/fuse/dir.c:fuse_dentry_automount | is called | holds what calls start_creating_path holds
+6.18- locks fs/fuse/dir.c:fuse_dentry_automount | is called | holds what calls start_creating_user_path holds
+6.18- locks fs/fuse/dir.c:fuse_dentry_automount | is called | holds what calls start_removing_path holds
+6.18-7.1.13 locks fs/fuse/dir.c:fuse_dentry_automount | is called | holds what calls start_removing_user_path_at holds
+7.0- locks fs/fuse/dir.c:fuse_dentry_automount | is called | holds what calls user_path_at holds
+6.14-6.17.13 locks fs/fuse/dir.c:fuse_dentry_automount | is called | holds what calls user_path_create holds
+6.14-6.17.13 locks fs/fuse/dir.c:fuse_dentry_automount | is called | holds what calls user_path_locked_at holds
+6.14- locks fs/fuse/dir.c:fuse_dentry_automount | is called | holds what calls vfs_path_lookup holds
+6.14- locks fs/fuse/dir.c:fuse_dentry_automount | is called | holds what calls vfs_path_parent_lookup holds
+6.14- locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds inode.i_rwsem
+6.14- locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds inode.i_rwsem and inode.i_rwsem of dir and super_block.s_vfs_rename_mutex
+6.19- locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds inode.i_rwsem and inode.i_rwsem of dir and super_block.s_vfs_rename_mutex and what calls start_renaming holds
+6.19- locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds inode.i_rwsem and inode.i_rwsem of dir and super_block.s_vfs_rename_mutex and what calls start_renaming_dentry holds
+6.14-6.16.12 locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds inode.i_rwsem and what calls exportfs_decode_fh holds
+6.19- locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds inode.i_rwsem and what calls start_renaming holds
+6.14- locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds inode.i_rwsem of dir
+6.14- locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds inode.i_rwsem of dir and what calls file_open_root holds
+6.14- locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds inode.i_rwsem of dir and what calls filp_open holds
+6.14-6.17.13 locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds inode.i_rwsem of dir and what calls kern_path_create holds
+6.14-6.17.13 locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds inode.i_rwsem of dir and what calls kern_path_locked holds
+6.15-6.17.13 locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds inode.i_rwsem of dir and what calls kern_path_locked_negative holds
+6.19- locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds inode.i_rwsem of dir and what calls start_creating holds
+6.19- locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds inode.i_rwsem of dir and what calls start_creating_killable holds
+6.19- locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds inode.i_rwsem of dir and what calls start_creating_noperm holds
+6.18- locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds inode.i_rwsem of dir and what calls start_creating_path holds
+6.18- locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds inode.i_rwsem of dir and what calls start_creating_user_path holds
+6.19- locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds inode.i_rwsem of dir and what calls start_removing holds
+6.19- locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds inode.i_rwsem of dir and what calls start_removing_killable holds
+6.19- locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds inode.i_rwsem of dir and what calls start_removing_noperm holds
+6.18- locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds inode.i_rwsem of dir and what calls start_removing_path holds
+6.18-7.1.13 locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds inode.i_rwsem of dir and what calls start_removing_user_path_at holds
+6.19- locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds inode.i_rwsem of dir and what calls start_renaming holds
+6.19- locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds inode.i_rwsem of dir and what calls start_renaming_dentry holds
+6.14-6.17.13 locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds inode.i_rwsem of dir and what calls user_path_create holds
+6.14-6.17.13 locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds inode.i_rwsem of dir and what calls user_path_locked_at holds
+7.3- locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds inode.i_rwsem of dir and what calls vfs_lookup_open holds
+6.14- locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds nothing
+6.14- locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds shared inode.i_rwsem and what calls exportfs_decode_fh holds
+6.14- locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds shared inode.i_rwsem of dir
+6.14- locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds shared inode.i_rwsem of dir and what calls file_open_root holds
+6.14- locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds shared inode.i_rwsem of dir and what calls filp_open holds
+6.14- locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds shared inode.i_rwsem of dir and what calls kern_path holds
+6.14-6.17.13 locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds shared inode.i_rwsem of dir and what calls kern_path_create holds
+6.14-6.17.13 locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds shared inode.i_rwsem of dir and what calls kern_path_locked holds
+6.15-6.17.13 locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds shared inode.i_rwsem of dir and what calls kern_path_locked_negative holds
+6.18- locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds shared inode.i_rwsem of dir and what calls kern_path_parent holds
+6.16- locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds shared inode.i_rwsem of dir and what calls lookup_noperm_positive_unlocked holds
+6.14-6.15.11 locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds shared inode.i_rwsem of dir and what calls lookup_one_len_unlocked holds
+6.18- locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds shared inode.i_rwsem of dir and what calls lookup_one_positive_killable holds
+6.16- locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds shared inode.i_rwsem of dir and what calls lookup_one_positive_unlocked holds
+6.14-6.15.11 locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds shared inode.i_rwsem of dir and what calls lookup_positive_unlocked holds
+6.18- locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds shared inode.i_rwsem of dir and what calls start_creating_path holds
+6.18- locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds shared inode.i_rwsem of dir and what calls start_creating_user_path holds
+6.18- locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds shared inode.i_rwsem of dir and what calls start_removing_path holds
+6.18-7.1.13 locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds shared inode.i_rwsem of dir and what calls start_removing_user_path_at holds
+7.0- locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds shared inode.i_rwsem of dir and what calls user_path_at holds
+6.14-6.17.13 locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds shared inode.i_rwsem of dir and what calls user_path_create holds
+6.14-6.17.13 locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds shared inode.i_rwsem of dir and what calls user_path_locked_at holds
+7.3- locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds shared inode.i_rwsem of dir and what calls vfs_lookup_open holds
+6.14- locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds shared inode.i_rwsem of dir and what calls vfs_path_lookup holds
+6.14- locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds shared inode.i_rwsem of dir and what calls vfs_path_parent_lookup holds
+6.14- locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds what calls exportfs_decode_fh holds
+6.14- locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds what calls file_open_root holds
+6.14- locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds what calls filp_open holds
+6.14- locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds what calls kern_path holds
+6.14-6.17.13 locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds what calls kern_path_create holds
+6.14-6.17.13 locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds what calls kern_path_locked holds
+6.15-6.17.13 locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds what calls kern_path_locked_negative holds
+6.18- locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds what calls kern_path_parent holds
+6.16- locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds what calls lookup_noperm holds
+6.16- locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds what calls lookup_noperm_positive_unlocked holds
+6.17- locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds what calls lookup_one holds
+6.14-6.15.11 locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds what calls lookup_one_len holds
+6.14-6.15.11 locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds what calls lookup_one_len_unlocked holds
+6.18- locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds what calls lookup_one_positive_killable holds
+6.16- locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds what calls lookup_one_positive_unlocked holds
+6.14-6.15.11 locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds what calls lookup_positive_unlocked holds
+6.18- locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds what calls start_creating_path holds
+6.18- locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds what calls start_creating_user_path holds
+6.18- locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds what calls start_removing_path holds
+6.18-7.1.13 locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds what calls start_removing_user_path_at holds
+6.14-6.15.11 locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds what calls try_lookup_one_len holds
+7.0- locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds what calls user_path_at holds
+6.14-6.17.13 locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds what calls user_path_create holds
+6.14-6.17.13 locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds what calls user_path_locked_at holds
+6.14- locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds what calls vfs_path_lookup holds
+6.14- locks fs/fuse/dir.c:fuse_dentry_revalidate | is called | holds what calls vfs_path_parent_lookup holds
 6.14- locks fs/fuse/dir.c:fuse_dentry_revalidate | waits for FUSE_LOOKUP | holds nothing
+6.14- locks fs/fuse/dir.c:fuse_dir_compat_ioctl | is called | holds nothing
 6.14- locks fs/fuse/dir.c:fuse_dir_compat_ioctl | waits for FUSE_IOCTL | holds nothing
+6.14- locks fs/fuse/dir.c:fuse_dir_fsync | is called | holds nothing
 6.14- locks fs/fuse/dir.c:fuse_dir_fsync | takes inode.i_rwsem of file->f_inode | holds nothing
 6.14- locks fs/fuse/dir.c:fuse_dir_fsync | waits for FUSE_FSYNCDIR | holds inode.i_rwsem of file->f_inode
+6.14- locks fs/fuse/dir.c:fuse_dir_ioctl | is called | holds nothing
+6.14- locks fs/fuse/dir.c:fuse_dir_ioctl | is called | holds what calls compat_ptr_ioctl holds
 6.14- locks fs/fuse/dir.c:fuse_dir_ioctl | waits for FUSE_IOCTL | holds nothing
+6.14- locks fs/fuse/dir.c:fuse_dir_open | is called | holds nothing
+6.14- locks fs/fuse/dir.c:fuse_dir_open | is called | holds what calls dentry_create holds
+6.14- locks fs/fuse/dir.c:fuse_dir_open | is called | holds what calls dentry_open_nonotify holds
+6.14- locks fs/fuse/dir.c:fuse_dir_open | is called | holds what calls exportfs_decode_fh holds
+6.14- locks fs/fuse/dir.c:fuse_dir_open | is called | holds what calls file_open_root holds
+6.14- locks fs/fuse/dir.c:fuse_dir_open | is called | holds what calls filp_open holds
+6.14- locks fs/fuse/dir.c:fuse_dir_open | is called | holds what calls finish_open holds
+6.14- locks fs/fuse/dir.c:fuse_dir_open | is called | holds what calls kernel_file_open holds
+7.3- locks fs/fuse/dir.c:fuse_dir_open | is called | holds what calls vfs_lookup_open holds
 6.14- locks fs/fuse/dir.c:fuse_dir_open | waits for FUSE_OPENDIR | holds nothing
+6.14- locks fs/fuse/dir.c:fuse_dir_release | is called | holds nothing
+6.14- locks fs/fuse/dir.c:fuse_dir_release | is called | holds what calls ____fput holds
+6.15-6.18.62,6.19-7.3.3 locks fs/fuse/dir.c:fuse_dir_release | is called | holds what calls __fput_sync holds
+6.18.63-6.18.71,7.3.4- locks fs/fuse/dir.c:fuse_dir_release | is called | holds what calls exportfs_decode_fh holds
 6.14- locks fs/fuse/dir.c:fuse_dir_release | queues FUSE_RELEASE | holds nothing
 6.14- locks fs/fuse/dir.c:fuse_dir_release | queues FUSE_RELEASEDIR | holds nothing
 6.14-6.17.3 locks fs/fuse/dir.c:fuse_dir_release | waits for FUSE_RELEASE | holds nothing
 6.14-6.17.3 locks fs/fuse/dir.c:fuse_dir_release | waits for FUSE_RELEASEDIR | holds nothing
 6.19- locks fs/fuse/dir.c:fuse_epoch_work | takes shared fuse_conn.killsb of work | holds nothing
+6.14- locks fs/fuse/dir.c:fuse_get_link | is called | holds nothing
+6.14- locks fs/fuse/dir.c:fuse_get_link | is called | holds what calls file_open_root holds
+6.14- locks fs/fuse/dir.c:fuse_get_link | is called | holds what calls filp_open holds
+6.14- locks fs/fuse/dir.c:fuse_get_link | is called | holds what calls kern_path holds
+6.14-6.17.13 locks fs/fuse/dir.c:fuse_get_link | is called | holds what calls kern_path_create holds
+6.14-6.17.13 locks fs/fuse/dir.c:fuse_get_link | is called | holds what calls kern_path_locked holds
+6.15-6.17.13 locks fs/fuse/dir.c:fuse_get_link | is called | holds what calls kern_path_locked_negative holds
+6.18- locks fs/fuse/dir.c:fuse_get_link | is called | holds what calls kern_path_parent holds
+6.18- locks fs/fuse/dir.c:fuse_get_link | is called | holds what calls start_creating_path holds
+6.18- locks fs/fuse/dir.c:fuse_get_link | is called | holds what calls start_creating_user_path holds
+6.18- locks fs/fuse/dir.c:fuse_get_link | is called | holds what calls start_removing_path holds
+6.18-7.1.13 locks fs/fuse/dir.c:fuse_get_link | is called | holds what calls start_removing_user_path_at holds
+7.0- locks fs/fuse/dir.c:fuse_get_link | is called | holds what calls user_path_at holds
+6.14-6.17.13 locks fs/fuse/dir.c:fuse_get_link | is called | holds what calls user_path_create holds
+6.14-6.17.13 locks fs/fuse/dir.c:fuse_get_link | is called | holds what calls user_path_locked_at holds
+6.14- locks fs/fuse/dir.c:fuse_get_link | is called | holds what calls vfs_get_link holds
+6.14- locks fs/fuse/dir.c:fuse_get_link | is called | holds what calls vfs_path_lookup holds
+6.14- locks fs/fuse/dir.c:fuse_get_link | is called | holds what calls vfs_path_parent_lookup holds
 6.14- locks fs/fuse/dir.c:fuse_get_link | waits for FUSE_READLINK | holds nothing
+6.14- locks fs/fuse/dir.c:fuse_getattr | is called | holds nothing
+6.14- locks fs/fuse/dir.c:fuse_getattr | is called | holds what calls exportfs_decode_fh holds
 6.14- locks fs/fuse/dir.c:fuse_getattr | waits for FUSE_GETATTR | holds nothing
 6.14- locks fs/fuse/dir.c:fuse_getattr | waits for FUSE_STATX | holds nothing
+6.14- locks fs/fuse/dir.c:fuse_link | is called | holds inode.i_rwsem of entry->d_inode and inode.i_rwsem of newdir
 6.14- locks fs/fuse/dir.c:fuse_link | waits for FUSE_LINK | holds nothing
+6.14- locks fs/fuse/dir.c:fuse_lookup | is called | holds inode.i_rwsem
+6.14- locks fs/fuse/dir.c:fuse_lookup | is called | holds inode.i_rwsem and inode.i_rwsem of dir and super_block.s_vfs_rename_mutex
+6.19- locks fs/fuse/dir.c:fuse_lookup | is called | holds inode.i_rwsem and inode.i_rwsem of dir and super_block.s_vfs_rename_mutex and what calls start_renaming holds
+6.19- locks fs/fuse/dir.c:fuse_lookup | is called | holds inode.i_rwsem and inode.i_rwsem of dir and super_block.s_vfs_rename_mutex and what calls start_renaming_dentry holds
+6.14-6.16.12 locks fs/fuse/dir.c:fuse_lookup | is called | holds inode.i_rwsem and what calls exportfs_decode_fh holds
+6.19- locks fs/fuse/dir.c:fuse_lookup | is called | holds inode.i_rwsem and what calls start_renaming holds
+6.14- locks fs/fuse/dir.c:fuse_lookup | is called | holds inode.i_rwsem of dir
+6.14- locks fs/fuse/dir.c:fuse_lookup | is called | holds inode.i_rwsem of dir and what calls file_open_root holds
+6.14- locks fs/fuse/dir.c:fuse_lookup | is called | holds inode.i_rwsem of dir and what calls filp_open holds
+6.14-6.17.13 locks fs/fuse/dir.c:fuse_lookup | is called | holds inode.i_rwsem of dir and what calls kern_path_create holds
+6.14-6.17.13 locks fs/fuse/dir.c:fuse_lookup | is called | holds inode.i_rwsem of dir and what calls kern_path_locked holds
+6.15-6.17.13 locks fs/fuse/dir.c:fuse_lookup | is called | holds inode.i_rwsem of dir and what calls kern_path_locked_negative holds
+6.19- locks fs/fuse/dir.c:fuse_lookup | is called | holds inode.i_rwsem of dir and what calls start_creating holds
+6.19- locks fs/fuse/dir.c:fuse_lookup | is called | holds inode.i_rwsem of dir and what calls start_creating_killable holds
+6.19- locks fs/fuse/dir.c:fuse_lookup | is called | holds inode.i_rwsem of dir and what calls start_creating_noperm holds
+6.18- locks fs/fuse/dir.c:fuse_lookup | is called | holds inode.i_rwsem of dir and what calls start_creating_path holds
+6.18- locks fs/fuse/dir.c:fuse_lookup | is called | holds inode.i_rwsem of dir and what calls start_creating_user_path holds
+6.19- locks fs/fuse/dir.c:fuse_lookup | is called | holds inode.i_rwsem of dir and what calls start_removing holds
+6.19- locks fs/fuse/dir.c:fuse_lookup | is called | holds inode.i_rwsem of dir and what calls start_removing_killable holds
+6.19- locks fs/fuse/dir.c:fuse_lookup | is called | holds inode.i_rwsem of dir and what calls start_removing_noperm holds
+6.18- locks fs/fuse/dir.c:fuse_lookup | is called | holds inode.i_rwsem of dir and what calls start_removing_path holds
+6.18-7.1.13 locks fs/fuse/dir.c:fuse_lookup | is called | holds inode.i_rwsem of dir and what calls start_removing_user_path_at holds
+6.19- locks fs/fuse/dir.c:fuse_lookup | is called | holds inode.i_rwsem of dir and what calls start_renaming holds
+6.19- locks fs/fuse/dir.c:fuse_lookup | is called | holds inode.i_rwsem of dir and what calls start_renaming_dentry holds
+6.14-6.17.13 locks fs/fuse/dir.c:fuse_lookup | is called | holds inode.i_rwsem of dir and what calls user_path_create holds
+6.14-6.17.13 locks fs/fuse/dir.c:fuse_lookup | is called | holds inode.i_rwsem of dir and what calls user_path_locked_at holds
+7.3- locks fs/fuse/dir.c:fuse_lookup | is called | holds inode.i_rwsem of dir and what calls vfs_lookup_open holds
+6.14- locks fs/fuse/dir.c:fuse_lookup | is called | holds shared inode.i_rwsem and what calls exportfs_decode_fh holds
+6.14- locks fs/fuse/dir.c:fuse_lookup | is called | holds shared inode.i_rwsem of dir
+6.14- locks fs/fuse/dir.c:fuse_lookup | is called | holds shared inode.i_rwsem of dir and what calls file_open_root holds
+6.14- locks fs/fuse/dir.c:fuse_lookup | is called | holds shared inode.i_rwsem of dir and what calls filp_open holds
+6.14- locks fs/fuse/dir.c:fuse_lookup | is called | holds shared inode.i_rwsem of dir and what calls kern_path holds
+6.14-6.17.13 locks fs/fuse/dir.c:fuse_lookup | is called | holds shared inode.i_rwsem of dir and what calls kern_path_create holds
+6.14-6.17.13 locks fs/fuse/dir.c:fuse_lookup | is called | holds shared inode.i_rwsem of dir and what calls kern_path_locked holds
+6.15-6.17.13 locks fs/fuse/dir.c:fuse_lookup | is called | holds shared inode.i_rwsem of dir and what calls kern_path_locked_negative holds
+6.18- locks fs/fuse/dir.c:fuse_lookup | is called | holds shared inode.i_rwsem of dir and what calls kern_path_parent holds
+6.16- locks fs/fuse/dir.c:fuse_lookup | is called | holds shared inode.i_rwsem of dir and what calls lookup_noperm_positive_unlocked holds
+6.14-6.15.11 locks fs/fuse/dir.c:fuse_lookup | is called | holds shared inode.i_rwsem of dir and what calls lookup_one_len_unlocked holds
+6.18- locks fs/fuse/dir.c:fuse_lookup | is called | holds shared inode.i_rwsem of dir and what calls lookup_one_positive_killable holds
+6.16- locks fs/fuse/dir.c:fuse_lookup | is called | holds shared inode.i_rwsem of dir and what calls lookup_one_positive_unlocked holds
+6.14-6.15.11 locks fs/fuse/dir.c:fuse_lookup | is called | holds shared inode.i_rwsem of dir and what calls lookup_positive_unlocked holds
+6.18- locks fs/fuse/dir.c:fuse_lookup | is called | holds shared inode.i_rwsem of dir and what calls start_creating_path holds
+6.18- locks fs/fuse/dir.c:fuse_lookup | is called | holds shared inode.i_rwsem of dir and what calls start_creating_user_path holds
+6.18- locks fs/fuse/dir.c:fuse_lookup | is called | holds shared inode.i_rwsem of dir and what calls start_removing_path holds
+6.18-7.1.13 locks fs/fuse/dir.c:fuse_lookup | is called | holds shared inode.i_rwsem of dir and what calls start_removing_user_path_at holds
+7.0- locks fs/fuse/dir.c:fuse_lookup | is called | holds shared inode.i_rwsem of dir and what calls user_path_at holds
+6.14-6.17.13 locks fs/fuse/dir.c:fuse_lookup | is called | holds shared inode.i_rwsem of dir and what calls user_path_create holds
+6.14-6.17.13 locks fs/fuse/dir.c:fuse_lookup | is called | holds shared inode.i_rwsem of dir and what calls user_path_locked_at holds
+7.3- locks fs/fuse/dir.c:fuse_lookup | is called | holds shared inode.i_rwsem of dir and what calls vfs_lookup_open holds
+6.14- locks fs/fuse/dir.c:fuse_lookup | is called | holds shared inode.i_rwsem of dir and what calls vfs_path_lookup holds
+6.14- locks fs/fuse/dir.c:fuse_lookup | is called | holds shared inode.i_rwsem of dir and what calls vfs_path_parent_lookup holds
+6.16- locks fs/fuse/dir.c:fuse_lookup | is called | holds what calls lookup_noperm holds
+6.17- locks fs/fuse/dir.c:fuse_lookup | is called | holds what calls lookup_one holds
+6.14-6.15.11 locks fs/fuse/dir.c:fuse_lookup | is called | holds what calls lookup_one_len holds
 6.14- locks fs/fuse/dir.c:fuse_lookup | takes fuse_inode.mutex of dir | holds nothing
 6.14- locks fs/fuse/dir.c:fuse_lookup | waits for FUSE_LOOKUP | holds nothing or fuse_inode.mutex of dir
+6.14- locks fs/fuse/dir.c:fuse_mkdir | is called | holds inode.i_rwsem of dir
 6.14- locks fs/fuse/dir.c:fuse_mkdir | waits for FUSE_MKDIR | holds nothing
+6.14- locks fs/fuse/dir.c:fuse_mknod | is called | holds inode.i_rwsem of dir
 6.14- locks fs/fuse/dir.c:fuse_mknod | waits for FUSE_MKNOD | holds nothing
+6.14- locks fs/fuse/dir.c:fuse_permission | is called | holds inode.i_rwsem
+6.14- locks fs/fuse/dir.c:fuse_permission | is called | holds inode.i_rwsem and inode.i_rwsem of inode and super_block.s_vfs_rename_mutex
+6.14- locks fs/fuse/dir.c:fuse_permission | is called | holds inode.i_rwsem and super_block.s_vfs_rename_mutex
+6.14-6.16.12 locks fs/fuse/dir.c:fuse_permission | is called | holds inode.i_rwsem and what calls exportfs_decode_fh holds
+6.14- locks fs/fuse/dir.c:fuse_permission | is called | holds inode.i_rwsem and what calls generic_file_write_iter holds
+6.14- locks fs/fuse/dir.c:fuse_permission | is called | holds inode.i_rwsem of inode
+6.14- locks fs/fuse/dir.c:fuse_permission | is called | holds inode.i_rwsem of inode and what calls file_open_root holds
+6.14- locks fs/fuse/dir.c:fuse_permission | is called | holds inode.i_rwsem of inode and what calls filp_open holds
+7.3- locks fs/fuse/dir.c:fuse_permission | is called | holds inode.i_rwsem of inode and what calls vfs_lookup_open holds
+6.14- locks fs/fuse/dir.c:fuse_permission | is called | holds nothing
+6.14-7.2.15 locks fs/fuse/dir.c:fuse_permission | is called | holds shared inode.i_rwsem of inode
+6.14-7.2.15 locks fs/fuse/dir.c:fuse_permission | is called | holds shared inode.i_rwsem of inode and what calls file_open_root holds
+6.14-7.2.15 locks fs/fuse/dir.c:fuse_permission | is called | holds shared inode.i_rwsem of inode and what calls filp_open holds
+6.14- locks fs/fuse/dir.c:fuse_permission | is called | holds what calls dentry_create holds
+6.14- locks fs/fuse/dir.c:fuse_permission | is called | holds what calls exportfs_decode_fh holds
+6.14- locks fs/fuse/dir.c:fuse_permission | is called | holds what calls file_modified holds
+6.14- locks fs/fuse/dir.c:fuse_permission | is called | holds what calls file_open_root holds
+6.14- locks fs/fuse/dir.c:fuse_permission | is called | holds what calls filp_open holds
+6.14- locks fs/fuse/dir.c:fuse_permission | is called | holds what calls kern_path holds
+6.14-6.17.13 locks fs/fuse/dir.c:fuse_permission | is called | holds what calls kern_path_create holds
+6.14-6.17.13 locks fs/fuse/dir.c:fuse_permission | is called | holds what calls kern_path_locked holds
+6.15-6.17.13 locks fs/fuse/dir.c:fuse_permission | is called | holds what calls kern_path_locked_negative holds
+6.18- locks fs/fuse/dir.c:fuse_permission | is called | holds what calls kern_path_parent holds
+6.14- locks fs/fuse/dir.c:fuse_permission | is called | holds what calls kernel_tmpfile_open holds
+6.14- locks fs/fuse/dir.c:fuse_permission | is called | holds what calls kiocb_modified holds
+6.17- locks fs/fuse/dir.c:fuse_permission | is called | holds what calls lookup_one holds
+6.14-6.15.11 locks fs/fuse/dir.c:fuse_permission | is called | holds what calls lookup_one_len holds
+6.14-6.15.11 locks fs/fuse/dir.c:fuse_permission | is called | holds what calls lookup_one_len_unlocked holds
+6.18- locks fs/fuse/dir.c:fuse_permission | is called | holds what calls lookup_one_positive_killable holds
+6.16- locks fs/fuse/dir.c:fuse_permission | is called | holds what calls lookup_one_positive_unlocked holds
+6.14-6.15.11 locks fs/fuse/dir.c:fuse_permission | is called | holds what calls lookup_positive_unlocked holds
+6.19- locks fs/fuse/dir.c:fuse_permission | is called | holds what calls start_creating holds
+6.19- locks fs/fuse/dir.c:fuse_permission | is called | holds what calls start_creating_killable holds
+6.18- locks fs/fuse/dir.c:fuse_permission | is called | holds what calls start_creating_path holds
+6.18- locks fs/fuse/dir.c:fuse_permission | is called | holds what calls start_creating_user_path holds
+6.19- locks fs/fuse/dir.c:fuse_permission | is called | holds what calls start_removing holds
+6.19- locks fs/fuse/dir.c:fuse_permission | is called | holds what calls start_removing_killable holds
+6.18- locks fs/fuse/dir.c:fuse_permission | is called | holds what calls start_removing_path holds
+6.18-7.1.13 locks fs/fuse/dir.c:fuse_permission | is called | holds what calls start_removing_user_path_at holds
+6.19- locks fs/fuse/dir.c:fuse_permission | is called | holds what calls start_renaming holds
+6.19- locks fs/fuse/dir.c:fuse_permission | is called | holds what calls start_renaming_dentry holds
+6.14-6.15.11 locks fs/fuse/dir.c:fuse_permission | is called | holds what calls try_lookup_one_len holds
+7.0- locks fs/fuse/dir.c:fuse_permission | is called | holds what calls user_path_at holds
+6.14-6.17.13 locks fs/fuse/dir.c:fuse_permission | is called | holds what calls user_path_create holds
+6.14-6.17.13 locks fs/fuse/dir.c:fuse_permission | is called | holds what calls user_path_locked_at holds
+6.14- locks fs/fuse/dir.c:fuse_permission | is called | holds what calls vfs_getxattr_alloc holds
+6.14- locks fs/fuse/dir.c:fuse_permission | is called | holds what calls vfs_mkobj holds
+6.14- locks fs/fuse/dir.c:fuse_permission | is called | holds what calls vfs_path_lookup holds
+6.14- locks fs/fuse/dir.c:fuse_permission | is called | holds what calls vfs_path_parent_lookup holds
 6.14- locks fs/fuse/dir.c:fuse_permission | waits for FUSE_ACCESS | holds nothing
 6.14- locks fs/fuse/dir.c:fuse_permission | waits for FUSE_GETATTR | holds nothing
+6.14-6.18.71 locks fs/fuse/dir.c:fuse_rename2 | is called | holds inode.i_rwsem of newdir
+6.14-6.18.71 locks fs/fuse/dir.c:fuse_rename2 | is called | holds inode.i_rwsem of newdir and inode.i_rwsem of newent->d_inode
+6.14- locks fs/fuse/dir.c:fuse_rename2 | is called | holds inode.i_rwsem of newdir and inode.i_rwsem of newent->d_inode and inode.i_rwsem of olddir and inode.i_rwsem of oldent->d_inode and super_block.s_vfs_rename_mutex
+6.14- locks fs/fuse/dir.c:fuse_rename2 | is called | holds inode.i_rwsem of newdir and inode.i_rwsem of newent->d_inode and inode.i_rwsem of olddir and super_block.s_vfs_rename_mutex
+6.14-6.18.71 locks fs/fuse/dir.c:fuse_rename2 | is called | holds inode.i_rwsem of newdir and inode.i_rwsem of newent->d_inode and inode.i_rwsem of oldent->d_inode
+6.14- locks fs/fuse/dir.c:fuse_rename2 | is called | holds inode.i_rwsem of newdir and inode.i_rwsem of olddir and inode.i_rwsem of oldent->d_inode and super_block.s_vfs_rename_mutex
+6.14- locks fs/fuse/dir.c:fuse_rename2 | is called | holds inode.i_rwsem of newdir and inode.i_rwsem of olddir and super_block.s_vfs_rename_mutex
+6.14-6.18.71 locks fs/fuse/dir.c:fuse_rename2 | is called | holds inode.i_rwsem of newdir and inode.i_rwsem of oldent->d_inode
+6.19- locks fs/fuse/dir.c:fuse_rename2 | is called | holds inode.i_rwsem of newent->d_inode and inode.i_rwsem of olddir
+6.19- locks fs/fuse/dir.c:fuse_rename2 | is called | holds inode.i_rwsem of newent->d_inode and inode.i_rwsem of olddir and inode.i_rwsem of oldent->d_inode
+6.19- locks fs/fuse/dir.c:fuse_rename2 | is called | holds inode.i_rwsem of olddir
+6.19- locks fs/fuse/dir.c:fuse_rename2 | is called | holds inode.i_rwsem of olddir and inode.i_rwsem of oldent->d_inode
 6.14- locks fs/fuse/dir.c:fuse_rename2 | waits for FUSE_RENAME | holds nothing
 6.14- locks fs/fuse/dir.c:fuse_rename2 | waits for FUSE_RENAME2 | holds nothing
+6.14- locks fs/fuse/dir.c:fuse_rmdir | is called | holds inode.i_rwsem and inode.i_rwsem of dir
 6.14- locks fs/fuse/dir.c:fuse_rmdir | waits for FUSE_RMDIR | holds nothing
+6.14- locks fs/fuse/dir.c:fuse_setattr | is called | holds inode.i_rwsem and what calls generic_file_write_iter holds
+6.14- locks fs/fuse/dir.c:fuse_setattr | is called | holds inode.i_rwsem of entry->d_inode
+6.14- locks fs/fuse/dir.c:fuse_setattr | is called | holds inode.i_rwsem of entry->d_inode and what calls file_open_root holds
+6.14- locks fs/fuse/dir.c:fuse_setattr | is called | holds inode.i_rwsem of entry->d_inode and what calls filp_open holds
+6.14- locks fs/fuse/dir.c:fuse_setattr | is called | holds what calls file_modified holds
+6.14- locks fs/fuse/dir.c:fuse_setattr | is called | holds what calls kiocb_modified holds
 6.14-7.3.11 locks fs/fuse/dir.c:fuse_setattr | queues FUSE_RELEASE | holds nothing
 7.4- locks fs/fuse/dir.c:fuse_setattr | queues FUSE_RELEASE | holds nothing or address_space.invalidate_lock of entry->d_inode->i_mapping
 6.14-7.3.11 locks fs/fuse/dir.c:fuse_setattr | queues FUSE_RELEASEDIR | holds nothing
@@ -1498,15 +1905,47 @@ releases 7.4
 6.14- locks fs/fuse/dir.c:fuse_setattr | waits for FUSE_GETATTR | holds nothing
 6.14-7.3.11 locks fs/fuse/dir.c:fuse_setattr | waits for FUSE_SETATTR | holds nothing
 7.4- locks fs/fuse/dir.c:fuse_setattr | waits for FUSE_SETATTR | holds nothing or address_space.invalidate_lock of entry->d_inode->i_mapping
+6.14- locks fs/fuse/dir.c:fuse_symlink | is called | holds inode.i_rwsem of dir
 6.14- locks fs/fuse/dir.c:fuse_symlink | waits for FUSE_SYMLINK | holds nothing
+6.14-6.14.11 locks fs/fuse/dir.c:fuse_symlink_read_folio | is called | holds folio.flags of folio and shared address_space.invalidate_lock of null->f_inode->i_mapping and shared mm_struct.mmap_lock and shared vma_lock.lock and what calls filemap_fault holds
+6.14- locks fs/fuse/dir.c:fuse_symlink_read_folio | is called | holds folio.flags of folio and shared address_space.invalidate_lock of null->f_inode->i_mapping and shared mm_struct.mmap_lock and what calls filemap_fault holds
+6.14-6.14.11 locks fs/fuse/dir.c:fuse_symlink_read_folio | is called | holds folio.flags of folio and shared address_space.invalidate_lock of null->f_inode->i_mapping and shared vma_lock.lock and what calls filemap_fault holds
+6.15- locks fs/fuse/dir.c:fuse_symlink_read_folio | is called | holds folio.flags of folio and shared address_space.invalidate_lock of null->f_inode->i_mapping and what calls filemap_fault holds
+6.14- locks fs/fuse/dir.c:fuse_symlink_read_folio | is called | holds folio.flags of folio and shared address_space.invalidate_lock of null->f_inode->i_mapping and what calls filemap_splice_read holds
+6.14- locks fs/fuse/dir.c:fuse_symlink_read_folio | is called | holds folio.flags of folio and shared address_space.invalidate_lock of null->f_inode->i_mapping and what calls generic_file_read_iter holds
+6.14- locks fs/fuse/dir.c:fuse_symlink_read_folio | is called | holds folio.flags of folio and what calls mapping_read_folio_gfp holds
+6.14- locks fs/fuse/dir.c:fuse_symlink_read_folio | is called | holds folio.flags of folio and what calls read_cache_folio holds
+6.14- locks fs/fuse/dir.c:fuse_symlink_read_folio | is called | holds folio.flags of folio and what calls read_cache_page holds
+6.14- locks fs/fuse/dir.c:fuse_symlink_read_folio | is called | holds folio.flags of folio and what calls read_cache_page_gfp holds
+6.14- locks fs/fuse/dir.c:fuse_symlink_read_folio | is called | holds shared address_space.invalidate_lock
+6.14-6.14.11 locks fs/fuse/dir.c:fuse_symlink_read_folio | is called | holds shared address_space.invalidate_lock and shared mm_struct.mmap_lock and shared vma_lock.lock and what calls filemap_fault holds
+6.14- locks fs/fuse/dir.c:fuse_symlink_read_folio | is called | holds shared address_space.invalidate_lock and shared mm_struct.mmap_lock and what calls filemap_fault holds
+6.14-6.14.11 locks fs/fuse/dir.c:fuse_symlink_read_folio | is called | holds shared address_space.invalidate_lock and shared vma_lock.lock and what calls filemap_fault holds
+6.15- locks fs/fuse/dir.c:fuse_symlink_read_folio | is called | holds shared address_space.invalidate_lock and what calls filemap_fault holds
+6.14- locks fs/fuse/dir.c:fuse_symlink_read_folio | is called | holds shared address_space.invalidate_lock and what calls filemap_splice_read holds
+6.14- locks fs/fuse/dir.c:fuse_symlink_read_folio | is called | holds shared address_space.invalidate_lock and what calls force_page_cache_readahead holds
+6.14- locks fs/fuse/dir.c:fuse_symlink_read_folio | is called | holds shared address_space.invalidate_lock and what calls generic_file_read_iter holds
+6.14- locks fs/fuse/dir.c:fuse_symlink_read_folio | is called | holds shared address_space.invalidate_lock of null->f_inode->i_mapping and what calls filemap_splice_read holds
+6.14- locks fs/fuse/dir.c:fuse_symlink_read_folio | is called | holds shared address_space.invalidate_lock of null->f_inode->i_mapping and what calls generic_file_read_iter holds
+6.14- locks fs/fuse/dir.c:fuse_symlink_read_folio | is called | holds what calls mapping_read_folio_gfp holds
+6.14- locks fs/fuse/dir.c:fuse_symlink_read_folio | is called | holds what calls read_cache_folio holds
+6.14- locks fs/fuse/dir.c:fuse_symlink_read_folio | is called | holds what calls read_cache_page holds
+6.14- locks fs/fuse/dir.c:fuse_symlink_read_folio | is called | holds what calls read_cache_page_gfp holds
 6.14- locks fs/fuse/dir.c:fuse_symlink_read_folio | is given folio.flags of folio
 6.14- locks fs/fuse/dir.c:fuse_symlink_read_folio | waits for FUSE_READLINK | holds folio.flags of folio
+6.14- locks fs/fuse/dir.c:fuse_tmpfile | is called | holds nothing
+6.14- locks fs/fuse/dir.c:fuse_tmpfile | is called | holds what calls file_open_root holds
+6.14- locks fs/fuse/dir.c:fuse_tmpfile | is called | holds what calls filp_open holds
+6.14- locks fs/fuse/dir.c:fuse_tmpfile | is called | holds what calls kernel_tmpfile_open holds
 6.14- locks fs/fuse/dir.c:fuse_tmpfile | waits for FUSE_RELEASE | holds nothing
 6.14- locks fs/fuse/dir.c:fuse_tmpfile | waits for FUSE_RELEASEDIR | holds nothing
 6.14- locks fs/fuse/dir.c:fuse_tmpfile | waits for FUSE_TMPFILE | holds nothing
+6.14- locks fs/fuse/dir.c:fuse_unlink | is called | holds inode.i_rwsem and inode.i_rwsem of dir
 6.14- locks fs/fuse/dir.c:fuse_unlink | waits for FUSE_UNLINK | holds nothing
 6.14- locks fs/fuse/file.c:fuse_aio_complete_req | takes folio.flags of ap->folios[i] in fuse_release_user_pages | holds nothing
+6.14- locks fs/fuse/file.c:fuse_bmap | is called | holds nothing
 6.14- locks fs/fuse/file.c:fuse_bmap | waits for FUSE_BMAP | holds nothing
+6.14- locks fs/fuse/file.c:fuse_copy_file_range | is called | holds nothing
 6.14- locks fs/fuse/file.c:fuse_copy_file_range | queues FUSE_RELEASE | holds inode.i_rwsem of dst_file->f_inode or inode.i_rwsem of src_file->f_inode
 6.14- locks fs/fuse/file.c:fuse_copy_file_range | queues FUSE_RELEASEDIR | holds inode.i_rwsem of dst_file->f_inode or inode.i_rwsem of src_file->f_inode
 6.14- locks fs/fuse/file.c:fuse_copy_file_range | queues FUSE_WRITE | holds inode.i_rwsem of dst_file->f_inode or inode.i_rwsem of src_file->f_inode
@@ -1514,6 +1953,8 @@ releases 7.4
 6.14- locks fs/fuse/file.c:fuse_copy_file_range | takes inode.i_rwsem of src_file->f_inode | holds nothing
 6.14- locks fs/fuse/file.c:fuse_copy_file_range | waits for FUSE_COPY_FILE_RANGE | holds inode.i_rwsem of dst_file->f_inode
 6.18- locks fs/fuse/file.c:fuse_copy_file_range | waits for FUSE_COPY_FILE_RANGE_64 | holds inode.i_rwsem of dst_file->f_inode
+6.14- locks fs/fuse/file.c:fuse_direct_IO | is called | holds inode.i_rwsem of iocb->ki_filp->f_inode and what calls generic_file_write_iter holds
+6.14- locks fs/fuse/file.c:fuse_direct_IO | is called | holds what calls generic_file_read_iter holds
 6.14- locks fs/fuse/file.c:fuse_direct_IO | queues FUSE_READ | holds nothing
 7.4- locks fs/fuse/file.c:fuse_direct_IO | queues FUSE_RELEASE | holds nothing or address_space.invalidate_lock of mapping in fuse_do_setattr or inode.i_rwsem of inode in fuse_do_direct_io
 6.14-7.3.11 locks fs/fuse/file.c:fuse_direct_IO | queues FUSE_RELEASE | holds nothing or inode.i_rwsem of inode in fuse_direct_io
@@ -1547,22 +1988,45 @@ releases 7.4
 7.4- locks fs/fuse/file.c:fuse_do_direct_io | waits for FUSE_WRITE | holds nothing
 6.14- locks fs/fuse/file.c:fuse_do_open | waits for FUSE_OPEN | holds nothing
 6.14- locks fs/fuse/file.c:fuse_do_open | waits for FUSE_OPENDIR | holds nothing
+7.4- locks fs/fuse/file.c:fuse_file_fadvise | is called | holds nothing
+6.14- locks fs/fuse/file.c:fuse_file_fallocate | is called | holds nothing
 6.14- locks fs/fuse/file.c:fuse_file_fallocate | queues FUSE_RELEASE | holds address_space.invalidate_lock of file->f_inode->i_mapping and inode.i_rwsem of file->f_inode or inode.i_rwsem of file->f_inode
 6.14- locks fs/fuse/file.c:fuse_file_fallocate | queues FUSE_RELEASEDIR | holds address_space.invalidate_lock of file->f_inode->i_mapping and inode.i_rwsem of file->f_inode or inode.i_rwsem of file->f_inode
 6.14- locks fs/fuse/file.c:fuse_file_fallocate | queues FUSE_WRITE | holds address_space.invalidate_lock of file->f_inode->i_mapping and inode.i_rwsem of file->f_inode or inode.i_rwsem of file->f_inode
 6.14- locks fs/fuse/file.c:fuse_file_fallocate | takes address_space.invalidate_lock of file->f_inode->i_mapping | holds inode.i_rwsem of file->f_inode
 6.14- locks fs/fuse/file.c:fuse_file_fallocate | takes inode.i_rwsem of file->f_inode | holds nothing
 6.14- locks fs/fuse/file.c:fuse_file_fallocate | waits for FUSE_FALLOCATE | holds address_space.invalidate_lock of file->f_inode->i_mapping and inode.i_rwsem of file->f_inode or inode.i_rwsem of file->f_inode
+6.14- locks fs/fuse/file.c:fuse_file_flock | is called | holds nothing
+6.14- locks fs/fuse/file.c:fuse_file_flock | is called | holds what calls ____fput holds
+6.15-6.18.62,6.19-7.3.3 locks fs/fuse/file.c:fuse_file_flock | is called | holds what calls __fput_sync holds
+6.18.63-6.18.71,7.3.4- locks fs/fuse/file.c:fuse_file_flock | is called | holds what calls exportfs_decode_fh holds
 6.14- locks fs/fuse/file.c:fuse_file_flock | waits for FUSE_SETLK | holds nothing
 6.14- locks fs/fuse/file.c:fuse_file_flock | waits for FUSE_SETLKW | holds nothing
+6.14- locks fs/fuse/file.c:fuse_file_llseek | is called | holds nothing
 6.14- locks fs/fuse/file.c:fuse_file_llseek | takes inode.i_rwsem of file->f_inode | holds nothing
 6.14- locks fs/fuse/file.c:fuse_file_llseek | waits for FUSE_GETATTR | holds inode.i_rwsem of file->f_inode
 6.14- locks fs/fuse/file.c:fuse_file_llseek | waits for FUSE_LSEEK | holds inode.i_rwsem of file->f_inode
 6.14- locks fs/fuse/file.c:fuse_file_llseek | waits for FUSE_STATX | holds inode.i_rwsem of file->f_inode
+6.14- locks fs/fuse/file.c:fuse_file_lock | is called | holds nothing
+6.14- locks fs/fuse/file.c:fuse_file_lock | is called | holds what calls ____fput holds
+6.15-6.18.62,6.19-7.3.3 locks fs/fuse/file.c:fuse_file_lock | is called | holds what calls __fput_sync holds
+6.18.63-6.18.71,7.3.4- locks fs/fuse/file.c:fuse_file_lock | is called | holds what calls exportfs_decode_fh holds
+6.14- locks fs/fuse/file.c:fuse_file_lock | is called | holds what calls fcntl_getlk holds
+6.14- locks fs/fuse/file.c:fuse_file_lock | is called | holds what calls fcntl_setlk holds
+6.14- locks fs/fuse/file.c:fuse_file_lock | is called | holds what calls filp_close holds
+6.14- locks fs/fuse/file.c:fuse_file_lock | is called | holds what calls vfs_cancel_lock holds
 6.14- locks fs/fuse/file.c:fuse_file_lock | waits for FUSE_GETLK | holds nothing
 6.14- locks fs/fuse/file.c:fuse_file_lock | waits for FUSE_SETLK | holds nothing
 6.14- locks fs/fuse/file.c:fuse_file_lock | waits for FUSE_SETLKW | holds nothing
 6.14-7.1.13 locks fs/fuse/file.c:fuse_file_poll | waits for FUSE_POLL | holds nothing
+6.14- locks fs/fuse/file.c:fuse_file_read_iter | is called | holds nothing
+6.14- locks fs/fuse/file.c:fuse_file_read_iter | is called | holds pipe_inode_info.mutex
+6.14- locks fs/fuse/file.c:fuse_file_read_iter | is called | holds what calls kernel_read holds
+6.14- locks fs/fuse/file.c:fuse_file_read_iter | is called | holds what calls splice_file_range holds
+6.14- locks fs/fuse/file.c:fuse_file_read_iter | is called | holds what calls vfs_iocb_iter_read holds
+6.14- locks fs/fuse/file.c:fuse_file_read_iter | is called | holds what calls vfs_iter_read holds
+6.14- locks fs/fuse/file.c:fuse_file_read_iter | is called | holds what calls vfs_splice_read holds
+7.4- locks fs/fuse/file.c:fuse_file_read_iter | is called | holds what calls vfs_splice_to_actor holds
 6.14- locks fs/fuse/file.c:fuse_file_read_iter | queues FUSE_READ | holds nothing
 6.14-7.3.11 locks fs/fuse/file.c:fuse_file_read_iter | queues FUSE_RELEASE | holds inode.i_rwsem of inode in fuse_direct_io or inode.i_rwsem of iocb->ki_filp->f_inode
 7.4- locks fs/fuse/file.c:fuse_file_read_iter | queues FUSE_RELEASE | holds inode.i_rwsem of inode in fuse_do_direct_io or inode.i_rwsem of iocb->ki_filp->f_inode
@@ -1578,6 +2042,11 @@ releases 7.4
 6.14- locks fs/fuse/file.c:fuse_file_read_iter | waits for FUSE_GETATTR | holds nothing
 6.14- locks fs/fuse/file.c:fuse_file_read_iter | waits for FUSE_READ | holds nothing
 6.14- locks fs/fuse/file.c:fuse_file_read_iter | waits for FUSE_STATX | holds nothing
+6.14- locks fs/fuse/file.c:fuse_file_write_iter | is called | holds nothing
+6.14- locks fs/fuse/file.c:fuse_file_write_iter | is called | holds pipe_inode_info.mutex and what calls iter_file_splice_write holds
+6.14- locks fs/fuse/file.c:fuse_file_write_iter | is called | holds what calls kernel_write holds
+6.14- locks fs/fuse/file.c:fuse_file_write_iter | is called | holds what calls vfs_iocb_iter_write holds
+6.14- locks fs/fuse/file.c:fuse_file_write_iter | is called | holds what calls vfs_iter_write holds
 7.4- locks fs/fuse/file.c:fuse_file_write_iter | queues FUSE_RELEASE | holds address_space.invalidate_lock of mapping in fuse_do_setattr and inode.i_rwsem of iocb->ki_filp->f_inode or inode.i_rwsem of iocb->ki_filp->f_inode or shared inode.i_rwsem of iocb->ki_filp->f_inode
 6.14-7.3.11 locks fs/fuse/file.c:fuse_file_write_iter | queues FUSE_RELEASE | holds inode.i_rwsem of iocb->ki_filp->f_inode or shared inode.i_rwsem of iocb->ki_filp->f_inode
 7.4- locks fs/fuse/file.c:fuse_file_write_iter | queues FUSE_RELEASEDIR | holds address_space.invalidate_lock of mapping in fuse_do_setattr and inode.i_rwsem of iocb->ki_filp->f_inode or inode.i_rwsem of iocb->ki_filp->f_inode or shared inode.i_rwsem of iocb->ki_filp->f_inode
@@ -1585,7 +2054,8 @@ releases 7.4
 7.4- locks fs/fuse/file.c:fuse_file_write_iter | queues FUSE_WRITE | holds address_space.invalidate_lock of mapping in fuse_do_setattr and inode.i_rwsem of iocb->ki_filp->f_inode or inode.i_rwsem of iocb->ki_filp->f_inode or shared inode.i_rwsem of iocb->ki_filp->f_inode
 6.14-7.3.11 locks fs/fuse/file.c:fuse_file_write_iter | queues FUSE_WRITE | holds inode.i_rwsem of iocb->ki_filp->f_inode or shared inode.i_rwsem of iocb->ki_filp->f_inode
 7.4- locks fs/fuse/file.c:fuse_file_write_iter | takes address_space.invalidate_lock of mapping in fuse_do_setattr | holds inode.i_rwsem of iocb->ki_filp->f_inode
-6.14- locks fs/fuse/file.c:fuse_file_write_iter | takes folio.flags of a folio of the cache | holds folio.flags of a folio of the cache and inode.i_rwsem of iocb->ki_filp->f_inode or inode.i_rwsem of iocb->ki_filp->f_inode
+6.14- locks fs/fuse/file.c:fuse_file_write_iter | takes folio.flags of a folio of the cache | holds inode.i_rwsem of iocb->ki_filp->f_inode
+6.14- locks fs/fuse/file.c:fuse_file_write_iter | takes folio.flags of another folio of the cache | holds folio.flags of a folio of the cache and folio.flags of another folio of the cache and inode.i_rwsem of iocb->ki_filp->f_inode or folio.flags of a folio of the cache and inode.i_rwsem of iocb->ki_filp->f_inode
 6.14- locks fs/fuse/file.c:fuse_file_write_iter | takes folio.flags of ap->folios[i] in fuse_release_user_pages | holds inode.i_rwsem of iocb->ki_filp->f_inode or shared inode.i_rwsem of iocb->ki_filp->f_inode
 6.14- locks fs/fuse/file.c:fuse_file_write_iter | takes inode.i_rwsem of iocb->ki_filp->f_inode | holds nothing
 6.14- locks fs/fuse/file.c:fuse_file_write_iter | takes shared inode.i_rwsem of iocb->ki_filp->f_inode | holds nothing
@@ -1594,39 +2064,77 @@ releases 7.4
 6.18.69-6.18.71,7.3.10-7.3.11 locks fs/fuse/file.c:fuse_file_write_iter | waits for FUSE_SETATTR | holds inode.i_rwsem of iocb->ki_filp->f_inode
 6.14-6.18.68,6.19-7.3.9 locks fs/fuse/file.c:fuse_file_write_iter | waits for FUSE_SETATTR | holds inode.i_rwsem of iocb->ki_filp->f_inode or shared inode.i_rwsem of iocb->ki_filp->f_inode
 6.14- locks fs/fuse/file.c:fuse_file_write_iter | waits for FUSE_STATX | holds nothing
-6.14- locks fs/fuse/file.c:fuse_file_write_iter | waits for FUSE_WRITE | holds folio.flags of a folio of the cache and inode.i_rwsem of iocb->ki_filp->f_inode or inode.i_rwsem of iocb->ki_filp->f_inode or shared inode.i_rwsem of iocb->ki_filp->f_inode
+6.14- locks fs/fuse/file.c:fuse_file_write_iter | waits for FUSE_WRITE | holds folio.flags of a folio of the cache and folio.flags of another folio of the cache and inode.i_rwsem of iocb->ki_filp->f_inode or folio.flags of a folio of the cache and inode.i_rwsem of iocb->ki_filp->f_inode or inode.i_rwsem of iocb->ki_filp->f_inode or shared inode.i_rwsem of iocb->ki_filp->f_inode
+6.14- locks fs/fuse/file.c:fuse_flush | is called | holds nothing
+6.14- locks fs/fuse/file.c:fuse_flush | is called | holds what calls filp_close holds
 6.14-6.15.11 locks fs/fuse/file.c:fuse_flush | queues FUSE_RELEASE | holds inode.i_rwsem of file->f_inode
 6.14-6.15.11 locks fs/fuse/file.c:fuse_flush | queues FUSE_RELEASEDIR | holds inode.i_rwsem of file->f_inode
 6.14-6.15.11 locks fs/fuse/file.c:fuse_flush | queues FUSE_WRITE | holds inode.i_rwsem of file->f_inode
 6.14-6.15.11 locks fs/fuse/file.c:fuse_flush | takes inode.i_rwsem of file->f_inode | holds nothing
 6.14- locks fs/fuse/file.c:fuse_flush | waits for FUSE_FLUSH | holds nothing
+6.14- locks fs/fuse/file.c:fuse_fsync | is called | holds nothing
 6.14- locks fs/fuse/file.c:fuse_fsync | queues FUSE_RELEASE | holds inode.i_rwsem of file->f_inode
 6.14- locks fs/fuse/file.c:fuse_fsync | queues FUSE_RELEASEDIR | holds inode.i_rwsem of file->f_inode
 6.14- locks fs/fuse/file.c:fuse_fsync | queues FUSE_WRITE | holds inode.i_rwsem of file->f_inode
 6.14- locks fs/fuse/file.c:fuse_fsync | takes inode.i_rwsem of file->f_inode | holds nothing
 6.14- locks fs/fuse/file.c:fuse_fsync | waits for FUSE_FSYNC | holds inode.i_rwsem of file->f_inode
+6.17-7.1.13 locks fs/fuse/file.c:fuse_iomap_read_folio_range | is called | holds folio.flags of folio and what calls iomap_file_buffered_write holds
+6.17- locks fs/fuse/file.c:fuse_iomap_read_folio_range | is called | holds folio.flags of folio and what calls iomap_file_unshare holds
+7.2- locks fs/fuse/file.c:fuse_iomap_read_folio_range | is called | holds folio.flags of folio and what calls iomap_fsverity_write holds
+6.17- locks fs/fuse/file.c:fuse_iomap_read_folio_range | is called | holds folio.flags of folio and what calls iomap_truncate_page holds
+6.17-7.1.13 locks fs/fuse/file.c:fuse_iomap_read_folio_range | is called | holds what calls iomap_file_buffered_write holds
+6.17- locks fs/fuse/file.c:fuse_iomap_read_folio_range | is called | holds what calls iomap_file_unshare holds
+7.2- locks fs/fuse/file.c:fuse_iomap_read_folio_range | is called | holds what calls iomap_fsverity_write holds
+6.17- locks fs/fuse/file.c:fuse_iomap_read_folio_range | is called | holds what calls iomap_truncate_page holds
 6.17- locks fs/fuse/file.c:fuse_iomap_read_folio_range | waits for FUSE_READ | holds nothing
+6.19- locks fs/fuse/file.c:fuse_iomap_read_folio_range_async | is called | holds what calls iomap_read_folio holds
+6.19- locks fs/fuse/file.c:fuse_iomap_read_folio_range_async | is called | holds what calls iomap_readahead holds
 6.19- locks fs/fuse/file.c:fuse_iomap_read_folio_range_async | queues FUSE_READ | holds nothing
 6.19- locks fs/fuse/file.c:fuse_iomap_read_folio_range_async | queues FUSE_RELEASE | holds nothing
 6.19- locks fs/fuse/file.c:fuse_iomap_read_folio_range_async | queues FUSE_RELEASEDIR | holds nothing
 6.19- locks fs/fuse/file.c:fuse_iomap_read_folio_range_async | waits for FUSE_READ | holds nothing
+6.19-7.0.14 locks fs/fuse/file.c:fuse_iomap_read_submit | is called | holds what calls iomap_read_folio holds
+6.19-7.0.14 locks fs/fuse/file.c:fuse_iomap_read_submit | is called | holds what calls iomap_readahead holds
 6.19-7.0.14 locks fs/fuse/file.c:fuse_iomap_read_submit | queues FUSE_READ | holds nothing
 6.19-7.0.14 locks fs/fuse/file.c:fuse_iomap_read_submit | queues FUSE_RELEASE | holds nothing
 6.19-7.0.14 locks fs/fuse/file.c:fuse_iomap_read_submit | queues FUSE_RELEASEDIR | holds nothing
 6.19-7.0.14 locks fs/fuse/file.c:fuse_iomap_read_submit | waits for FUSE_READ | holds nothing
+7.1-7.1.13 locks fs/fuse/file.c:fuse_iomap_submit_read | is called | holds what calls iomap_read_folio holds
+7.1-7.1.13 locks fs/fuse/file.c:fuse_iomap_submit_read | is called | holds what calls iomap_readahead holds
 7.1-7.1.13 locks fs/fuse/file.c:fuse_iomap_submit_read | queues FUSE_READ | holds nothing
 7.1-7.1.13 locks fs/fuse/file.c:fuse_iomap_submit_read | queues FUSE_RELEASE | holds nothing
 7.1-7.1.13 locks fs/fuse/file.c:fuse_iomap_submit_read | queues FUSE_RELEASEDIR | holds nothing
 7.1-7.1.13 locks fs/fuse/file.c:fuse_iomap_submit_read | waits for FUSE_READ | holds nothing
+6.17- locks fs/fuse/file.c:fuse_iomap_writeback_range | is called | holds folio.flags of folio and what calls iomap_writepages holds
 6.17- locks fs/fuse/file.c:fuse_iomap_writeback_range | queues FUSE_RELEASE | holds nothing
 6.17- locks fs/fuse/file.c:fuse_iomap_writeback_range | queues FUSE_RELEASEDIR | holds nothing
 6.17- locks fs/fuse/file.c:fuse_iomap_writeback_range | queues FUSE_WRITE | holds nothing
+6.17- locks fs/fuse/file.c:fuse_iomap_writeback_submit | is called | holds what calls iomap_add_to_ioend holds
+6.17- locks fs/fuse/file.c:fuse_iomap_writeback_submit | is called | holds what calls iomap_writepages holds
 6.17- locks fs/fuse/file.c:fuse_iomap_writeback_submit | queues FUSE_RELEASE | holds nothing
 6.17- locks fs/fuse/file.c:fuse_iomap_writeback_submit | queues FUSE_RELEASEDIR | holds nothing
 6.17- locks fs/fuse/file.c:fuse_iomap_writeback_submit | queues FUSE_WRITE | holds nothing
+6.14- locks fs/fuse/file.c:fuse_launder_folio | is called | holds address_space.invalidate_lock and folio.flags of folio and what calls filemap_invalidate_inode holds
+6.14- locks fs/fuse/file.c:fuse_launder_folio | is called | holds folio.flags of folio and inode.i_rwsem and what calls generic_file_write_iter holds
+6.14- locks fs/fuse/file.c:fuse_launder_folio | is called | holds folio.flags of folio and what calls generic_file_read_iter holds
+6.14- locks fs/fuse/file.c:fuse_launder_folio | is called | holds folio.flags of folio and what calls invalidate_inode_pages2 holds
+6.17- locks fs/fuse/file.c:fuse_launder_folio | is called | holds folio.flags of folio and what calls ioend_writeback_end_bio holds
+7.0-7.3.11 locks fs/fuse/file.c:fuse_launder_folio | is called | holds folio.flags of folio and what calls iomap_fail_ioends holds
+6.14- locks fs/fuse/file.c:fuse_launder_folio | is called | holds folio.flags of folio and what calls iomap_finish_ioends holds
+6.14-6.16.12 locks fs/fuse/file.c:fuse_launder_folio | is called | holds folio.flags of folio and what calls iomap_writepage_end_bio holds
+6.14-6.16.12 locks fs/fuse/file.c:fuse_launder_folio | is called | holds folio.flags of folio and what calls iomap_writepages holds
 6.14- locks fs/fuse/file.c:fuse_launder_folio | queues FUSE_RELEASE | holds nothing
 6.14- locks fs/fuse/file.c:fuse_launder_folio | queues FUSE_RELEASEDIR | holds nothing
 6.14- locks fs/fuse/file.c:fuse_launder_folio | queues FUSE_WRITE | holds nothing
+6.14- locks fs/fuse/file.c:fuse_open | is called | holds nothing
+6.14- locks fs/fuse/file.c:fuse_open | is called | holds what calls dentry_create holds
+6.14- locks fs/fuse/file.c:fuse_open | is called | holds what calls dentry_open_nonotify holds
+6.14- locks fs/fuse/file.c:fuse_open | is called | holds what calls exportfs_decode_fh holds
+6.14- locks fs/fuse/file.c:fuse_open | is called | holds what calls file_open_root holds
+6.14- locks fs/fuse/file.c:fuse_open | is called | holds what calls filp_open holds
+6.14- locks fs/fuse/file.c:fuse_open | is called | holds what calls finish_open holds
+6.14- locks fs/fuse/file.c:fuse_open | is called | holds what calls kernel_file_open holds
+7.3- locks fs/fuse/file.c:fuse_open | is called | holds what calls vfs_lookup_open holds
 6.14-6.18.48,6.19-7.1.12,7.2-7.2.2 locks fs/fuse/file.c:fuse_open | leaves address_space.invalidate_lock of inode->i_mapping
 6.14- locks fs/fuse/file.c:fuse_open | queues FUSE_RELEASE | holds address_space.invalidate_lock of inode->i_mapping and inode.i_rwsem of inode or inode.i_rwsem of inode
 6.14- locks fs/fuse/file.c:fuse_open | queues FUSE_RELEASEDIR | holds address_space.invalidate_lock of inode->i_mapping and inode.i_rwsem of inode or inode.i_rwsem of inode
@@ -1637,29 +2145,145 @@ releases 7.4
 6.14- locks fs/fuse/file.c:fuse_open | waits for FUSE_RELEASE | holds nothing or address_space.invalidate_lock of inode->i_mapping and inode.i_rwsem of inode or inode.i_rwsem of inode
 6.14- locks fs/fuse/file.c:fuse_open | waits for FUSE_RELEASEDIR | holds nothing or address_space.invalidate_lock of inode->i_mapping and inode.i_rwsem of inode or inode.i_rwsem of inode
 6.14- locks fs/fuse/file.c:fuse_page_mkwrite | takes folio.flags of folio in fuse_page_mkwrite | holds nothing
+6.14-6.14.11 locks fs/fuse/file.c:fuse_read_folio | is called | holds folio.flags of folio and shared address_space.invalidate_lock of file->f_inode->i_mapping and shared mm_struct.mmap_lock and shared vma_lock.lock and what calls filemap_fault holds
+6.14- locks fs/fuse/file.c:fuse_read_folio | is called | holds folio.flags of folio and shared address_space.invalidate_lock of file->f_inode->i_mapping and shared mm_struct.mmap_lock and what calls filemap_fault holds
+6.14-6.14.11 locks fs/fuse/file.c:fuse_read_folio | is called | holds folio.flags of folio and shared address_space.invalidate_lock of file->f_inode->i_mapping and shared vma_lock.lock and what calls filemap_fault holds
+6.15- locks fs/fuse/file.c:fuse_read_folio | is called | holds folio.flags of folio and shared address_space.invalidate_lock of file->f_inode->i_mapping and what calls filemap_fault holds
+6.14- locks fs/fuse/file.c:fuse_read_folio | is called | holds folio.flags of folio and shared address_space.invalidate_lock of file->f_inode->i_mapping and what calls filemap_splice_read holds
+6.14- locks fs/fuse/file.c:fuse_read_folio | is called | holds folio.flags of folio and shared address_space.invalidate_lock of file->f_inode->i_mapping and what calls generic_file_read_iter holds
+6.14- locks fs/fuse/file.c:fuse_read_folio | is called | holds folio.flags of folio and what calls mapping_read_folio_gfp holds
+6.14- locks fs/fuse/file.c:fuse_read_folio | is called | holds folio.flags of folio and what calls read_cache_folio holds
+6.14- locks fs/fuse/file.c:fuse_read_folio | is called | holds folio.flags of folio and what calls read_cache_page holds
+6.14- locks fs/fuse/file.c:fuse_read_folio | is called | holds folio.flags of folio and what calls read_cache_page_gfp holds
+6.14- locks fs/fuse/file.c:fuse_read_folio | is called | holds shared address_space.invalidate_lock
+6.14-6.14.11 locks fs/fuse/file.c:fuse_read_folio | is called | holds shared address_space.invalidate_lock and shared mm_struct.mmap_lock and shared vma_lock.lock and what calls filemap_fault holds
+6.14- locks fs/fuse/file.c:fuse_read_folio | is called | holds shared address_space.invalidate_lock and shared mm_struct.mmap_lock and what calls filemap_fault holds
+6.14-6.14.11 locks fs/fuse/file.c:fuse_read_folio | is called | holds shared address_space.invalidate_lock and shared vma_lock.lock and what calls filemap_fault holds
+6.15- locks fs/fuse/file.c:fuse_read_folio | is called | holds shared address_space.invalidate_lock and what calls filemap_fault holds
+6.14- locks fs/fuse/file.c:fuse_read_folio | is called | holds shared address_space.invalidate_lock and what calls filemap_splice_read holds
+6.14- locks fs/fuse/file.c:fuse_read_folio | is called | holds shared address_space.invalidate_lock and what calls force_page_cache_readahead holds
+6.14- locks fs/fuse/file.c:fuse_read_folio | is called | holds shared address_space.invalidate_lock and what calls generic_file_read_iter holds
+6.14- locks fs/fuse/file.c:fuse_read_folio | is called | holds shared address_space.invalidate_lock of file->f_inode->i_mapping and what calls filemap_splice_read holds
+6.14- locks fs/fuse/file.c:fuse_read_folio | is called | holds shared address_space.invalidate_lock of file->f_inode->i_mapping and what calls generic_file_read_iter holds
+6.14- locks fs/fuse/file.c:fuse_read_folio | is called | holds what calls mapping_read_folio_gfp holds
+6.14- locks fs/fuse/file.c:fuse_read_folio | is called | holds what calls read_cache_folio holds
+6.14- locks fs/fuse/file.c:fuse_read_folio | is called | holds what calls read_cache_page holds
+6.14- locks fs/fuse/file.c:fuse_read_folio | is called | holds what calls read_cache_page_gfp holds
 6.14-6.18.71 locks fs/fuse/file.c:fuse_read_folio | is given folio.flags of folio
 6.14-6.18.71 locks fs/fuse/file.c:fuse_read_folio | waits for FUSE_READ | holds folio.flags of folio
+6.14-6.14.11 locks fs/fuse/file.c:fuse_readahead | is called | holds shared address_space.invalidate_lock and shared mm_struct.mmap_lock and shared vma_lock.lock and what calls filemap_fault holds
+6.14- locks fs/fuse/file.c:fuse_readahead | is called | holds shared address_space.invalidate_lock and shared mm_struct.mmap_lock and what calls filemap_fault holds
+6.14-6.14.11 locks fs/fuse/file.c:fuse_readahead | is called | holds shared address_space.invalidate_lock and shared vma_lock.lock and what calls filemap_fault holds
+6.15- locks fs/fuse/file.c:fuse_readahead | is called | holds shared address_space.invalidate_lock and what calls filemap_fault holds
+6.14- locks fs/fuse/file.c:fuse_readahead | is called | holds shared address_space.invalidate_lock of rac->mapping
+6.14-6.14.11 locks fs/fuse/file.c:fuse_readahead | is called | holds shared address_space.invalidate_lock of rac->mapping and shared mm_struct.mmap_lock and shared vma_lock.lock and what calls filemap_fault holds
+6.14- locks fs/fuse/file.c:fuse_readahead | is called | holds shared address_space.invalidate_lock of rac->mapping and shared mm_struct.mmap_lock and what calls filemap_fault holds
+6.14-6.14.11 locks fs/fuse/file.c:fuse_readahead | is called | holds shared address_space.invalidate_lock of rac->mapping and shared vma_lock.lock and what calls filemap_fault holds
+6.15- locks fs/fuse/file.c:fuse_readahead | is called | holds shared address_space.invalidate_lock of rac->mapping and what calls filemap_fault holds
+6.14- locks fs/fuse/file.c:fuse_readahead | is called | holds shared address_space.invalidate_lock of rac->mapping and what calls filemap_splice_read holds
+6.14- locks fs/fuse/file.c:fuse_readahead | is called | holds shared address_space.invalidate_lock of rac->mapping and what calls force_page_cache_readahead holds
+6.14- locks fs/fuse/file.c:fuse_readahead | is called | holds shared address_space.invalidate_lock of rac->mapping and what calls generic_file_read_iter holds
 6.14-6.18.71,7.2- locks fs/fuse/file.c:fuse_readahead | queues FUSE_READ | holds nothing
 6.14-6.18.71,7.2- locks fs/fuse/file.c:fuse_readahead | queues FUSE_RELEASE | holds nothing
 6.14-6.18.71,7.2- locks fs/fuse/file.c:fuse_readahead | queues FUSE_RELEASEDIR | holds nothing
 6.14-6.18.71,7.2- locks fs/fuse/file.c:fuse_readahead | waits for FUSE_READ | holds nothing
 6.14- locks fs/fuse/file.c:fuse_readpages_end | queues FUSE_RELEASE | holds nothing
 6.14- locks fs/fuse/file.c:fuse_readpages_end | queues FUSE_RELEASEDIR | holds nothing
+6.14- locks fs/fuse/file.c:fuse_release | is called | holds nothing
+6.14- locks fs/fuse/file.c:fuse_release | is called | holds what calls ____fput holds
+6.15-6.18.62,6.19-7.3.3 locks fs/fuse/file.c:fuse_release | is called | holds what calls __fput_sync holds
+6.18.63-6.18.71,7.3.4- locks fs/fuse/file.c:fuse_release | is called | holds what calls exportfs_decode_fh holds
 6.14- locks fs/fuse/file.c:fuse_release | queues FUSE_RELEASE | holds nothing
 6.14- locks fs/fuse/file.c:fuse_release | queues FUSE_RELEASEDIR | holds nothing
 6.14-6.17.3 locks fs/fuse/file.c:fuse_release | waits for FUSE_RELEASE | holds nothing
 6.14-6.17.3 locks fs/fuse/file.c:fuse_release | waits for FUSE_RELEASEDIR | holds nothing
+6.14- locks fs/fuse/file.c:fuse_splice_read | is called | holds nothing
+6.14- locks fs/fuse/file.c:fuse_splice_read | is called | holds pipe_inode_info.mutex of pipe
+6.14- locks fs/fuse/file.c:fuse_splice_read | is called | holds what calls splice_file_range holds
+6.14- locks fs/fuse/file.c:fuse_splice_read | is called | holds what calls vfs_splice_read holds
+7.4- locks fs/fuse/file.c:fuse_splice_read | is called | holds what calls vfs_splice_to_actor holds
+6.14- locks fs/fuse/file.c:fuse_splice_write | is called | holds nothing
+6.14- locks fs/fuse/file.c:fuse_splice_write | is called | holds what calls direct_splice_actor holds
+6.14- locks fs/fuse/file.c:fuse_splice_write | is called | holds what calls splice_file_range holds
+6.14- locks fs/fuse/file.c:fuse_splice_write | is called | holds what calls splice_file_range_actor holds
 6.14- locks fs/fuse/file.c:fuse_splice_write | takes inode.i_rwsem of out->f_inode | holds nothing
 6.14- locks fs/fuse/file.c:fuse_sync_release | waits for FUSE_RELEASE | holds nothing
 6.14- locks fs/fuse/file.c:fuse_sync_release | waits for FUSE_RELEASEDIR | holds nothing
+7.4- locks fs/fuse/file.c:fuse_vma_close | is called | holds address_space.i_mmap_rwsem of vma->vm_file->f_inode->i_mapping and what calls compat_vma_mmap holds
+7.4- locks fs/fuse/file.c:fuse_vma_close | is called | holds what calls compat_vma_mmap holds
+6.14- locks fs/fuse/file.c:fuse_vma_close | is called | holds what calls vma_close holds
+6.14-6.16.12 locks fs/fuse/file.c:fuse_write_begin | is called | holds inode.i_rwsem of file->f_inode and what calls generic_file_write_iter holds
+6.14-6.16.12 locks fs/fuse/file.c:fuse_write_begin | is called | holds what calls page_symlink holds
 6.14-6.16.12 locks fs/fuse/file.c:fuse_write_begin | takes folio.flags of a folio of the cache | holds nothing
 6.14-6.16.12 locks fs/fuse/file.c:fuse_write_begin | waits for FUSE_READ | holds folio.flags of a folio of the cache
+6.14-6.16.12 locks fs/fuse/file.c:fuse_write_end | is called | holds inode.i_rwsem of file->f_inode and what calls generic_file_write_iter holds
+6.14-6.16.12 locks fs/fuse/file.c:fuse_write_end | is called | holds what calls page_symlink holds
+6.14- locks fs/fuse/file.c:fuse_write_inode | is called | holds nothing
+6.14- locks fs/fuse/file.c:fuse_write_inode | is called | holds shared super_block.s_umount and super_block.s_sync_lock
+6.14- locks fs/fuse/file.c:fuse_write_inode | is called | holds shared super_block.s_umount and super_block.s_sync_lock and what calls do_sync_work holds
+6.14- locks fs/fuse/file.c:fuse_write_inode | is called | holds shared super_block.s_umount and super_block.s_sync_lock and what calls fs_bdev_mark_dead holds
+6.14- locks fs/fuse/file.c:fuse_write_inode | is called | holds shared super_block.s_umount and super_block.s_sync_lock and what calls fs_bdev_sync holds
+7.3.7- locks fs/fuse/file.c:fuse_write_inode | is called | holds shared super_block.s_umount and what calls fs_bdev_mark_dead holds
+7.3.7- locks fs/fuse/file.c:fuse_write_inode | is called | holds shared super_block.s_umount and what calls super_cache_scan holds
+6.14- locks fs/fuse/file.c:fuse_write_inode | is called | holds shared super_block.s_umount of inode->i_sb and what calls wb_workfn holds
+6.14- locks fs/fuse/file.c:fuse_write_inode | is called | holds super_block.s_sync_lock and super_block.s_umount and what calls fs_bdev_freeze holds
+6.19- locks fs/fuse/file.c:fuse_write_inode | is called | holds super_block.s_sync_lock and super_block.s_umount and what calls kill_anon_super holds
+6.14- locks fs/fuse/file.c:fuse_write_inode | is called | holds super_block.s_sync_lock and super_block.s_umount and what calls kill_block_super holds
+6.14-6.18.71 locks fs/fuse/file.c:fuse_write_inode | is called | holds super_block.s_sync_lock and super_block.s_umount and what calls kill_litter_super holds
+6.14- locks fs/fuse/file.c:fuse_write_inode | is called | holds super_block.s_sync_lock and what calls sync_inodes_one_sb holds
+7.3.7- locks fs/fuse/file.c:fuse_write_inode | is called | holds super_block.s_umount and what calls kill_anon_super holds
+7.3.7- locks fs/fuse/file.c:fuse_write_inode | is called | holds super_block.s_umount and what calls kill_block_super holds
+6.14- locks fs/fuse/file.c:fuse_write_inode | is called | holds what calls discard_new_inode holds
+6.14- locks fs/fuse/file.c:fuse_write_inode | is called | holds what calls do_pipe_flags holds
+6.14- locks fs/fuse/file.c:fuse_write_inode | is called | holds what calls iget5_locked holds
+6.14- locks fs/fuse/file.c:fuse_write_inode | is called | holds what calls iget5_locked_rcu holds
+6.14- locks fs/fuse/file.c:fuse_write_inode | is called | holds what calls iget_locked holds
+6.14- locks fs/fuse/file.c:fuse_write_inode | is called | holds what calls ilookup holds
+6.14- locks fs/fuse/file.c:fuse_write_inode | is called | holds what calls insert_inode_locked holds
+6.14- locks fs/fuse/file.c:fuse_write_inode | is called | holds what calls insert_inode_locked4 holds
+6.14-7.3.6 locks fs/fuse/file.c:fuse_write_inode | is called | holds what calls sync_inode_metadata holds
+6.14- locks fs/fuse/file.c:fuse_write_inode | is called | holds what calls wb_workfn holds
 6.14- locks fs/fuse/file.c:fuse_write_inode | queues FUSE_RELEASE | holds nothing
 6.14- locks fs/fuse/file.c:fuse_write_inode | queues FUSE_RELEASEDIR | holds nothing
 6.14- locks fs/fuse/file.c:fuse_write_inode | waits for FUSE_SETATTR | holds nothing
 6.14- locks fs/fuse/file.c:fuse_writepage_end | queues FUSE_RELEASE | holds nothing
 6.14- locks fs/fuse/file.c:fuse_writepage_end | queues FUSE_RELEASEDIR | holds nothing
 6.14-6.15.11 locks fs/fuse/file.c:fuse_writepage_end | queues FUSE_WRITE | holds nothing
+6.14- locks fs/fuse/file.c:fuse_writepages | is called | holds address_space.invalidate_lock of mapping and what calls filemap_invalidate_inode holds
+6.14- locks fs/fuse/file.c:fuse_writepages | is called | holds inode.i_rwsem and what calls generic_file_write_iter holds
+6.14- locks fs/fuse/file.c:fuse_writepages | is called | holds nothing
+6.14- locks fs/fuse/file.c:fuse_writepages | is called | holds shared super_block.s_umount and super_block.s_sync_lock
+6.14- locks fs/fuse/file.c:fuse_writepages | is called | holds shared super_block.s_umount and super_block.s_sync_lock and what calls do_sync_work holds
+6.14- locks fs/fuse/file.c:fuse_writepages | is called | holds shared super_block.s_umount and super_block.s_sync_lock and what calls fs_bdev_mark_dead holds
+6.14- locks fs/fuse/file.c:fuse_writepages | is called | holds shared super_block.s_umount and super_block.s_sync_lock and what calls fs_bdev_sync holds
+7.3.7- locks fs/fuse/file.c:fuse_writepages | is called | holds shared super_block.s_umount and what calls fs_bdev_mark_dead holds
+7.3.7- locks fs/fuse/file.c:fuse_writepages | is called | holds shared super_block.s_umount and what calls super_cache_scan holds
+6.14- locks fs/fuse/file.c:fuse_writepages | is called | holds shared super_block.s_umount and what calls wb_workfn holds
+6.14- locks fs/fuse/file.c:fuse_writepages | is called | holds super_block.s_sync_lock and super_block.s_umount and what calls fs_bdev_freeze holds
+6.19- locks fs/fuse/file.c:fuse_writepages | is called | holds super_block.s_sync_lock and super_block.s_umount and what calls kill_anon_super holds
+6.14- locks fs/fuse/file.c:fuse_writepages | is called | holds super_block.s_sync_lock and super_block.s_umount and what calls kill_block_super holds
+6.14-6.18.71 locks fs/fuse/file.c:fuse_writepages | is called | holds super_block.s_sync_lock and super_block.s_umount and what calls kill_litter_super holds
+6.14- locks fs/fuse/file.c:fuse_writepages | is called | holds super_block.s_sync_lock and what calls sync_inodes_one_sb holds
+7.3.7- locks fs/fuse/file.c:fuse_writepages | is called | holds super_block.s_umount and what calls kill_anon_super holds
+7.3.7- locks fs/fuse/file.c:fuse_writepages | is called | holds super_block.s_umount and what calls kill_block_super holds
+6.14- locks fs/fuse/file.c:fuse_writepages | is called | holds what calls discard_new_inode holds
+6.14- locks fs/fuse/file.c:fuse_writepages | is called | holds what calls do_pipe_flags holds
+6.14- locks fs/fuse/file.c:fuse_writepages | is called | holds what calls file_write_and_wait_range holds
+6.14- locks fs/fuse/file.c:fuse_writepages | is called | holds what calls filemap_fdatawrite holds
+6.14-6.18.71 locks fs/fuse/file.c:fuse_writepages | is called | holds what calls filemap_fdatawrite_range holds
+6.14-6.18.71 locks fs/fuse/file.c:fuse_writepages | is called | holds what calls filemap_fdatawrite_range_kick holds
+6.14- locks fs/fuse/file.c:fuse_writepages | is called | holds what calls filemap_flush holds
+6.19- locks fs/fuse/file.c:fuse_writepages | is called | holds what calls filemap_flush_nr holds
+6.14- locks fs/fuse/file.c:fuse_writepages | is called | holds what calls generic_file_read_iter holds
+6.14- locks fs/fuse/file.c:fuse_writepages | is called | holds what calls iget5_locked holds
+6.14- locks fs/fuse/file.c:fuse_writepages | is called | holds what calls iget5_locked_rcu holds
+6.14- locks fs/fuse/file.c:fuse_writepages | is called | holds what calls iget_locked holds
+6.14- locks fs/fuse/file.c:fuse_writepages | is called | holds what calls ilookup holds
+6.14- locks fs/fuse/file.c:fuse_writepages | is called | holds what calls insert_inode_locked holds
+6.14- locks fs/fuse/file.c:fuse_writepages | is called | holds what calls insert_inode_locked4 holds
+6.14- locks fs/fuse/file.c:fuse_writepages | is called | holds what calls iomap_truncate_page holds
+6.14-7.3.6 locks fs/fuse/file.c:fuse_writepages | is called | holds what calls sync_inode_metadata holds
+6.14- locks fs/fuse/file.c:fuse_writepages | is called | holds what calls wb_workfn holds
 6.14-6.16.12 locks fs/fuse/file.c:fuse_writepages | queues FUSE_RELEASE | holds nothing
 6.14-6.16.12 locks fs/fuse/file.c:fuse_writepages | queues FUSE_RELEASEDIR | holds nothing
 6.14-6.16.12 locks fs/fuse/file.c:fuse_writepages | queues FUSE_WRITE | holds nothing
@@ -1667,38 +2291,122 @@ releases 7.4
 6.14-6.16.12 locks fs/fuse/file.c:fuse_writepages_fill | queues FUSE_RELEASE | holds folio.flags of folio
 6.14-6.16.12 locks fs/fuse/file.c:fuse_writepages_fill | queues FUSE_RELEASEDIR | holds folio.flags of folio
 6.14-6.16.12 locks fs/fuse/file.c:fuse_writepages_fill | queues FUSE_WRITE | holds folio.flags of folio
+6.14- locks fs/fuse/inode.c:fuse_alloc_inode | is called | holds nothing
+6.14- locks fs/fuse/inode.c:fuse_alloc_inode | is called | holds what calls do_pipe_flags holds
+6.14- locks fs/fuse/inode.c:fuse_alloc_inode | is called | holds what calls iget5_locked holds
+6.14- locks fs/fuse/inode.c:fuse_alloc_inode | is called | holds what calls iget5_locked_rcu holds
+6.14- locks fs/fuse/inode.c:fuse_alloc_inode | is called | holds what calls iget_locked holds
+6.14- locks fs/fuse/inode.c:fuse_alloc_inode | is called | holds what calls new_inode holds
 6.14- locks fs/fuse/inode.c:fuse_conn_destroy | takes fuse_mutex | holds nothing
 6.14- locks fs/fuse/inode.c:fuse_conn_destroy | waits for FUSE_DESTROY | holds nothing
+6.14- locks fs/fuse/inode.c:fuse_encode_fh | is called | holds what calls exportfs_encode_fh holds
+6.14- locks fs/fuse/inode.c:fuse_evict_inode | is called | holds nothing
+6.14- locks fs/fuse/inode.c:fuse_evict_inode | is called | holds shared super_block.s_umount and super_block.s_sync_lock
+6.14- locks fs/fuse/inode.c:fuse_evict_inode | is called | holds shared super_block.s_umount and super_block.s_sync_lock and what calls do_sync_work holds
+6.14- locks fs/fuse/inode.c:fuse_evict_inode | is called | holds shared super_block.s_umount and super_block.s_sync_lock and what calls fs_bdev_mark_dead holds
+6.14- locks fs/fuse/inode.c:fuse_evict_inode | is called | holds shared super_block.s_umount and super_block.s_sync_lock and what calls fs_bdev_sync holds
+6.14- locks fs/fuse/inode.c:fuse_evict_inode | is called | holds shared super_block.s_umount and what calls fs_bdev_mark_dead holds
+6.14- locks fs/fuse/inode.c:fuse_evict_inode | is called | holds shared super_block.s_umount and what calls super_cache_scan holds
+6.14- locks fs/fuse/inode.c:fuse_evict_inode | is called | holds super_block.s_sync_lock and super_block.s_umount and what calls fs_bdev_freeze holds
+6.19- locks fs/fuse/inode.c:fuse_evict_inode | is called | holds super_block.s_sync_lock and super_block.s_umount and what calls kill_anon_super holds
+6.14- locks fs/fuse/inode.c:fuse_evict_inode | is called | holds super_block.s_sync_lock and super_block.s_umount and what calls kill_block_super holds
+6.14-6.18.71 locks fs/fuse/inode.c:fuse_evict_inode | is called | holds super_block.s_sync_lock and super_block.s_umount and what calls kill_litter_super holds
+6.14- locks fs/fuse/inode.c:fuse_evict_inode | is called | holds super_block.s_sync_lock and what calls sync_inodes_one_sb holds
+6.19- locks fs/fuse/inode.c:fuse_evict_inode | is called | holds super_block.s_umount and what calls kill_anon_super holds
+6.14- locks fs/fuse/inode.c:fuse_evict_inode | is called | holds super_block.s_umount and what calls kill_block_super holds
+6.14-6.18.71 locks fs/fuse/inode.c:fuse_evict_inode | is called | holds super_block.s_umount and what calls kill_litter_super holds
+6.14- locks fs/fuse/inode.c:fuse_evict_inode | is called | holds what calls discard_new_inode holds
+6.14- locks fs/fuse/inode.c:fuse_evict_inode | is called | holds what calls do_pipe_flags holds
+6.14- locks fs/fuse/inode.c:fuse_evict_inode | is called | holds what calls iget5_locked holds
+6.14- locks fs/fuse/inode.c:fuse_evict_inode | is called | holds what calls iget5_locked_rcu holds
+6.14- locks fs/fuse/inode.c:fuse_evict_inode | is called | holds what calls iget_locked holds
+6.14- locks fs/fuse/inode.c:fuse_evict_inode | is called | holds what calls ilookup holds
+6.14- locks fs/fuse/inode.c:fuse_evict_inode | is called | holds what calls insert_inode_locked holds
+6.14- locks fs/fuse/inode.c:fuse_evict_inode | is called | holds what calls insert_inode_locked4 holds
+6.14- locks fs/fuse/inode.c:fuse_fh_to_dentry | is called | holds what calls exportfs_decode_fh holds
 6.14- locks fs/fuse/inode.c:fuse_fh_to_dentry | waits for FUSE_LOOKUP | holds nothing
+6.14- locks fs/fuse/inode.c:fuse_fh_to_parent | is called | holds what calls exportfs_decode_fh holds
 6.14- locks fs/fuse/inode.c:fuse_fh_to_parent | waits for FUSE_LOOKUP | holds nothing
 6.14- locks fs/fuse/inode.c:fuse_fill_super | queues FUSE_INIT | holds nothing
 6.14- locks fs/fuse/inode.c:fuse_fill_super | takes fuse_mutex | holds nothing
 6.18- locks fs/fuse/inode.c:fuse_fill_super | waits for FUSE_INIT | holds nothing
 6.14- locks fs/fuse/inode.c:fuse_fill_super_common | takes fuse_mutex | holds nothing
+6.14-6.14.11 locks fs/fuse/inode.c:fuse_get_parent | is called | holds inode.i_rwsem and what calls exportfs_decode_fh holds
+6.14-6.14.11 locks fs/fuse/inode.c:fuse_get_parent | is called | holds inode.i_rwsem of child->d_inode and what calls exportfs_decode_fh holds
+6.15- locks fs/fuse/inode.c:fuse_get_parent | is called | holds what calls exportfs_decode_fh holds
 6.14- locks fs/fuse/inode.c:fuse_get_parent | waits for FUSE_LOOKUP | holds nothing
+6.14- locks fs/fuse/inode.c:fuse_get_tree | is called | holds what calls vfs_get_tree holds
 6.14- locks fs/fuse/inode.c:fuse_get_tree | leaves super_block.s_umount of a super block of sget_fc
 6.14- locks fs/fuse/inode.c:fuse_get_tree | leaves super_block.s_umount of fsc->root->d_sb
 6.14- locks fs/fuse/inode.c:fuse_get_tree | takes super_block.s_umount of a super block of sget_fc | holds nothing
 6.14- locks fs/fuse/inode.c:fuse_get_tree | takes super_block.s_umount of fsc->root->d_sb | holds nothing
+6.14- locks fs/fuse/inode.c:fuse_get_tree_submount | is called | holds what calls vfs_get_tree holds
 6.14- locks fs/fuse/inode.c:fuse_get_tree_submount | leaves super_block.s_umount of a super block of sget_fc
 6.14- locks fs/fuse/inode.c:fuse_get_tree_submount | takes fuse_conn.killsb of fsc->fs_private->i_sb->s_fs_info->fc | holds super_block.s_umount of a super block of sget_fc
 6.14- locks fs/fuse/inode.c:fuse_get_tree_submount | takes super_block.s_umount of a super block of sget_fc | holds nothing
+6.14-6.14.11 locks fs/fuse/inode.c:fuse_kill_sb_anon | is called | holds super_block.s_umount and what calls mount_single holds
+6.14- locks fs/fuse/inode.c:fuse_kill_sb_anon | is called | holds super_block.s_umount of sb
+6.14- locks fs/fuse/inode.c:fuse_kill_sb_anon | is called | holds super_block.s_umount of sb and what calls do_thaw_all_callback holds
+6.14- locks fs/fuse/inode.c:fuse_kill_sb_anon | is called | holds super_block.s_umount of sb and what calls fs_bdev_freeze holds
+6.14- locks fs/fuse/inode.c:fuse_kill_sb_anon | is called | holds super_block.s_umount of sb and what calls fs_bdev_thaw holds
+6.14- locks fs/fuse/inode.c:fuse_kill_sb_anon | is called | holds super_block.s_umount of sb and what calls get_tree_bdev holds
+6.14- locks fs/fuse/inode.c:fuse_kill_sb_anon | is called | holds super_block.s_umount of sb and what calls get_tree_keyed holds
+6.14- locks fs/fuse/inode.c:fuse_kill_sb_anon | is called | holds super_block.s_umount of sb and what calls get_tree_nodev holds
+6.14- locks fs/fuse/inode.c:fuse_kill_sb_anon | is called | holds super_block.s_umount of sb and what calls get_tree_single holds
+6.14-6.17.13 locks fs/fuse/inode.c:fuse_kill_sb_anon | is called | holds super_block.s_umount of sb and what calls mount_bdev holds
+6.14-6.17.13 locks fs/fuse/inode.c:fuse_kill_sb_anon | is called | holds super_block.s_umount of sb and what calls mount_nodev holds
+6.14-6.14.11 locks fs/fuse/inode.c:fuse_kill_sb_anon | is called | holds super_block.s_umount of sb and what calls mount_single holds
 6.14- locks fs/fuse/inode.c:fuse_kill_sb_anon | is given super_block.s_umount of sb
 6.14- locks fs/fuse/inode.c:fuse_kill_sb_anon | takes fuse_conn.killsb of sb->s_fs_info->fc | holds super_block.s_umount of sb
 6.14- locks fs/fuse/inode.c:fuse_kill_sb_anon | takes fuse_mutex | holds super_block.s_umount of sb
 6.14- locks fs/fuse/inode.c:fuse_kill_sb_anon | waits for FUSE_DESTROY | holds super_block.s_umount of sb
+6.14-6.14.11 locks fs/fuse/inode.c:fuse_kill_sb_blk | is called | holds super_block.s_umount and what calls mount_single holds
+6.14- locks fs/fuse/inode.c:fuse_kill_sb_blk | is called | holds super_block.s_umount of sb
+6.14- locks fs/fuse/inode.c:fuse_kill_sb_blk | is called | holds super_block.s_umount of sb and what calls do_thaw_all_callback holds
+6.14- locks fs/fuse/inode.c:fuse_kill_sb_blk | is called | holds super_block.s_umount of sb and what calls fs_bdev_freeze holds
+6.14- locks fs/fuse/inode.c:fuse_kill_sb_blk | is called | holds super_block.s_umount of sb and what calls fs_bdev_thaw holds
+6.14- locks fs/fuse/inode.c:fuse_kill_sb_blk | is called | holds super_block.s_umount of sb and what calls get_tree_bdev holds
+6.14- locks fs/fuse/inode.c:fuse_kill_sb_blk | is called | holds super_block.s_umount of sb and what calls get_tree_keyed holds
+6.14- locks fs/fuse/inode.c:fuse_kill_sb_blk | is called | holds super_block.s_umount of sb and what calls get_tree_nodev holds
+6.14- locks fs/fuse/inode.c:fuse_kill_sb_blk | is called | holds super_block.s_umount of sb and what calls get_tree_single holds
+6.14-6.17.13 locks fs/fuse/inode.c:fuse_kill_sb_blk | is called | holds super_block.s_umount of sb and what calls mount_bdev holds
+6.14-6.17.13 locks fs/fuse/inode.c:fuse_kill_sb_blk | is called | holds super_block.s_umount of sb and what calls mount_nodev holds
+6.14-6.14.11 locks fs/fuse/inode.c:fuse_kill_sb_blk | is called | holds super_block.s_umount of sb and what calls mount_single holds
 6.14- locks fs/fuse/inode.c:fuse_kill_sb_blk | is given super_block.s_umount of sb
 6.14- locks fs/fuse/inode.c:fuse_kill_sb_blk | takes fuse_conn.killsb of sb->s_fs_info->fc | holds super_block.s_umount of sb
 6.14- locks fs/fuse/inode.c:fuse_kill_sb_blk | takes fuse_mutex | holds super_block.s_umount of sb
 6.14- locks fs/fuse/inode.c:fuse_kill_sb_blk | waits for FUSE_DESTROY | holds super_block.s_umount of sb
 6.14- locks fs/fuse/inode.c:fuse_mount_remove | takes fuse_conn.killsb of fm->fc | holds nothing
+6.14- locks fs/fuse/inode.c:fuse_reconfigure | is called | holds super_block.s_umount and what calls do_emergency_remount holds
+6.14-6.15.11 locks fs/fuse/inode.c:fuse_reconfigure | is called | holds super_block.s_umount and what calls do_emergency_remount_callback holds
+6.14-6.14.11 locks fs/fuse/inode.c:fuse_reconfigure | is called | holds super_block.s_umount and what calls mount_single holds
+6.14- locks fs/fuse/inode.c:fuse_reconfigure | is called | holds super_block.s_umount of fsc->root->d_sb and what calls do_emergency_remount holds
+6.14- locks fs/fuse/inode.c:fuse_reconfigure | is called | holds super_block.s_umount of fsc->root->d_sb and what calls do_emergency_remount_callback holds
+6.14-6.14.11 locks fs/fuse/inode.c:fuse_reconfigure | is called | holds super_block.s_umount of fsc->root->d_sb and what calls mount_single holds
 6.14- locks fs/fuse/inode.c:fuse_send_init | queues FUSE_INIT | holds nothing
 6.18- locks fs/fuse/inode.c:fuse_send_init | waits for FUSE_INIT | holds nothing
+6.14- locks fs/fuse/inode.c:fuse_statfs | is called | holds nothing
+6.14- locks fs/fuse/inode.c:fuse_statfs | is called | holds shared super_block.s_umount
+6.14- locks fs/fuse/inode.c:fuse_statfs | is called | holds what calls vfs_get_fsid holds
 6.14- locks fs/fuse/inode.c:fuse_statfs | waits for FUSE_STATFS | holds nothing
+6.14- locks fs/fuse/inode.c:fuse_sync_fs | is called | holds shared super_block.s_umount of sb
+6.14- locks fs/fuse/inode.c:fuse_sync_fs | is called | holds shared super_block.s_umount of sb and what calls do_sync_work holds
+6.14- locks fs/fuse/inode.c:fuse_sync_fs | is called | holds shared super_block.s_umount of sb and what calls fs_bdev_mark_dead holds
+6.14- locks fs/fuse/inode.c:fuse_sync_fs | is called | holds shared super_block.s_umount of sb and what calls fs_bdev_sync holds
+6.14- locks fs/fuse/inode.c:fuse_sync_fs | is called | holds super_block.s_umount of sb and what calls fs_bdev_freeze holds
+6.19- locks fs/fuse/inode.c:fuse_sync_fs | is called | holds super_block.s_umount of sb and what calls kill_anon_super holds
+6.14- locks fs/fuse/inode.c:fuse_sync_fs | is called | holds super_block.s_umount of sb and what calls kill_block_super holds
+6.14-6.18.71 locks fs/fuse/inode.c:fuse_sync_fs | is called | holds super_block.s_umount of sb and what calls kill_litter_super holds
+6.14- locks fs/fuse/inode.c:fuse_sync_fs | is called | holds what calls sync_fs_one_sb holds
 6.14- locks fs/fuse/inode.c:fuse_sync_fs | waits for FUSE_SYNCFS | holds nothing
 6.14- locks fs/fuse/ioctl.c:fuse_do_ioctl | waits for FUSE_IOCTL | holds nothing
+6.14- locks fs/fuse/ioctl.c:fuse_file_compat_ioctl | is called | holds nothing
 6.14- locks fs/fuse/ioctl.c:fuse_file_compat_ioctl | waits for FUSE_IOCTL | holds nothing
+6.14- locks fs/fuse/ioctl.c:fuse_file_ioctl | is called | holds nothing
+6.14- locks fs/fuse/ioctl.c:fuse_file_ioctl | is called | holds what calls compat_ptr_ioctl holds
 6.14- locks fs/fuse/ioctl.c:fuse_file_ioctl | waits for FUSE_IOCTL | holds nothing
+6.14- locks fs/fuse/ioctl.c:fuse_fileattr_get | is called | holds inode.i_rwsem of dentry->d_inode
+6.14- locks fs/fuse/ioctl.c:fuse_fileattr_get | is called | holds nothing
 6.14- locks fs/fuse/ioctl.c:fuse_fileattr_get | queues FUSE_RELEASE | holds nothing
 6.14- locks fs/fuse/ioctl.c:fuse_fileattr_get | queues FUSE_RELEASEDIR | holds nothing
 6.14- locks fs/fuse/ioctl.c:fuse_fileattr_get | waits for FUSE_IOCTL | holds nothing
@@ -1706,6 +2414,7 @@ releases 7.4
 6.14- locks fs/fuse/ioctl.c:fuse_fileattr_get | waits for FUSE_OPENDIR | holds nothing
 6.14-6.17.3 locks fs/fuse/ioctl.c:fuse_fileattr_get | waits for FUSE_RELEASE | holds nothing
 6.14-6.17.3 locks fs/fuse/ioctl.c:fuse_fileattr_get | waits for FUSE_RELEASEDIR | holds nothing
+6.14- locks fs/fuse/ioctl.c:fuse_fileattr_set | is called | holds inode.i_rwsem of dentry->d_inode
 6.14- locks fs/fuse/ioctl.c:fuse_fileattr_set | queues FUSE_RELEASE | holds nothing
 6.14- locks fs/fuse/ioctl.c:fuse_fileattr_set | queues FUSE_RELEASEDIR | holds nothing
 6.14- locks fs/fuse/ioctl.c:fuse_fileattr_set | waits for FUSE_IOCTL | holds nothing
@@ -1730,11 +2439,16 @@ releases 7.4
 7.2- locks fs/fuse/notify.c:fuse_notify_retrieve for FUSE_NOTIFY_RETRIEVE | queues FUSE_NOTIFY_REPLY | holds shared fuse_conn.killsb of fc
 7.2- locks fs/fuse/notify.c:fuse_notify_retrieve for FUSE_NOTIFY_RETRIEVE | takes folio.flags of cs->pg | holds nothing
 7.2- locks fs/fuse/notify.c:fuse_notify_retrieve for FUSE_NOTIFY_RETRIEVE | takes shared fuse_conn.killsb of fc | holds nothing
-7.4- locks fs/fuse/notify.c:fuse_notify_store for FUSE_NOTIFY_STORE | takes folio.flags of a folio of the cache | holds folio.flags of a folio of the cache and shared fuse_conn.killsb of fc or shared fuse_conn.killsb of fc
-7.2-7.3.11 locks fs/fuse/notify.c:fuse_notify_store for FUSE_NOTIFY_STORE | takes folio.flags of a folio of the cache | holds shared fuse_conn.killsb of fc
-7.2- locks fs/fuse/notify.c:fuse_notify_store for FUSE_NOTIFY_STORE | takes folio.flags of cs->pg | holds nothing or folio.flags of a folio of the cache and shared fuse_conn.killsb of fc
+7.2- locks fs/fuse/notify.c:fuse_notify_store for FUSE_NOTIFY_STORE | takes folio.flags of a folio of the cache | holds shared fuse_conn.killsb of fc
+7.4- locks fs/fuse/notify.c:fuse_notify_store for FUSE_NOTIFY_STORE | takes folio.flags of another folio of the cache | holds folio.flags of a folio of the cache and folio.flags of another folio of the cache and shared fuse_conn.killsb of fc or folio.flags of a folio of the cache and shared fuse_conn.killsb of fc
+7.4- locks fs/fuse/notify.c:fuse_notify_store for FUSE_NOTIFY_STORE | takes folio.flags of cs->pg | holds nothing or folio.flags of a folio of the cache and folio.flags of another folio of the cache and shared fuse_conn.killsb of fc or folio.flags of a folio of the cache and shared fuse_conn.killsb of fc
+7.2-7.3.11 locks fs/fuse/notify.c:fuse_notify_store for FUSE_NOTIFY_STORE | takes folio.flags of cs->pg | holds nothing or folio.flags of a folio of the cache and shared fuse_conn.killsb of fc
 7.2- locks fs/fuse/notify.c:fuse_notify_store for FUSE_NOTIFY_STORE | takes shared fuse_conn.killsb of fc | holds nothing
 7.2- locks fs/fuse/poll.c:fuse_file_poll | waits for FUSE_POLL | holds nothing
+7.2.12- locks fs/fuse/readdir.c:fuse_readdir | is called | holds nothing
+6.14- locks fs/fuse/readdir.c:fuse_readdir | is called | holds shared inode.i_rwsem and what calls exportfs_decode_fh holds
+6.14- locks fs/fuse/readdir.c:fuse_readdir | is called | holds shared inode.i_rwsem of file->f_inode
+7.2.12- locks fs/fuse/readdir.c:fuse_readdir | is called | holds what calls exportfs_decode_fh holds
 6.14- locks fs/fuse/readdir.c:fuse_readdir | takes folio.flags of a folio of the cache | holds nothing
 6.14- locks fs/fuse/readdir.c:fuse_readdir | takes fuse_inode.mutex of file->f_inode | holds nothing
 6.14- locks fs/fuse/readdir.c:fuse_readdir | waits for FUSE_FORGET | holds nothing
@@ -1742,8 +2456,12 @@ releases 7.4
 6.14- locks fs/fuse/readdir.c:fuse_readdir | waits for FUSE_READDIR | holds nothing or fuse_inode.mutex of file->f_inode
 6.14- locks fs/fuse/readdir.c:fuse_readdir | waits for FUSE_READDIRPLUS | holds nothing or fuse_inode.mutex of file->f_inode
 6.14- locks fs/fuse/readdir.c:fuse_readdir | waits for FUSE_STATX | holds nothing
+6.14- locks fs/fuse/xattr.c:fuse_listxattr | is called | holds nothing
 6.14- locks fs/fuse/xattr.c:fuse_listxattr | waits for FUSE_LISTXATTR | holds nothing
+6.14- locks fs/fuse/xattr.c:fuse_xattr_get | is called | holds nothing
+6.14- locks fs/fuse/xattr.c:fuse_xattr_get | is called | holds what calls vfs_getxattr_alloc holds
 6.14- locks fs/fuse/xattr.c:fuse_xattr_get | waits for FUSE_GETXATTR | holds nothing
+6.14- locks fs/fuse/xattr.c:fuse_xattr_set | is called | holds inode.i_rwsem of dentry->d_inode
 6.14- locks fs/fuse/xattr.c:fuse_xattr_set | waits for FUSE_REMOVEXATTR | holds nothing
 6.14- locks fs/fuse/xattr.c:fuse_xattr_set | waits for FUSE_SETXATTR | holds nothing
 6.14- lookup fs/fuse/dir.c:create_new_entry | one; none if `(outarg.attr.mode ^ mode) & S_IFMT`, which is `(outarg.attr.mode ^ mode) & 61440`; none if `fuse_invalid_attr(&outarg.attr)`; none if `invalid_nodeid(outarg.nodeid)` | forgets=queue | for=FUSE_LINK, FUSE_MKDIR, FUSE_MKNOD, FUSE_SYMLINK

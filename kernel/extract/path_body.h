@@ -36,6 +36,8 @@ struct PathBody {
   absl::flat_hash_map<const clang::CFGBlock *,
                       absl::flat_hash_set<const clang::VarDecl *>>
       live = {};
+  // The blocks that a path can come back to.
+  absl::flat_hash_set<const clang::CFGBlock *> in_loops = {};
 };
 
 absl_nonnull std::unique_ptr<PathBody> PathBodyOf(

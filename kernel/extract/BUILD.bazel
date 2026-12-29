@@ -518,6 +518,7 @@ cc_library(
     deps = [
         ":kinds_lib",
         "//third_party/clang:analysis",
+        "@absl//absl/algorithm:container",
         "@absl//absl/base:nullability",
         "@absl//absl/container:btree",
         "@absl//absl/container:flat_hash_map",
@@ -1067,6 +1068,50 @@ cc_library(
 )
 
 cc_library(
+    name = "caller_locks_lib",
+    srcs = ["caller_locks.cc"],
+    hdrs = ["caller_locks.h"],
+    tags = ["clang_libraries"],
+    visibility = ["//visibility:private"],
+    deps = [
+        ":askers_lib",
+        ":lock_runner_lib",
+        ":path_runner_lib",
+        ":program_lib",
+        ":reply_runner_lib",
+        "//third_party/clang:analysis",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/base:nullability",
+        "@absl//absl/container:btree",
+        "@absl//absl/container:flat_hash_map",
+        "@absl//absl/container:flat_hash_set",
+        "@absl//absl/strings",
+    ],
+)
+
+cc_library(
+    name = "lock_runner_lib",
+    srcs = ["lock_runner.cc"],
+    hdrs = ["lock_runner.h"],
+    tags = ["clang_libraries"],
+    visibility = ["//visibility:private"],
+    deps = [
+        ":askers_lib",
+        ":path_runner_lib",
+        ":program_lib",
+        ":reply_runner_lib",
+        "//third_party/clang:analysis",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/base:nullability",
+        "@absl//absl/container:btree",
+        "@absl//absl/container:flat_hash_map",
+        "@absl//absl/container:flat_hash_set",
+        "@absl//absl/functional:function_ref",
+        "@absl//absl/strings",
+    ],
+)
+
+cc_library(
     name = "locks_lib",
     srcs = ["locks.cc"],
     hdrs = ["locks.h"],
@@ -1074,6 +1119,7 @@ cc_library(
     visibility = ["//visibility:private"],
     deps = [
         ":askers_lib",
+        ":lock_runner_lib",
         ":opcodes_lib",
         ":path_runner_lib",
         ":program_lib",
@@ -1083,9 +1129,6 @@ cc_library(
         "@absl//absl/algorithm:container",
         "@absl//absl/base:nullability",
         "@absl//absl/container:btree",
-        "@absl//absl/container:flat_hash_map",
-        "@absl//absl/container:flat_hash_set",
-        "@absl//absl/functional:function_ref",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
     ],
@@ -1163,6 +1206,24 @@ cc_test(
     deps = [
         ":analysis_lib",
         ":init_flags_lib",
+        "//third_party/clang:analysis",
+        "//third_party/clang:tooling",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "caller_locks_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["caller_locks_test.cc"],
+    tags = ["clang_libraries"],
+    deps = [
+        ":analysis_lib",
+        ":caller_locks_lib",
         "//third_party/clang:analysis",
         "//third_party/clang:tooling",
         "@absl//absl/status:statusor",
@@ -1418,6 +1479,7 @@ cc_binary(
         ":lookups_lib",
         ":enosys_lib",
         ":init_flags_lib",
+        ":caller_locks_lib",
         ":locks_lib",
         ":opens_lib",
         ":opcodes_lib",

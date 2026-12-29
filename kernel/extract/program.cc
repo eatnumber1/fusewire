@@ -8,6 +8,7 @@
 #include <utility>
 #include <vector>
 
+#include "absl/algorithm/container.h"
 #include "absl/base/nullability.h"
 #include "absl/container/btree_map.h"
 #include "absl/container/flat_hash_set.h"
@@ -96,7 +97,8 @@ absl::btree_map<std::string, const clang::Expr *> FieldsOf(
 }
 
 FuseProgram::FuseProgram(std::span<clang::ASTContext *const> units,
-                         std::string_view root)
+                         std::string_view root,
+                         std::span<const std::string_view> within)
     : root_(absl::StrCat(root, "/")) {
   for (const clang::ASTContext *unit : units) {
     for (const clang::Decl *decl : unit->getTranslationUnitDecl()->decls()) {
@@ -105,7 +107,9 @@ FuseProgram::FuseProgram(std::span<clang::ASTContext *const> units,
       }
       const auto *f = llvm::dyn_cast<clang::FunctionDecl>(decl);
       if (f == nullptr || !f->doesThisDeclarationHaveABody() ||
-          !absl::StartsWith(FileOf(f), "fs/fuse/")) {
+          absl::c_none_of(within, [&](std::string_view one) {
+            return absl::StartsWith(FileOf(f), one);
+          })) {
         continue;
       }
       Statements statements;

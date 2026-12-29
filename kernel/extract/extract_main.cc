@@ -35,6 +35,7 @@
 #include "clang/AST/DeclBase.h"
 #include "clang/Frontend/ASTUnit.h"
 #include "kernel/extract/analysis.h"
+#include "kernel/extract/caller_locks.h"
 #include "kernel/extract/answers.h"
 #include "kernel/extract/bundle.h"
 #include "kernel/extract/copies.h"
@@ -328,6 +329,9 @@ absl::StatusOr<std::vector<std::string>> Run(const Flags &flags) {
   std::vector<std::string> init = dcfs::InitRows(flags.kernel, contexts, kRoot);
   std::vector<std::string> locks =
       dcfs::LockRows(flags.kernel, contexts, kRoot, rows, declared);
+  std::vector<std::string> called =
+      dcfs::CallerLockRows(flags.kernel, contexts, callers.contexts, kRoot);
+  locks.insert(locks.end(), called.begin(), called.end());
   std::vector<std::string> headers =
       dcfs::HeaderRows(flags.kernel, contexts, kRoot);
   headers.insert(headers.end(), copies.begin(), copies.end());
