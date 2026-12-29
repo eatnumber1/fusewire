@@ -9,6 +9,7 @@
 #include <fcntl.h>
 #include <linux/fuse.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <sys/types.h>
 
 #include <algorithm>
@@ -45,6 +46,8 @@
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "ringwork/co.h"
+#include "ringwork/event.h"
+#include "ringwork/status_macros.h"
 
 namespace fusewire {
 namespace {
@@ -65,7 +68,7 @@ constexpr size_t kPayloadSize = 16 * kPage;
 struct StillNode {};
 struct StillFile {};
 
-// Has every answer ready, and does nothing.
+// Has every answer ready but that of Statfs, and does nothing.
 class Still final {
  public:
   using Node = StillNode;
@@ -145,6 +148,14 @@ class Still final {
     }
     co_return absl::OkStatus();
   }
+  // Waits for Answer.
+  co::Co<absl::StatusOr<struct statvfs>> Statfs(const Header &, Node &,
+                                                const dcfs::StatfsRequest &) {
+    CO_RETURN_IF_ERROR(co_await answer_.Wait());
+    struct statvfs nothing = {};
+    co_return nothing;
+  }
+  void Answer() { answer_.Set(); }
 
  private:
   static struct stat Attr() {
@@ -164,14 +175,12 @@ class Still final {
   Node node_;
   uint64_t next_new_ = kFirstNew;
   std::vector<std::string> names_;
+  co::Event answer_;
 };
 
-template <typename T>
-std::string Raw(const T &value) {
-  auto bytes = std::bit_cast<std::array<char, sizeof(T)>>(value);
-  return {bytes.begin(), bytes.end()};
-}
-std::string Name(std::string_view name) { return std::string(name) + '\0'; }
+// What the kernel sends of a name, and of two.
+constexpr std::string_view kName("n\0", 2);
+constexpr std::string_view kTwoNames("n\0m\0", 4);
 
 // A server of Still, with a node and an open file that requests can be about.
 class Served {
@@ -185,9 +194,23 @@ class Served {
     // Without a reply yet it is the request's opcode.
     CHECK_EQ(queue_.reply_header().error, 0) << opcode;
   }
+  // The same with the header `in`. It takes no memory from the heap, which
+  // would count as the request's.
+  template <typename In>
+  void SendIn(uint32_t opcode, const In &in, std::string_view payload) {
+    auto bytes = std::bit_cast<std::array<char, sizeof(In)>>(in);
+    Send(opcode, {bytes.data(), bytes.size()}, payload);
+  }
+  // A request that waits in the file system, until Answer.
+  void SendWaiting() { queue_.Send(FUSE_STATFS, /*unique=*/1, "", "", kNode); }
+  void Answer() {
+    files_.Answer();
+    queue_.inbox().FinishAnswered();
+    CHECK_EQ(queue_.reply_header().error, 0);
+  }
   // Opens a file, and returns its number.
   uint64_t Open() {
-    Send(FUSE_OPEN, Raw(fuse_open_in{}), "");
+    SendIn(FUSE_OPEN, fuse_open_in{}, "");
     std::array<char, sizeof(fuse_open_out)> opened = {};
     std::ranges::copy(queue_.reply().substr(0, opened.size()), opened.begin());
     return std::bit_cast<fuse_open_out>(opened).fh;
@@ -207,7 +230,7 @@ class Served {
   // Has the server know the node, and returns the number of the open file.
   uint64_t Begin() {
     serving_.Start();
-    Send(FUSE_LOOKUP, "", Name("n"), FUSE_ROOT_ID);
+    Send(FUSE_LOOKUP, "", kName, FUSE_ROOT_ID);
     return Open();
   }
 
@@ -223,11 +246,11 @@ class Served {
 
 // A read or write of a page, or of a directory.
 template <typename T>
-std::string AboutData(uint64_t file, uint32_t size) {
+T AboutData(uint64_t file, uint32_t size) {
   T in = {};
   in.fh = file;
   in.size = size;
-  return Raw(in);
+  return in;
 }
 
 // Sends one of the requests of each operation.
@@ -236,50 +259,66 @@ using SendOne = absl::AnyInvocable<void(Served &) const>;
 absl::btree_map<std::string_view, SendOne> Requests() {
   absl::btree_map<std::string_view, SendOne> requests;
   requests.emplace("lookup",
-                   [](Served &it) { it.Send(FUSE_LOOKUP, "", Name("n")); });
+                   [](Served &it) { it.Send(FUSE_LOOKUP, "", kName); });
   requests.emplace("getattr", [](Served &it) {
-    it.Send(FUSE_GETATTR, Raw(fuse_getattr_in{}), "");
+    it.SendIn(FUSE_GETATTR, fuse_getattr_in{}, "");
   });
   requests.emplace("setattr", [](Served &it) {
-    it.Send(FUSE_SETATTR, Raw(fuse_setattr_in{}), "");
+    it.SendIn(FUSE_SETATTR, fuse_setattr_in{}, "");
   });
   requests.emplace("open", [](Served &it) { it.Open(); });
   requests.emplace("read", [](Served &it) {
-    it.Send(FUSE_READ, AboutData<fuse_read_in>(it.file(), kPage), "");
+    it.SendIn(FUSE_READ, AboutData<fuse_read_in>(it.file(), kPage), "");
   });
-  requests.emplace("write", [](Served &it) {
-    it.Send(FUSE_WRITE, AboutData<fuse_write_in>(it.file(), kPage),
-            std::string(kPage, 'x'));
+  requests.emplace("write", [page = std::string(kPage, 'x')](Served &it) {
+    it.SendIn(FUSE_WRITE, AboutData<fuse_write_in>(it.file(), kPage), page);
   });
   requests.emplace("release", [](Served &it) {
     fuse_release_in in = {};
     in.fh = it.TakeOpened();
-    it.Send(FUSE_RELEASE, Raw(in), "");
+    it.SendIn(FUSE_RELEASE, in, "");
   });
   requests.emplace("create", [](Served &it) {
-    it.Send(FUSE_CREATE, Raw(fuse_create_in{}), Name("n"));
+    it.SendIn(FUSE_CREATE, fuse_create_in{}, kName);
   });
   requests.emplace("unlink",
-                   [](Served &it) { it.Send(FUSE_UNLINK, "", Name("n")); });
+                   [](Served &it) { it.Send(FUSE_UNLINK, "", kName); });
   requests.emplace("rename", [](Served &it) {
     fuse_rename2_in in = {};
     in.newdir = kNode;
-    it.Send(FUSE_RENAME2, Raw(in), Name("n") + Name("m"));
+    it.SendIn(FUSE_RENAME2, in, kTwoNames);
   });
   requests.emplace("readdir50", [](Served &it) {
-    it.Send(FUSE_READDIR, AboutData<fuse_read_in>(it.file(), kPayloadSize), "");
+    it.SendIn(FUSE_READDIR, AboutData<fuse_read_in>(it.file(), kPayloadSize),
+              "");
   });
   requests.emplace("readdirplus50", [](Served &it) {
-    it.Send(FUSE_READDIRPLUS, AboutData<fuse_read_in>(it.file(), kPayloadSize),
-            "");
+    it.SendIn(FUSE_READDIRPLUS,
+              AboutData<fuse_read_in>(it.file(), kPayloadSize), "");
   });
   return requests;
 }
 
+// What a request holds while it waits in the file system, besides its slot.
+void CountWaiting(std::string_view operation,
+                  const bedrock::FileDescriptor &device) {
+  std::vector<std::unique_ptr<Served>> servers;
+  servers.reserve(kTimes);
+  for (uint64_t i = 0; i < kTimes; ++i) {
+    servers.push_back(std::make_unique<Served>(device));
+  }
+  bedrock::CountHeld(operation, [&] {
+    for (const auto &server : servers) server->SendWaiting();
+  });
+  for (const auto &server : servers) server->Answer();
+}
+
 TEST(InstructionCountsTest, EachRequestHasItsNumber) {
-  constexpr std::array<std::string_view, 12> kOperations = {
-      "lookup",  "getattr", "setattr", "open",   "read",      "write",
-      "release", "create",  "unlink",  "rename", "readdir50", "readdirplus50"};
+  constexpr std::array<std::string_view, 13> kOperations = {
+      "lookup",    "getattr",       "setattr", "open",   "read",
+      "write",     "release",       "create",  "unlink", "rename",
+      "readdir50", "readdirplus50", "waiting"};
+  constexpr std::array<std::string_view, 1> kHeld = {"waiting"};
   // The other side of the slot, which calls fusewire's code again.
   constexpr std::array<std::string_view, 2> kNotFusewire = {
       "fusewire::(anonymous namespace)::Still::", "fusewire::FakeQueue::"};
@@ -288,7 +327,8 @@ TEST(InstructionCountsTest, EachRequestHasItsNumber) {
        .code = {.loop_entry = "co::Operation::Finish(",
                 .test_only = kNotFusewire,
                 .trampolines = kNotFusewire,
-                .hooks = {}}},
+                .hooks = {}},
+       .held = kHeld},
       [](std::string_view operation) {
         // KernelHolds has a table for each CPU. A move to another one would
         // count the growth of one more.
@@ -300,6 +340,10 @@ TEST(InstructionCountsTest, EachRequestHasItsNumber) {
         std::string path = ::testing::TempDir() + "/device.XXXXXX";
         ASSERT_OK_AND_ASSIGN(bedrock::FileDescriptor device,
                              bedrock::syscalls::mkstemp(path));
+        if (operation == "waiting") {
+          CountWaiting(operation, device);
+          return;
+        }
         Served served(device);
         if (operation == "release") served.OpenMany();
         absl::btree_map<std::string_view, SendOne> requests = Requests();
