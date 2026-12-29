@@ -195,6 +195,9 @@ struct OpenReply {
   // by side, but for those with O_APPEND and while the file is mapped shared or
   // has an open without `direct_io` (FOPEN_PARALLEL_DIRECT_WRITES).
   bool parallel_direct_writes = false;
+  // Reads and writes of the open come with their data left in its pages, on a
+  // queue that is made for that (FOPEN_IO_URING_ZERO_COPY, Linux v7.3).
+  bool zero_copy = false;
   // For OPENDIR alone: in the reply to an OPEN or a CREATE it would make the
   // kernel keep the file's old pages. The kernel keeps the directory's listing
   // from the replies to this open, and serves reads from it once it is whole,
@@ -728,6 +731,10 @@ absl::StatusOr<DecodedRequest> DecodeDeviceMessage(
 absl::StatusOr<DecodedRequest> DecodeRingRequest(
     std::span<const char> header, std::span<const char> op_header,
     std::span<const char> payload);
+// The same for a WRITE whose data, of `size` bytes, is not copied
+// (FUSE_URING_ENT_ZERO_COPY, Linux v7.3). The `data` of the result is empty.
+absl::StatusOr<DecodedRequest> DecodeZeroCopyWrite(
+    std::span<const char> header, std::span<const char> op_header, size_t size);
 
 // The header of `message`, as DecodeDeviceMessage decodes it, for a message
 // whose body it refuses: whom the refusal answers. Refused as it refuses a

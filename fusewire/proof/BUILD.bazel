@@ -75,5 +75,58 @@ proof(
     ],
 )
 
+cc_test(
+    name = "zero_copy_write_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["zero_copy_write_test.cc"],
+    deps = [
+        ":zero_copy_write_named",
+        "//fusewire:fuse_wire",
+        "//fusewire:linux_uapi_fuse",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock/proof:proved_test",
+        "@bedrock//bedrock/proof:proved_test_native",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
+proof(
+    name = "zero_copy_write",
+    plants = [
+        planted(
+            name = "another_size_in_pages",
+            src = "//fusewire:fuse_wire.cc",
+            check = "request != nullptr == good",
+            library = "//fusewire:fuse_wire",
+            new = "in.total_extlen != 0 ||",
+            old = "in.total_extlen != 0 || write.size != size ||",
+        ),
+        planted(
+            name = "another_len",
+            src = "//fusewire:fuse_wire.cc",
+            check = "request != nullptr == good",
+            library = "//fusewire:fuse_wire",
+            new = "in.len < sizeof(in) + sizeof(write) + size",
+            old = "in.len != sizeof(in) + sizeof(write) + size",
+        ),
+    ],
+    sometimes = [
+        "good",
+        "!good",
+    ],
+    source = "zero_copy_write_test.cc",
+    # As the proof above.
+    strategy = "split-dfs",
+    test = "ZeroCopyWriteProof.IsDecodedIfItsSizesAgree",
+    deps = [
+        "//fusewire:fuse_wire",
+        "//fusewire:linux_uapi_fuse",
+        "@absl//absl/status:statusor",
+        "@googletest//:gtest",
+    ],
+)
+
 # Last: it takes the targets declared above it.
 style_findings_here()

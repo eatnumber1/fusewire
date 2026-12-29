@@ -28,6 +28,7 @@
 #include "fusewire/fuse_wire.h"
 #include "fusewire/node_ref.h"
 #include "ringwork/co.h"
+#include "ringwork/registered_buffer.h"
 
 namespace fusewire {
 
@@ -72,6 +73,11 @@ struct Opened {
   bool direct_io = false;
   bool parallel_direct_writes = false;
   bool keep_listing = false;
+  // For a file system with ReadPages and WritePages, which then get those reads
+  // and writes of this open whose data the kernel need not copy. Read and Write
+  // still get the others: all of them before Linux 7.3 or without
+  // CAP_SYS_ADMIN.
+  bool zero_copy = false;
 };
 
 // A file that is new, and open.
@@ -345,6 +351,31 @@ concept HasWrite = requires(Call<F, dcfs::WriteRequest> call) {
     call.files.Write(call.header, call.file, call.request)
   } -> std::same_as<Reply<uint32_t>>;
 };
+// Read and Write of an open with Opened::zero_copy, whose data is in the pages
+// of the program or of the kernel's cache. The server can't look at it: only
+// the operations of ringwork/syscalls.h can fill `pages` or write them out, on
+// this thread's ring, and only until the method ends. WritePages finds
+// `request.data` empty. A file system that has one of the two has both, but for
+// what it lacks the like of, Read or Write.
+template <typename F>
+concept HasReadPages = requires(Call<F, dcfs::ReadRequest> call,
+                                co::syscalls::RegisteredBuffer pages) {
+  {
+    call.files.ReadPages(call.header, call.file, call.request, pages)
+  } -> std::same_as<Reply<size_t>>;
+};
+template <typename F>
+concept HasWritePages = requires(Call<F, dcfs::WriteRequest> call,
+                                 co::syscalls::RegisteredBuffer pages) {
+  {
+    call.files.WritePages(call.header, call.file, call.request, pages)
+  } -> std::same_as<Reply<uint32_t>>;
+};
+// Whether `F` can serve data that is in pages.
+template <typename F>
+consteval bool ServesPages() {
+  return HasReadPages<F> || HasWritePages<F>;
+}
 // Without it the kernel reads and writes.
 template <typename F>
 concept HasCopyFileRange = requires(Call<F, dcfs::CopyFileRangeRequest> call) {
@@ -583,6 +614,11 @@ concept FileSystem =
       requires HasTmpfile<F> || !requires { &F::Tmpfile; };
       requires HasRead<F> || !requires { &F::Read; };
       requires HasWrite<F> || !requires { &F::Write; };
+      requires HasReadPages<F> || !requires { &F::ReadPages; };
+      requires HasWritePages<F> || !requires { &F::WritePages; };
+      requires !ServesPages<F>() ||
+                   (HasReadPages<F> == HasRead<F> &&HasWritePages<F> ==
+                    HasWrite<F>);
       requires HasCopyFileRange<F> || !requires { &F::CopyFileRange; };
       requires HasLseek<F> || !requires { &F::Lseek; };
       requires HasIoctl<F> || !requires { &F::Ioctl; };
@@ -639,6 +675,8 @@ consteval bool ServesOnly(std::initializer_list<std::string_view> names) {
       {.name = "Tmpfile", .served = HasTmpfile<F>},
       {.name = "Read", .served = HasRead<F>},
       {.name = "Write", .served = HasWrite<F>},
+      {.name = "ReadPages", .served = HasReadPages<F>},
+      {.name = "WritePages", .served = HasWritePages<F>},
       {.name = "CopyFileRange", .served = HasCopyFileRange<F>},
       {.name = "Lseek", .served = HasLseek<F>},
       {.name = "Ioctl", .served = HasIoctl<F>},

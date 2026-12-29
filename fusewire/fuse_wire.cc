@@ -193,6 +193,7 @@ fuse_open_out ToOpenOut(const OpenReply &open) {
   if (open.parallel_direct_writes) {
     out.open_flags |= FOPEN_PARALLEL_DIRECT_WRITES;
   }
+  if (open.zero_copy) out.open_flags |= FOPEN_IO_URING_ZERO_COPY;
   if (open.keep_listing) out.open_flags |= FOPEN_CACHE_DIR | FOPEN_KEEP_CACHE;
   return out;
 }
@@ -469,16 +470,22 @@ absl::StatusOr<RequestBody> DecodeSetxattr(ArgReader &reader) {
       SetxattrRequest{.name = name, .value = value, .flags = in.flags});
 }
 
-absl::StatusOr<RequestBody> DecodeWrite(ArgReader &reader) {
-  ASSIGN_OR_RETURN(auto in, reader.Struct<fuse_write_in>());
-  ASSIGN_OR_RETURN(std::span<const char> data, reader.Data(in.size));
-  return RequestBody(WriteRequest{
+// The write `in` of `data`.
+WriteRequest ToWriteRequest(const fuse_write_in &in,
+                            std::span<const char> data) {
+  return WriteRequest{
       .fh = in.fh,
       .offset = in.offset,
       .data = data,
       .flags = in.flags,
       .cache = (in.write_flags & FUSE_WRITE_CACHE) != 0,
-      .kill_suidgid = (in.write_flags & FUSE_WRITE_KILL_SUIDGID) != 0});
+      .kill_suidgid = (in.write_flags & FUSE_WRITE_KILL_SUIDGID) != 0};
+}
+
+absl::StatusOr<RequestBody> DecodeWrite(ArgReader &reader) {
+  ASSIGN_OR_RETURN(auto in, reader.Struct<fuse_write_in>());
+  ASSIGN_OR_RETURN(std::span<const char> data, reader.Data(in.size));
+  return RequestBody(ToWriteRequest(in, data));
 }
 
 absl::StatusOr<RequestBody> DecodeIoctl(ArgReader &reader) {
@@ -1069,6 +1076,24 @@ absl::StatusOr<DecodedRequest> DecodeRingRequest(
   ArgReader reader(in.opcode, op_header.first(op_size), payload);
   ASSIGN_OR_RETURN(RequestBody body, DecodeBody(reader, in.opcode));
   return DecodedRequest{.header = ToRequestHeader(in), .body = std::move(body)};
+}
+
+absl::StatusOr<DecodedRequest> DecodeZeroCopyWrite(
+    std::span<const char> header, std::span<const char> op_header,
+    size_t size) {
+  if (header.size() < sizeof(fuse_in_header) ||
+      op_header.size() < sizeof(fuse_write_in)) {
+    return ProducedErrnoToStatus(EIO, "a FUSE request with no whole header");
+  }
+  auto in = Load<fuse_in_header>(header);
+  auto write = Load<fuse_write_in>(op_header);
+  if (in.opcode != FUSE_WRITE || in.total_extlen != 0 || write.size != size ||
+      in.len != sizeof(in) + sizeof(write) + size) {
+    return Malformed(in.opcode, absl::StrCat("len ", in.len, " with ", size,
+                                             " bytes in pages"));
+  }
+  return DecodedRequest{.header = ToRequestHeader(in),
+                        .body = ToWriteRequest(write, {})};
 }
 
 }  // namespace dcfs

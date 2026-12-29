@@ -48,6 +48,7 @@
 #include "gtest/gtest.h"
 #include "ringwork/co.h"
 #include "ringwork/event.h"
+#include "ringwork/registered_buffer.h"
 #include "ringwork/status_macros.h"
 #include "ringwork/turns.h"
 
@@ -355,6 +356,23 @@ class FakeFileSystem final {
     std::ranges::copy(data, out.begin());
     co_return read_size;
   }
+  co::Co<absl::StatusOr<size_t>> ReadPages(
+      const Header &, OpenFile &file, const dcfs::ReadRequest &,
+      co::syscalls::RegisteredBuffer pages) {
+    absl::Status called =
+        Called("ReadPages", {Name(&file), absl::StrCat(pages.size, " bytes")});
+    if (!called.ok()) co_return called;
+    co_return read_size;
+  }
+  co::Co<absl::StatusOr<uint32_t>> WritePages(
+      const Header &, OpenFile &file, const dcfs::WriteRequest &request,
+      co::syscalls::RegisteredBuffer pages) {
+    absl::Status called = Called(
+        "WritePages",
+        {Name(&file), absl::StrCat(pages.size, " bytes at ", request.offset)});
+    if (!called.ok()) co_return called;
+    co_return uint32_t{kCount};
+  }
   co::Generator<DirEntry> Readdir(const Header &, OpenFile &file,
                                   const dcfs::ReaddirRequest &) {
     absl::Status called = Called("Readdir", {Name(&file)});
@@ -415,7 +433,8 @@ class FakeFileSystem final {
                        .no_flush = true,
                        .direct_io = true,
                        .parallel_direct_writes = true,
-                       .keep_listing = true};
+                       .keep_listing = true,
+                       .zero_copy = true};
     if (!gives_null) open.file = std::make_unique<FakeFile>(++files);
     return open;
   }
@@ -459,6 +478,7 @@ dcfs::OpenReply OpenOf(uint64_t handle) {
           .no_flush = true,
           .direct_io = true,
           .parallel_direct_writes = true,
+          .zero_copy = true,
           .keep_listing = true};
 }
 std::string OpenBytes(uint64_t handle) {
@@ -1232,6 +1252,48 @@ TEST_F(FileSystemTest, ReadGivesWhatItReadAndNoMoreThanAsked) {
   EXPECT_THAT(Error(), Eq(EBADF));
 }
 
+// No proof tried, here and below: these are coroutines over ringwork and
+// liburing, and the proofs have no stand-ins for those.
+TEST_F(FileSystemTest, AReadIntoPagesGivesOnlyHowMuchItRead) {
+  // chosen: more than what is read.
+  constexpr uint32_t kSize = kCount + 1;
+  auto read = [this](uint64_t file, size_t size) {
+    queue_.SendPages(FUSE_READ, ReadHeader(file, size), /*size=*/0,
+                     /*offset=*/0);
+    return Error();
+  };
+  files_.read_size = kCount;
+  EXPECT_THAT(read(first_file_, kSize), Eq(0));
+  EXPECT_THAT(queue_.reply_header().len, Eq(sizeof(fuse_out_header) + kCount));
+  EXPECT_THAT(files_.calls,
+              ElementsAre(absl::StrCat("ReadPages file 1 ", kSize, " bytes")));
+
+  EXPECT_THAT(read(first_file_, kCount - 1), Eq(EIO));
+  EXPECT_THAT(read(kNone, kSize), Eq(EBADF));
+  files_.status = bedrock::ErrnoToStatus(ENOSPC, "read");
+  EXPECT_THAT(read(first_file_, kSize), Eq(ENOSPC));
+}
+
+// No proof tried: see above.
+TEST_F(FileSystemTest, AWriteFromPagesGivesHowMuchItWrote) {
+  // chosen: more than what is written, and an offset that is neither.
+  constexpr uint32_t kSize = kCount + 1;
+  constexpr uint64_t kOffset = kCount + 2;
+  fuse_write_in in = {};
+  in.fh = first_file_;
+  in.size = kSize;
+  in.offset = kOffset;
+  queue_.SendPages(FUSE_WRITE, Raw(in), kSize, /*offset=*/0);
+  EXPECT_THAT(Error(), Eq(0));
+  EXPECT_THAT(queue_.reply(), Eq(Text(dcfs::EncodeWritten(kCount))));
+  EXPECT_THAT(files_.calls,
+              ElementsAre(absl::StrCat("WritePages file 1 ", kSize,
+                                       " bytes at ", kOffset)));
+  // The kernel's two sizes differ.
+  queue_.SendPages(FUSE_WRITE, Raw(in), kSize + 1, /*offset=*/0);
+  EXPECT_THAT(Error(), Eq(EIO));
+}
+
 TEST_F(FileSystemTest, AnAttributeIsGivenByTheSizeAskedFor) {
   Send(FUSE_GETXATTR, GetxattrHeader(0), Name("n"));
   EXPECT_THAT(queue_.reply(), Eq(Text(dcfs::EncodeXattrSize(kText.size()))));
@@ -1456,6 +1518,15 @@ struct OpenableFiles : LeastFiles {
 };
 
 static_assert(ServesOnly<OpenableFiles>({"Lookup", "Getattr", "Open"}));
+
+// No proof tried: a proof of a constant would repeat it.
+TEST(FileSystemServerTest, ZeroCopyIsForAFileSystemWithMethodsForPages) {
+  FakeNode root(FUSE_ROOT_ID);
+  LeastFiles least;
+  EXPECT_FALSE(FileSystemServer(least, root).zero_copy());
+  FakeFileSystem all;
+  EXPECT_TRUE(FileSystemServer(all, root).zero_copy());
+}
 
 // No proof tried: a proof of a constant would repeat it.
 TEST(FileSystemServerTest, TheFileSystemSaysWhetherItWantsOneThread) {

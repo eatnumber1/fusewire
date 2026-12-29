@@ -679,14 +679,7 @@ and goes on beside the one above:
 1. Done on 2026-12-28: let the table of `KernelHolds` grow without stopping the
    threads for long.
 2. Make creates and 4 KiB reads at least as fast as libfuse's.
-3. **Zero copy.** From Linux 7.3 on (protocol 7.46) the kernel can put the pages
-   of a READ or WRITE into the ring as a registered buffer, and the server then
-   reads or writes the backing file with them. No byte is copied for the server,
-   which never sees one. The kernel wants `CAP_SYS_ADMIN` for the queue
-   (`FUSE_URING_ZERO_COPY`), a pool of buffers that the slots of the queue share
-   (`FUSE_HAS_IO_URING_BUFPOOL`), and `FOPEN_IO_URING_ZERO_COPY` in the reply to
-   the open. A file system that looks at the bytes does not set it, and gets the
-   copy as now (`fs/fuse/dev_uring.c`, Linux v7.3).
+3. **Zero copy** of what a program reads and writes, from Linux 7.3 on: below.
 4. **Passthrough.** From Linux 6.9 on a file can be opened so that the kernel
    itself reads and writes the backing file, and the server gets no READ or
    WRITE for it. That is faster still, but the server cannot even see that
@@ -695,3 +688,73 @@ and goes on beside the one above:
 
 The example gets each of the two when it is there, and the benchmark measures it
 with and without.
+
+### Zero copy
+
+Built, and tested on Linux 7.3, but its speed is not measured yet. What this
+says of the kernel is from reading Linux v7.3 (`fs/fuse/dev_uring.c`, protocol
+7.46).
+
+For a READ or WRITE of a file that was opened with `FOPEN_IO_URING_ZERO_COPY`
+the kernel puts the pages themselves into the ring's table of registered
+buffers. The server has its backing file read into them or written from them
+(`IORING_OP_READ_FIXED`, `IORING_OP_WRITE_FIXED`), and sees no byte. Each
+request says whether it is one of these (`FUSE_URING_ENT_ZERO_COPY`).
+
+**When.** The file system has the methods below, the kernel makes a queue for
+zero copy when it is asked to, which takes Linux 7.3 and `CAP_SYS_ADMIN`, and
+the server can reserve the addresses that "The payloads" speaks of. The largest
+write must also be no smaller than the pages of a request: the kernel cuts the
+pool into buffers of its own size, and only then does the server know it. Else
+everything is copied, and a line of the log says why. Nobody configures it. The
+server asks before a queue gets its slots, because one that is made for zero
+copy takes no slot without a pool.
+
+**The interface.** Two methods that a file system may have beside `Read` and
+`Write`, which it still needs for files that it does not open this way:
+
+    co::Co<absl::StatusOr<size_t>> ReadPages(
+        const Header &, OpenFile &, const dcfs::ReadRequest &,
+        co::syscalls::RegisteredBuffer pages);
+    co::Co<absl::StatusOr<uint32_t>> WritePages(
+        const Header &, OpenFile &, const dcfs::WriteRequest &,
+        co::syscalls::RegisteredBuffer pages);
+
+`Opened::zero_copy` asks for it for one file. `pages` is only a place in the
+ring's table, good until the coroutine ends, and only on its own thread's ring:
+the pool cannot use it. ringwork has a `pread` and a `pwrite` that take one.
+
+**The payloads.** The kernel does this only for a queue whose slots share one
+pool of buffers. A request with a payload that is still copied, which is almost
+each other request, takes a buffer of the pool until its reply. If none is free
+it waits in the kernel, where the server cannot see it. So a small pool would
+undo what "Threads, queues and slots" says: that a request is served however
+many wait. A pool cannot grow, but it may be a range of addresses of which only
+a part has memory. Each queue reserves the most that the kernel takes, just
+below 4 GiB, which is 4095 buffers of 1 MiB. The kernel takes the lowest free
+buffer, so only as many get memory as were in use at once. The slots then need
+no payload of their own. The range is mapped with `MAP_NORESERVE`, as the kernel
+otherwise refuses more than the computer's memory. A limit on the process's
+addresses, or strict accounting of memory, can still refuse it. The pool is
+given to the kernel by its address and not as a registered buffer, since that
+would give all of it memory.
+
+A READ whose data is in pages has no buffer, and says that its buffer is at the
+start of the pool, as the request that has the first one does. So its slot gives
+the method no room for a reply. Other requests with nothing to copy say the same
+(`fuse_uring_req_has_copyable_payload`), and have no payload in their reply
+either.
+
+**The limit.** Slots are added as now, but no more than 4095 for a queue, nor
+more than the 16384 places of a ring's table for all queues of a thread. There
+are then never more slots than buffers, so a request that has a slot has a
+buffer too. More requests than that wait until one of them ends, and the log
+says so once. A thread with more queues than have room for their first slots
+copies for the rest. Without zero copy there is no such limit, so a file system
+whose requests wait for each other in such numbers must not have the two
+methods.
+
+**What it may cost.** The kernel allocates a list of the pages for each such
+request, and takes them back at the reply. For 4 KiB that can be more than the
+copy. The benchmark has to say from which size on it pays, and a guest without
+KVM cannot: that takes a computer with Linux 7.3.

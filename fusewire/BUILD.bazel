@@ -611,6 +611,7 @@ cc_library(
         "@absl//absl/status:statusor",
         "@absl//absl/time",
         "@ringwork//ringwork:co",
+        "@ringwork//ringwork:registered_buffer",
     ],
 )
 
@@ -652,6 +653,7 @@ cc_library(
         "@bedrock//bedrock:span_of",
         "@bedrock//bedrock:status",
         "@ringwork//ringwork:co",
+        "@ringwork//ringwork:registered_buffer",
     ],
 )
 
@@ -682,6 +684,7 @@ cc_test(
         "@googletest//:gtest_main",
         "@ringwork//ringwork:co",
         "@ringwork//ringwork:event",
+        "@ringwork//ringwork:registered_buffer",
         "@ringwork//ringwork:status_macros",
         "@ringwork//ringwork:turns",
     ],
