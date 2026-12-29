@@ -186,7 +186,10 @@ instructions fusewire takes for a request of each kind, without the kernel's, to
 ([how it works](https://github.com/eatnumber1/bedrock#instructions-of-each-operation)).
 When one changes by more than 1%, its failure has the command that corrects the
 file. For a number that rises, the commit needs a line
-`Grows: fusewire/instruction_counts.txt REASON`.
+`Grows: fusewire/instruction_counts.txt REASON`. A request takes no system call
+of fusewire's own there: the ring makes one for all that it has.
+[The same test of the example](examples/loopback/instruction_counts_test.cc)
+holds which system calls the loopback makes for a request.
 
 `bazel coverage //fusewire/...` measures what the tests and the guests run of
 `fusewire/`. CI fails if that falls below

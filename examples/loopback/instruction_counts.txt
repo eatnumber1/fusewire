@@ -1,0 +1,120 @@
+# The instructions of each operation, counted by callgrind
+# (bedrock/testonly/instruction_counts.h) in the `-c opt` build. The
+# test fails when one is more than kInstructionPolicyPercent above or
+# below its number. The `fn/` rows are the functions with the most
+# instructions of their own, to say what moved. An operation makes
+# exactly the system calls that have a row `op/NAME:CALL`.
+# shrink-only: count prefix=op/
+# op/NAME COUNT, fn/NAME<TAB>COUNT<TAB>FUNCTION
+op/lookup 171118
+op/lookup:close 100
+op/lookup:newfstat 100
+op/lookup:openat 100
+op/getattr 143010
+op/getattr:io_uring_enter 100
+op/open 255350
+op/open:io_uring_enter 100
+op/read 130410
+op/read:io_uring_enter 100
+op/write 128010
+op/write:io_uring_enter 100
+fn/lookup	18900	__memcpy_avx_unaligned_erms
+fn/lookup	12800	free
+fn/lookup	10600	loopback::SourceNodes::Enter(bedrock::FileDescriptor)
+fn/lookup	8000	co::Co<std::__1::__invoke_result_impl<void, loopback::Loopback::Lookup(dcfs::RequestHeader const&, loopback::SourceNode&, dcfs::LookupRequest const&)::$_0&>::type> loopback::(anonymous namespace)::Cal...
+fn/lookup	7600	malloc
+fn/lookup	7500	co::Co<std::__1::__invoke_result_impl<void, loopback::Loopback::Lookup(dcfs::RequestHeader const&, loopback::SourceNode&, dcfs::LookupRequest const&)::$_0&>::type> loopback::(anonymous namespace)::Cal...
+fn/lookup	7200	bedrock::syscalls::openat(bedrock::DirFd, std::__1::basic_string_view<char, std::__1::char_traits<char> >, int, unsigned int)
+fn/lookup	6300	loopback::(anonymous namespace)::Example::Lookup()
+fn/lookup	6200	loopback::Loopback::Lookup(dcfs::RequestHeader const&, loopback::SourceNode&, dcfs::LookupRequest const&) [clone .resume]'2
+fn/lookup	5900	loopback::Loopback::Lookup(dcfs::RequestHeader const&, loopback::SourceNode&, dcfs::LookupRequest const&) [clone .resume]
+fn/lookup	5700	absl::lts_20260817::container_internal::raw_hash_set<absl::lts_20260817::container_internal::FlatHashMapPolicy<std::__1::pair<unsigned long, unsigned long>, std::__1::weak_ptr<loopback::SourceNode> >>...
+fn/lookup	5400	__internal_syscall_cancel
+fn/lookup	4900	loopback::LookUpName(loopback::SourceNodes&, loopback::SourceNode const&, std::__1::basic_string_view<char, std::__1::char_traits<char> >)
+fn/lookup	4800	bedrock::FileDescriptor::FileDescriptor(bedrock::FileDescriptor&&)
+fn/lookup	3900	co::Scope::Submit(co::Operation&, std::__1::coroutine_handle<void>)
+fn/lookup	3600	int absl::lts_20260817::functional_internal::InvokeObject<loopback::(anonymous namespace)::CallOnPool<loopback::Loopback::Lookup(dcfs::RequestHeader const&, loopback::SourceNode&, dcfs::LookupRequest ...
+fn/lookup	3300	bedrock::FileDescriptor::~FileDescriptor()
+fn/lookup	3300	bedrock::syscalls::fstat(bedrock::FileDescriptor const&)
+fn/lookup	3300	loopback::Loopback::Lookup(dcfs::RequestHeader const&, loopback::SourceNode&, dcfs::LookupRequest const&)
+fn/lookup	3000	bedrock::syscalls::close(bedrock::FileDescriptor&&)
+fn/getattr	19400	loopback::Loopback::Getattr(dcfs::RequestHeader const&, loopback::SourceNode&, loopback::SourceFile*, dcfs::GetattrRequest const&) [clone .resume]
+fn/getattr	18400	co::syscalls::statx(bedrock::DirFd, std::__1::basic_string_view<char, std::__1::char_traits<char> >, int, unsigned int) [clone .resume]
+fn/getattr	12800	free
+fn/getattr	9700	co::Ring::Submit(co::Operation&)
+fn/getattr	9200	co::Ring::RunOnce()
+fn/getattr	7600	malloc
+fn/getattr	5700	loopback::(anonymous namespace)::Count(std::__1::basic_string_view<char, std::__1::char_traits<char> >, loopback::(anonymous namespace)::Example&)::$_2::operator()() const
+fn/getattr	5000	co::Operation::Entry() const
+fn/getattr	4200	__io_uring_submit_and_wait
+fn/getattr	4200	co::syscalls::statx(bedrock::DirFd, std::__1::basic_string_view<char, std::__1::char_traits<char> >, int, unsigned int)
+fn/getattr	4100	__memcpy_avx_unaligned_erms
+fn/getattr	3600	co::Ring::SubmitAndWait()
+fn/getattr	3200	co::Turns::Run(std::__1::coroutine_handle<void>)
+fn/getattr	3100	co::Ring::Handle(io_uring_cqe const&)
+fn/getattr	3100	co::Scope::Submit(co::Operation&, std::__1::coroutine_handle<void>)
+fn/getattr	3100	loopback::Loopback::Getattr(dcfs::RequestHeader const&, loopback::SourceNode&, loopback::SourceFile*, dcfs::GetattrRequest const&)
+fn/getattr	3000	co::Ring::FillRing()
+fn/getattr	2800	co::internal::OperationAwaiter::await_resume()
+fn/getattr	2700	co::Scope::~Scope()
+fn/getattr	2300	void absl::lts_20260817::functional_internal::InvokeObject<co::syscalls::statx(bedrock::DirFd, std::__1::basic_string_view<char, std::__1::char_traits<char> >, int, unsigned int)::$_0&, void, co::Ring...
+fn/open	25600	free
+fn/open	20300	malloc
+fn/open	17000	loopback::(anonymous namespace)::OpenNode(loopback::SourceNode const&, bool, unsigned int) [clone .resume]
+fn/open	16800	co::syscalls::openat(bedrock::DirFd, std::__1::basic_string_view<char, std::__1::char_traits<char> >, int) [clone .resume]
+fn/open	15300	loopback::Loopback::Open(dcfs::RequestHeader const&, loopback::SourceNode&, dcfs::OpenRequest const&) [clone .resume]
+fn/open	13833	_int_malloc
+fn/open	12800	bedrock::FileDescriptor::FileDescriptor(bedrock::FileDescriptor&&)
+fn/open	9700	co::Ring::Submit(co::Operation&)
+fn/open	9200	co::Ring::RunOnce()
+fn/open	6700	absl::lts_20260817::StrCat(absl::lts_20260817::AlphaNum const&, absl::lts_20260817::AlphaNum const&)
+fn/open	6700	loopback::(anonymous namespace)::Example::Open(loopback::SourceNode&, unsigned int)
+fn/open	5300	absl::lts_20260817::Status absl::lts_20260817::status_internal::MakeErrorImpl<14>(std::__1::basic_string_view<char, std::__1::char_traits<char> >, std::__1::source_location)
+fn/open	5000	co::Operation::Entry() const
+fn/open	5000	operator new(unsigned long)
+fn/open	5000	std::__1::basic_string<char, std::__1::char_traits<char>, std::__1::allocator<char> >::append(unsigned long, char)
+fn/open	4900	__memcpy_avx_unaligned_erms
+fn/open	4800	bedrock::FileDescriptor::~FileDescriptor()
+fn/open	4200	__io_uring_submit_and_wait
+fn/open	3900	co::syscalls::openat(bedrock::DirFd, std::__1::basic_string_view<char, std::__1::char_traits<char> >, int)
+fn/open	3600	co::Ring::SubmitAndWait()
+fn/read	13400	loopback::Loopback::Read(dcfs::RequestHeader const&, loopback::SourceFile&, dcfs::ReadRequest const&, fusewire::Transfer<char>) [clone .resume]
+fn/read	12800	free
+fn/read	11800	co::syscalls::pread(bedrock::FileDescriptor const&, void*, unsigned long, long) [clone .resume]
+fn/read	9700	co::Ring::Submit(co::Operation&)
+fn/read	9200	co::Ring::RunOnce()
+fn/read	7800	loopback::(anonymous namespace)::Count(std::__1::basic_string_view<char, std::__1::char_traits<char> >, loopback::(anonymous namespace)::Example&)::$_4::operator()() const
+fn/read	7600	malloc
+fn/read	5000	co::Operation::Entry() const
+fn/read	4200	__io_uring_submit_and_wait
+fn/read	4000	co::syscalls::pread(bedrock::FileDescriptor const&, void*, unsigned long, long)
+fn/read	3700	loopback::Loopback::Read(dcfs::RequestHeader const&, loopback::SourceFile&, dcfs::ReadRequest const&, fusewire::Transfer<char>)
+fn/read	3600	co::Ring::SubmitAndWait()
+fn/read	3200	co::Turns::Run(std::__1::coroutine_handle<void>)
+fn/read	3100	co::Ring::Handle(io_uring_cqe const&)
+fn/read	3100	co::Scope::Submit(co::Operation&, std::__1::coroutine_handle<void>)
+fn/read	3000	co::Ring::FillRing()
+fn/read	2800	co::internal::OperationAwaiter::await_resume()
+fn/read	2700	co::Scope::~Scope()
+fn/read	2100	void absl::lts_20260817::functional_internal::InvokeObject<co::syscalls::pread(bedrock::FileDescriptor const&, void*, unsigned long, long)::$_0&, void, co::RingEntry&>(absl::lts_20260817::functional_i...
+fn/read	2000	_ZNK8fusewire8TransferIcE8ReadFromERKN7bedrock14FileDescriptorElQntsr3stdE10is_const_vIT_E
+fn/write	12800	free
+fn/write	11900	co::syscalls::pwrite(bedrock::FileDescriptor const&, void const*, unsigned long, long) [clone .resume]
+fn/write	11100	loopback::Loopback::Write(dcfs::RequestHeader const&, loopback::SourceFile&, dcfs::WriteRequest const&, fusewire::Transfer<char const>) [clone .resume]
+fn/write	9700	co::Ring::Submit(co::Operation&)
+fn/write	9200	co::Ring::RunOnce()
+fn/write	8000	loopback::(anonymous namespace)::Count(std::__1::basic_string_view<char, std::__1::char_traits<char> >, loopback::(anonymous namespace)::Example&)::$_5::operator()() const
+fn/write	7600	malloc
+fn/write	5000	co::Operation::Entry() const
+fn/write	4200	__io_uring_submit_and_wait
+fn/write	4000	co::syscalls::pwrite(bedrock::FileDescriptor const&, void const*, unsigned long, long)
+fn/write	3600	co::Ring::SubmitAndWait()
+fn/write	3500	loopback::Loopback::Write(dcfs::RequestHeader const&, loopback::SourceFile&, dcfs::WriteRequest const&, fusewire::Transfer<char const>)
+fn/write	3200	co::Turns::Run(std::__1::coroutine_handle<void>)
+fn/write	3100	co::Ring::Handle(io_uring_cqe const&)
+fn/write	3100	co::Scope::Submit(co::Operation&, std::__1::coroutine_handle<void>)
+fn/write	3000	co::Ring::FillRing()
+fn/write	2800	co::internal::OperationAwaiter::await_resume()
+fn/write	2700	co::Scope::~Scope()
+fn/write	2100	void absl::lts_20260817::functional_internal::InvokeObject<co::syscalls::pwrite(bedrock::FileDescriptor const&, void const*, unsigned long, long)::$_0&, void, co::RingEntry&>(absl::lts_20260817::funct...
+fn/write	2000	_ZNK8fusewire8TransferIKcE7WriteToERKN7bedrock14FileDescriptorElQsr3stdE10is_const_vIT_E

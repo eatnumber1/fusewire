@@ -1,6 +1,7 @@
 # What the checks of the shared rules let pass (README.md, "The rules"):
 # PATH | REASON | CHECK | COUNT
 # shrink-only: bar-count
+examples/loopback/BUILD.bazel | BuildBuddy's machines have no io_uring | uncached_tests | 1
 fusewire/BUILD.bazel | BuildBuddy's machines have no io_uring | uncached_tests | 1
 fusewire/connection.h | written before the check came | long_comment_blocks | 1
 fusewire/guest/ring_mount.h | written before the check came | no_test_only_comments | 1
