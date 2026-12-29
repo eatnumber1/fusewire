@@ -760,8 +760,9 @@ whose requests wait for each other in such numbers must not take transfers.
 
 **What it may cost.** The kernel allocates a list of the pages for each such
 request, and takes them back at the reply. For 4 KiB that can be more than the
-copy. The benchmark has to say from which size on it pays, and a guest without
-KVM cannot: that takes a computer with Linux 7.3.
+copy. Nobody has measured how fast zero copy is (2026-12-29): that takes a real
+computer with Linux 7.3, which russ does not have, and a guest without KVM
+cannot tell. The benchmark then has to say from which size on it pays.
 
 ### Passthrough
 
