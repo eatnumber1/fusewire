@@ -76,7 +76,8 @@ class FileSystemServer final : public RequestServer {
   FileSystemServer(FileSystemServer &&) = delete;
   FileSystemServer &operator=(FileSystemServer &&) = delete;
 
-  co::Co<absl::StatusOr<size_t>> Serve(RingSlot &slot) override;
+  [[clang::coro_wrapper]] co::Co<absl::StatusOr<size_t>> Serve(
+      RingSlot &slot) override;
   // The same for a request that is decoded already, with its answer in `reply`.
   // Both outlive the coroutine.
   [[clang::coro_wrapper]] co::Co<absl::StatusOr<size_t>> Answer(
@@ -1099,14 +1100,12 @@ auto FileSystemServer<F>::Serve(RingSlot &slot) -> co::Co<Size> {
   if constexpr (TakesTransfers<F>()) {
     if (std::optional<co::syscalls::RegisteredBuffer> pages = slot.pages();
         pages.has_value()) {
-      co_return co_await ServePages(slot, *pages);
+      return ServePages(slot, *pages);
     }
   }
-  absl::StatusOr<dcfs::DecodedRequest> decoded = dcfs::DecodeRingRequest(
-      HeaderBytes(slot), slot.op_header(), slot.payload());
-  if (!decoded.ok()) co_return decoded.status();
-  co_return co_await RouteFrom<0>(decoded->header, decoded->body,
-                                  slot.reply_payload());
+  const absl::StatusOr<dcfs::DecodedRequest> &decoded = slot.Decode();
+  if (!decoded.ok()) return Just(decoded.status());
+  return Answer(*decoded, slot.reply_payload());
 }
 
 }  // namespace fusewire
