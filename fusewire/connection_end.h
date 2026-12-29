@@ -36,11 +36,11 @@ class ConnectionAbort {
   bedrock::FileDescriptor file_;
 };
 
-// Waits until the connection of `device` has ended. Ends it itself, with
-// `abort`, once `stop` is readable, which it does not read: a signalfd's
-// signal stays pending. Fails, with the connection perhaps alive, when it
-// cannot wait or cannot end it.
-absl::Status WaitForEnd(const bedrock::FileDescriptor &device,
+// Waits until `ended` is readable, which says that the connection has ended
+// (RingServer::ended). Ends the connection itself, with `abort`, once `stop` is
+// readable, which it does not read: a signalfd's signal stays pending. Fails,
+// with the connection perhaps alive, when it cannot wait or cannot end it.
+absl::Status WaitForEnd(const bedrock::FileDescriptor &ended,
                         const bedrock::FileDescriptor &stop,
                         const ConnectionAbort &abort);
 

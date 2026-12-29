@@ -3,12 +3,10 @@
 
 #include <fcntl.h>
 #include <sys/poll.h>
-#include <sys/socket.h>
 
 #include <cerrno>
 #include <cstdint>
 #include <string>
-#include <tuple>
 
 #include "absl/status/status_matchers.h"
 #include "absl/strings/str_cat.h"
@@ -33,9 +31,7 @@ constexpr uint32_t kConnection = 7;
 // ConnectionAbort::Open is tested in guest/ring_connection_test.cc, as it needs
 // root and a connection of the kernel.
 
-// A directory that stands for fusectl, with one connection; and for the
-// device one end of a socket pair, which polls POLLHUP once the other is
-// closed, as /dev/fuse polls POLLERR once the connection has ended.
+// A directory that stands for fusectl, with one connection.
 class ConnectionEndTest : public ::testing::Test {
  protected:
   void SetUp() override {
@@ -52,23 +48,20 @@ class ConnectionEndTest : public ::testing::Test {
                          bedrock::BackingOpenat(bedrock::DirFd::Cwd(), root,
                                                 O_RDONLY | O_DIRECTORY));
     ASSERT_OK_AND_ASSIGN(stop_, bedrock::syscalls::eventfd(0));
-    ASSERT_OK_AND_ASSIGN(
-        std::tie(kernel_, device_),
-        bedrock::syscalls::socketpair(AF_UNIX, SOCK_STREAM, 0));
+    ASSERT_OK_AND_ASSIGN(ended_, bedrock::syscalls::eventfd(0));
   }
 
   std::string abort_file_;
   bedrock::FileDescriptor fusectl_;
   bedrock::FileDescriptor stop_;
-  bedrock::FileDescriptor kernel_;
-  bedrock::FileDescriptor device_;
+  bedrock::FileDescriptor ended_;
 };
 
 TEST_F(ConnectionEndTest, AStopAbortsTheConnectionAndStaysPending) {
   ASSERT_OK_AND_ASSIGN(ConnectionAbort ender,
                        ConnectionAbort::OpenIn(fusectl_, kConnection));
   ASSERT_THAT(bedrock::syscalls::eventfd_write(stop_, 1), IsOk());
-  EXPECT_THAT(WaitForEnd(device_, stop_, ender), IsOk());
+  EXPECT_THAT(WaitForEnd(ended_, stop_, ender), IsOk());
   EXPECT_THAT(bedrock::ReadProcFile(abort_file_), IsOkAndHolds("1"));
   EXPECT_THAT(bedrock::syscalls::poll(stop_, POLLIN, 0), IsOkAndHolds(POLLIN));
 }
@@ -76,8 +69,8 @@ TEST_F(ConnectionEndTest, AStopAbortsTheConnectionAndStaysPending) {
 TEST_F(ConnectionEndTest, AnEndedConnectionIsNotAborted) {
   ASSERT_OK_AND_ASSIGN(ConnectionAbort ender,
                        ConnectionAbort::OpenIn(fusectl_, kConnection));
-  kernel_ = bedrock::FileDescriptor();
-  EXPECT_THAT(WaitForEnd(device_, stop_, ender), IsOk());
+  ASSERT_THAT(bedrock::syscalls::eventfd_write(ended_, 1), IsOk());
+  EXPECT_THAT(WaitForEnd(ended_, stop_, ender), IsOk());
   EXPECT_THAT(bedrock::ReadProcFile(abort_file_), IsOkAndHolds(""));
 }
 

@@ -70,8 +70,7 @@ class Connection {
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_);
 
  private:
-  Connection(const bedrock::FileDescriptor &device, ConnectionAbort abort)
-      : device_(device), abort_(std::move(abort)) {}
+  explicit Connection(ConnectionAbort abort) : abort_(std::move(abort)) {}
 
   // Has the connection end, and does not wait for that.
   void End() const;
@@ -79,7 +78,6 @@ class Connection {
   // thread.
   void Fail(const absl::Status &failure) ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_);
 
-  const bedrock::FileDescriptor &device_;
   const ConnectionAbort abort_;
   absl::Mutex mutex_;
   absl::Status failure_ ABSL_GUARDED_BY(mutex_);

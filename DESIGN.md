@@ -347,11 +347,13 @@ needs this for a cache whose disk has failed.
 
 The kernel holds the device open through each slot, so closing it ends nothing.
 An unmount ends the connection, and so does writing to its `abort` file.
-`Connection::Serve` waits for the end, or for its `stop` descriptor, and then
-aborts. A thread that fails aborts too, because programs would wait for its
-queue for ever. The first thread that sees the end has all of them cancel what
-they still serve, and the file system's `Work`. `Serve` returns the first
-failure. The mount itself stays: only its owner unmounts it.
+`Connection::Serve` waits until a ring's thread has seen the end, or for its
+`stop` descriptor, and then aborts. It doesn't wait for `/dev/fuse` itself: the
+kernel would wake it for each message there, such as a forget. A thread that
+fails aborts too, because programs would wait for its queue for ever. The first
+thread that sees the end has all of them cancel what they still serve, and the
+file system's `Work`. `Serve` returns the first failure. The mount itself stays:
+only its owner unmounts it.
 
 Only the kernel can end a slot's command. So the threads are joined only once
 the connection has ended or is about to. If a thread's ring itself fails, the

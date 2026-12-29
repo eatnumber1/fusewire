@@ -49,14 +49,11 @@ absl::Status ConnectionAbort::Abort() const {
       .status();
 }
 
-absl::Status WaitForEnd(const bedrock::FileDescriptor &device,
+absl::Status WaitForEnd(const bedrock::FileDescriptor &ended,
                         const bedrock::FileDescriptor &stop,
                         const ConnectionAbort &abort) {
-  // Of the device only POLLERR, which poll always reports: the connection's
-  // end (fs/fuse/dev.c:fuse_dev_poll). Whoever reads its messages waits for
-  // those.
   std::array<bedrock::syscalls::PollEntry, 2> fds = {
-      {{.fd = device}, {.fd = stop, .events = POLLIN}}};
+      {{.fd = ended, .events = POLLIN}, {.fd = stop, .events = POLLIN}}};
   while (true) {
     absl::StatusOr<int> ready =
         bedrock::syscalls::poll(fds, absl::InfiniteDuration());

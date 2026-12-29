@@ -423,8 +423,13 @@ class RingServer::Lane {
   bool cancel_all_ ABSL_GUARDED_BY(mutex_) = false;
 };
 
+absl::Status RingServer::Open(size_t threads) {
+  ASSIGN_OR_RETURN(ended_, bedrock::syscalls::eventfd(0));
+  return messages_.Open(threads);
+}
+
 absl::Status RingServer::Start(std::span<const RingThread> plan) {
-  RETURN_IF_ERROR(messages_.Open(plan.size()));
+  RETURN_IF_ERROR(Open(plan.size()));
   for (size_t number = 0; number < plan.size(); ++number) {
     const RingThread &thread = plan[number];
     // WaitForStart gives what it fails with.
@@ -434,7 +439,7 @@ absl::Status RingServer::Start(std::span<const RingThread> plan) {
 }
 
 absl::Status RingServer::StartOne(uint16_t queues) {
-  RETURN_IF_ERROR(messages_.Open(1));
+  RETURN_IF_ERROR(Open(1));
   absl::FixedArray<uint16_t> all(queues);
   absl::c_iota(all, uint16_t{0});
   RETURN_IF_ERROR(StartThread(all, /*number=*/0, /*cpu=*/std::nullopt));
@@ -523,6 +528,8 @@ void RingServer::Run(std::span<const uint16_t> queues, size_t number,
     absl::MutexLock lock(mutex_);
     std::erase(lanes_, lane.get());
   }
+  bedrock::LogIfFailed(bedrock::syscalls::eventfd_write(ended_, 1),
+                       "the end of a ring's thread");
   // Without its ring the kernel may still write to the slots, so they stay.
   if (!ran.ok()) {
     bedrock::LogIfFailed(ran, "the memory of a thread's slots");

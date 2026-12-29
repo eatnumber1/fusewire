@@ -47,13 +47,17 @@
 #include "absl/status/status_macros.h"
 #include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
+#include "absl/strings/numbers.h"
 #include "absl/strings/str_cat.h"
+#include "absl/strings/str_split.h"
+#include "absl/strings/strip.h"
 #include "absl/synchronization/blocking_counter.h"
 #include "absl/synchronization/mutex.h"
 #include "absl/synchronization/notification.h"
 #include "bedrock/backing_syscalls.h"
 #include "bedrock/blocking_pool.h"
 #include "bedrock/fd.h"
+#include "bedrock/proc_file.h"
 #include "bedrock/span_of.h"
 #include "bedrock/status.h"
 #include "bedrock/syscalls.h"
@@ -87,6 +91,7 @@ using ::testing::AnyOf;
 using ::testing::Each;
 using ::testing::Eq;
 using ::testing::IsEmpty;
+using ::testing::Lt;
 using ::testing::Not;
 using ::testing::NotNull;
 using ::testing::SizeIs;
@@ -777,6 +782,79 @@ TEST_F(RingConnectionTest, EachLookupIsForgotten) {
   ASSERT_THAT(bedrock::WriteStringToFile("/proc/sys/vm/drop_caches", "2"),
               IsOk());
   files_.WaitUntilForgotten();
+}
+
+// How often the calling thread has given its CPU up to wait
+// (proc_pid_status(5), voluntary_ctxt_switches).
+absl::StatusOr<int> WaitsOfThread() {
+  ASSIGN_OR_RETURN(std::string status,
+                   bedrock::ReadProcFile("/proc/thread-self/status"));
+  for (std::string_view line : absl::StrSplit(status, '\n')) {
+    int waits = 0;
+    if (absl::ConsumePrefix(&line, "voluntary_ctxt_switches:") &&
+        absl::SimpleAtoi(line, &waits)) {
+      return waits;
+    }
+  }
+  return bedrock::InternalErrorBuilder() << "no count of waits: " << status;
+}
+
+// Serves a connection on a thread of its own, and counts that one's waits.
+class ServingThread {
+ public:
+  ServingThread(Connection &connection, const bedrock::FileDescriptor &stop)
+      : connection_(connection), stop_(stop) {}
+
+  absl::Status Start() {
+    ASSIGN_OR_RETURN(
+        bedrock::Thread thread,
+        bedrock::Thread::Start({.name = "server"}, [this] { Serve(); }));
+    thread_.emplace(std::move(thread));
+    serves_.WaitForNotification();
+    return absl::OkStatus();
+  }
+  // Has the connection end, and gives how often the thread waited until then.
+  absl::StatusOr<int> Stop() {
+    RETURN_IF_ERROR(bedrock::syscalls::eventfd_write(stop_, 1));
+    thread_.reset();
+    RETURN_IF_ERROR(served_);
+    ASSIGN_OR_RETURN(int before, before_);
+    ASSIGN_OR_RETURN(int after, after_);
+    return after - before;
+  }
+
+ private:
+  void Serve() {
+    before_ = WaitsOfThread();
+    serves_.Notify();
+    served_ = connection_.Serve(stop_);
+    after_ = WaitsOfThread();
+  }
+
+  Connection &connection_;
+  const bedrock::FileDescriptor &stop_;
+  absl::Notification serves_;
+  absl::Status served_ = absl::UnknownError("not served");
+  absl::StatusOr<int> before_ = 0;
+  absl::StatusOr<int> after_ = 0;
+  // Last: it uses the members above.
+  std::optional<bedrock::Thread> thread_;
+};
+
+// No proof tried: it is about whom the kernel wakes.
+TEST_F(RingConnectionTest, TheThreadThatWaitsForTheEndSleepsUntilThen) {
+  // chosen: far more than the waits for the end and for the threads.
+  constexpr int kForgets = 100;
+  ServingThread server(*connection_, stop_);
+  ASSERT_THAT(server.Start(), IsOk());
+  for (int i = 0; i < kForgets; ++i) {
+    EXPECT_EQ(StatErrno(Path(kFileName)), 0);
+    // The names and inodes that nothing uses (proc_sys_vm(5)).
+    EXPECT_THAT(bedrock::WriteStringToFile("/proc/sys/vm/drop_caches", "2"),
+                IsOk());
+    files_.WaitUntilForgotten();
+  }
+  EXPECT_THAT(server.Stop(), IsOkAndHolds(Lt(kForgets / 2)));
 }
 
 TEST_F(RingConnectionTest, ARequestIsServedAfterTheForgetsBeforeIt) {
