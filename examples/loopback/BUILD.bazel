@@ -82,6 +82,7 @@ cc_library(
         "@ringwork//ringwork:co",
         "@ringwork//ringwork:inbox",
         "@ringwork//ringwork:io",
+        "@ringwork//ringwork:registered_buffer",
         "@ringwork//ringwork:status_macros",
         "@ringwork//ringwork:syscalls",
     ],

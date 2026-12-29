@@ -39,6 +39,7 @@
 #include "fusewire/replies.h"
 #include "fusewire/ring_slot.h"
 #include "ringwork/co.h"
+#include "ringwork/registered_buffer.h"
 
 namespace fusewire {
 
@@ -91,6 +92,7 @@ class FileSystemServer final : public RequestServer {
     }
   }
   bool one_thread() const override { return WantsOneThread<F>(); }
+  bool zero_copy() const override { return ServesPages<F>(); }
   bool ForgetsFirst(const RingSlot &slot) const override {
     if constexpr (HasForgetsFirst<F>) {
       return file_system_.ForgetsFirst(
@@ -467,6 +469,12 @@ class FileSystemServer final : public RequestServer {
   template <auto kMethod>
   co::Co<Size> Run(const Header &header, const dcfs::ReadRequest &request,
                    std::span<char> out);
+  // The same for a read or a write whose data is in `pages`.
+  template <auto kMethod, typename Request>
+  co::Co<Size> RunPages(const Header &header, const Request &request,
+                        co::syscalls::RegisteredBuffer pages,
+                        std::span<char> out);
+  co::Co<Size> ServePages(RingSlot &slot, co::syscalls::RegisteredBuffer pages);
   // The same for one that gives a directory's entries.
   template <auto kMethod, ListRequest Request>
   co::Co<Size> Run(const Header &header, const Request &request,
@@ -783,6 +791,7 @@ absl::StatusOr<dcfs::OpenReply> FileSystemServer<F>::Hold(
                          .no_flush = open.no_flush,
                          .direct_io = open.direct_io,
                          .parallel_direct_writes = open.parallel_direct_writes,
+                         .zero_copy = open.zero_copy,
                          .keep_listing = open.keep_listing};
 }
 
@@ -864,6 +873,25 @@ auto FileSystemServer<F>::Run(const Header &header,
     co_return bedrock::ErrnoToStatus(EIO, "a read of more than was asked");
   }
   co_return *size;
+}
+
+template <FileSystem F>
+template <auto kMethod, typename Request>
+auto FileSystemServer<F>::RunPages(const Header &header, const Request &request,
+                                   co::syscalls::RegisteredBuffer pages,
+                                   std::span<char> out) -> co::Co<Size> {
+  absl::StatusOr<HeldFile> file = FindFile(request.fh);
+  if (!file.ok()) co_return file.status();
+  auto size = co_await CallMethod<kMethod>(header, *file, request, pages);
+  if (!size.ok()) co_return Failure(size.status());
+  if (*size > pages.size) {
+    co_return bedrock::ErrnoToStatus(EIO, "more bytes than the pages have");
+  }
+  if constexpr (std::same_as<Request, dcfs::ReadRequest>) {
+    co_return *size;
+  } else {
+    co_return PutReply(*size, request, out);
+  }
 }
 
 template <FileSystem F>
@@ -957,7 +985,40 @@ auto FileSystemServer<F>::RouteFrom(const Header &header,
 }
 
 template <FileSystem F>
+auto FileSystemServer<F>::ServePages(RingSlot &slot,
+                                     co::syscalls::RegisteredBuffer pages)
+    -> co::Co<Size> {
+  absl::StatusOr<dcfs::DecodedRequest> decoded =
+      slot.header().opcode == FUSE_WRITE
+          ? dcfs::DecodeZeroCopyWrite(HeaderBytes(slot), slot.op_header(),
+                                      pages.size)
+          : dcfs::DecodeRingRequest(HeaderBytes(slot), slot.op_header(),
+                                    slot.payload());
+  if (!decoded.ok()) co_return decoded.status();
+  if constexpr (HasReadPages<F>) {
+    if (const auto *read = std::get_if<dcfs::ReadRequest>(&decoded->body)) {
+      co_return co_await RunPages<&F::ReadPages>(decoded->header, *read, pages,
+                                                 slot.reply_payload());
+    }
+  }
+  if constexpr (HasWritePages<F>) {
+    if (const auto *write = std::get_if<dcfs::WriteRequest>(&decoded->body)) {
+      co_return co_await RunPages<&F::WritePages>(decoded->header, *write,
+                                                  pages, slot.reply_payload());
+    }
+  }
+  // As MethodFor's for a Read and a Write.
+  co_return bedrock::ErrnoToStatus(EINVAL, "pages that no method serves");
+}
+
+template <FileSystem F>
 auto FileSystemServer<F>::Serve(RingSlot &slot) -> co::Co<Size> {
+  if constexpr (ServesPages<F>()) {
+    if (std::optional<co::syscalls::RegisteredBuffer> pages = slot.pages();
+        pages.has_value()) {
+      co_return co_await ServePages(slot, *pages);
+    }
+  }
   absl::StatusOr<dcfs::DecodedRequest> decoded = dcfs::DecodeRingRequest(
       HeaderBytes(slot), slot.op_header(), slot.payload());
   if (!decoded.ok()) co_return decoded.status();
