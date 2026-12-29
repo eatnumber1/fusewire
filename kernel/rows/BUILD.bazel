@@ -104,9 +104,9 @@ cc_binary(
         "@absl//absl/status:status_macros",
         "@absl//absl/strings",
         "@absl//absl/strings:str_format",
-        "@bedrock//bedrock:environment",
         "@bedrock//bedrock:span_of",
         "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:files",
     ],
 )

@@ -326,8 +326,8 @@ cc_binary(
         "@absl//absl/status:status_macros",
         "@absl//absl/strings",
         "@absl//absl/strings:str_format",
-        "@bedrock//bedrock:environment",
         "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:files",
     ],
 )
