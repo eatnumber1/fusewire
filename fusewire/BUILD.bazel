@@ -383,6 +383,56 @@ cc_test(
 
 # The memory of one request at a time of FUSE over io_uring.
 cc_library(
+    name = "ring_command",
+    hdrs = ["ring_command.h"],
+    deps = [
+        ":linux_uapi_fuse",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:syscalls",
+        "@liburing",
+        "@ringwork//ringwork:io",
+    ],
+)
+
+cc_library(
+    name = "payload_pool",
+    srcs = ["payload_pool.cc"],
+    hdrs = ["payload_pool.h"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":linux_uapi_fuse",
+        ":ring_command",
+        "@absl//absl/status",
+        "@absl//absl/status:status_macros",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock:unforked_memory",
+        "@ringwork//ringwork:co",
+        "@ringwork//ringwork:io",
+    ],
+)
+
+cc_test(
+    name = "payload_pool_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["payload_pool_test.cc"],
+    deps = [
+        ":linux_uapi_fuse",
+        ":payload_pool",
+        "//fusewire/testonly:fake_queue",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+        "@ringwork//ringwork:co",
+    ],
+)
+
+cc_library(
     name = "ring_slot",
     srcs = ["ring_slot.cc"],
     hdrs = ["ring_slot.h"],
@@ -391,6 +441,9 @@ cc_library(
         ":fuse_device",
         ":fuse_wire",
         ":linux_uapi_fuse",
+        ":payload_pool",
+        ":ring_command",
+        "@absl//absl/base:nullability",
         "@absl//absl/status",
         "@absl//absl/status:statusor",
         "@bedrock//bedrock:msan",
@@ -401,6 +454,7 @@ cc_library(
         "@liburing",
         "@ringwork//ringwork:co",
         "@ringwork//ringwork:io",
+        "@ringwork//ringwork:registered_buffer",
     ],
 )
 
@@ -412,8 +466,10 @@ cc_test(
     deps = [
         ":fuse_wire",
         ":linux_uapi_fuse",
+        ":payload_pool",
         ":ring_slot",
         "//fusewire/testonly:fake_queue",
+        "@absl//absl/base:nullability",
         "@absl//absl/status",
         "@absl//absl/status:status_matchers",
         "@absl//absl/status:statusor",
@@ -430,6 +486,8 @@ cc_test(
         "@ringwork//ringwork:co",
         "@ringwork//ringwork:event",
         "@ringwork//ringwork:inbox",
+        "@ringwork//ringwork:io",
+        "@ringwork//ringwork:registered_buffer",
         "@ringwork//ringwork/testonly:fake_io",
     ],
 )
@@ -889,8 +947,10 @@ cc_library(
     visibility = ["//visibility:public"],
     deps = [
         ":device_messages",
+        ":init_answer",
         ":near_callers",
         ":own_requests",
+        ":payload_pool",
         ":ring_slot",
         ":ring_threads",
         "@absl//absl/algorithm:container",
@@ -899,6 +959,7 @@ cc_library(
         "@absl//absl/container:fixed_array",
         "@absl//absl/debugging:leak_check",
         "@absl//absl/functional:function_ref",
+        "@absl//absl/log",
         "@absl//absl/status",
         "@absl//absl/status:status_macros",
         "@absl//absl/status:statusor",
@@ -913,6 +974,7 @@ cc_library(
         "@ringwork//ringwork:io",
         "@ringwork//ringwork:pool",
         "@ringwork//ringwork:ring",
+        "@ringwork//ringwork:status_macros",
     ],
 )
 
@@ -925,6 +987,7 @@ cc_test(
     tags = ["no-remote-exec"],
     deps = [
         ":fuse_wire",
+        ":init_answer",
         ":ring_server",
         ":ring_slot",
         ":ring_threads",

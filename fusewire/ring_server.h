@@ -18,6 +18,7 @@
 #include "bedrock/fd.h"
 #include "bedrock/thread.h"
 #include "fusewire/device_messages.h"
+#include "fusewire/init_answer.h"
 #include "fusewire/ring_slot.h"
 #include "fusewire/ring_threads.h"
 
@@ -43,13 +44,13 @@ using co::operator!;
 
 // Serves a connection from its AnswerInit to its end:
 //
-//   RingServer threads(device, mount, payload_size, server, pool, on_failure);
+//   RingServer threads(device, mount, payload, server, pool, on_failure);
 //   absl::Status started = threads.Start(plan);
 //   ... if that failed, ends the connection ...
 //
 class RingServer {
  public:
-  // `mount` is OwnRequests', and `payload_size` is AnswerInit's. `server`
+  // `mount` is OwnRequests', and `payload` is AnswerInit's. `server`
   // answers the requests, on all the threads at once: a coroutine stays on the
   // thread it started on, and must not block it. `pool` carries out what a ring
   // cannot. All of them outlive this.
@@ -60,14 +61,14 @@ class RingServer {
   // is called on any of the threads, perhaps on several at once, or while the
   // connection is already ending: a reply may then get ENOENT.
   RingServer(const bedrock::FileDescriptor &device, dev_t mount,
-             size_t payload_size, RequestServer &server,
+             PayloadSize payload, RequestServer &server,
              bedrock::BlockingPool &pool,
              absl::FunctionRef<void(const absl::Status &)> on_failure
              [[clang::lifetimebound]])
       : device_(device),
         mount_(mount),
-        payload_size_(payload_size),
-        messages_(device, payload_size, server,
+        payload_(payload),
+        messages_(device, payload.bytes, server,
                   [this](uint64_t unique) { Interrupt(unique); }),
         server_(server),
         pool_(pool),
@@ -136,7 +137,7 @@ class RingServer {
 
   const bedrock::FileDescriptor &device_;
   const dev_t mount_;
-  const size_t payload_size_;
+  const PayloadSize payload_;
   // Each of the threads reads them.
   DeviceMessages messages_;
   RequestServer &server_;

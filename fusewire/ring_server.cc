@@ -22,6 +22,7 @@
 #include "absl/container/fixed_array.h"
 #include "absl/debugging/leak_check.h"
 #include "absl/functional/function_ref.h"
+#include "absl/log/log.h"
 #include "absl/status/status.h"
 #include "absl/status/status_macros.h"
 #include "absl/status/statusor.h"
@@ -35,6 +36,7 @@
 #include "fusewire/device_messages.h"
 #include "fusewire/near_callers.h"
 #include "fusewire/own_requests.h"
+#include "fusewire/payload_pool.h"
 #include "fusewire/ring_slot.h"
 #include "fusewire/ring_threads.h"
 #include "ringwork/co.h"
@@ -42,6 +44,7 @@
 #include "ringwork/io.h"
 #include "ringwork/pool.h"
 #include "ringwork/ring.h"
+#include "ringwork/status_macros.h"
 
 namespace fusewire {
 namespace {
@@ -161,10 +164,38 @@ struct Served {
          size_t payload_size, SlotServer &server, SlotEnds &ends)
       : slot(device, queue, payload_size),
         request(io, ServeSlot(slot, server, ends)) {}
+  // With RingSlot's `pool` and `place`.
+  Served(co::Io &io, const bedrock::FileDescriptor &device, uint16_t queue,
+         PayloadPool &pool, uint16_t place, SlotServer &server, SlotEnds &ends)
+      : slot(device, queue, pool, place),
+        request(io, ServeSlot(slot, server, ends)) {}
 
   RingSlot slot;
   // Last: its coroutine uses the slot.
   co::Request<std::monostate> request;
+};
+
+// Makes the kernel's queue `queue` one for zero copy, with a pool that is then
+// in `pool`. If it fails without one, the queue is as before.
+co::Co<absl::Status> MakePool(std::optional<PayloadPool> &pool,
+                              const bedrock::FileDescriptor &device,
+                              uint16_t queue, size_t payload_size) {
+  absl::StatusOr<PayloadPool> reserved =
+      PayloadPool::ForPayloadsOf(payload_size);
+  if (!reserved.ok()) co_return reserved.status();
+  CO_RETURN_IF_ERROR(co_await PayloadPool::MakeQueue(device, queue));
+  pool.emplace(*std::move(reserved));
+  co_return co_await pool->GiveTo(device, queue);
+}
+
+// That coroutine.
+struct PoolMaking {
+  PoolMaking(co::Io &io, std::optional<PayloadPool> &pool,
+             const bedrock::FileDescriptor &device, uint16_t queue,
+             size_t payload_size)
+      : request(io, MakePool(pool, device, queue, payload_size)) {}
+
+  co::Request<absl::Status> request;
 };
 
 // Tells `on_failure` of `failure`, if it is one and none was `reported`.
@@ -197,13 +228,45 @@ class RingServer::Lane {
     return absl::OkStatus();
   }
 
-  // Hands the kernel the first slots of `queue`, with the next RunOnce.
-  void Add(const bedrock::FileDescriptor &device, uint16_t queue,
-           size_t payload_size) ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
-    Queue &added =
-        queues_.emplace_back(queue, requests_, in_order_, look_, callers_);
-    for (size_t i = 0; i < kSlotsOfQueue; ++i) {
-      AddSlot(added, device, payload_size);
+  // Has this serve `queue`. Before AddFirstSlots.
+  void Add(uint16_t queue) {
+    queues_.emplace_back(queue, requests_, in_order_, look_, callers_);
+  }
+
+  // Readies its queues for zero copy, as many as the kernel lets and the ring
+  // has places for. The others copy, with memory of their own for each slot.
+  // Fails if the ring does, or if the kernel has made a queue that can't copy
+  // and then refused its pool. The kernel may still write to this then.
+  absl::Status MakePools(const bedrock::FileDescriptor &device,
+                         size_t payload_size) {
+    absl::Status made = ring_->MakeBufferTable(co::Ring::kMostBuffers);
+    size_t places = co::Ring::kMostBuffers;
+    for (Queue &queue : queues_) {
+      if (!made.ok() || places < kSlotsOfQueue) break;
+      places -= kSlotsOfQueue;
+      making_.emplace(*ring_, queue.pool, device, queue.number, payload_size);
+      making_->request.Start();
+      while (!making_->request.result().has_value()) {
+        RETURN_IF_ERROR(ring_->RunOnce());
+      }
+      made = making_->request.result().value_or(absl::OkStatus());
+      if (!made.ok() && queue.pool.has_value()) return made;
+    }
+    // Most often the kernel is older than 7.3, or this lacks CAP_SYS_ADMIN.
+    // Once, as each thread meets the same.
+    if (!made.ok()) {
+      LOG_FIRST_N(INFO, 1) << "Reads and writes are copied: " << made;
+    }
+    return absl::OkStatus();
+  }
+
+  // Hands the kernel the first slots of each queue, with the next RunOnce.
+  void AddFirstSlots(const bedrock::FileDescriptor &device, size_t payload_size)
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    for (Queue &queue : queues_) {
+      for (size_t i = 0; i < kSlotsOfQueue; ++i) {
+        AddSlot(queue, device, payload_size);
+      }
     }
   }
 
@@ -214,6 +277,12 @@ class RingServer::Lane {
     look_ = false;
     for (Queue &queue : queues_) {
       if (queue.server.AllServe()) {
+        if (!HasRoom(queue)) {
+          LOG_FIRST_N(WARNING, 1)
+              << "Each slot of a queue serves a request, and it can't have "
+                 "more. Others wait until one is answered.";
+          continue;
+        }
         AddSlot(queue, device, payload_size);
         queue.added = true;
         look_ = true;
@@ -337,15 +406,30 @@ class RingServer::Lane {
 
     uint16_t number;
     OwnFirst server;
+    // If it is for zero copy. Before the slots, which use it.
+    std::optional<PayloadPool> pool;
     std::vector<std::unique_ptr<Served>> slots;
     // Whether it has a slot more, and TakeWaiting has not followed.
     bool added = false;
   };
 
+  // Whether `queue` may have a slot more. One without a pool always may.
+  bool HasRoom(const Queue &queue) const {
+    return !queue.pool.has_value() ||
+           (queue.slots.size() < queue.pool->buffers() &&
+            places_ < co::Ring::kMostBuffers);
+  }
+
+  // `queue` HasRoom.
   void AddSlot(Queue &queue, const bedrock::FileDescriptor &device,
                size_t payload_size) ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
-    queue.slots.push_back(std::make_unique<Served>(
-        *ring_, device, queue.number, payload_size, queue.server, ends_));
+    queue.slots.push_back(
+        queue.pool.has_value()
+            ? std::make_unique<Served>(*ring_, device, queue.number,
+                                       *queue.pool, places_++, queue.server,
+                                       ends_)
+            : std::make_unique<Served>(*ring_, device, queue.number,
+                                       payload_size, queue.server, ends_));
     queue.server.AddSlot();
     ends_.AddSlot();
     {
@@ -408,6 +492,10 @@ class RingServer::Lane {
   bool look_ = false;
   // Each stays where it is, for its slots know its server.
   std::deque<Queue> queues_;
+  // The last one.
+  std::optional<PoolMaking> making_;
+  // How many places of the ring's table of buffers the slots have.
+  uint16_t places_ = 0;
   // How often TakeWaiting has asked.
   uint64_t taken_ = 0;
   std::optional<Reader> reader_;
@@ -505,9 +593,20 @@ void RingServer::Run(std::span<const uint16_t> queues, size_t number,
     Started(opened);
     return;
   }
-  for (uint16_t queue : queues) {
-    lane->Add(device_, queue, payload_size_);
+  for (uint16_t queue : queues) lane->Add(queue);
+  if (server_.zero_copy() && !payload_.exact) {
+    // The kernel would cut a pool into buffers of another size.
+    LOG_FIRST_N(INFO, 1) << "Reads and writes are copied: the largest write is "
+                            "smaller than the pages of a request";
+  } else if (server_.zero_copy()) {
+    if (absl::Status made = lane->MakePools(device_, payload_.bytes);
+        !made.ok()) {
+      Started(made);
+      absl::IgnoreLeak(lane.release());
+      return;
+    }
   }
+  lane->AddFirstSlots(device_, payload_.bytes);
   // Before the kernel has the slots, so before it has a request to interrupt.
   {
     absl::MutexLock lock(mutex_);
@@ -549,7 +648,7 @@ absl::Status RingServer::RunToEnd(Lane &lane, bool reported) {
     ReportOnce(on_failure_, lane.WorkFailed(), work_reported);
     if (lane.MetTheEnd() && !std::exchange(ended, true)) CancelAll();
     if (lane.AllEnded()) return absl::OkStatus();
-    lane.AddFreeSlots(device_, payload_size_);
+    lane.AddFreeSlots(device_, payload_.bytes);
     lane.FollowCallers();
     if (absl::Status ran = lane.RunOnce(); !ran.ok()) {
       if (!reported) on_failure_(ran);

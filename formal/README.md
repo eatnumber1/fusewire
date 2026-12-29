@@ -71,6 +71,9 @@ them.
   slots of one queue at most. The real first number of slots is 32, not 1 or 2.
 - The start: `ring_server` begins when the kernel has the first slots of each
   queue. Nor a ring that fails, whose slots are leaked.
+- **The limit on the slots of a queue for zero copy**, 4095 where a buffer has 1
+  MiB. A request more waits until another is answered (`Lane::HasRoom`), so
+  `EveryRequestAnswered` does not hold beyond it.
 - **A cancelled operation that goes on.** The models assume that what is
   cancelled finishes. A system call that a thread of the pool has begun, or a
   part under `co::Shielded`, runs to its end first. While such a call blocks,

@@ -3,11 +3,9 @@
 
 // include-cleaner attributes struct iovec to this header, not <sys/uio.h>.
 #include <bits/types/struct_iovec.h>
-#include <liburing.h>
 #include <liburing/io_uring.h>
 #include <linux/fuse.h>
 
-#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cerrno>
@@ -25,26 +23,14 @@
 #include "bedrock/status.h"
 #include "bedrock/unforked_memory.h"
 #include "fusewire/fuse_device.h"
+#include "fusewire/payload_pool.h"
+#include "fusewire/ring_command.h"
 #include "ringwork/co.h"
 #include "ringwork/io.h"
+#include "ringwork/registered_buffer.h"
 
 namespace fusewire {
 namespace {
-
-// Makes `entry` the command `operation` of the FUSE device. `commit_id` names
-// the request that a reply is to.
-void PrepareCommand(co::RingEntry &entry, const bedrock::FileDescriptor &device,
-                    fuse_uring_cmd operation, uint16_t queue,
-                    uint64_t commit_id) {
-  io_uring_prep_rw(IORING_OP_URING_CMD, &entry.sqe, -1, nullptr, 0, 0);
-  entry.SetFd(device);
-  entry.sqe.cmd_op = operation;
-  fuse_uring_cmd_req request = {};
-  request.commit_id = commit_id;
-  request.qid = queue;
-  std::ranges::copy(std::as_bytes(bedrock::SpanOf(&request, 1)),
-                    entry.command().begin());
-}
 
 // Only a ring has these commands.
 int NoRing() { return -EOPNOTSUPP; }
@@ -60,19 +46,32 @@ RingSlot::RingSlot(const bedrock::FileDescriptor &device, uint16_t queue,
     : device_(device),
       queue_(queue),
       buffers_(std::make_unique<fuse_uring_req_header>()),
-      payload_(bedrock::UnforkedMemory::OfSize(payload_size)) {}
+      own_payload_(bedrock::UnforkedMemory::OfSize(payload_size)) {
+  if (own_payload_.ok()) payload_ = own_payload_->bytes();
+}
+
+RingSlot::RingSlot(const bedrock::FileDescriptor &device, uint16_t queue,
+                   PayloadPool &pool, uint16_t place)
+    : device_(device),
+      queue_(queue),
+      buffers_(std::make_unique<fuse_uring_req_header>()),
+      own_payload_(bedrock::UnforkedMemory()),
+      pool_(&pool),
+      place_(place) {}
 
 co::Co<absl::Status> RingSlot::Register() {
-  if (!payload_.ok()) co_return payload_.status();
-  std::span<char> payload = payload_->bytes();
+  if (!own_payload_.ok()) co_return own_payload_.status();
   // The kernel reads it when the entry is submitted.
   std::array<iovec, 2> buffers = {
       iovec{.iov_base = buffers_.get(), .iov_len = sizeof(*buffers_)},
-      iovec{.iov_base = payload.data(), .iov_len = payload.size()}};
+      iovec{.iov_base = payload_.data(), .iov_len = payload_.size()}};
   absl::StatusOr<int> registered = co_await co::OnRing(
       "FUSE_IO_URING_CMD_REGISTER",
       [&](co::RingEntry &entry) {
-        PrepareCommand(entry, device_, FUSE_IO_URING_CMD_REGISTER, queue_, 0);
+        fuse_uring_cmd_req request = {};
+        request.qid = queue_;
+        request.ent_zero_copy_buf_index = place_;
+        PrepareCommand(entry, device_, FUSE_IO_URING_CMD_REGISTER, request);
         entry.sqe.addr = reinterpret_cast<uintptr_t>(buffers.data());
         entry.sqe.len = buffers.size();
       },
@@ -138,12 +137,14 @@ co::Co<absl::Status> RingSlot::Commit(int error, size_t size) {
   static_assert(sizeof(start) == offsetof(fuse_out_header, unique));
   bedrock::Store(buffers_->in_out, start);
   buffers_->ring_ent_in_out.payload_sz = static_cast<uint32_t>(size);
-  uint64_t commit_id = buffers_->ring_ent_in_out.commit_id;
+  fuse_uring_cmd_req request = {};
+  request.commit_id = buffers_->ring_ent_in_out.commit_id;
+  request.qid = queue_;
   absl::StatusOr<int> committed = co_await co::OnRing(
       "FUSE_IO_URING_CMD_COMMIT_AND_FETCH",
       [&](co::RingEntry &entry) {
         PrepareCommand(entry, device_, FUSE_IO_URING_CMD_COMMIT_AND_FETCH,
-                       queue_, commit_id);
+                       request);
       },
       NoRing);
   if (!committed.ok()) co_return committed.status();
@@ -153,7 +154,25 @@ co::Co<absl::Status> RingSlot::Commit(int error, size_t size) {
 
 void RingSlot::TakeRequest() {
   header_ = bedrock::Load<fuse_in_header>(buffers_->in_out);
+  if (pool_ != nullptr) {
+    // A zero-copied read has no buffer, and says 0, which another request may
+    // have. So does any other request that has neither a payload nor one in its
+    // reply, so nothing is written there.
+    payload_ = zero_copy() && header_.opcode == FUSE_READ
+                   ? std::span<char>()
+                   : pool_->At(buffers_->ring_ent_in_out.offset);
+  }
   bedrock::KernelWrote(payload().data(), payload().size());
+}
+
+std::optional<co::syscalls::RegisteredBuffer> RingSlot::pages() const {
+  if (!zero_copy()) return std::nullopt;
+  // The read says how much it wants (fuse_read_in), and its pages have as much.
+  return co::syscalls::RegisteredBuffer{
+      .place = place_,
+      .size = header_.opcode == FUSE_READ
+                  ? bedrock::Load<fuse_read_in>(buffers_->op_in).size
+                  : buffers_->ring_ent_in_out.payload_sz};
 }
 
 absl::Status TakeWaitingRequest(const bedrock::FileDescriptor &device,

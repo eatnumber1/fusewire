@@ -10,12 +10,15 @@
 #include <optional>
 #include <span>
 
+#include "absl/base/nullability.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "bedrock/fd.h"
 #include "bedrock/unforked_memory.h"
 #include "fusewire/fuse_wire.h"
+#include "fusewire/payload_pool.h"
 #include "ringwork/co.h"
+#include "ringwork/registered_buffer.h"
 
 namespace fusewire {
 
@@ -85,6 +88,14 @@ class RequestServer : public SlotServer {
 
   // Whether one thread is to make all of these calls.
   virtual bool one_thread() const { return false; }
+
+  // Whether it can serve a request whose data is in the pages of a program
+  // (RingSlot::pages). The queues are then made for that where the kernel does
+  // it: Linux 7.3 and CAP_SYS_ADMIN. Each has then at most as many slots as
+  // PayloadPool has buffers, 4095 of 1 MiB, and no request more is served until
+  // one is answered. Data is copied as before where AnswerInit's size is not
+  // exact.
+  virtual bool zero_copy() const { return false; }
 };
 
 // Memory that the kernel puts one request at a time into and takes its reply
@@ -107,6 +118,12 @@ class RingSlot {
   // `payload_size` below the largest request or reply of the connection.
   RingSlot(const bedrock::FileDescriptor &device, uint16_t queue,
            size_t payload_size);
+  // The same for a queue that has `pool` (PayloadPool::GiveTo), which outlives
+  // this. For zero copy the kernel puts the pages of a request at `place` of
+  // the table of buffers of the ring that this is registered with. No other
+  // slot of the ring has that place, and the table is larger.
+  RingSlot(const bedrock::FileDescriptor &device, uint16_t queue,
+           PayloadPool &pool, uint16_t place);
   RingSlot(const RingSlot &) = delete;
   RingSlot &operator=(const RingSlot &) = delete;
   RingSlot(RingSlot &&) = delete;
@@ -153,19 +170,34 @@ class RingSlot {
   // The struct of the opcode. The kernel leaves an older request's bytes here
   // when the opcode has none, as FUSE_LOOKUP.
   std::span<const char> op_header() const { return buffers_->op_in; }
-  // All that follows it: names, or the data of a write.
+  // All that follows it: names, or the data of a write. Nothing for a write
+  // whose data is in `pages()`.
   std::span<const char> payload() const {
-    return payload_->bytes().first(buffers_->ring_ent_in_out.payload_sz);
+    return payload_.first(zero_copy() ? 0
+                                      : buffers_->ring_ent_in_out.payload_sz);
   }
 
-  // Where to write the reply. It is the memory of `payload()`.
-  std::span<char> reply_payload() { return payload_->bytes(); }
+  // Where to write the reply. It is the memory of `payload()`. Nothing for a
+  // read into `pages()`. In a queue that has a pool, a request that has no
+  // payload and gets none in its reply, such as an FSYNC, must leave this
+  // alone: it may be another request's.
+  std::span<char> reply_payload() { return payload_; }
+
+  // The pages of the program, or of the kernel's cache, that a FUSE_READ is to
+  // fill or that have the data of a FUSE_WRITE, until the reply. Only for this
+  // thread's ring. Empty if the request's payload is copied, as each is that is
+  // no read or write of a file opened with FOPEN_IO_URING_ZERO_COPY.
+  std::optional<co::syscalls::RegisteredBuffer> pages() const;
 
  private:
   // Sends the reply, whose header has `error`, 0 or a negative errno.
   co::Co<absl::Status> Commit(int error, size_t size);
   // Takes in the request that the kernel has written.
   void TakeRequest();
+  // Whether the kernel has not copied the data of the request.
+  bool zero_copy() const {
+    return (buffers_->ring_ent_in_out.flags & FUSE_URING_ENT_ZERO_COPY) != 0;
+  }
 
   const bedrock::FileDescriptor &device_;
   const uint16_t queue_;
@@ -173,8 +205,12 @@ class RingSlot {
   // from them (fs/fuse/dev_uring.c:copy_header_to_ring, Linux v6.18 and v7.3).
   const std::unique_ptr<fuse_uring_req_header> buffers_;
   // Its size is of address space, and memory comes with its use. Register
-  // returns the failure to make it.
-  absl::StatusOr<bedrock::UnforkedMemory> payload_;
+  // returns the failure to make it. None with a pool.
+  absl::StatusOr<bedrock::UnforkedMemory> own_payload_;
+  PayloadPool *absl_nullable pool_ = nullptr;
+  uint16_t place_ = 0;
+  // The memory for the payloads of the request and its reply.
+  std::span<char> payload_;
   fuse_in_header header_ = {};
   // Of the request that Serve has the server answer. Empty between requests.
   std::optional<co::CancelSource> serving_;

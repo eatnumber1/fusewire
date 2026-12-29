@@ -40,9 +40,11 @@
 #include <utility>
 #include <vector>
 
+#include "absl/base/log_severity.h"
 #include "absl/base/nullability.h"
 #include "absl/base/thread_annotations.h"
 #include "absl/container/btree_set.h"
+#include "absl/log/scoped_mock_log.h"
 #include "absl/status/status.h"
 #include "absl/status/status_macros.h"
 #include "absl/status/status_matchers.h"
@@ -66,6 +68,7 @@
 #include "bedrock/testonly/files.h"
 #include "bedrock/thread.h"
 #include "bedrock/unforked_memory.h"
+#include "bedrock/whole_file.h"
 #include "fusewire/connection.h"
 #include "fusewire/fuse_device.h"
 #include "fusewire/fuse_wire.h"
@@ -81,15 +84,20 @@
 #include "gtest/gtest.h"
 #include "ringwork/co.h"
 #include "ringwork/event.h"
+#include "ringwork/registered_buffer.h"
+#include "ringwork/syscalls.h"
 
 namespace fusewire {
 namespace {
 
 using ::absl_testing::IsOk;
 using ::absl_testing::IsOkAndHolds;
+using ::testing::_;
 using ::testing::AnyOf;
 using ::testing::Each;
 using ::testing::Eq;
+using ::testing::Ge;
+using ::testing::HasSubstr;
 using ::testing::IsEmpty;
 using ::testing::Lt;
 using ::testing::Not;
@@ -103,10 +111,18 @@ constexpr uint64_t kFile = 2;
 constexpr uint64_t kStuck = 3;
 constexpr uint64_t kKept = 4;
 constexpr uint64_t kStuckDirectory = 5;
+// One that asks for zero copy, and can be read and written.
+constexpr uint64_t kPages = 6;
 constexpr std::string_view kFileName = "file";
 constexpr std::string_view kStuckName = "stuck";
 constexpr std::string_view kKeptName = "kept";
 constexpr std::string_view kStuckDirectoryName = "directory";
+constexpr std::string_view kPagesName = "pages";
+// chosen: some pages of any architecture's, and a part of one.
+constexpr size_t kPagesSize = 200'005;
+// 32 pages of 4 KiB, which the kernel lets a request have if the reply to
+// FUSE_INIT names no number (fs/fuse/fuse_i.h: FUSE_DEFAULT_MAX_PAGES_PER_REQ).
+constexpr uint32_t kLargestRequest = 131'072;
 // chosen: longer than the test, in seconds.
 constexpr uint64_t kKeptFor = 3600;
 // What the names start with whose lookup waits so. There is no such file.
@@ -136,12 +152,22 @@ class TestFiles final : public RequestServer {
       bedrock::Store(slot.reply_payload(), poll);
       co_return sizeof(poll);
     }
+    if (slot.header().nodeid == kPages) {
+      if (slot.header().opcode == FUSE_OPEN) {
+        fuse_open_out opened = {};
+        opened.open_flags = FOPEN_IO_URING_ZERO_COPY;
+        bedrock::Store(slot.reply_payload(), opened);
+        co_return sizeof(opened);
+      }
+      if (slot.header().opcode == FUSE_READ) co_return (co_await Read(slot));
+      if (slot.header().opcode == FUSE_WRITE) co_return (co_await Write(slot));
+    }
     if (slot.header().opcode != FUSE_GETATTR) {
       co_return bedrock::ErrnoToStatus(ENOSYS, "stat and poll are served");
     }
     uint64_t node = slot.header().nodeid;
     if (IsStuck(node)) {
-      absl::Status waited = co_await never_.Wait();
+      absl::Status waited = co_await unstuck_.Wait();
       if (!waited.ok()) co_return waited;
     }
     bedrock::Store(slot.reply_payload(), AttributesOf(node));
@@ -183,8 +209,19 @@ class TestFiles final : public RequestServer {
   }
 
   bool one_thread() const override { return wants_one_thread; }
+  bool zero_copy() const override { return wants_zero_copy; }
   // For the next connection.
   bool wants_one_thread = false;
+  bool wants_zero_copy = false;
+  // The file that kPages reads and writes.
+  bedrock::FileDescriptor pages_file;
+  // How many reads and writes of it came since the last call: first those whose
+  // data was in pages, and then those whose data was copied.
+  std::pair<int, int> TakeReadsAndWrites()
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    absl::MutexLock lock(mutex_);
+    return std::exchange(reads_and_writes_, {});
+  }
 
   // Waits until a lookup blocks its thread.
   void WaitUntilBlocked() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
@@ -219,6 +256,8 @@ class TestFiles final : public RequestServer {
     };
     mutex_.Await(absl::Condition(&enough));
   }
+  // Lets those that wait until they are cancelled go on.
+  void Unstick() { unstuck_.Set(); }
   void WaitUntilStuckLookups(int count) ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
     absl::MutexLock lock(mutex_);
     auto enough = [&]() ABSL_SHARED_LOCKS_REQUIRED(mutex_) {
@@ -252,13 +291,45 @@ class TestFiles final : public RequestServer {
   }
 
  private:
+  co::Co<absl::StatusOr<size_t>> Read(RingSlot &slot)
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    auto read = bedrock::Load<fuse_read_in>(slot.op_header());
+    auto offset = static_cast<off_t>(read.offset);
+    std::optional<co::syscalls::RegisteredBuffer> pages = slot.pages();
+    CountReadOrWrite(pages.has_value());
+    if (pages.has_value()) {
+      co_return (co_await co::syscalls::pread(pages_file, *pages, offset));
+    }
+    co_return (co_await co::syscalls::pread(
+        pages_file, slot.reply_payload().data(), read.size, offset));
+  }
+  co::Co<absl::StatusOr<size_t>> Write(RingSlot &slot)
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    auto write = bedrock::Load<fuse_write_in>(slot.op_header());
+    auto offset = static_cast<off_t>(write.offset);
+    std::optional<co::syscalls::RegisteredBuffer> pages = slot.pages();
+    CountReadOrWrite(pages.has_value());
+    absl::StatusOr<size_t> size = 0;
+    if (pages.has_value()) {
+      size = co_await co::syscalls::pwrite(pages_file, *pages, offset);
+    } else {
+      size = co_await co::syscalls::pwrite(pages_file, slot.payload().data(),
+                                           slot.payload().size(), offset);
+    }
+    if (!size.ok()) co_return size.status();
+    fuse_write_out written = {};
+    written.size = static_cast<uint32_t>(*size);
+    bedrock::Store(slot.reply_payload(), written);
+    co_return sizeof(written);
+  }
   co::Co<absl::StatusOr<size_t>> Lookup(RingSlot &slot)
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
     // The name ends in a NUL.
     std::string_view name = slot.payload().data();
     if (name.starts_with(kStuckLookup)) {
       CountStuckLookup();
-      co_return (co_await never_.Wait());
+      absl::Status waited = co_await unstuck_.Wait();
+      if (!waited.ok()) co_return waited;
     }
     if (name.starts_with(kTogetherLookup)) {
       if (CountTogether() == kTogether) together_.Set();
@@ -283,6 +354,7 @@ class TestFiles final : public RequestServer {
     if (name == kFileName) return kFile;
     if (name == kStuckName) return kStuck;
     if (name == kStuckDirectoryName) return kStuckDirectory;
+    if (name == kPagesName) return kPages;
     return name == kKeptName ? kKept : 0;
   }
   static fuse_attr_out AttributesOf(uint64_t node) {
@@ -290,6 +362,7 @@ class TestFiles final : public RequestServer {
     attr.attr_valid = node == kKept ? kKeptFor : 0;
     attr.attr.ino = node;
     attr.attr.mode = TypeOf(node);
+    if (node == kPages) attr.attr.size = kPagesSize;
     return attr;
   }
   static bool IsStuck(uint64_t node) {
@@ -344,6 +417,10 @@ class TestFiles final : public RequestServer {
     absl::MutexLock lock(mutex_);
     ++works_ended_;
   }
+  void CountReadOrWrite(bool in_pages) ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    absl::MutexLock lock(mutex_);
+    ++(in_pages ? reads_and_writes_.first : reads_and_writes_.second);
+  }
   void CountStuckLookup() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
     absl::MutexLock lock(mutex_);
     ++stuck_lookups_;
@@ -353,7 +430,7 @@ class TestFiles final : public RequestServer {
     return ++together_count_;
   }
 
-  co::Event never_;
+  co::Event unstuck_;
   co::Event together_;
   co::Event work_fails_;
   absl::Mutex mutex_;
@@ -368,6 +445,7 @@ class TestFiles final : public RequestServer {
   uint64_t poll_handle_ ABSL_GUARDED_BY(mutex_) = 0;
   bool readable_ ABSL_GUARDED_BY(mutex_) = false;
   int together_count_ ABSL_GUARDED_BY(mutex_) = 0;
+  std::pair<int, int> reads_and_writes_ ABSL_GUARDED_BY(mutex_);
   int works_begun_ ABSL_GUARDED_BY(mutex_) = 0;
   int works_ended_ ABSL_GUARDED_BY(mutex_) = 0;
 };
@@ -457,6 +535,47 @@ class StatProgram {
   std::optional<bedrock::Thread> thread_;
 };
 
+// A program that writes `data` to the file `path` and reads it again, on a
+// thread of its own.
+class CopyProgram {
+ public:
+  CopyProgram(std::string path, std::string data)
+      : path_(std::move(path)), data_(std::move(data)) {}
+
+  absl::Status Start() {
+    ASSIGN_OR_RETURN(
+        bedrock::Thread thread,
+        bedrock::Thread::Start({.name = "program"}, [this] { read_ = Run(); }));
+    thread_.emplace(std::move(thread));
+    return absl::OkStatus();
+  }
+  // Waits for its end, and gives what it read.
+  absl::StatusOr<std::string> Read() {
+    thread_.reset();
+    return read_;
+  }
+
+ private:
+  absl::StatusOr<std::string> Run() {
+    {
+      ASSIGN_OR_RETURN(
+          bedrock::FileDescriptor file,
+          bedrock::BackingOpenat(bedrock::DirFd::kCwd, path_, O_WRONLY));
+      RETURN_IF_ERROR(
+          bedrock::BackingPwrite(file, data_.data(), data_.size(), 0).status());
+    }
+    // This asks the server for all of it again, for its open doesn't say that
+    // the kernel may keep any (FOPEN_KEEP_CACHE).
+    return bedrock::ReadFileToString(path_);
+  }
+
+  const std::string path_;
+  const std::string data_;
+  absl::StatusOr<std::string> read_;
+  // Last: it uses the members above.
+  std::optional<bedrock::Thread> thread_;
+};
+
 // A program that polls `file`, which outlives it, until that can be read, on a
 // thread of its own.
 class PollProgram {
@@ -489,6 +608,21 @@ absl::StatusOr<dcfs::InitChoice> GrantNothingMore(
     const dcfs::InitOffer &offer) {
   return dcfs::InitChoice{.grants = dcfs::InitGrants(offer), .limits = {}};
 }
+
+// The same, but a write may have `max_write` bytes. Keeps the flags that the
+// kernel offers.
+struct OfferSeen {
+  absl::StatusOr<dcfs::InitChoice> operator()(const dcfs::InitOffer &offer) {
+    flags = offer.flags;
+    return dcfs::InitChoice{.grants = dcfs::InitGrants(offer),
+                            .limits = {.max_write = max_write}};
+  }
+  // Whether the kernel can give a request's pages to the server.
+  bool HasPools() const { return (flags & FUSE_HAS_IO_URING_BUFPOOL) != 0; }
+
+  uint32_t max_write = 0;
+  uint64_t flags = 0;
+};
 
 class RingConnectionTest : public ::testing::Test {
  protected:
@@ -692,6 +826,81 @@ TEST_P(FailingWorkTest, EndsTheConnection) {
 // NOLINTNEXTLINE(modernize-type-traits): gtest macro code
 INSTANTIATE_TEST_SUITE_P(Errors, FailingWorkTest,
                          ::testing::Values(EUCLEAN, ECANCELED));
+
+// With the largest write as its parameter. Where that is smaller than a request
+// can be, the server doesn't know the size of the kernel's buffers, and copies.
+class LargestWriteTest : public RingConnectionTest,
+                         public ::testing::WithParamInterface<uint32_t> {};
+
+// No proof tried: what becomes of a page is the kernel's, and the proofs have
+// no stand-in for the ring.
+// NOLINTNEXTLINE(misc-override-with-different-visibility): gtest macro code
+TEST_P(LargestWriteTest, WithZeroCopyTheDataIsInPagesWhereTheKernelCan) {
+  ASSERT_NO_FATAL_FAILURE(EndConnection());
+  files_.wants_zero_copy = true;
+  std::string pages_path = ::testing::TempDir() + "/pages.XXXXXX";
+  ASSERT_OK_AND_ASSIGN(files_.pages_file,
+                       bedrock::syscalls::mkstemp(pages_path));
+  OfferSeen choose = {.max_write = GetParam()};
+  ASSERT_OK_AND_ASSIGN(connection_, Connection::Start(device_, mountpoint_,
+                                                      choose, files_, *pool_));
+  std::string data;
+  data.reserve(kPagesSize);
+  // chosen: a prime, so that no two pages are alike.
+  constexpr size_t kPeriod = 251;
+  while (data.size() < kPagesSize) {
+    data.push_back(static_cast<char>(data.size() % kPeriod));
+  }
+  CopyProgram program(Path(kPagesName), data);
+  ASSERT_THAT(program.Start(), IsOk());
+  EXPECT_THAT(program.Read(), IsOkAndHolds(Eq(data)));
+  auto [in_pages, copied] = files_.TakeReadsAndWrites();
+  bool can = choose.HasPools() && GetParam() == kLargestRequest;
+  EXPECT_THAT(can ? copied : in_pages, Eq(0));
+  EXPECT_THAT(can ? in_pages : copied, Ge(2));
+  // The other requests have their payloads in the pool, and a queue still gets
+  // a slot more for each that waits.
+  StatWhileOthersWait(kStuckName, plan_.back().cpu);
+}
+
+// NOLINTNEXTLINE(modernize-type-traits): gtest macro code
+INSTANTIATE_TEST_SUITE_P(Sizes, LargestWriteTest,
+                         ::testing::Values(kLargestRequest, 0));
+
+// A pool of buffers of 64 MiB has 63, for the kernel takes less than 4 GiB.
+// Once in a process, as the warning comes only once.
+// No proof tried: crux-llvm runs no coroutine and no kernel.
+TEST_F(RingConnectionTest, AQueueWithoutRoomServesOnceARequestHasEnded) {
+  ASSERT_NO_FATAL_FAILURE(EndConnection());
+  files_.wants_zero_copy = true;
+  constexpr uint32_t kBuffer = 67'108'864;
+  constexpr int kBuffers = 63;
+  OfferSeen choose = {.max_write = kBuffer};
+  absl::ScopedMockLog log(absl::MockLogDefault::kIgnoreUnexpected);
+  absl::Notification full;
+  EXPECT_CALL(
+      log, Log(absl::LogSeverity::kWarning, _, HasSubstr("it can't have more")))
+      .WillRepeatedly([&full] { full.Notify(); });
+  log.StartCapturingLogs();
+  ASSERT_OK_AND_ASSIGN(connection_, Connection::Start(device_, mountpoint_,
+                                                      choose, files_, *pool_));
+  cpu_set_t cpu = OnlyCpu(plan_.front().cpu);
+  std::vector<std::unique_ptr<StatProgram>> stuck;
+  for (int i = 0; i < kBuffers; ++i) {
+    stuck.push_back(
+        std::make_unique<StatProgram>(Path(absl::StrCat(kStuckLookup, i))));
+    ASSERT_THAT(stuck.back()->Start(signal_, cpu), IsOk());
+  }
+  files_.WaitUntilStuckLookups(kBuffers);
+  if (choose.HasPools()) full.WaitForNotification();
+  StatProgram program(Path(kFileName));
+  ASSERT_THAT(program.Start(signal_, cpu), IsOk());
+  files_.Unstick();
+  EXPECT_EQ(program.Errno(), 0);
+  for (const std::unique_ptr<StatProgram> &each : stuck) {
+    EXPECT_EQ(each->Errno(), ENOENT);
+  }
+}
 
 // No proof tried: crux-llvm runs no coroutine and no kernel.
 TEST_F(RingConnectionTest, TheEndWaitsForTheServersWork) {
