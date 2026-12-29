@@ -4,6 +4,7 @@
 # package ships it. The tests that mount it are in //examples/loopback/guest,
 # whose rules come from a dev dependency, so another module cannot load that
 # package.
+load("@bedrock//bedrock/testonly:instruction_counts_test.bzl", "instruction_counts_test")
 load("@bedrock//tools:style_checks.bzl", "style_findings_here")
 load("@bedrock//tools/bounded:bounded_work.bzl", "bounded_work_test")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
@@ -168,6 +169,38 @@ cc_test(
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@googletest//:gtest",
         "@googletest//:gtest_main",
+    ],
+)
+
+instruction_counts_test(
+    name = "instruction_counts_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["instruction_counts_test.cc"],
+    pins = "instruction_counts.txt",
+    # BuildBuddy's executors have no io_uring: ENOSYS.
+    tags = ["no-remote-exec"],
+    deps = [
+        ":file_system",
+        "//fusewire:file_system",
+        "//fusewire:fuse_wire",
+        "//fusewire:transfer",
+        "@absl//absl/base:core_headers",
+        "@absl//absl/base:nullability",
+        "@absl//absl/log:check",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:cpu_set",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock:syscalls_process",
+        "@bedrock//bedrock:whole_file",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+        "@ringwork//ringwork:co",
+        "@ringwork//ringwork:ring",
+        "@ringwork//ringwork/testonly:fake_io",
     ],
 )
 
