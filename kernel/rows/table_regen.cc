@@ -19,9 +19,9 @@
 #include "absl/status/status_macros.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_format.h"
-#include "bedrock/environment.h"
 #include "bedrock/span_of.h"
 #include "bedrock/status.h"
+#include "bedrock/syscalls.h"
 #include "bedrock/testonly/files.h"
 #include "kernel/extract/table.h"
 
@@ -65,9 +65,9 @@ absl::Status Regenerate(std::span<const std::string> arguments) {
   }
   auto count = static_cast<size_t>(std::distance(arguments.begin(), rest));
   std::span<const std::string> rows_files = arguments.first(count);
-  ASSIGN_OR_RETURN(auto environment, ReadEnvironment());
-  auto workspace = environment.find("BUILD_WORKSPACE_DIRECTORY");
-  if (workspace == environment.end() || workspace->second.empty()) {
+  std::string workspace =
+      bedrock::syscalls::getenv("BUILD_WORKSPACE_DIRECTORY").value_or("");
+  if (workspace.empty()) {
     return bedrock::FailedPreconditionErrorBuilder()
            << "run it with `bazel run`";
   }
@@ -76,7 +76,7 @@ absl::Status Regenerate(std::span<const std::string> arguments) {
     ASSIGN_OR_RETURN(std::string text, ReadFileToString(path));
     texts.push_back(std::move(text));
   }
-  std::string directory = absl::StrCat(workspace->second, "/kernel/extract/");
+  std::string directory = absl::StrCat(workspace, "/kernel/extract/");
   RETURN_IF_ERROR(
       Rewrite(absl::StrCat(directory, "table.txt"), texts, RowKind::kTable));
   RETURN_IF_ERROR(Rewrite(absl::StrCat(directory, "reply_conditions.txt"),

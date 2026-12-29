@@ -14,8 +14,8 @@
 #include "absl/status/status_macros.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_format.h"
-#include "bedrock/environment.h"
 #include "bedrock/status.h"
+#include "bedrock/syscalls.h"
 #include "bedrock/testonly/files.h"
 #include "kernel/observed/observed.h"
 
@@ -28,20 +28,20 @@ constexpr std::string_view kTargets[] = {
 constexpr std::string_view kTable = "kernel/observed/observed_shapes.txt";
 
 absl::Status Regenerate() {
-  ASSIGN_OR_RETURN(auto environment, ReadEnvironment());
-  auto workspace = environment.find("BUILD_WORKSPACE_DIRECTORY");
-  if (workspace == environment.end() || workspace->second.empty()) {
+  std::string workspace =
+      bedrock::syscalls::getenv("BUILD_WORKSPACE_DIRECTORY").value_or("");
+  if (workspace.empty()) {
     return FailedPreconditionErrorBuilder() << "run it with `bazel run`";
   }
   std::vector<std::string> logs;
   for (std::string_view target : kTargets) {
-    ASSIGN_OR_RETURN(std::string log,
-                     ReadFileToString(absl::StrCat(
-                         workspace->second, "/bazel-testlogs/kernel/facts/",
-                         target, "/test.log")));
+    ASSIGN_OR_RETURN(
+        std::string log,
+        ReadFileToString(absl::StrCat(
+            workspace, "/bazel-testlogs/kernel/facts/", target, "/test.log")));
     logs.push_back(std::move(log));
   }
-  std::string path = absl::StrCat(workspace->second, "/", kTable);
+  std::string path = absl::StrCat(workspace, "/", kTable);
   ASSIGN_OR_RETURN(std::string old, ReadFileToString(path));
   ASSIGN_OR_RETURN(std::string table, RegeneratedTable(logs, old));
   return WriteStringToFile(path, table);

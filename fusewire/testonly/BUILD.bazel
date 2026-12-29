@@ -75,9 +75,7 @@ cc_library(
     hdrs = ["test_environment.h"],
     visibility = ["//visibility:public"],
     deps = [
-        "@absl//absl/container:flat_hash_map",
-        "@absl//absl/status:statusor",
-        "@bedrock//bedrock:environment",
+        "@bedrock//bedrock:syscalls",
         "@googletest//:gtest",
     ],
 )
@@ -89,10 +87,6 @@ cc_test(
     srcs = ["test_environment_test.cc"],
     deps = [
         ":test_environment",
-        "@absl//absl/container:flat_hash_map",
-        "@absl//absl/status",
-        "@absl//absl/status:status_matchers",
-        "@absl//absl/status:statusor",
         "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
