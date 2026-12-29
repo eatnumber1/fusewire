@@ -701,28 +701,36 @@ buffers. The server has its backing file read into them or written from them
 (`IORING_OP_READ_FIXED`, `IORING_OP_WRITE_FIXED`), and sees no byte. Each
 request says whether it is one of these (`FUSE_URING_ENT_ZERO_COPY`).
 
-**When.** The file system has the methods below, the kernel makes a queue for
-zero copy when it is asked to, which takes Linux 7.3 and `CAP_SYS_ADMIN`, and
-the server can reserve the addresses that "The payloads" speaks of. The largest
-write must also be no smaller than the pages of a request: the kernel cuts the
-pool into buffers of its own size, and only then does the server know it. Else
-everything is copied, and a line of the log says why. Nobody configures it. The
-server asks before a queue gets its slots, because one that is made for zero
-copy takes no slot without a pool.
+**When.** The file system takes transfers, as below, the kernel makes a queue
+for zero copy when it is asked to, which takes Linux 7.3 and `CAP_SYS_ADMIN`,
+and the server can reserve the addresses that "The payloads" speaks of. The
+largest write must also be no smaller than the pages of a request: the kernel
+cuts the pool into buffers of its own size, and only then does the server know
+it. Else everything is copied, and a line of the log says why. Nobody configures
+it. The server asks before a queue gets its slots, because one that is made for
+zero copy takes no slot without a pool.
 
-**The interface.** Two methods that a file system may have beside `Read` and
-`Write`, which it still needs for files that it does not open this way:
+**The interface.** `Read` and `Write` have two forms, and nothing else names
+zero copy (russ, 2026-12-29: "can we make the filesystem API simply have a
+data-providing and tag-providing form? If you use the tag-providing form it uses
+zerocopy"). A file system that makes its data, or looks at it, takes the data.
+One whose data is in files takes a transfer, and says which file:
 
-    co::Co<absl::StatusOr<size_t>> ReadPages(
+    co::Co<absl::StatusOr<size_t>> Read(
         const Header &, OpenFile &, const dcfs::ReadRequest &,
-        co::syscalls::RegisteredBuffer pages);
-    co::Co<absl::StatusOr<uint32_t>> WritePages(
+        fusewire::ReadTransfer out);  // co_await out.ReadFrom(file, offset)
+    co::Co<absl::StatusOr<uint32_t>> Write(
         const Header &, OpenFile &, const dcfs::WriteRequest &,
-        co::syscalls::RegisteredBuffer pages);
+        fusewire::WriteTransfer data);  // co_await data.WriteTo(file, offset)
 
-`Opened::zero_copy` asks for it for one file. `pages` is only a place in the
-ring's table, good until the coroutine ends, and only on its own thread's ring:
-the pool cannot use it. ringwork has a `pread` and a `pwrite` that take one.
+It never sees whether the data was copied. fusewire asks for zero copy at each
+open that gives a file transfers and names no backing file. A file system may
+have both forms, and then says at each open which of them the file gets
+(`Opened::by_transfer`): the kernel wants to know there, and for reads and
+writes together (russ, 2026-12-29: "let's keep it visible to the filesystem so
+it can choose per file what to do"). A transfer is good until the method ends,
+and only on its thread: pages are a place in the table of that thread's ring, so
+the pool cannot use them.
 
 **The payloads.** The kernel does this only for a queue whose slots share one
 pool of buffers. A request with a payload that is still copied, which is almost
@@ -751,8 +759,7 @@ are then never more slots than buffers, so a request that has a slot has a
 buffer too. More requests than that wait until one of them ends, and the log
 says so once. A thread with more queues than have room for their first slots
 copies for the rest. Without zero copy there is no such limit, so a file system
-whose requests wait for each other in such numbers must not have the two
-methods.
+whose requests wait for each other in such numbers must not take payloads.
 
 **What it may cost.** The kernel allocates a list of the pages for each such
 request, and takes them back at the reply. For 4 KiB that can be more than the

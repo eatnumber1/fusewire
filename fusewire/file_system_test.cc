@@ -44,11 +44,11 @@
 #include "fusewire/replies.h"
 #include "fusewire/ring_slot.h"
 #include "fusewire/testonly/fake_queue.h"
+#include "fusewire/transfer.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "ringwork/co.h"
 #include "ringwork/event.h"
-#include "ringwork/registered_buffer.h"
 #include "ringwork/status_macros.h"
 #include "ringwork/turns.h"
 
@@ -356,23 +356,6 @@ class FakeFileSystem final {
     std::ranges::copy(data, out.begin());
     co_return read_size;
   }
-  co::Co<absl::StatusOr<size_t>> ReadPages(
-      const Header &, OpenFile &file, const dcfs::ReadRequest &,
-      co::syscalls::RegisteredBuffer pages) {
-    absl::Status called =
-        Called("ReadPages", {Name(&file), absl::StrCat(pages.size, " bytes")});
-    if (!called.ok()) co_return called;
-    co_return read_size;
-  }
-  co::Co<absl::StatusOr<uint32_t>> WritePages(
-      const Header &, OpenFile &file, const dcfs::WriteRequest &request,
-      co::syscalls::RegisteredBuffer pages) {
-    absl::Status called = Called(
-        "WritePages",
-        {Name(&file), absl::StrCat(pages.size, " bytes at ", request.offset)});
-    if (!called.ok()) co_return called;
-    co_return uint32_t{kCount};
-  }
   co::Generator<DirEntry> Readdir(const Header &, OpenFile &file,
                                   const dcfs::ReaddirRequest &) {
     absl::Status called = Called("Readdir", {Name(&file)});
@@ -433,8 +416,7 @@ class FakeFileSystem final {
                        .no_flush = true,
                        .direct_io = true,
                        .parallel_direct_writes = true,
-                       .keep_listing = true,
-                       .zero_copy = true};
+                       .keep_listing = true};
     if (!gives_null) open.file = std::make_unique<FakeFile>(++files);
     return open;
   }
@@ -478,7 +460,6 @@ dcfs::OpenReply OpenOf(uint64_t handle) {
           .no_flush = true,
           .direct_io = true,
           .parallel_direct_writes = true,
-          .zero_copy = true,
           .keep_listing = true};
 }
 std::string OpenBytes(uint64_t handle) {
@@ -1252,48 +1233,6 @@ TEST_F(FileSystemTest, ReadGivesWhatItReadAndNoMoreThanAsked) {
   EXPECT_THAT(Error(), Eq(EBADF));
 }
 
-// No proof tried, here and below: these are coroutines over ringwork and
-// liburing, and the proofs have no stand-ins for those.
-TEST_F(FileSystemTest, AReadIntoPagesGivesOnlyHowMuchItRead) {
-  // chosen: more than what is read.
-  constexpr uint32_t kSize = kCount + 1;
-  auto read = [this](uint64_t file, size_t size) {
-    queue_.SendPages(FUSE_READ, ReadHeader(file, size), /*size=*/0,
-                     /*offset=*/0);
-    return Error();
-  };
-  files_.read_size = kCount;
-  EXPECT_THAT(read(first_file_, kSize), Eq(0));
-  EXPECT_THAT(queue_.reply_header().len, Eq(sizeof(fuse_out_header) + kCount));
-  EXPECT_THAT(files_.calls,
-              ElementsAre(absl::StrCat("ReadPages file 1 ", kSize, " bytes")));
-
-  EXPECT_THAT(read(first_file_, kCount - 1), Eq(EIO));
-  EXPECT_THAT(read(kNone, kSize), Eq(EBADF));
-  files_.status = bedrock::ErrnoToStatus(ENOSPC, "read");
-  EXPECT_THAT(read(first_file_, kSize), Eq(ENOSPC));
-}
-
-// No proof tried: see above.
-TEST_F(FileSystemTest, AWriteFromPagesGivesHowMuchItWrote) {
-  // chosen: more than what is written, and an offset that is neither.
-  constexpr uint32_t kSize = kCount + 1;
-  constexpr uint64_t kOffset = kCount + 2;
-  fuse_write_in in = {};
-  in.fh = first_file_;
-  in.size = kSize;
-  in.offset = kOffset;
-  queue_.SendPages(FUSE_WRITE, Raw(in), kSize, /*offset=*/0);
-  EXPECT_THAT(Error(), Eq(0));
-  EXPECT_THAT(queue_.reply(), Eq(Text(dcfs::EncodeWritten(kCount))));
-  EXPECT_THAT(files_.calls,
-              ElementsAre(absl::StrCat("WritePages file 1 ", kSize,
-                                       " bytes at ", kOffset)));
-  // The kernel's two sizes differ.
-  queue_.SendPages(FUSE_WRITE, Raw(in), kSize + 1, /*offset=*/0);
-  EXPECT_THAT(Error(), Eq(EIO));
-}
-
 TEST_F(FileSystemTest, AnAttributeIsGivenByTheSizeAskedFor) {
   Send(FUSE_GETXATTR, GetxattrHeader(0), Name("n"));
   EXPECT_THAT(queue_.reply(), Eq(Text(dcfs::EncodeXattrSize(kText.size()))));
@@ -1519,13 +1458,201 @@ struct OpenableFiles : LeastFiles {
 
 static_assert(ServesOnly<OpenableFiles>({"Lookup", "Getattr", "Open"}));
 
-// No proof tried: a proof of a constant would repeat it.
-TEST(FileSystemServerTest, ZeroCopyIsForAFileSystemWithMethodsForPages) {
+// Has the data of its files in other files, as far as it says.
+struct TransferFiles : LeastFiles {
+  co::Co<absl::StatusOr<FakeOpened>> Open(const Header &, FakeNode &,
+                                          const dcfs::OpenRequest &) const {
+    co_return FakeOpened{.file = std::make_unique<FakeFile>(1),
+                         .backing_id = backing_id,
+                         .by_transfer = by_transfer};
+  }
+  co::Co<absl::StatusOr<size_t>> Read(const Header &, FakeFile &,
+                                      const dcfs::ReadRequest &request,
+                                      ReadTransfer out) {
+    calls.push_back(absl::StrCat("Read ", out.size(), " at ", request.offset));
+    if (!status.ok()) co_return status;
+    co_return size_t{kCount};
+  }
+  co::Co<absl::StatusOr<uint32_t>> Write(const Header &, FakeFile &,
+                                         const dcfs::WriteRequest &request,
+                                         WriteTransfer data) {
+    calls.push_back(absl::StrCat("Write ", data.size(), " at ", request.offset,
+                                 ", ", request.data.size(), " to be seen"));
+    if (!status.ok()) co_return status;
+    co_return uint32_t{kCount};
+  }
+
+  std::optional<int32_t> backing_id = std::nullopt;
+  // Counts only for a file system with both forms.
+  bool by_transfer = false;
+  absl::Status status = absl::OkStatus();
+  std::vector<std::string> calls;
+};
+static_assert(ServesOnly<TransferFiles>({"Lookup", "Getattr", "Open",
+                                         "ReadTransfer", "WriteTransfer"}));
+// The kernel would ask for its writes by transfer too.
+struct HalfTransferFiles : TransferFiles {
+  [[maybe_unused]] static co::Co<absl::StatusOr<uint32_t>> Write(
+      const Header &, FakeFile &, const dcfs::WriteRequest &);
+};
+static_assert(!FileSystem<HalfTransferFiles>);
+
+// Has files of either kind.
+struct MixedFiles : TransferFiles {
+  using TransferFiles::Read;
+  using TransferFiles::Write;
+
+  co::Co<absl::StatusOr<size_t>> Read(const Header &, FakeFile &,
+                                      const dcfs::ReadRequest &,
+                                      std::span<char> out) {
+    calls.emplace_back("Read data");
+    co_return out.size();
+  }
+  co::Co<absl::StatusOr<uint32_t>> Write(const Header &, FakeFile &,
+                                         const dcfs::WriteRequest &request) {
+    calls.push_back(absl::StrCat("Write ", Text(request.data)));
+    co_return uint32_t{1};
+  }
+};
+static_assert(ServesOnly<MixedFiles>({"Lookup", "Getattr", "Open", "Read",
+                                      "ReadTransfer", "Write",
+                                      "WriteTransfer"}));
+
+// The parameter: whether the kernel leaves the data in pages.
+class TransferTest : public ::testing::TestWithParam<bool> {
+ protected:
+  void SetUp() override {
+    // Any file: nothing reads it.
+    std::string path = ::testing::TempDir() + "/passed.XXXXXX";
+    ASSERT_OK_AND_ASSIGN(device_, bedrock::syscalls::mkstemp(path));
+    serving_.Start();
+    fuse_open_out opened = Open();
+    ASSERT_THAT(opened.open_flags, Eq(FOPEN_IO_URING_ZERO_COPY));
+    file_ = opened.fh;
+  }
+
+  fuse_open_out Open() {
+    queue_.Send(FUSE_OPEN, kUnique, Raw(fuse_open_in{}), "", FUSE_ROOT_ID);
+    std::array<char, sizeof(fuse_open_out)> opened = {};
+    std::ranges::copy(queue_.reply().substr(0, opened.size()), opened.begin());
+    return std::bit_cast<fuse_open_out>(opened);
+  }
+  // The errno of a request with `size` bytes of data for the server.
+  int Send(uint32_t opcode, std::string_view op_header, uint32_t size) {
+    if (GetParam()) {
+      queue_.SendPages(opcode, op_header, size, /*offset=*/0);
+    } else {
+      queue_.Send(opcode, kUnique, op_header, std::string(size, 'd'), kNode);
+    }
+    return -queue_.reply_header().error;
+  }
+
+  bedrock::FileDescriptor device_;
+  FakeQueue queue_;
+  TransferFiles files_;
+  FakeNode root_{FUSE_ROOT_ID};
+  FileSystemServer<TransferFiles> server_{files_, root_};
+  RingSlot slot_{device_, 0, kPayloadSize};
+  co::Request<absl::Status> serving_{queue_, slot_.Serve(server_)};
+  uint64_t file_ = kNone;
+};
+// NOLINTNEXTLINE(modernize-type-traits): gtest macro code
+INSTANTIATE_TEST_SUITE_P(Places, TransferTest, ::testing::Bool());
+
+// No proof tried, here and below: these are coroutines over ringwork and
+// liburing, and the proofs have no stand-ins for those.
+// NOLINTNEXTLINE(misc-override-with-different-visibility): gtest macro code
+TEST_P(TransferTest, AReadGivesOnlyHowMuchItRead) {
+  // chosen: more than what is read.
+  constexpr uint32_t kSize = kCount + 1;
+  auto read = [this](uint64_t file, size_t size) {
+    return Send(FUSE_READ, ReadHeader(file, size), /*size=*/0);
+  };
+  EXPECT_THAT(read(file_, kSize), Eq(0));
+  EXPECT_THAT(queue_.reply_header().len, Eq(sizeof(fuse_out_header) + kCount));
+  EXPECT_THAT(files_.calls, ElementsAre(absl::StrCat("Read ", kSize, " at 0")));
+
+  EXPECT_THAT(read(file_, kCount - 1), Eq(EIO));
+  EXPECT_THAT(read(kNone, kSize), Eq(EBADF));
+  files_.status = bedrock::ErrnoToStatus(ENOSPC, "read");
+  EXPECT_THAT(read(file_, kSize), Eq(ENOSPC));
+}
+
+// No proof tried: see above.
+// NOLINTNEXTLINE(misc-override-with-different-visibility): gtest macro code
+TEST_P(TransferTest, AWriteGivesHowMuchItWrote) {
+  // chosen: more than what is written, and an offset that is neither.
+  constexpr uint32_t kSize = kCount + 1;
+  constexpr uint64_t kOffset = kCount + 2;
+  fuse_write_in in = {};
+  in.fh = file_;
+  in.size = kSize;
+  in.offset = kOffset;
+  EXPECT_THAT(Send(FUSE_WRITE, Raw(in), kSize), Eq(0));
+  EXPECT_THAT(queue_.reply(), Eq(Text(dcfs::EncodeWritten(kCount))));
+  EXPECT_THAT(files_.calls,
+              ElementsAre(absl::StrCat("Write ", kSize, " at ", kOffset,
+                                       ", 0 to be seen")));
+  // The kernel's two sizes differ.
+  EXPECT_THAT(Send(FUSE_WRITE, Raw(in), kSize + 1), Eq(EIO));
+  in.fh = kNone;
+  EXPECT_THAT(Send(FUSE_WRITE, Raw(in), kSize), Eq(EBADF));
+}
+
+// No proof tried: see above.
+TEST(MixedFilesTest, AnOpenPicksTheFormForItsFile) {
+  FakeQueue queue;
+  MixedFiles files;
   FakeNode root(FUSE_ROOT_ID);
-  LeastFiles least;
-  EXPECT_FALSE(FileSystemServer(least, root).zero_copy());
+  FileSystemServer<MixedFiles> server(files, root);
+  // Any file: nothing reads it.
+  std::string path = ::testing::TempDir() + "/mixed.XXXXXX";
+  ASSERT_OK_AND_ASSIGN(bedrock::FileDescriptor device,
+                       bedrock::syscalls::mkstemp(path));
+  RingSlot slot(device, 0, kPayloadSize);
+  co::Request<absl::Status> serving(queue, slot.Serve(server));
+  serving.Start();
+  auto open_read_and_write = [&](bool by_transfer) {
+    files.by_transfer = by_transfer;
+    queue.Send(FUSE_OPEN, kUnique, Raw(fuse_open_in{}), "", FUSE_ROOT_ID);
+    std::array<char, sizeof(fuse_open_out)> bytes = {};
+    std::ranges::copy(queue.reply().substr(0, bytes.size()), bytes.begin());
+    auto opened = std::bit_cast<fuse_open_out>(bytes);
+    queue.Send(FUSE_READ, kUnique, ReadHeader(opened.fh, 1), "", kNode);
+    fuse_write_in in = {};
+    in.fh = opened.fh;
+    in.size = 1;
+    queue.Send(FUSE_WRITE, kUnique, Raw(in), "d", kNode);
+    return opened;
+  };
+  EXPECT_THAT(open_read_and_write(/*by_transfer=*/false).open_flags, Eq(0));
+  EXPECT_THAT(files.calls, ElementsAre("Read data", "Write d"));
+  files.calls.clear();
+  fuse_open_out opened = open_read_and_write(/*by_transfer=*/true);
+  EXPECT_THAT(opened.open_flags, Eq(FOPEN_IO_URING_ZERO_COPY));
+  EXPECT_THAT(files.calls,
+              ElementsAre("Read 1 at 0", "Write 1 at 0, 0 to be seen"));
+  fuse_release_in release = {};
+  release.fh = opened.fh;
+  queue.Send(FUSE_RELEASE, kUnique, Raw(release), "", kNode);
+  EXPECT_THAT(queue.reply_header().error, Eq(0));
+  queue.Send(FUSE_READ, kUnique, ReadHeader(opened.fh, 1), "", kNode);
+  EXPECT_THAT(queue.reply_header().error, Eq(-EBADF));
+
+  // The kernel refuses an open that asks for both
+  // (fs/fuse/iomode.c:fuse_file_passthrough_open, Linux v7.3).
+  files.backing_id = kCount;
+  EXPECT_THAT(open_read_and_write(/*by_transfer=*/true).open_flags,
+              Eq(FOPEN_PASSTHROUGH));
+}
+
+// No proof tried: a proof of a constant would repeat it.
+TEST(FileSystemServerTest, ZeroCopyIsForAFileSystemThatTakesTransfers) {
+  FakeNode root(FUSE_ROOT_ID);
   FakeFileSystem all;
-  EXPECT_TRUE(FileSystemServer(all, root).zero_copy());
+  EXPECT_FALSE(FileSystemServer(all, root).zero_copy());
+  TransferFiles transfers;
+  EXPECT_TRUE(FileSystemServer(transfers, root).zero_copy());
 }
 
 // No proof tried: a proof of a constant would repeat it.

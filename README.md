@@ -34,6 +34,7 @@ as they are, and what is missing.
 | `ring_threads` | Which threads a server has, one for each CPU, and which queues of the kernel each serves |
 | `ring_slot` | The memory of one request at a time, and the commands that hand it to the kernel and back |
 | `payload_pool` | The memory that all slots of a queue share for zero copy, and the commands that make such a queue |
+| `transfer` | The data of a read or a write on its way between the program and a file, which a file system directs and never sees |
 | `ring_command` | How a command of FUSE over io_uring is written |
 | `device_messages` | The forgets and interrupts, which come through `/dev/fuse` even when a ring gets the requests |
 | `connection_end` | Ends a connection that a ring serves, on a signal |

@@ -14,7 +14,6 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
-#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -28,8 +27,8 @@
 #include "fusewire/file_system.h"
 #include "fusewire/fuse_wire.h"
 #include "fusewire/init_choice.h"
+#include "fusewire/transfer.h"
 #include "ringwork/co.h"
-#include "ringwork/registered_buffer.h"
 
 namespace loopback {
 
@@ -134,18 +133,13 @@ class Loopback final {
   co::Co<absl::StatusOr<Created>> Tmpfile(const Header &header,
                                           SourceNode &parent,
                                           const dcfs::TmpfileRequest &request);
-  [[clang::coro_wrapper]] static co::Co<absl::StatusOr<size_t>> Read(
-      const Header &header, SourceFile &file, const dcfs::ReadRequest &request,
-      std::span<char> out);
-  [[clang::coro_wrapper]] static co::Co<absl::StatusOr<size_t>> ReadPages(
-      const Header &header, SourceFile &file, const dcfs::ReadRequest &request,
-      co::syscalls::RegisteredBuffer pages);
-  [[clang::coro_wrapper]] static co::Co<absl::StatusOr<uint32_t>> Write(
-      const Header &header, SourceFile &file,
-      const dcfs::WriteRequest &request);
-  [[clang::coro_wrapper]] static co::Co<absl::StatusOr<uint32_t>> WritePages(
+  static co::Co<absl::StatusOr<size_t>> Read(const Header &header,
+                                             SourceFile &file,
+                                             const dcfs::ReadRequest &request,
+                                             fusewire::ReadTransfer out);
+  static co::Co<absl::StatusOr<uint32_t>> Write(
       const Header &header, SourceFile &file, const dcfs::WriteRequest &request,
-      co::syscalls::RegisteredBuffer pages);
+      fusewire::WriteTransfer data);
   static co::Co<absl::StatusOr<uint64_t>> CopyFileRange(
       const Header &header, SourceFile &from, SourceFile &to,
       const dcfs::CopyFileRangeRequest &request);
@@ -187,13 +181,13 @@ class Loopback final {
 // kernel takes every file to be ready at all times, which a regular file and a
 // directory are, and serves every other kind itself.
 static_assert(fusewire::ServesOnly<Loopback>(
-    {"Lookup",     "LookupId",      "Mknod",    "Mkdir",       "Symlink",
-     "Link",       "Unlink",        "Rmdir",    "Rename",      "Getattr",
-     "Statx",      "Setattr",       "Readlink", "Statfs",      "Syncfs",
-     "Getxattr",   "Listxattr",     "Setxattr", "Removexattr", "Open",
-     "Create",     "Tmpfile",       "Read",     "Write",       "ReadPages",
-     "WritePages", "CopyFileRange", "Lseek",    "Fallocate",   "Fsync",
-     "Release",    "Opendir",       "Readdir",  "Fsyncdir",    "Releasedir"}));
+    {"Lookup",   "LookupId",  "Mknod",        "Mkdir",         "Symlink",
+     "Link",     "Unlink",    "Rmdir",        "Rename",        "Getattr",
+     "Statx",    "Setattr",   "Readlink",     "Statfs",        "Syncfs",
+     "Getxattr", "Listxattr", "Setxattr",     "Removexattr",   "Open",
+     "Create",   "Tmpfile",   "ReadTransfer", "WriteTransfer", "CopyFileRange",
+     "Lseek",    "Fallocate", "Fsync",        "Release",       "Opendir",
+     "Readdir",  "Fsyncdir",  "Releasedir"}));
 
 }  // namespace loopback
 

@@ -27,8 +27,8 @@
 #include "absl/time/time.h"
 #include "fusewire/fuse_wire.h"
 #include "fusewire/node_ref.h"
+#include "fusewire/transfer.h"
 #include "ringwork/co.h"
-#include "ringwork/registered_buffer.h"
 
 namespace fusewire {
 
@@ -73,11 +73,9 @@ struct Opened {
   bool direct_io = false;
   bool parallel_direct_writes = false;
   bool keep_listing = false;
-  // For a file system with ReadPages and WritePages, which then get those reads
-  // and writes of this open whose data the kernel need not copy. Read and Write
-  // still get the others: all of them before Linux 7.3 or without
-  // CAP_SYS_ADMIN.
-  bool zero_copy = false;
+  // Only for a file system with both forms of Read and Write: whether this file
+  // gets those with a transfer.
+  bool by_transfer = false;
 };
 
 // A file that is new, and open.
@@ -335,46 +333,56 @@ concept HasTmpfile = requires(Call<F, dcfs::TmpfileRequest> call) {
     call.files.Tmpfile(call.header, call.node, call.request)
   } -> std::same_as<CreatedReply<F>>;
 };
-// Reads into `out`, which the kernel takes the data from, and gives how many
-// bytes: fewer than `out` has only at the file's end. Without it: EINVAL.
+// Read and Write have two forms, and a file system chooses by what it has.
+//
+// If it makes the data, or looks at it, it takes the data: Read fills `out`,
+// and Write finds it in `request.data`. If the data is in files of its own, it
+// takes a transfer, which it directs to or from those files
+// (fusewire/transfer.h). `request.data` is then empty. That saves a copy from
+// Linux 7.3 on, for a server with CAP_SYS_ADMIN.
+//
+// A Read gives how many bytes it read: fewer than `out` has only at the file's
+// end. Without either form: EINVAL.
 template <typename F>
-concept HasRead =
+concept ReadsData =
     requires(Call<F, dcfs::ReadRequest> call, std::span<char> out) {
       {
         call.files.Read(call.header, call.file, call.request, out)
       } -> std::same_as<Reply<size_t>>;
     };
-// Without it: EINVAL.
 template <typename F>
-concept HasWrite = requires(Call<F, dcfs::WriteRequest> call) {
+concept ReadsByTransfer =
+    requires(Call<F, dcfs::ReadRequest> call, ReadTransfer out) {
+      {
+        call.files.Read(call.header, call.file, call.request, out)
+      } -> std::same_as<Reply<size_t>>;
+    };
+template <typename F>
+concept WritesData = requires(Call<F, dcfs::WriteRequest> call) {
   {
     call.files.Write(call.header, call.file, call.request)
   } -> std::same_as<Reply<uint32_t>>;
 };
-// Read and Write of an open with Opened::zero_copy, whose data is in the pages
-// of the program or of the kernel's cache. The server can't look at it: only
-// the operations of ringwork/syscalls.h can fill `pages` or write them out, on
-// this thread's ring, and only until the method ends. WritePages finds
-// `request.data` empty. A file system that has one of the two has both, but for
-// what it lacks the like of, Read or Write.
 template <typename F>
-concept HasReadPages = requires(Call<F, dcfs::ReadRequest> call,
-                                co::syscalls::RegisteredBuffer pages) {
-  {
-    call.files.ReadPages(call.header, call.file, call.request, pages)
-  } -> std::same_as<Reply<size_t>>;
-};
+concept WritesByTransfer =
+    requires(Call<F, dcfs::WriteRequest> call, WriteTransfer data) {
+      {
+        call.files.Write(call.header, call.file, call.request, data)
+      } -> std::same_as<Reply<uint32_t>>;
+    };
 template <typename F>
-concept HasWritePages = requires(Call<F, dcfs::WriteRequest> call,
-                                 co::syscalls::RegisteredBuffer pages) {
-  {
-    call.files.WritePages(call.header, call.file, call.request, pages)
-  } -> std::same_as<Reply<uint32_t>>;
-};
-// Whether `F` can serve data that is in pages.
+concept HasRead = ReadsData<F> || ReadsByTransfer<F>;
 template <typename F>
-consteval bool ServesPages() {
-  return HasReadPages<F> || HasWritePages<F>;
+concept HasWrite = WritesData<F> || WritesByTransfer<F>;
+// Which forms `F` has. The kernel is told of the form at the open, for reads
+// and writes together, so whoever has both methods has both in the same forms.
+template <typename F>
+consteval bool TakesData() {
+  return ReadsData<F> || WritesData<F>;
+}
+template <typename F>
+consteval bool TakesTransfers() {
+  return ReadsByTransfer<F> || WritesByTransfer<F>;
 }
 // Without it the kernel reads and writes.
 template <typename F>
@@ -614,11 +622,9 @@ concept FileSystem =
       requires HasTmpfile<F> || !requires { &F::Tmpfile; };
       requires HasRead<F> || !requires { &F::Read; };
       requires HasWrite<F> || !requires { &F::Write; };
-      requires HasReadPages<F> || !requires { &F::ReadPages; };
-      requires HasWritePages<F> || !requires { &F::WritePages; };
-      requires !ServesPages<F>() ||
-                   (HasReadPages<F> == HasRead<F> &&HasWritePages<F> ==
-                    HasWrite<F>);
+      requires !HasRead<F> || !HasWrite<F> ||
+                   (ReadsData<F> == WritesData<F> &&
+                    ReadsByTransfer<F> == WritesByTransfer<F>);
       requires HasCopyFileRange<F> || !requires { &F::CopyFileRange; };
       requires HasLseek<F> || !requires { &F::Lseek; };
       requires HasIoctl<F> || !requires { &F::Ioctl; };
@@ -673,10 +679,10 @@ consteval bool ServesOnly(std::initializer_list<std::string_view> names) {
       {.name = "Open", .served = HasOpen<F>},
       {.name = "Create", .served = HasCreate<F>},
       {.name = "Tmpfile", .served = HasTmpfile<F>},
-      {.name = "Read", .served = HasRead<F>},
-      {.name = "Write", .served = HasWrite<F>},
-      {.name = "ReadPages", .served = HasReadPages<F>},
-      {.name = "WritePages", .served = HasWritePages<F>},
+      {.name = "Read", .served = ReadsData<F>},
+      {.name = "ReadTransfer", .served = ReadsByTransfer<F>},
+      {.name = "Write", .served = WritesData<F>},
+      {.name = "WriteTransfer", .served = WritesByTransfer<F>},
       {.name = "CopyFileRange", .served = HasCopyFileRange<F>},
       {.name = "Lseek", .served = HasLseek<F>},
       {.name = "Ioctl", .served = HasIoctl<F>},
