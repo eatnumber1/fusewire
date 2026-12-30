@@ -104,7 +104,7 @@
 #include "fusewire/decoder_reference.h"
 #include "fusewire/fuse_wire.h"
 #include "fusewire/served.h"
-#include "fusewire/testonly/test_environment.h"
+#include "fusewire/testonly/test_arguments.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest-spi.h"
 #include "gtest/gtest.h"
@@ -196,9 +196,9 @@ struct Table {
   absl::btree_set<std::string> kernels;                   // of the op rows
 };
 
-std::string Read(std::string_view variable) {
+std::string Read(std::string_view argument) {
   absl::StatusOr<std::string> text =
-      ReadFileToString(RequiredVariable(variable));
+      ReadFileToString(RequiredArgument(argument));
   EXPECT_THAT(text, absl_testing::IsOk());
   return text.ok() ? *std::move(text) : "";
 }

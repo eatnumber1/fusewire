@@ -21,7 +21,7 @@
 #include "absl/strings/str_format.h"
 #include "bedrock/span_of.h"
 #include "bedrock/status.h"
-#include "bedrock/syscalls.h"
+#include "bedrock/syscalls_environment.h"
 #include "bedrock/testonly/files.h"
 #include "kernel/extract/table.h"
 

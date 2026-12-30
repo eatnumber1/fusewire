@@ -14,7 +14,7 @@
 #include "absl/strings/str_join.h"
 #include "absl/strings/str_split.h"
 #include "bedrock/testonly/files.h"
-#include "fusewire/testonly/test_environment.h"
+#include "fusewire/testonly/test_arguments.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 
@@ -52,10 +52,10 @@ std::vector<std::string> CasesOf(std::string_view text) {
 }
 
 TEST(FactCasesTest, TheListHasEachCaseAndTheKernels) {
-  std::string list = RequiredVariable("FACT_CASES");
+  std::string list = RequiredArgument("FACT_CASES");
   absl::btree_set<std::string> cases;
   std::vector<std::string> sources =
-      absl::StrSplit(RequiredVariable("SOURCES"), ' ');
+      absl::StrSplit(RequiredArgument("SOURCES"), ' ');
   for (const std::string &source : sources) {
     std::vector<std::string> defined = CasesOf(Contents(source));
     EXPECT_THAT(defined, Not(IsEmpty())) << source;
@@ -65,7 +65,7 @@ TEST(FactCasesTest, TheListHasEachCaseAndTheKernels) {
       EXPECT_TRUE(cases.insert(name).second) << "two cases " << name;
     }
   }
-  std::string expected = absl::StrCat("kernels ", RequiredVariable("KERNELS"),
+  std::string expected = absl::StrCat("kernels ", RequiredArgument("KERNELS"),
                                       "\n", absl::StrJoin(cases, "\n"), "\n");
 
   std::vector<std::string> listed =
