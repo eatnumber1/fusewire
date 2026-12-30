@@ -244,6 +244,9 @@ kernel_facts_test(
         "overlay",
     ],
     rootfs = "@fsgauntlet//third_party/debian:rootfs_cthon04",
+    # The NFS client waits for the server's grace period. Let UML skip
+    # the wait on 6.18, with the same file system on its first virtio disk.
+    time_travel_disks = [("vda", "ext4", "16M")],
     deps = [
         "//fusewire:fuse_wire",
         "//fusewire:linux_uapi_fuse",
