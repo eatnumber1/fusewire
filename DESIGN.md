@@ -688,32 +688,104 @@ with and without passthrough.
 
 ### Calls that block
 
-A create, an unlink and some lookups may wait for the disk, so a ring's thread
-has the pool make the call, and waits for its answer. On one CPU that is four
-switches for one request: the program, the ring's thread, the pool's, the ring's
-again, the program. It stays so, because it costs less the more there is to do:
-the pool's thread wakes the ring's only if no other answer waits for it, and
-that one gives the kernel all replies at once. Two other ways were measured, on
-Linux 6.18.44, ext4 and 4 CPUs. The times are of a create, close and unlink, in
-microseconds, each program in a directory of its own (in one directory the
-kernel makes one after the other):
+A create, an unlink and some lookups may wait for the disk. Today a ring's
+thread has the pool make the call, and waits for its answer: on one CPU that is
+four switches for one request, where libfuse has two.
 
-| | 4 at once | 16 at once | 64 at once |
-| --- | --- | --- | --- |
-| Today | 47 | 38 | 32 |
-| The pool's thread answers the kernel | 36 | 31 | 34 |
-| libfuse | 37 | 23 | 21 |
-| Wakes of the ring's thread, today | 2.0 | 1.4 | 0.65 |
+**Chosen, not built** (russ, 2026-12-29: "Yes, after a longer timing run"). Each
+CPU has several ring threads, bound to it, each with a ring of its own and slots
+of the CPU's queue. A thread makes the blocking call of its request itself, and
+another one serves the rest. The ring's threads so become the pool of threads
+for what blocks.
 
-- **The ring's thread makes the calls.** A slow disk then holds up all requests
-  of that CPU: beside a busy disk the longest `stat` took 15.6 ms, instead of
-  1.2.
+The kernel ties an empty slot to the thread that sent its last reply. A request
+that comes to it can be taken by no other, so a thread must have no empty slot
+while it sleeps in a call. What has come already is in the server's memory, and
+any thread may serve it. Any may also send a reply, over its own ring, and the
+slot is then that ring's (`fuse_uring_commit_fetch`).
+
+1. A thread serves its batch in order. Nothing below happens before a request
+   reaches `co::Blocking`, so a batch of `stat`s stays on one thread.
+2. The thread then fills its empty slots with no-ops: it has the kernel ask the
+   server for something (`FUSE_NOTIFY_RETRIEVE`), and doesn't answer yet. This
+   is russ's idea: "Can we fill the ring instead with no-op requests to
+   ourselves?"
+3. It puts the requests that it hasn't started, the replies that it hasn't sent
+   and the no-ops on a list that the CPU's threads share under a lock. It wakes
+   one that sleeps if none is at work, and either the list has something to do
+   or no thread outside a call has an empty slot. It looks at the whole list,
+   and not only at what it adds.
+4. It makes the call. If the call sleeps, the other thread sends the replies and
+   serves the requests. If not, it mostly takes them back itself.
+5. A thread with nothing left to serve leaves its finished replies to one that
+   is at work, if there is one, and sleeps. Else the slots would be split, and
+   so would the batches: the kernel gives a request to the slot that was freed
+   last.
+6. A no-op is answered when no thread outside a call has an empty slot. Only if
+   there is no such no-op is a slot added.
+
+The call goes to the shared pool, as today, if it would leave no thread of the
+CPU outside a call, or if the thread still waits for an answer of that pool. So
+it doesn't matter which calls never return: each keeps a thread, and the last
+one hands over as today. What computes for long goes to the shared pool too,
+whose threads aren't bound. A request that has started never changes its thread,
+file systems see no difference, and there is no timer and no new knob.
+
+A prototype on zeniba, in a guest with Linux 7.3 and 4 CPUs, with 32 slots for a
+CPU at first, as today. Medians of nine rounds, in microseconds. A create is one
+with its close and unlink, each program in a directory of its own. libfuse
+switches to the caller's user, as fusewire does:
+
+| | Today | Chosen | libfuse | Rounds slower than today |
+| --- | --- | --- | --- | --- |
+| Create, 1 at once | 463 | 378 | 311 | 0 of 9 |
+| Create, 4 at once | 140 | 108 | 98 | 0 of 9 |
+| Create, 16 at once | 103 | 93 | 71 | 0 of 9 |
+| Create, 64 at once | 89 | 76 | 65 | 0 of 9 |
+| `stat`, 32 at once | 10.2 | 9.9 | 8.9 | 3 of 9 |
+
+With 4 slots `stat` was 8% slower than today: a CPU had 8 requests at a time.
+Nothing got stuck in 248 rounds of requests in bursts and 97 of `stat`s beside a
+frozen disk. libfuse lets a slow call hold up its CPU, and still has the shorter
+path: a create, close and unlink takes 9,700 instructions of its own code, and
+51,000 of fusewire's.
+
+A TLA+ model of these steps, with calls that may never return, shows for two and
+three threads that nothing is tied to a thread in a call, and that each request
+is answered unless its own call doesn't return. A model of the prototype found
+three faults that the tests had not: replies that waited behind a call, and two
+ways in which slots were added without end.
+
+**What the build needs besides.**
+
+- The model in `formal/`, in place of the pool's steps in `ring_server.tla`.
+- A regular file of the server's own for the no-ops: `FUSE_NOTIFY_RETRIEVE`
+  needs one that the kernel knows. The prototype takes the first that is opened.
+- An interrupt has to find a request that is on the shared list.
+- A thread in a call must not be the one that the kernel wakes for a message of
+  `/dev/fuse`, such as a forget.
+- With zero copy the threads of a queue have to share its pool of buffers, and
+  each registers it with its own ring. The prototype leaves zero copy off.
+- A test with many calls on one CPU that never return.
+
+**Not chosen.**
+
+- **One thread that makes the calls.** A slow disk then holds up all requests of
+  that CPU: beside a busy disk the longest `stat` took 15.6 ms, instead of 1.2.
+- **Threads with one slot each.** They need no no-ops, but answer one request
+  with each system call: 28 to 37% slower at `stat`.
+- **No filling.** With several slots, new requests came to those of the blocked
+  thread, and waited with it. Blocking only when all slots are busy is safe, but
+  they rarely are.
 - **The pool's thread goes on with the request,** and answers over a ring of its
-  own, which the kernel takes. The request's coroutine then changes its thread,
-  so interrupts, zero copy and what a `Lane` keeps have to follow it. The thread
-  has to be bound to the queue's CPU, where a call that computes can't move to
-  an idle one, and it can't end before the connection does. russ, 2026-12-29:
-  "It's a lot of complexity and has some real tradeoffs."
+  own. The request's coroutine then changes its thread, so interrupts, zero copy
+  and what a `Lane` keeps have to follow it. russ, 2026-12-29: "It's a lot of
+  complexity and has some real tradeoffs."
+- **A kernel's thread that has the slots** (`IORING_SETUP_SQPOLL`): twice as
+  slow with one program.
+- **One way with few requests and another with many,** and **a change of the
+  kernel** that takes slots back. russ, 2026-12-29: "Don't make it load
+  dependent and let's not do a kernel patch".
 
 ### Zero copy
 
