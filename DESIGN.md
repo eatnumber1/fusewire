@@ -50,7 +50,7 @@ The file system says what its files are, and nothing about the protocol.
 
 The library has one server, `Connection`, which serves over io_uring and reads
 `/dev/fuse` only for what the kernel does not send on a ring. It has a thread
-for each CPU and is tested on Linux 6.14 to 6.18 and 7.3. Only the examples and
+for each CPU and is tested on Linux 6.18 and 7.3. Only the examples and
 the tests here use it yet.
 
 An older server, which carried every request over `/dev/fuse`, was removed on
@@ -152,11 +152,11 @@ the rest, so the server reads both.
 
 ### The start
 
-1. `RequireKernelRing` reads the kernel's switch `enable_uring`. It is off by
-   default. fusewire never turns it on, because it is the whole machine's
-   (russ, 2026-12-27: "no, don't override this if it's off"). The error says
-   what the administrator can do. This comes before the mount, because the
-   kernel reads the switch when it sends INIT.
+1. `RequireKernelRing` refuses a kernel before Linux 6.18, and one whose switch
+   `enable_uring` is off, as it is by default. fusewire never turns it on,
+   because it is the whole machine's (russ, 2026-12-27: "no, don't override this
+   if it's off"). The error says what the administrator can do. This comes
+   before the mount, because the kernel reads the switch when it sends INIT.
 2. The caller opens `/dev/fuse` and mounts it, best where no other program sees
    the mount yet.
 3. `Connection::Start` finds the connection's number, opens its `abort` file,
@@ -459,7 +459,7 @@ The decoder is written by hand. What it is held against is not.
 - which opcodes the kernel declares.
 
 The result is [table.txt](/kernel/extract/table.txt), generated and checked in.
-It has each row once, after the releases that have it (`6.14-6.17.13,6.19-`), so
+It has each row once, after the releases that have it (`6.18-6.18.38,6.19-`), so
 what a release changed is what starts or ends there.
 [releases.h](/kernel/extract/releases.h) gives the distinct tables of the file.
 `table_check_test` fails when it is not what the kernels give, byte for byte.
@@ -512,7 +512,7 @@ The source says what a kernel can send. Tests in guests say what it does:
 | Reply headers, INIT and directory entries are what the kernels take | Proofs of the encoders | A field that is only copied is a unit test's |
 | The proofs can fail | A planted mistake that the tool must find, for each kind | The kinds that were thought of |
 | The ring's splitting is as decoded | `ring_split_test` against the table's `ring` rows | |
-| The ring server works with a real kernel | `ring_connection_test`, `held_nodes_test` in guests with 6.14 to 6.18 and 7.3 | The cases that were written |
+| The ring server works with a real kernel | `ring_connection_test`, `held_nodes_test` in guests with 6.18 and 7.3 | The cases that were written |
 | Threads, slots, interrupts, forgets and the end go right in every order | [Models](/formal/README.md) in TLA+, each shown to find mistakes that are planted | 2 threads, 3 requests; nothing compares a model with the code |
 | No coroutine of a ring thread computes for long | [`bounded_work_test`](/examples/loopback/BUILD.bazel) proves it of the loopback's optimized code; [`request_work_test`](/fusewire/request_work_test.cc) counts the work of a message with many forgets | The lines of [work.txt](/fusewire/work.txt), and of ringwork's, are taken for granted |
 | A request does not get dearer unseen | [`instruction_counts_test`](/fusewire/instruction_counts_test.cc) counts fusewire's own instructions for 12 kinds of request | Not the kernel's, and not the time |
@@ -560,28 +560,16 @@ work.
 
 ### Kernels
 
-Each stable release since 6.14, the first with the ring, is analysed (russ,
-2026-12-28: "let's generate one for every single kernel since"). 6.12.122,
-6.18.68 and 7.3.9 are tested in guests, and the ring also on the last release of
-6.14, 6.15, 6.16 and 6.17.
+The minimum is 6.18 (russ, 2026-12-30: "move fuse wires minimum to 6.18 as
+well"). It is a long-term kernel. 6.14, the first with the ring, to 6.17 get no
+more fixes. `RequireKernelRing` refuses an older one, and nothing here handles
+what only those do.
 
-The minimum is 6.14 (russ, 2026-12-28: "If they can be supported, lower the
-minimum to 6.14"). The checks of the decoder, of the ring's splitting and of the
-replies go over the table of every release, and the ring server's tests pass on
-the last release of each series. The library no longer supports 6.12, and the
-table has no rows of it. The tests of the kernels still cover it.
-
-6.14, 6.14.1 and 6.14.2 lack a fix that 6.14.3 has
-(`fs/fuse/dev_uring.c:fuse_uring_remove_pending_req`): they take the waiting
-request of a killed program off its queue under another lock than the queue's.
-No test here runs on them.
-
-6.14 to 6.16 have a flaw of their own, seen on their last releases on
-2026-12-28. When a privileged program opens a made-up handle of a directory that
-the server does not serve, the kernel answers as it should, but warns "VFS: Busy
-inodes after unmount" at the unmount. So the guest tests of
-`//examples/loopback`, which have that case, start at 6.17. Why it happens is
-not known.
+Each stable release since 6.18 is analysed, and the checks of the decoder, of
+the ring's splitting and of the replies go over the table of every one.
+6.12.122, 6.18.68 and 7.3.9 are tested in guests, the ring on the last two. The
+tests of the kernels themselves still cover 6.12, which the library does not
+support.
 
 To add a kernel or move to a later release:
 

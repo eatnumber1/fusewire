@@ -6,12 +6,8 @@ load("@fsgauntlet//test/qemu:qemu_cc_test.bzl", "qemu_cc_test")
 
 package(default_testonly = 1)
 
-# The kernels that have FUSE over io_uring, as in //fusewire/guest:guests.bzl.
+# The kernels that fusewire supports, as in //fusewire/guest:guests.bzl.
 KERNELS = {
-    "6_14": "_6_14",
-    "6_15": "_6_15",
-    "6_16": "_6_16",
-    "6_17": "_6_17",
     "6_18": "",
     "latest": "_latest",
 }

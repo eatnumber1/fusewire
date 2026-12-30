@@ -5,13 +5,9 @@ load("@bedrock//test/qemu:guest_tables.bzl", "guest_tables")
 load("@fsgauntlet//test/qemu:guest_filesystem.bzl", "guest_filesystem")
 load("@fsgauntlet//test/qemu:qemu_cc_test.bzl", "qemu_cc_test")
 
-# The kernels that have FUSE over io_uring: the name of each in bedrock
+# The kernels that fusewire supports: the name of each in bedrock
 # (//test/env:kernel_NAME), and what the name of a test on it ends in.
 _KERNELS = {
-    "6_14": "_6_14",
-    "6_15": "_6_15",
-    "6_16": "_6_16",
-    "6_17": "_6_17",
     "6_18": "",
     "latest": "_latest",
 }

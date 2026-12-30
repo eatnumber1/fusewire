@@ -5,12 +5,12 @@ it. The code takes about 250 lines. You need C++ and Bazel, but no knowledge of
 FUSE.
 
 The finished code is in [`//examples/hello`](/examples/hello/hello.cc), and a
-test runs it on Linux 6.14 to 6.18 and 7.3. Every piece of C++ below is a part
+test runs it on Linux 6.18 and 7.3. Every piece of C++ below is a part
 of it.
 
 ## Try it first
 
-You need Linux 6.14 or newer, and root. fusewire talks to the kernel through
+You need Linux 6.18 or newer, and root. fusewire talks to the kernel through
 io_uring, which the kernel does only if its administrator has turned that on:
 
 ```sh
