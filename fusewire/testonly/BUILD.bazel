@@ -68,25 +68,39 @@ cc_test(
     ],
 )
 
-# The variables of a test's own environment.
+# The command-line arguments of a test (`--NAME=VALUE`).
 cc_library(
-    name = "test_environment",
-    srcs = ["test_environment.cc"],
-    hdrs = ["test_environment.h"],
+    name = "test_arguments",
+    srcs = ["test_arguments.cc"],
+    hdrs = ["test_arguments.h"],
     visibility = ["//visibility:public"],
     deps = [
-        "@bedrock//bedrock:syscalls",
+        "@absl//absl/base:no_destructor",
+        "@absl//absl/container:flat_hash_map",
+        "@absl//absl/strings",
+        "@googletest//:gtest",
+    ],
+)
+
+cc_library(
+    name = "test_arguments_main",
+    srcs = ["test_arguments_main.cc"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":test_arguments",
+        "@absl//absl/base:nullability",
+        "@bedrock//bedrock:span_of",
         "@googletest//:gtest",
     ],
 )
 
 cc_test(
-    name = "test_environment_test",
+    name = "test_arguments_test",
     size = "small",
     timeout = "short",
-    srcs = ["test_environment_test.cc"],
+    srcs = ["test_arguments_test.cc"],
     deps = [
-        ":test_environment",
+        ":test_arguments",
         "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],

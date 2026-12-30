@@ -330,7 +330,7 @@ cc_binary(
         "@absl//absl/strings",
         "@absl//absl/strings:str_format",
         "@bedrock//bedrock:status",
-        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock:syscalls_environment",
         "@bedrock//bedrock/testonly:files",
     ],
 )
@@ -346,24 +346,24 @@ cc_test(
     size = "small",
     timeout = "short",
     srcs = ["fact_cases_test.cc"],
-    data = ["//kernel:fact_cases.txt"] + glob(["kernel_facts_*_test.cc"]),
-    env = {
-        "FACT_CASES": "$(rootpath //kernel:fact_cases.txt)",
-        "KERNELS": " ".join(FACT_KERNELS),
-        "SOURCES": " ".join([
+    args = [
+        "--FACT_CASES=$(rootpath //kernel:fact_cases.txt)",
+        "'--KERNELS=%s'" % " ".join(FACT_KERNELS),
+        "'--SOURCES=%s'" % " ".join([
             "$(rootpath %s)" % source
             for source in glob(["kernel_facts_*_test.cc"])
         ]),
-    },
+    ],
+    data = ["//kernel:fact_cases.txt"] + glob(["kernel_facts_*_test.cc"]),
     deps = [
-        "//fusewire/testonly:test_environment",
+        "//fusewire/testonly:test_arguments",
+        "//fusewire/testonly:test_arguments_main",
         "@absl//absl/container:btree",
         "@absl//absl/status:status_matchers",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
         "@bedrock//bedrock/testonly:files",
         "@googletest//:gtest",
-        "@googletest//:gtest_main",
     ],
 )
 

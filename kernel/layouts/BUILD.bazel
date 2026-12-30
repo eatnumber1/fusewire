@@ -54,27 +54,27 @@ cc_test(
     size = "small",
     timeout = "short",
     srcs = ["layouts_test.cc"],
+    args = [
+        "'--HEADERS=%s'" % " ".join([
+            "%s=$(rootpath %s)=" % (header, label) +
+            "$(rootpath %s_i386.txt)=$(rootpath %s_x86_64.txt)" % (header, header)
+            for header, label in HEADERS.items()
+        ]),
+    ],
     data = HEADERS.values() + [
         "%s_%s.txt" % (header, target)
         for header in HEADERS
         for target in TARGETS
     ],
-    env = {
-        "HEADERS": " ".join([
-            "%s=$(rootpath %s)=" % (header, label) +
-            "$(rootpath %s_i386.txt)=$(rootpath %s_x86_64.txt)" % (header, header)
-            for header, label in HEADERS.items()
-        ]),
-    },
     deps = [
-        "//fusewire/testonly:test_environment",
+        "//fusewire/testonly:test_arguments",
+        "//fusewire/testonly:test_arguments_main",
         "@absl//absl/container:btree",
         "@absl//absl/status:status_matchers",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
         "@bedrock//bedrock/testonly:files",
         "@googletest//:gtest",
-        "@googletest//:gtest_main",
     ],
 )
 

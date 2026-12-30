@@ -25,7 +25,7 @@
 #include "absl/strings/str_split.h"
 #include "absl/strings/strip.h"
 #include "bedrock/testonly/files.h"
-#include "fusewire/testonly/test_environment.h"
+#include "fusewire/testonly/test_arguments.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 
@@ -61,7 +61,7 @@ std::pair<std::string, std::string> Cut(std::string_view text) {
 absl::btree_map<std::string, Header> ReadHeaders() {
   absl::btree_map<std::string, Header> headers;
   for (std::string_view entry :
-       absl::StrSplit(dcfs::RequiredVariable("HEADERS"), ' ')) {
+       absl::StrSplit(dcfs::RequiredArgument("HEADERS"), ' ')) {
     auto [name, files] = Cut(entry);
     auto [text, layouts] = Cut(files);
     auto [narrow, wide] = Cut(layouts);

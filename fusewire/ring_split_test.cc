@@ -5,7 +5,7 @@
 // comparing its size with the field's, and the others to the payload: the
 // table's `ring` rows have that. So a first argument must be a struct that fits
 // there: were it a string, a server that reads the payload
-// alone would lose it. Environment: TABLE (kernel/extract/table.txt).
+// alone would lose it. Argument: --TABLE (kernel/extract/table.txt).
 #include <linux/fuse.h>
 
 #include <array>
@@ -24,7 +24,7 @@
 #include "absl/strings/str_split.h"
 #include "absl/strings/strip.h"
 #include "bedrock/testonly/files.h"
-#include "fusewire/testonly/test_environment.h"
+#include "fusewire/testonly/test_arguments.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "kernel/extract/releases.h"
@@ -40,7 +40,7 @@ constexpr int kFewestRows = 50;
 // The distinct tables of the file, at least one.
 std::vector<dcfs::ReleaseTable> Tables() {
   absl::StatusOr<std::string> file =
-      bedrock::ReadFileToString(dcfs::RequiredVariable("TABLE"));
+      bedrock::ReadFileToString(dcfs::RequiredArgument("TABLE"));
   EXPECT_THAT(file, absl_testing::IsOk());
   absl::StatusOr<std::vector<dcfs::ReleaseTable>> tables =
       dcfs::SplitTables(file.ok() ? *file : "");

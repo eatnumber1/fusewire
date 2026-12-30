@@ -15,7 +15,7 @@
 #include "absl/strings/str_split.h"
 #include "bedrock/testonly/case_name.h"
 #include "bedrock/testonly/files.h"
-#include "fusewire/testonly/test_environment.h"
+#include "fusewire/testonly/test_arguments.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "kernel/extract/table.h"
@@ -25,10 +25,10 @@ namespace {
 
 constexpr char kRegenerate[] = "`bazel run //kernel/rows:table_regen`";
 
-std::vector<std::string> ReadAll(std::string_view variable) {
+std::vector<std::string> ReadAll(std::string_view argument) {
   std::vector<std::string> texts;
   for (std::string_view path :
-       absl::StrSplit(RequiredVariable(variable), ' ', absl::SkipEmpty())) {
+       absl::StrSplit(RequiredArgument(argument), ' ', absl::SkipEmpty())) {
     absl::StatusOr<std::string> text = ReadFileToString(path);
     EXPECT_THAT(text, absl_testing::IsOk());
     texts.push_back(text.ok() ? *std::move(text) : "");
@@ -36,9 +36,9 @@ std::vector<std::string> ReadAll(std::string_view variable) {
   return texts;
 }
 
-void CheckFile(std::string_view variable, RowKind kind) {
+void CheckFile(std::string_view argument, RowKind kind) {
   absl::StatusOr<std::string> expected =
-      ReadFileToString(RequiredVariable(variable));
+      ReadFileToString(RequiredArgument(argument));
   ASSERT_THAT(expected, absl_testing::IsOk());
   absl::StatusOr<std::string> actual =
       BuildFile(*expected, ReadAll("ROWS"), kind);
@@ -74,7 +74,7 @@ INSTANTIATE_TEST_SUITE_P(
 // No proof: it is asked of the kernels' own source. None tried.
 TEST(FuseTableTest, WhatEachArchitectureHasOfItsOwnIsWhatTheKernelsGive) {
   std::vector<std::string> names =
-      absl::StrSplit(RequiredVariable("ARCHITECTURES"), ',');
+      absl::StrSplit(RequiredArgument("ARCHITECTURES"), ',');
   std::vector<std::string> rows = ReadAll("ARCHITECTURE_ROWS");
   std::vector<std::string> x86_64 = ReadAll("X86_64_ROWS");
   ASSERT_EQ(rows.size(), names.size());
@@ -86,7 +86,7 @@ TEST(FuseTableTest, WhatEachArchitectureHasOfItsOwnIsWhatTheKernelsGive) {
         {.name = names[i], .rows = rows[i], .x86_64 = x86_64[i]});
   }
   absl::StatusOr<std::string> expected =
-      ReadFileToString(RequiredVariable("DIFFERENCES"));
+      ReadFileToString(RequiredArgument("DIFFERENCES"));
   ASSERT_THAT(expected, absl_testing::IsOk());
   std::string actual = ArchitecturesFile(*expected, architectures);
   EXPECT_TRUE(actual == *expected)

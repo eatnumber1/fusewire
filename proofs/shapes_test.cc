@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //
 // No opcode the decoder serves goes without a proof, or without a reason.
-// Environment: TABLE (kernel/extract/table.txt, for the names of the
-// opcodes), PROVED (proved.txt: the FUSE_ names the proof targets of
-// BUILD.bazel prove, generated from them) and UNPROVED (unproved.txt:
+// Arguments: --TABLE (kernel/extract/table.txt, for the names of the
+// opcodes), --PROVED (proved.txt: the FUSE_ names the proof targets of
+// BUILD.bazel prove, generated from them) and --UNPROVED (unproved.txt:
 // `NAME | reason`). A served opcode in neither fails: a decoder that gains an
 // opcode, or a row, fails here until someone writes its shape or its reason.
 // An opcode in both, in either and not served, or with no reason, fails. The
@@ -24,7 +24,7 @@
 #include "absl/strings/str_split.h"
 #include "bedrock/testonly/files.h"
 #include "fusewire/served.h"
-#include "fusewire/testonly/test_environment.h"
+#include "fusewire/testonly/test_arguments.h"
 #include "gtest/gtest.h"
 
 namespace dcfs {
@@ -39,9 +39,9 @@ constexpr size_t kOpRowWords = 4;  // KERNEL op VALUE NAME
 constexpr size_t kOpValue = 2;
 constexpr size_t kOpName = 3;
 
-// The file the environment variable `variable` names, read.
-std::string ReadNamed(std::string_view variable) {
-  std::string path = RequiredVariable(variable);
+// The file the command-line argument `argument` names, read.
+std::string ReadNamed(std::string_view argument) {
+  std::string path = RequiredArgument(argument);
   absl::StatusOr<std::string> text = ReadFileToString(path);
   EXPECT_TRUE(text.ok()) << path << ": " << text.status();
   return text.ok() ? *text : "";

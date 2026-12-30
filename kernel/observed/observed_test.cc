@@ -21,7 +21,7 @@
 #include "bedrock/span_of.h"
 #include "bedrock/testonly/assert_ok_and_assign.h"
 #include "bedrock/testonly/files.h"
-#include "fusewire/testonly/test_environment.h"
+#include "fusewire/testonly/test_arguments.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 
@@ -453,7 +453,7 @@ TEST(ShapeTableTest, TheDifferencesBetweenKernelsAreListedPerKey) {
 // kernels differ. It does not judge what a kernel sent: the guest test does.
 TEST(ObservedShapesFileTest, HasTheThreePinnedKernelsInSortedForm) {
   ASSERT_OK_AND_ASSIGN(std::string text,
-                       ReadFileToString(RequiredVariable("OBSERVED")));
+                       ReadFileToString(RequiredArgument("OBSERVED")));
   ASSERT_OK_AND_ASSIGN(ShapeTable table, ParseShapeTable(text));
   EXPECT_THAT(MissingReleases(table), IsEmpty());
   EXPECT_THAT(UnpinnedReleases(table), IsEmpty());

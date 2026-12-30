@@ -15,7 +15,7 @@ op/lookup:openat 100
 op/getattr 143310
 op/getattr:allocations 200
 op/getattr:io_uring_enter 100
-op/open 255721
+op/open 259450
 op/open:allocations 500
 op/open:io_uring_enter 100
 op/read 130710
@@ -66,21 +66,21 @@ fn/getattr	2700	co::Scope::~Scope()
 fn/getattr	2300	void absl::lts_20260817::functional_internal::InvokeObject<co::syscalls::statx(bedrock::DirFd, std::__1::basic_string_view<char, std::__1::char_traits<char> >, int, unsigned int)::$_0&, void, co::Ring...
 fn/open	25600	free
 fn/open	20300	malloc
+fn/open	18400	co::syscalls::openat(bedrock::DirFd, std::__1::basic_string_view<char, std::__1::char_traits<char> >, int) [clone .resume]
 fn/open	17000	loopback::(anonymous namespace)::OpenNode(loopback::SourceNode const&, bool, unsigned int) [clone .resume]
-fn/open	16800	co::syscalls::openat(bedrock::DirFd, std::__1::basic_string_view<char, std::__1::char_traits<char> >, int) [clone .resume]
 fn/open	15300	loopback::Loopback::Open(dcfs::RequestHeader const&, loopback::SourceNode&, dcfs::OpenRequest const&) [clone .resume]
-fn/open	13900	_int_malloc
-fn/open	12800	bedrock::FileDescriptor::FileDescriptor(bedrock::FileDescriptor&&)
+fn/open	14400	bedrock::FileDescriptor::FileDescriptor(bedrock::FileDescriptor&&)
+fn/open	13833	_int_malloc
 fn/open	9700	co::Ring::Submit(co::Operation&)
 fn/open	9200	co::Ring::RunOnce()
 fn/open	7000	loopback::(anonymous namespace)::Example::Open(loopback::SourceNode&, unsigned int)
 fn/open	6700	absl::lts_20260817::StrCat(absl::lts_20260817::AlphaNum const&, absl::lts_20260817::AlphaNum const&)
+fn/open	5400	bedrock::FileDescriptor::~FileDescriptor()
 fn/open	5300	absl::lts_20260817::Status absl::lts_20260817::status_internal::MakeErrorImpl<14>(std::__1::basic_string_view<char, std::__1::char_traits<char> >, std::__1::source_location)
 fn/open	5000	co::Operation::Entry() const
 fn/open	5000	operator new(unsigned long)
 fn/open	5000	std::__1::basic_string<char, std::__1::char_traits<char>, std::__1::allocator<char> >::append(unsigned long, char)
 fn/open	4900	__memcpy_avx_unaligned_erms
-fn/open	4800	bedrock::FileDescriptor::~FileDescriptor()
 fn/open	4200	__io_uring_submit_and_wait
 fn/open	3900	co::syscalls::openat(bedrock::DirFd, std::__1::basic_string_view<char, std::__1::char_traits<char> >, int)
 fn/open	3600	co::Ring::SubmitAndWait()
