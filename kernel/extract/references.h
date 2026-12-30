@@ -22,10 +22,11 @@
 //   finish_open did, and for no other. An O_DIRECT open of a file with no
 //   direct_IO fails after that and is released still, so a file with none is
 //   refused.
-//   the address of one field is not used to get at another, but by
-//   container_of, whose struct is there; and neither the object nor a file is
-//   copied by its bytes through a void *, which private_data is.
 //   kzalloc gives zeroed memory, and refcount_t's functions do as they say.
+// That the address of one field is not used to get at another (outside a
+// verified container_of), and that neither the object nor a file is copied by
+// its bytes through a void * (including private_data), is derived by
+// syntax_gate.h.
 #ifndef KERNEL_EXTRACT_REFERENCES_H_
 #define KERNEL_EXTRACT_REFERENCES_H_
 

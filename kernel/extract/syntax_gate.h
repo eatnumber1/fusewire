@@ -1,0 +1,291 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+//
+// Parameterized transitive type closure (`TrackedTypes`), canonical kernel
+// idiom matchers (`container_of`, allocator macros, `WRITE_ONCE`), and a
+// refuse-by-default AST syntax gate (`RunSyntaxGate`) for `kernel/extract`.
+// Every unlisted C form touching a tracked type is refused by default;
+// field-address offsets outside `container_of`, byte copies, and inconsistent
+// or raw `void *` uses of opaque slots are refused across all of `fs/fuse`.
+#ifndef KERNEL_EXTRACT_SYNTAX_GATE_H_
+#define KERNEL_EXTRACT_SYNTAX_GATE_H_
+
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "absl/base/nullability.h"
+#include "absl/container/btree_map.h"
+#include "absl/container/btree_set.h"
+#include "absl/container/flat_hash_map.h"
+#include "absl/container/flat_hash_set.h"
+#include "absl/functional/function_ref.h"
+#include "clang/AST/ASTContext.h"
+#include "clang/AST/Decl.h"
+#include "clang/AST/Expr.h"
+#include "clang/AST/Stmt.h"
+#include "clang/AST/Type.h"
+#include "clang/Basic/SourceLocation.h"
+#include "kernel/extract/kinds.h"
+#include "kernel/extract/program.h"
+
+namespace dcfs {
+
+// ---- Basic AST and type helpers ----
+
+// Source line suffix `:LINE` at the expansion location of `s`.
+std::string LocationText(const clang::Stmt *absl_nonnull s,
+                         const clang::ASTContext &ctx);
+
+// Whether `e` is a compile-time zero/null pointer expression.
+bool IsNullExpr(const clang::Expr *absl_nonnull e,
+                const clang::ASTContext &ctx);
+
+// Whether `t` is canonically `void *` (ignoring pointee qualifiers).
+bool IsVoidPtrType(clang::QualType t);
+
+// Whether `name` ends with `memcpy` or `memmove` / `memset`.
+bool IsByteCopyName(std::string_view name);
+bool IsMemsetName(std::string_view name);
+
+// Whether `v` is a linker-discarded marker global (`.discard.*`, such as
+// `EXPORT_SYMBOL`'s `.discard.addressable`).
+bool IsDiscardedGlobal(const clang::VarDecl *absl_nonnull v);
+
+// Whether `loc` was expanded from a Linux tracepoint definition macro
+// (`TRACE_EVENT`, `DEFINE_EVENT`, `DECLARE_TRACE`, `TRACE_EVENT_CONDITION`).
+bool LocInTraceEvent(clang::SourceLocation loc, const clang::ASTContext &ctx);
+
+// Strips pointers, arrays, `_Atomic`, typedefs, and parens from `t`.
+// Safe when `t` is null (returns null).
+clang::QualType UnwrapType(clang::QualType t);
+
+// Canonical definition of `r` if present, otherwise `r->getCanonicalDecl()`.
+const clang::RecordDecl *absl_nonnull CanonicalRecord(
+    const clang::RecordDecl *absl_nonnull r);
+
+// Stable key for `r` (its tag name if named, or a pointer-keyed anonymous key
+// for unnamed records/unions).
+std::string RecordKey(const clang::RecordDecl *absl_nonnull r);
+
+// Collects parent pointers for every statement in a subtree.
+class ParentCollector final : public WholeTreeVisitor {
+ public:
+  bool TraverseStmt(const clang::Stmt *absl_nullable s) override;
+  absl::flat_hash_map<const clang::Stmt *, const clang::Stmt *> parent;
+
+ private:
+  std::vector<const clang::Stmt *> stack_;
+};
+
+// Nearest ancestor of `s` past `ParenExpr` and `ImplicitCastExpr` (or `s`
+// itself if `s` has no parent in `parent`).
+const clang::Stmt *absl_nonnull ParentPast(
+    const clang::Stmt *absl_nonnull s,
+    const absl::flat_hash_map<const clang::Stmt *, const clang::Stmt *>
+        &parent);
+
+// ---- Parameterized transitive type closure ----
+
+struct RootTypeSpec {
+  std::string name;               // Record tag name (e.g. "fuse_file", "file")
+  bool track_pointers = true;     // Follow pointer fields transitively
+  bool track_cb_tables = false;   // Include callback tables taking tracked ptrs
+  // Record names whose pointer fields to this root do not propagate `ptr_mask`.
+  absl::flat_hash_set<std::string> no_ptr_from = {};
+};
+
+struct TrackedTypeInfo {
+  uint32_t val_mask = 0;  // bit i: is or holds root i by value
+  uint32_t ptr_mask = 0;  // bit i: holds a pointer leading to root i
+  bool has_cb_table = false;
+
+  uint32_t mask() const { return val_mask | ptr_mask; }
+  bool tracked() const { return val_mask != 0 || ptr_mask != 0 || has_cb_table; }
+};
+
+class TrackedTypes {
+ public:
+  static TrackedTypes Build(std::span<clang::ASTContext *const> units,
+                            std::span<const RootTypeSpec> roots);
+
+  TrackedTypeInfo InfoOfRecord(const clang::RecordDecl *absl_nullable r) const;
+  TrackedTypeInfo InfoOfType(clang::QualType t) const;
+
+  bool IsTracked(clang::QualType t) const { return InfoOfType(t).tracked(); }
+  bool IsNonCbTracked(clang::QualType t) const {
+    return InfoOfType(t).mask() != 0;
+  }
+  bool HasValBit(clang::QualType t, unsigned bit) const {
+    return (InfoOfType(t).val_mask & (uint32_t{1} << bit)) != 0;
+  }
+  bool HasAnyBit(clang::QualType t, unsigned bit) const {
+    return (InfoOfType(t).mask() & (uint32_t{1} << bit)) != 0;
+  }
+  bool IsDirectRoot(clang::QualType t, unsigned bit) const;
+  uint32_t ptr_root_mask() const { return ptr_root_mask_; }
+
+  const std::vector<RootTypeSpec> &roots() const { return roots_; }
+  const absl::flat_hash_map<std::string, TrackedTypeInfo> &records() const {
+    return records_;
+  }
+  const std::vector<const clang::RecordDecl *> &all_records() const {
+    return all_records_;
+  }
+
+ private:
+  std::vector<RootTypeSpec> roots_;
+  uint32_t ptr_root_mask_ = 0;
+  absl::flat_hash_map<std::string, TrackedTypeInfo> records_;
+  std::vector<const clang::RecordDecl *> all_records_;
+};
+
+// ---- Canonical kernel idiom matchers ----
+
+// Whether `outer` (starting at `start_off` bytes) has a field (recursing into
+// nested records) at `target_off` whose unqualified canonical type equals
+// `inner_type`.
+bool HasFieldAtOffset(const clang::RecordDecl *absl_nonnull outer,
+                      int64_t target_off, clang::QualType inner_type,
+                      int64_t start_off = 0);
+
+struct ContainerOfInfo {
+  const clang::Expr *absl_nonnull src_ptr;
+  const clang::RecordDecl *absl_nonnull outer;
+  int64_t offset;
+};
+
+// Linux `container_of(ptr, type, member)` statement-expression form.
+std::optional<ContainerOfInfo> CanonicalContainerOf(
+    const clang::StmtExpr *absl_nonnull se, const clang::ASTContext &ctx);
+
+// Direct non-StmtExpr `container_of` form:
+// `(Outer *)((char *)ptr - nonneg_off)` or implicit cast from
+// `(void *)((char *)ptr - nonneg_off)` to `Outer *`, verified with
+// `HasFieldAtOffset(outer, off, *ptr)`.
+std::optional<ContainerOfInfo> CanonicalDirectContainerOf(
+    const clang::CastExpr *absl_nonnull cast, const clang::ASTContext &ctx);
+
+// Linux `list_first_entry_or_null` statement-expression form.
+std::optional<ContainerOfInfo> IsListFirstEntryOrNull(
+    const clang::StmtExpr *absl_nonnull se, const clang::ASTContext &ctx);
+
+// Whether `e` is a pure bitwise-OR of `1 << BIT` / literals / flag vars;
+// sets `found` to true only for an unshifted `1 << bit_name` term.
+bool PureBitOrHas(const clang::Expr *absl_nonnull e, std::string_view bit_name,
+                  bool &found, const clang::ASTContext &ctx);
+
+// Whether `call` to header-declared allocator `callee` (never defined in
+// `fs/fuse`) is a known kernel allocator call; returns `true` if it zeroes
+// memory, `false` if non-zeroing, `std::nullopt` if not an allocator.
+std::optional<bool> AllocCallZeroed(const clang::CallExpr *absl_nonnull call,
+                                    const clang::FunctionDecl *absl_nonnull callee,
+                                    const FuseProgram &prog,
+                                    const clang::ASTContext &ctx);
+
+// Linux `alloc_hooks(kzalloc_noprof(...))` / `kzalloc_obj(...)` StmtExpr form.
+std::optional<bool> AllocStmtExprZeroed(const clang::StmtExpr *absl_nonnull se,
+                                        const FuseProgram &prog,
+                                        const TrackedTypes &types,
+                                        const clang::ASTContext &ctx);
+
+// Linux `WRITE_ONCE(x->ops, &const_table)` DoStmt form for callback tables.
+bool IsWriteOnceConstCbTable(const clang::Stmt *absl_nonnull root,
+                             const TrackedTypes &types,
+                             const clang::ASTContext &ctx);
+
+// Linux `io_uring_cmd_to_pdu` comma macro `(BUILD_BUG_ON_ZERO(...), expr)`.
+bool IsSafeListComma(const clang::BinaryOperator *absl_nonnull bin,
+                     const TrackedTypes &types);
+
+// ---- Refuse-by-default syntax gate ----
+
+struct OpaqueStoreRecord {
+  std::string where;
+  const FuseFunction *absl_nonnull fn;
+  std::string slot;
+  clang::QualType rhs_type;
+  bool is_null = false;
+};
+
+struct SyntaxGateConfig {
+  // Names of functions defined in external caller units (e.g. fs/iomap).
+  absl::flat_hash_set<std::string> caller_defs = {};
+  // Functions in `fs/fuse` whose address must not escape into unverified ops.
+  absl::flat_hash_set<const FuseFunction *> sensitive_fns = {};
+  // File-scope callback table variables to enforce const/non-aliasing rules on.
+  absl::flat_hash_set<const clang::VarDecl *> cb_table_vars = {};
+
+  // Explicit `RECORD.FIELD` `void *` slots (e.g. `file.private_data`).
+  // Tracked-pointer stores into `void *` fields are accepted only for slots on
+  // this list (and verified for single-type consistency and absence of raw
+  // `void *` reads, with disjoint `file_operations` for `file.private_data`).
+  absl::flat_hash_set<std::string> opaque_slots = {};
+  // Allow verified `cb_param:<where>` static-callback `void *` parameters.
+  bool allow_cb_void_params = false;
+
+  // Bitmask of roots whose typed pointers `struct T *` (never `void *` and
+  // never byte-copy calls) may be passed to external kernel declarations.
+  uint32_t allow_typed_external_roots = 0;
+  // Exact external function names allowed to receive tracked pointers or field
+  // addresses without escaping.
+  absl::flat_hash_set<std::string> allowed_external_calls = {};
+  // External function name prefixes allowed to receive tracked pointers or
+  // field addresses without escaping.
+  std::vector<std::string> allowed_external_prefixes = {};
+
+  // Bitmask of roots allowed in `memset(p, 0, sizeof(*p))`.
+  uint32_t allow_zero_memset_roots = 0;
+  // Allow `cond ? a : b` where both arms have the same tracked pointer type.
+  bool allow_same_type_ternary = false;
+  // Allow member access on named unions holding a tracked record by value
+  // (when the caller separately verifies sibling overlap, e.g. fuse_file_args).
+  bool allow_verified_val_unions = false;
+  // Allow `offsetof(T, m)` on tracked records.
+  bool allow_offsetof = true;
+  // Allow non-canonical `StmtExpr` of tracked type when all inner statements
+  // are individually checked by the gate.
+  bool allow_checked_stmt_expr = false;
+  // Allow `&x->field` for non-tracked fields when unconverted and unoffset.
+  bool allow_unconverted_field_addr = true;
+  // Allow passing an unconverted, unoffset `&x->non_tracked_field` to an
+  // external call whose parameter is a typed non-void pointer (never byte-copy
+  // calls).
+  bool allow_typed_field_addr_ext_calls = false;
+  // Allow `_printk` calls taking a tracked pointer (for bitmask of roots).
+  uint32_t allow_printk_roots = 0;
+
+  // Optional domain idiom matcher: returns true if `s`'s subtree is a known
+  // domain idiom (e.g. bitops on `fuse_req.flags`) whose inner nodes are
+  // skipped by the generic gate.
+  std::optional<absl::FunctionRef<bool(const clang::Stmt *absl_nonnull,
+                                       const clang::ASTContext &)>>
+      is_domain_idiom = std::nullopt;
+
+  // Optional per-statement domain hook invoked for every statement in every
+  // function (outside skipped idioms). Return a non-empty reason to refuse `f`.
+  std::optional<absl::FunctionRef<std::string(const clang::Stmt *absl_nonnull,
+                                              const FuseFunction &)>>
+      check_domain_stmt = std::nullopt;
+};
+
+struct SyntaxGateResult {
+  // Refusals formatted as `WHERE: REASON`, sorted.
+  absl::btree_set<std::string> refusals = {};
+  // Verified opaque slot reads: slot -> set of target record names.
+  absl::btree_map<std::string, absl::btree_set<std::string>> opaque_reads = {};
+  // Recorded opaque slot stores across `fs/fuse`.
+  std::vector<OpaqueStoreRecord> opaque_stores = {};
+};
+
+// Runs the refuse-by-default syntax gate over every file-scope global variable
+// and every function in `prog`.
+SyntaxGateResult RunSyntaxGate(const FuseProgram &prog,
+                               const TrackedTypes &types,
+                               const SyntaxGateConfig &config);
+
+}  // namespace dcfs
+
+#endif  // KERNEL_EXTRACT_SYNTAX_GATE_H_

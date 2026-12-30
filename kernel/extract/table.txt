@@ -346,9 +346,7 @@
 # of such an object unfilled are here still, with `opcode=`; each ends in ` |
 # unsent=NAME`, and is an error where that is not derived. Taken for granted, of
 # every kernel: memory is freed once and not used after; the VFS calls `release`
-# once for a file whose `open` or finish_open returned 0, and for no other; the
-# address of one field is not used to get at another, but by container_of;
-# neither the object nor a file is copied by its bytes through a void *; and
+# once for a file whose `open` or finish_open returned 0, and for no other; and
 # kzalloc and refcount_t's functions do as they say.
 #   RELEASES op VALUE NAME | derived=D
 # one row for each enumerator of `enum fuse_opcode` in that kernel's own

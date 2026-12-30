@@ -33,6 +33,7 @@ using ::testing::Contains;
 using ::testing::ElementsAre;
 using ::testing::HasSubstr;
 using ::testing::IsEmpty;
+using ::testing::Not;
 
 constexpr std::string_view kTypes = R"(
 typedef unsigned long size_t;
@@ -811,6 +812,86 @@ TEST(ReferencesTest, AnObjectWithNothingToSendIsNotFollowed) {
                           "struct fuse_release_args *args, *more; refcount_t"))
                   .refused,
               ElementsAre("it has two objects to send"));
+}
+
+// The former premise of references.h ("the address of one field is not used to
+// get at another, but by container_of, whose struct is there; and neither the
+// object nor a file is copied by its bytes through a void *, which private_data
+// is") is derived by the refuse-by-default syntax gate.
+// No proof: what Clang makes of C has no model to prove against. None tried.
+TEST(ReferencesTest, FieldAddressesAndVoidCopiesAreRefused) {
+  for (std::string_view bad : {
+           // Address of one field of fuse_file cast/offset to reach another.
+           "void more(struct fuse_file *ff) {"
+           "  *(struct fuse_release_args **)((char *)&ff->id + 8) = 0;"
+           "}",
+           // Address of one field of struct file cast/offset to reach another.
+           "void more(struct file *file, struct fuse_file *ff) {"
+           "  *(void **)((char *)&file->flags + 8) = ff;"
+           "}",
+           // Address of one field of a holder cast/offset to reach another.
+           "void more(struct fuse_io_args *ia, struct fuse_file *ff) {"
+           "  *(struct fuse_file **)((char *)&ia->args + 16) = ff;"
+           "}",
+           // Bogus container_of offset (not the field's real offset).
+           "void more(struct fuse_args *args) {"
+           "  struct fuse_io_args *ia = (void *)((char *)args - 8);"
+           "  if (ia) send(&ia->args);"
+           "}",
+           // Object copied by bytes through a void * local.
+           "void more(struct fuse_file *ff, void *dst) {"
+           "  void *p = ff;"
+           "  __builtin_memcpy(dst, p, sizeof(*ff));"
+           "}",
+           // File copied by bytes through a void * local.
+           "void more(struct file *file, void *dst) {"
+           "  void *p = file;"
+           "  __builtin_memcpy(dst, p, sizeof(*file));"
+           "}",
+           // Object copied by bytes directly through file->private_data void *.
+           "void more(struct file *file, void *dst) {"
+           "  __builtin_memcpy(dst, file->private_data, 16);"
+           "}",
+           // file->private_data smuggled into a void * local.
+           "void more(struct file *file, void *dst) {"
+           "  void *p = file->private_data;"
+           "  __builtin_memcpy(dst, p, 16);"
+           "}",
+           // Multi-hop pointer chain to fuse_file cast to void *.
+           "struct outer { struct fuse_io_args *ia; };"
+           "void more(struct outer *o, void *dst) {"
+           "  void *p = o;"
+           "  __builtin_memcpy(dst, p, sizeof(*o));"
+           "}",
+           // Tracked pointer stored into unlisted void * field and handed off.
+           "struct stash { void *p; };"
+           "void hand_off(void *p);"
+           "void more(struct stash *s, struct fuse_file *ff) {"
+           "  s->p = ff;"
+           "  hand_off(s->p);"
+           "}",
+       }) {
+    EXPECT_THAT(Follow(absl::StrCat(kFile, bad)).refused, Not(IsEmpty()))
+        << bad;
+  }
+  // Caller-unit opaque slot discovery skips static/uncalled/non-iomap
+  // functions and non-record / forward-declared parameters.
+  EXPECT_THAT(
+      Follow(absl::StrCat(kFile,
+                          "struct fwd_only;"
+                          "void iomap_aux(int x, struct fwd_only *p);"
+                          "void other_call(void);"
+                          "void call_aux(void) { iomap_aux(0, 0); other_call(); }"),
+             absl::StrCat(
+                 kIomap,
+                 "struct fwd_only;"
+                 "static void iomap_static(struct wpc *w) { (void)w; }"
+                 "void iomap_uncalled(struct wpc *w) { (void)w; }"
+                 "void iomap_aux(int x, struct fwd_only *p) { (void)x; (void)p; }\n"
+                 "# 1 \"/src/fs/other.c\"\n"
+                 "void other_call(void) {}\n"))
+          .refused,
+      IsEmpty());
 }
 
 }  // namespace
