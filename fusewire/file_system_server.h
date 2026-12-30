@@ -635,13 +635,6 @@ class FileSystemServer final : public RequestServer {
     return writer.Add(entry.name, entry.ino, entry.mode, entry.next_offset);
   }
   bool Add(const DirEntryPlus<Node> &entry, dcfs::DirentWriter &writer);
-  // Whether the reply ends with this entry, since a kernel that refuses its
-  // name links and forgets nothing from there on (Linux 6.14,
-  // fs/fuse/readdir.c:parse_dirplusfile). The entry goes without its node.
-  static bool IsLast(const DirEntry &) { return false; }
-  static bool IsLast(const DirEntryPlus<Node> &entry) {
-    return entry.name.size() > dcfs::kLongestNameEverywhere;
-  }
   // Whether the reply goes on behind `entry`, which it now has unless there is
   // no room for it. An error if the reply would be empty.
   absl::StatusOr<bool> Append(const auto &entry, dcfs::DirentWriter &writer);
@@ -837,7 +830,6 @@ template <FileSystem F>
 bool FileSystemServer<F>::Add(const DirEntryPlus<Node> &entry,
                               dcfs::DirentWriter &writer) {
   dcfs::EntryReply reply = Wire(entry.entry);
-  if (IsLast(entry)) reply.nodeid = 0;
   if (!writer.AddPlus(entry.name, reply, entry.next_offset)) return false;
   NodeRef<Node> node = entry.entry.node;
   if (reply.nodeid != 0 && node != nullptr && entry.name != "." &&
@@ -855,7 +847,7 @@ absl::StatusOr<bool> FileSystemServer<F>::Append(const auto &entry,
     if (writer.size() != 0) return false;
     return usable;
   }
-  if (Add(entry, writer)) return !IsLast(entry);
+  if (Add(entry, writer)) return true;
   // An empty reply would say that the directory has ended.
   if (writer.size() == 0) {
     return bedrock::ErrnoToStatus(EINVAL, "no room for one entry");

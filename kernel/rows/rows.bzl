@@ -32,9 +32,8 @@ WANTED = [
 # operations, for the locks that they hold then
 # (//kernel/extract:caller_locks.h): those of system calls, but for page faults
 # and mounts. And those that call it back in a round of write-back, which has a
-# reference to a file (//kernel/extract:references.h): mm/page-writeback.c does
-# up to Linux 6.16, fs/iomap/buffered-io.c from 6.17 on. Without the right one
-# that is not derived, and the row says who is missing.
+# reference to a file (//kernel/extract:references.h): fs/iomap/buffered-io.c
+# does. Without it that is not derived, and the row says who is missing.
 _CALLERS = [
     "fs/attr.c",
     "fs/exportfs/expfs.c",
@@ -62,22 +61,9 @@ _CALLERS = [
     "mm/readahead.c",
     "mm/truncate.c",
     "mm/util.c",
+    "fs/file_attr.c",
+    "fs/iomap/ioend.c",
 ]
-
-# Those that are in the kernel only from a release on.
-_CALLERS_SINCE = {
-    "fs/file_attr.c": (6, 17),
-    "fs/iomap/ioend.c": (6, 15),
-}
-
-def _callers_of(release):
-    """The files of _CALLERS that the kernel `release`, such as 6.18.4, has."""
-    version = tuple([int(part) for part in release.split(".")[:2]])
-    return _CALLERS + [
-        file
-        for file, since in _CALLERS_SINCE.items()
-        if version >= since
-    ]
 
 def kernel_bundle(name, release, arch = "x86_64"):
     """What the analysis reads of a kernel (//kernel/extract:gather.h).
@@ -100,7 +86,7 @@ def kernel_bundle(name, release, arch = "x86_64"):
             "{work}/compile.log",
         ] + WANTED,
         compile_files = ["fs/fuse/"] +
-                        [c.removesuffix(".c") + ".o" for c in _callers_of(release)],
+                        [c.removesuffix(".c") + ".o" for c in _CALLERS],
         config = source.config,
         release_patch = source.patch,
         tarball = source.tarball,
@@ -113,7 +99,7 @@ def _kernel_rows_impl(ctx):
     args = ctx.actions.args()
     args.add(ctx.attr.kernel, format = "--kernel=%s")
     args.add_joined(
-        _callers_of(ctx.attr.kernel),
+        _CALLERS,
         join_with = ",",
         format_joined = "--callers=%s",
     )
