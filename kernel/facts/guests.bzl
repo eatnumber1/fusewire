@@ -43,24 +43,37 @@ _NO_DAEMON = guest_filesystem(
         "//kernel/facts:" + name + suffix: limit
         for name, limit in _LIMITS.items()
         for suffix in _KERNELS.values()
+    } | {
+        "//kernel/facts:kernel_facts_fuse_stacked_test_uml": _LIMITS["kernel_facts_fuse_stacked_test"],
     }),
 )
 
-def kernel_facts_test(name, expected_skips_by_kernel = {}, **kwargs):
-    """Declares `name` on Linux 6.18, `name`_6_12 and `name`_latest.
+def kernel_facts_test(name, expected_skips_by_kernel = {}, time_travel_disks = None, **kwargs):
+    """Declares the default guest, `name`_6_12 and `name`_latest.
 
     Args:
         name: of the test on 6.18. It has a row in _LIMITS.
         expected_skips_by_kernel: qemu_cc_test's expected_skips on a kernel, by
             the kernel's name.
+        time_travel_disks: run 6.18 as name_uml with these virtio disks
+            and an external clock. The other kernels keep their QEMU disks.
         **kwargs: the arguments of fsgauntlet's qemu_cc_test.
     """
     for kernel, suffix in _KERNELS.items():
+        guest = dict(kwargs)
+        if kernel == "6_18" and time_travel_disks != None:
+            guest.update(
+                disks = time_travel_disks,
+                time_travel = "ext",
+                uml = True,
+                uml_sanitizers = True,
+            )
+        else:
+            guest["kernel"] = "@bedrock//test/env:kernel_" + kernel
         qemu_cc_test(
             name = name + suffix,
             fs = _NO_DAEMON,
             expected_skips = expected_skips_by_kernel.get(kernel, {}),
-            kernel = "@bedrock//test/env:kernel_" + kernel,
             kernel_series = "a kernel facts test declares its kernels itself",
-            **kwargs
+            **guest
         )
