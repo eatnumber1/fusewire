@@ -1,6 +1,6 @@
 # Models of the ring server
 
-Two models of what the threads of a `RingServer` and the kernel do at the same
+Three models of what the threads of a `RingServer` and the kernel do at the same
 time, in TLA+. The checker TLC goes through every order of the steps, for a few
 requests, slots and threads, and tests what has to hold in each state. A test
 that runs the server sees some of those orders, and a review as many as the
@@ -10,9 +10,10 @@ reader thinks of.
 | --- | --- |
 | [kernel_holds.tla](kernel_holds.tla) | The lookups of a node, which the kernel and `KernelHolds` both count, while replies go through the ring and forgets through `/dev/fuse` |
 | [ring_server.tla](ring_server.tla) | The threads, their slots and the kernel's entries for them: the slots that are added, the interrupts, and the end of a connection. [MCring_server.tla](MCring_server.tla) has the values for its constants |
+| [cpu_ring.tla](cpu_ring.tla) | The threads of one CPU that make calls that may block themselves, and steal from a list what others have not started. **A design: the server does not have it yet** |
 
-They describe the code as it is, against Linux 6.18.68. Each step names the
-function that it stands for. dircachefs, whose
+The first two describe the code as it is, against Linux 6.18.68, and each of
+their steps names the function that it stands for. dircachefs, whose
 [formal/README.md](https://github.com/eatnumber1/dircachefs/blob/main/formal/README.md#tla-in-five-minutes)
 explains TLA+ in five minutes, has the rule that runs TLC.
 
@@ -29,6 +30,14 @@ explains TLA+ in five minutes, has the rule that runs TLC.
 | `FailureEnds` | A slot that the kernel refuses ends the connection, and so does a failure of the server's `Work` |
 | `WorkIsOver` | No thread ends before the server's `Work` has |
 | `NoWriteAfterFree` | No slot is freed while the kernel may write to it |
+| `NothingHeldUp` | A thread in a call has only the request of that call, and none can come to it. This and the rest are `cpu_ring`'s |
+| `OneIsFree` | At least one thread of a CPU is in no call |
+| `NoneLost` | A request that is not answered is in one place, and an answered one in none |
+| `GivenIsSeen` | While something is on the list, a thread runs that will look at it, or one is about to wake another |
+| `EnoughSlots` | The slots do not grow without end |
+| `ListsAgree` | The lists have the requests that the slots say |
+| `StartedStays` | A request that has started never changes its thread |
+| `Served` | A request ends or gets into a call of its own, also when no call ever returns |
 
 ## What the models found
 
@@ -69,6 +78,10 @@ them.
   a step of the server that a model has, changes the model in the same commit.
 - **Larger numbers** than those in the `.cfg` files: 2 threads, 3 requests and 4
   slots of one queue at most. The real first number of slots is 32, not 1 or 2.
+- In `cpu_ring`: an interrupt, also of a request on the list; the end of the
+  connection; forgets; a cancelled no-op; and two programs whose requests may
+  both block, for which TLC did not finish. Up to 3 threads and 3 programs, not
+  both at once.
 - The start: `ring_server` begins when the kernel has the first slots of each
   queue. Nor a ring that fails, whose slots are leaked.
 - **The limit on the slots of a queue for zero copy**, 4095 where a buffer has 1

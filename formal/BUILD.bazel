@@ -14,6 +14,10 @@ FREED = "Invariant NoWriteAfterFree is violated"
 
 LEFT = "Invariant WorkIsOver is violated"
 
+HELD_UP = "Invariant NothingHeldUp is violated"
+
+UNSEEN = "Invariant GivenIsSeen is violated"
+
 # The lookups, replies and forgets of a node.
 tlc_test(
     name = "kernel_holds_test",
@@ -180,3 +184,66 @@ broken_model(
     spec = "MCring_server.tla",
     violation = TEMPORAL,
 )
+
+# The design of threads that make calls that may block themselves.
+tlc_test(
+    name = "cpu_ring_test",
+    size = "medium",
+    timeout = "moderate",
+    config = "cpu_ring.cfg",
+    resources = "default",
+    spec = "cpu_ring.tla",
+)
+
+MORE_PROGRAMS = {
+    "Programs = {p1, p2}": "Programs = {p1, p2, p3}",
+    "Threads = {t1, t2, t3}": "Threads = {t1, t2}",
+}
+
+# The same with three programs and two threads.
+changed_model(
+    name = "cpu_ring_programs_test",
+    size = "medium",
+    timeout = "moderate",
+    change = MORE_PROGRAMS,
+    config = "cpu_ring.cfg",
+    resources = "default",
+    spec = "cpu_ring.tla",
+)
+
+# Mistakes that this model has to find.
+[
+    broken_model(
+        name = "cpu_ring_%s_test" % mistake.replace(" ", "_"),
+        size = "medium",
+        timeout = "moderate",
+        change = change | {'Mistake = "none"': 'Mistake = "%s"' % mistake},
+        config = "cpu_ring.cfg",
+        resources = "default",
+        spec = "cpu_ring.tla",
+        violation = violation,
+    )
+    for mistake, change, violation in [
+        ("answer no no-op", {}, TEMPORAL),
+        (
+            "do not fill",
+            {
+                "FirstSlots = {s1, s2}": "FirstSlots = {s1, s2, s3}",
+                "Threads = {t1, t2, t3}": "Threads = {t1, t2}",
+            },
+            HELD_UP,
+        ),
+        (
+            "forget what is on the list",
+            {
+                "FirstSlots = {s1, s2}": "FirstSlots = {s1, s2, s3}",
+                "Programs = {p1, p2}": "Programs = {p1, p2, p3}",
+                "Slots = {s1, s2, s3, s4, s5}": "Slots = {s1, s2, s3, s4, s5, s6}",
+            },
+            UNSEEN,
+        ),
+        ("leave replies to nobody", {}, UNSEEN),
+        ("wait without a look at the list", {}, UNSEEN),
+        ("wake nobody", {}, UNSEEN),
+    ]
+]
