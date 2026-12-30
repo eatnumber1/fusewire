@@ -1,0 +1,164 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 1614" width="900" height="1614" role="img" aria-labelledby="title">
+<!-- SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 -->
+<title id="title">Ring threads of one CPU: blocking calls and stealing</title>
+<style>
+text { font: 18px Helvetica, Arial, "Liberation Sans", sans-serif; fill: #1f2933; }
+.h1 { font-size: 28px; font-weight: 700; }
+.h2 { font-size: 25px; font-weight: 700; }
+.h3 { font-size: 21px; font-weight: 700; }
+.bold { font-weight: 600; }
+.sub { fill: #5b6775; }
+.small { font-size: 16px; fill: #5b6775; }
+.mid, .chip, .num { text-anchor: middle; }
+.chip { font-size: 16px; }
+.num { font-weight: 700; fill: #fff; }
+rect { stroke-width: 1.8; }
+circle { fill: #1f2933; }
+.arrow { fill: none; stroke: #1f2933; stroke-width: 2.2; marker-end: url(#head); }
+.kernel { fill: #eef1f5; stroke: #9aa5b1; }
+.thread { fill: #fff; stroke: #2f6fb3; }
+.list { fill: #fff8e6; stroke: #b7862b; }
+.pool { fill: #f5f0fb; stroke: #7a58a8; }
+.row { fill: none; stroke: #e4e7eb; }
+.blocks { fill: #fbd5c5; stroke: #c4532a; }
+.request { fill: #cfe3fa; stroke: #2f6fb3; }
+.reply { fill: #cdeed6; stroke: #2e8b57; }
+.noop { fill: #e4e7eb; stroke: #7b8794; }
+</style>
+<marker id="head" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#1f2933"/></marker>
+<rect width="900" height="1614" fill="#fff"/>
+<text x="40" y="52" class="h1">Ring threads of one CPU: blocking calls and stealing</text>
+<text x="40" y="82" class="sub">Every CPU has its own set of all this, except the shared pool.</text>
+<!-- The parts -->
+<rect x="40" y="108" width="820" height="58" rx="10" class="kernel"/>
+<text x="450" y="144" class="mid">Programs on this CPU: open, stat, create, unlink</text>
+<path d="M450 166V196" class="arrow"/>
+<rect x="40" y="200" width="820" height="74" rx="10" class="kernel"/>
+<text x="450" y="230" class="mid bold">Kernel: FUSE queue of this CPU</text>
+<text x="450" y="257" class="small mid">gives each request to an empty slot, the one freed last first</text>
+<path d="M240 274V304" class="arrow"/>
+<rect x="40" y="308" width="400" height="96" rx="10" class="thread"/>
+<text x="60" y="340" class="h3">Ring thread A</text>
+<text x="60" y="366" class="small">bound to this CPU, with its own ring</text>
+<text x="60" y="388" class="small">and some of the CPU's slots, 32 at first</text>
+<path d="M660 274V304" class="arrow"/>
+<rect x="460" y="308" width="400" height="96" rx="10" class="thread"/>
+<text x="480" y="340" class="h3">Ring thread B</text>
+<text x="480" y="366" class="small">bound to this CPU, with its own ring</text>
+<text x="480" y="388" class="small">and some of the CPU's slots, 32 at first</text>
+<text x="450" y="432" class="small mid">At most 8 of these threads for each CPU. Idle ones sleep in their ring.</text>
+<path d="M240 446V462" class="arrow"/>
+<path d="M320 462V446" class="arrow"/>
+<rect x="40" y="466" width="400" height="96" rx="10" class="list"/>
+<text x="60" y="498" class="h3">The CPU's list (one lock)</text>
+<text x="60" y="524" class="small">requests not started, replies not sent,</text>
+<text x="60" y="546" class="small">held no-ops, and what each thread does</text>
+<rect x="460" y="466" width="400" height="96" rx="10" class="pool"/>
+<text x="480" y="498" class="h3">Shared pool, whole server</text>
+<text x="480" y="524" class="small">only if no other ring thread is free, or</text>
+<text x="480" y="546" class="small">this one still waits for a pool answer</text>
+<text x="40" y="618" class="h2">What happens when a request may block</text>
+<text x="160" y="656" class="h3 mid">Thread A</text>
+<text x="450" y="656" class="h3 mid">The CPU's list</text>
+<text x="740" y="656" class="h3 mid">Thread B</text>
+<!-- Step 1 -->
+<rect x="40" y="672" width="820" height="146" rx="10" class="row"/>
+<circle cx="40" cy="696" r="17"/>
+<text x="40" y="703" class="num">1</text>
+<text x="70" y="702" class="bold">Claims one request</text>
+<text x="610" y="702" class="bold">Asleep</text>
+<rect x="70" y="718" width="86" height="38" rx="7" class="blocks"/>
+<text x="113" y="743" class="chip">create</text>
+<rect x="367" y="712" width="166" height="50" rx="10" class="list"/>
+<rect x="375" y="718" width="72" height="38" rx="7" class="request"/>
+<text x="411" y="743" class="chip">stat</text>
+<rect x="453" y="718" width="72" height="38" rx="7" class="reply"/>
+<text x="489" y="743" class="chip">reply</text>
+<text x="70" y="782" class="small">It put all that came to its ring on the list,</text>
+<text x="70" y="804" class="small">and serves one request at a time.</text>
+<text x="610" y="782" class="small">Has nothing to do.</text>
+<!-- Step 2 -->
+<rect x="40" y="830" width="820" height="146" rx="10" class="row"/>
+<circle cx="40" cy="854" r="17"/>
+<text x="40" y="861" class="num">2</text>
+<text x="70" y="860" class="bold">Fills its empty slots</text>
+<text x="610" y="860" class="bold">Asleep</text>
+<rect x="70" y="876" width="86" height="38" rx="7" class="blocks"/>
+<text x="113" y="901" class="chip">create</text>
+<rect x="328" y="870" width="244" height="50" rx="10" class="list"/>
+<rect x="336" y="876" width="72" height="38" rx="7" class="request"/>
+<text x="372" y="901" class="chip">stat</text>
+<rect x="414" y="876" width="72" height="38" rx="7" class="reply"/>
+<text x="450" y="901" class="chip">reply</text>
+<rect x="492" y="876" width="72" height="38" rx="7" class="noop"/>
+<text x="528" y="901" class="chip">no-op</text>
+<text x="70" y="940" class="small">The create has reached co::Blocking.</text>
+<text x="70" y="962" class="small">With no-ops there, no new request can come.</text>
+<!-- Step 3 -->
+<rect x="40" y="988" width="820" height="146" rx="10" class="row"/>
+<circle cx="40" cy="1012" r="17"/>
+<text x="40" y="1019" class="num">3</text>
+<text x="70" y="1018" class="bold">Wakes B, makes the call</text>
+<text x="610" y="1018" class="bold">Woken, just in case</text>
+<rect x="70" y="1034" width="86" height="38" rx="7" class="blocks"/>
+<text x="113" y="1059" class="chip">create</text>
+<rect x="328" y="1028" width="244" height="50" rx="10" class="list"/>
+<rect x="336" y="1034" width="72" height="38" rx="7" class="request"/>
+<text x="372" y="1059" class="chip">stat</text>
+<rect x="414" y="1034" width="72" height="38" rx="7" class="reply"/>
+<text x="450" y="1059" class="chip">reply</text>
+<rect x="492" y="1034" width="72" height="38" rx="7" class="noop"/>
+<text x="528" y="1059" class="chip">no-op</text>
+<text x="70" y="1098" class="small">No wake if another thread runs already,</text>
+<text x="70" y="1120" class="small">or if B isn't needed.</text>
+<text x="610" y="1098" class="small">Runs once A sleeps,</text>
+<text x="610" y="1120" class="small">or the scheduler switches.</text>
+<!-- Step 4 -->
+<rect x="40" y="1146" width="820" height="168" rx="10" class="row"/>
+<circle cx="40" cy="1170" r="17"/>
+<text x="40" y="1177" class="num">4</text>
+<text x="70" y="1176" class="bold">Sleeps in the call</text>
+<text x="610" y="1176" class="bold">Steals what is left</text>
+<rect x="70" y="1192" width="86" height="38" rx="7" class="blocks"/>
+<text x="113" y="1217" class="chip">create</text>
+<rect x="610" y="1192" width="86" height="38" rx="7" class="request"/>
+<text x="653" y="1217" class="chip">stat</text>
+<rect x="367" y="1186" width="166" height="50" rx="10" class="list"/>
+<rect x="375" y="1192" width="72" height="38" rx="7" class="reply"/>
+<text x="411" y="1217" class="chip">reply</text>
+<rect x="453" y="1192" width="72" height="38" rx="7" class="noop"/>
+<text x="489" y="1217" class="chip">no-op</text>
+<text x="70" y="1256" class="small">It has no other slot and no other</text>
+<text x="70" y="1278" class="small">request, so nothing waits behind it.</text>
+<text x="610" y="1256" class="small">Sends the reply over its own</text>
+<text x="610" y="1278" class="small">ring, and the slot is then B's.</text>
+<text x="610" y="1300" class="small">New requests come to B.</text>
+<!-- Step 5 -->
+<rect x="40" y="1326" width="820" height="168" rx="10" class="row"/>
+<circle cx="40" cy="1350" r="17"/>
+<text x="40" y="1357" class="num">5</text>
+<text x="70" y="1356" class="bold">The call returns</text>
+<text x="610" y="1356" class="bold">Finds no request left</text>
+<rect x="70" y="1372" width="86" height="38" rx="7" class="reply"/>
+<text x="113" y="1397" class="chip">reply</text>
+<rect x="367" y="1366" width="166" height="50" rx="10" class="list"/>
+<rect x="375" y="1372" width="72" height="38" rx="7" class="reply"/>
+<text x="411" y="1397" class="chip">reply</text>
+<rect x="453" y="1372" width="72" height="38" rx="7" class="noop"/>
+<text x="489" y="1397" class="chip">no-op</text>
+<text x="70" y="1436" class="small">A claims what is on the list. If the call</text>
+<text x="70" y="1458" class="small">didn't sleep, that is mostly everything,</text>
+<text x="70" y="1480" class="small">before B gets to run.</text>
+<text x="610" y="1436" class="small">Leaves finished replies to A,</text>
+<text x="610" y="1458" class="small">which runs, and sleeps again.</text>
+<!-- The colours -->
+<rect x="40" y="1514" width="110" height="38" rx="7" class="blocks"/>
+<text x="95" y="1539" class="chip">may block</text>
+<rect x="164" y="1514" width="96" height="38" rx="7" class="request"/>
+<text x="212" y="1539" class="chip">request</text>
+<rect x="274" y="1514" width="134" height="38" rx="7" class="reply"/>
+<text x="341" y="1539" class="chip">finished reply</text>
+<rect x="422" y="1514" width="114" height="38" rx="7" class="noop"/>
+<text x="479" y="1539" class="chip">held no-op</text>
+<text x="40" y="1584" class="small">A request that has started never changes its thread. No timers, no polling, no kernel patch.</text>
+</svg>
