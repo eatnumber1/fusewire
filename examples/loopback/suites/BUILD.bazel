@@ -22,7 +22,9 @@ loopback_suites(
             for test in [
                 "cthon04_test_local",
                 "cthon04_test_nfs3",
+                "cthon04_test_nfs3_tt_uml",
                 "cthon04_test_nfs4",
+                "cthon04_test_nfs4_tt_uml",
                 "ltp_test",
                 "pjdfstest_test",
                 "pynfs_0_test_uml",
@@ -34,6 +36,7 @@ loopback_suites(
             ]
         ],
     ),
+    time_travel_nfs = True,
 )
 
 # Last: it takes the targets declared above it.

@@ -43,7 +43,7 @@ git_override(
 bazel_dep(name = "fsgauntlet", dev_dependency = True)
 git_override(
     module_name = "fsgauntlet",
-    commit = "9e47a469f69d8c87078797871695b16a8acdeede",
+    commit = "c959dec5bac47c60443bdeda42e24544b883f38a",
     remote = "https://github.com/eatnumber1/fsgauntlet.git",
 )
 
