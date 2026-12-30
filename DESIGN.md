@@ -692,11 +692,14 @@ A create, an unlink and some lookups may wait for the disk. Today a ring's
 thread has the pool make the call, and waits for its answer: on one CPU that is
 four switches for one request, where libfuse has two.
 
-**Chosen, not built** (russ, 2026-12-29: "Yes, after a longer timing run"). Each
-CPU has several ring threads, bound to it, each with a ring of its own and slots
-of the CPU's queue. A thread makes the blocking call of its request itself, and
-another one serves the rest. The ring's threads so become the pool of threads
-for what blocks.
+**Chosen, not built** (russ, 2026-12-30: "it looks like the stealing approach is
+the way I want to go"). Each CPU has several ring threads, at most 8, bound to
+it, each with a ring of its own and slots of the CPU's queue. A thread makes the
+blocking call of its request itself, and another one steals what is left. The
+ring's threads so become the pool of threads for what blocks.
+
+![The threads of one CPU, their list, and the five steps of a request that may
+block](docs/ring_threads.svg)
 
 The kernel ties an empty slot to the thread that sent its last reply. A request
 that comes to it can be taken by no other, so a thread must have no empty slot
@@ -704,39 +707,50 @@ while it sleeps in a call. What has come already is in the server's memory, and
 any thread may serve it. Any may also send a reply, over its own ring, and the
 slot is then that ring's (`fuse_uring_commit_fetch`).
 
-1. A thread serves its batch in order. Nothing below happens before a request
-   reaches `co::Blocking`, so a batch of `stat`s stays on one thread.
-2. The thread then fills its empty slots with no-ops: it has the kernel ask the
-   server for something (`FUSE_NOTIFY_RETRIEVE`), and doesn't answer yet. This
-   is russ's idea: "Can we fill the ring instead with no-op requests to
-   ourselves?"
-3. It puts the requests that it hasn't started, the replies that it hasn't sent
-   and the no-ops on a list that the CPU's threads share under a lock. It wakes
-   one that sleeps if none is at work, and either the list has something to do
-   or no thread outside a call has an empty slot. It looks at the whole list,
-   and not only at what it adds.
-4. It makes the call. If the call sleeps, the other thread sends the replies and
-   serves the requests. If not, it mostly takes them back itself.
-5. A thread with nothing left to serve leaves its finished replies to one that
-   is at work, if there is one, and sleeps. Else the slots would be split, and
-   so would the batches: the kernel gives a request to the slot that was freed
+1. The CPU has one list, under a lock, of all requests that haven't started,
+   all replies that aren't sent, and the no-ops of step 2. A thread that runs
+   puts there what has come to its ring, claims one request, serves it, and
+   claims the next. So it never keeps more than the request that it is at.
+2. When a request reaches `co::Blocking`, the thread fills its empty slots with
+   no-ops: it has the kernel ask the server for something
+   (`FUSE_NOTIFY_RETRIEVE`), and doesn't answer yet. This is russ's idea: "Can
+   we fill the ring instead with no-op requests to ourselves?" A batch of
+   `stat`s never gets here, and stays on one thread.
+3. It wakes a thread that sleeps, just in case, and makes the call. It wakes
+   none if another one runs already, or was woken and hasn't run yet, or if the
+   list is empty and a thread outside a call has an empty slot.
+4. If the call sleeps, the woken thread steals what is on the list. If it
+   doesn't, the first mostly claims the rest itself. The next thread follows the
+   same rules, so while there is work on the list, some thread will look at it.
+5. A thread that finds no request left leaves the finished replies to one that
+   runs, if there is one, and sleeps. Else the slots would be split, and so
+   would the batches: the kernel gives a request to the slot that was freed
    last.
 6. A no-op is answered when no thread outside a call has an empty slot. Only if
    there is no such no-op is a slot added.
 
+How a thread knows whether another one runs: each has a state beside the list,
+under the same lock. It runs, waits or is in a call. Who wakes a thread sets its
+state to "runs" first, so that the next one sees it and sends no second wake. A
+thread looks at the list and says that it waits under one lock, so no wake is
+lost. One that blocks outside `co::Blocking` still counts as running, which is
+why every call that may block goes through that.
+
 The call goes to the shared pool, as today, if it would leave no thread of the
 CPU outside a call, or if the thread still waits for an answer of that pool. So
 it doesn't matter which calls never return: each keeps a thread, and the last
-one hands over as today. What computes for long goes to the shared pool too,
-whose threads aren't bound. A request that has started never changes its thread,
-file systems see no difference, and there is no timer and no new knob.
+one uses the pool. What computes for long goes to the shared pool too, whose
+threads aren't bound. A request that has started never changes its thread, file
+systems see no difference, and there is no timer and no new knob.
 
-A prototype on zeniba, in a guest with Linux 7.3 and 4 CPUs, with 32 slots for a
-CPU at first, as today. Medians of nine rounds, in microseconds. A create is one
-with its close and unlink, each program in a directory of its own. libfuse
-switches to the caller's user, as fusewire does:
+**How fast it is.** The first form of this handed a thread's work over before
+each call, instead of having it on the list always. This is a prototype of that
+form on zeniba, in a guest with Linux 7.3 and 4 CPUs, with 32 slots for a CPU at
+first, as today. Medians of nine rounds, in microseconds. A create is one with
+its close and unlink, each program in a directory of its own. libfuse switches
+to the caller's user, as fusewire does:
 
-| | Today | Chosen | libfuse | Rounds slower than today |
+| | Today | Handing over | libfuse | Rounds slower than today |
 | --- | --- | --- | --- | --- |
 | Create, 1 at once | 463 | 378 | 311 | 0 of 9 |
 | Create, 4 at once | 140 | 108 | 98 | 0 of 9 |
@@ -744,21 +758,29 @@ switches to the caller's user, as fusewire does:
 | Create, 64 at once | 89 | 76 | 65 | 0 of 9 |
 | `stat`, 32 at once | 10.2 | 9.9 | 8.9 | 3 of 9 |
 
-With 4 slots `stat` was 8% slower than today: a CPU had 8 requests at a time.
-Nothing got stuck in 248 rounds of requests in bursts and 97 of `stat`s beside a
-frozen disk. libfuse lets a slow call hold up its CPU, and still has the shorter
-path: a create, close and unlink takes 9,700 instructions of its own code, and
-51,000 of fusewire's.
+Stealing took 0.4 to 2.9% longer than that in five rounds, which is close to the
+noise, and is simpler: nothing is handed over or taken back. With 4 slots `stat`
+was 8% slower than today, as a CPU had 8 requests at a time.
 
-A TLA+ model of these steps, with calls that may never return, shows for two and
-three threads that nothing is tied to a thread in a call, and that each request
-is answered unless its own call doesn't return. A model of the prototype found
-three faults that the tests had not: replies that waited behind a call, and two
-ways in which slots were added without end.
+A profile at 16 creates at once, after the prototype's own code was cut by a
+quarter, says where the time goes: 97 us for each, and 79 with libfuse. The CPUs
+are never idle. About half of the difference is fusewire's own code, 59,000
+instructions against 11,500. The other half is the kernel's work for the
+server, mostly what it costs that a slow call holds up nobody: more system
+calls, no-ops, wakes and switches. libfuse just blocks. Its example answers a
+FLUSH for each create, which the example here never gets, so the true difference
+is a little larger.
+
+A TLA+ model of stealing, with calls that may never return, shows that nothing
+is tied to a thread in a call, that one thread stays out of calls, and that each
+request is answered unless its own call doesn't return. TLC went through 3
+threads with 2 programs and 2 threads with 3, where the requests of one program
+may block. With two such programs it did not finish.
 
 **What the build needs besides.**
 
-- The model in `formal/`, in place of the pool's steps in `ring_server.tla`.
+- The model in `formal/`, in place of the pool's steps in `ring_server.tla`. It
+  lacks interrupts, forgets, the end of a connection and a cancelled no-op.
 - A regular file of the server's own for the no-ops: `FUSE_NOTIFY_RETRIEVE`
   needs one that the kernel knows. The prototype takes the first that is opened.
 - An interrupt has to find a request that is on the shared list.
@@ -777,6 +799,18 @@ ways in which slots were added without end.
 - **No filling.** With several slots, new requests came to those of the blocked
   thread, and waited with it. Blocking only when all slots are busy is safe, but
   they rarely are.
+- **A wake only if the call sleeps,** by a thread of very low priority that gets
+  the CPU then. It saves nearly all wakes with many programs, but a create took
+  1 to 8% longer, and on a busy CPU the wake came up to 7 ms late.
+- **Requests that seldom block first,** and the others after them: no gain, also
+  with creates and `stat`s together.
+- **A look at the ring before each claim.** The programs share the CPU with the
+  thread, so hardly anything comes while it runs: no gain. Without
+  `IORING_SETUP_DEFER_TASKRUN`, where the look takes no system call, a create
+  took up to 9% longer.
+- **One system call to send the replies and wait.** It halves the calls with one
+  program and gains no time, and `stat` took 25% longer: more slots stay filled
+  with no-ops.
 - **The pool's thread goes on with the request,** and answers over a ring of its
   own. The request's coroutine then changes its thread, so interrupts, zero copy
   and what a `Lane` keeps have to follow it. russ, 2026-12-29: "It's a lot of
