@@ -252,13 +252,10 @@ WireBytes<kFusePollOutSize> EncodePoll(uint32_t events);
 // EncodeInvalInode's.
 WireBytes<kFusePollWakeupSize> EncodePollWakeup(uint64_t kernel_handle);
 
-// The longest name that a directory's entry may have on every kernel, and on
-// Linux 6.15 and later. The kernel answers a longer one with EIO, and looks at
-// nothing behind it.
-// Pinned: DecoderCheckTest.TheLongestNamesAreTheKernels
+// The longest name that a directory's entry may have. The kernel answers a
+// longer one with EIO, and looks at nothing behind it.
+// Pinned: DecoderCheckTest.TheLongestNameIsTheKernels
 //
-// fs/fuse/fuse_i.h:FUSE_NAME_MAX, Linux v6.14.
-inline constexpr size_t kLongestNameEverywhere = 1024;
 // fs/fuse/fuse_i.h:FUSE_NAME_MAX, Linux v6.18: PATH_MAX - 1.
 inline constexpr size_t kLongestName = 4095;
 
