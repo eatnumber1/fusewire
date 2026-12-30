@@ -132,6 +132,7 @@ cc_binary(
     visibility = ["//visibility:public"],
     deps = [
         ":serve",
+        "@absl//absl/log:initialize",
         "@bedrock//bedrock:span_of",
     ],
 )

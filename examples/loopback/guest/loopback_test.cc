@@ -874,6 +874,7 @@ TEST_F(LoopbackTest, TheMountHelperReturnsAndTheMountIsServed) {
                    absl::StrCat("rw,noatime,source=", served), "-o",
                    "nosuid"}));
   ASSERT_EQ(result.wait_status, 0) << result.output;
+  EXPECT_THAT(result.output, testing::IsEmpty());
   absl::Cleanup unmount = [&] {
     EXPECT_THAT(syscalls::umount2(mountpoint, 0), IsOk());
   };
@@ -890,6 +891,7 @@ TEST_F(LoopbackTest, TheMountHelperReturnsAndTheMountIsServed) {
                            "rw,nosuid,noatime,user_id=0,group_id=0,default_"
                            "permissions,allow_other,remount,ro"}));
   ASSERT_EQ(result.wait_status, 0) << result.output;
+  EXPECT_THAT(result.output, testing::IsEmpty());
   EXPECT_THAT(WriteFile(absl::StrCat(mountpoint, "/new"), ""),
               StatusIs(testing::_, testing::HasSubstr("Read-only")));
 }

@@ -17,6 +17,7 @@ cc_binary(
     ],
     deps = [
         "//examples/loopback:serve",
+        "@absl//absl/log:initialize",
         "@bedrock//bedrock:span_of",
     ],
 )
