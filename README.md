@@ -54,7 +54,7 @@ a small tree that keeps every message it reads.
 ## What the kernel does
 
 `//kernel` has what the kernel's own FUSE client sends and accepts, read from
-its source, for each stable release of Linux since 6.14.
+its source, for each stable release of Linux since 6.18.
 
 | Package | What it has |
 | --- | --- |
@@ -112,8 +112,7 @@ The kernel reads and writes its files without asking the server, where it can.
 This has [a limitation](DESIGN.md#passthrough) for a file that is made setuid in
 the source itself while a user has it open for writing through the mount.
 
-The package `guest` in each has its tests, in guests with Linux 6.14 to 6.18 and
-7.3; `//examples/loopback`'s start at 6.17.
+The package `guest` in each has its tests, in guests with Linux 6.18 and 7.3.
 `//examples/loopback/suites` runs the suites of
 [fsgauntlet](https://github.com/eatnumber1/fsgauntlet) on the loopback:
 pjdfstest, LTP's lock tests, SibylFS, Connectathon's lock test and pynfs.

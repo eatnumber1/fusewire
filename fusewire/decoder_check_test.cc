@@ -1465,9 +1465,11 @@ TEST(DecoderCheckTest, ThePayloadsThatMustFillTheirRoomAreTheseAlone) {
                                               "OPENDIR", "TMPFILE"));
 }
 
-// The longest name that a READDIRPLUS's entry may have on each kernel. No
-// proof: this compares two constants with the table, which is a file.
-TEST(DecoderCheckTest, TheLongestNamesAreTheKernels) {
+// The longest name that a READDIRPLUS's entry may have is the same on each
+// kernel.
+// No proof: this compares a constant with the table, which is a file. None
+// tried.
+TEST(DecoderCheckTest, TheLongestNameIsTheKernels) {
   absl::btree_map<std::string, std::string> refused;
   std::string table = TableText();
   for (std::string_view line : absl::StrSplit(table, '\n')) {
@@ -1490,9 +1492,7 @@ TEST(DecoderCheckTest, TheLongestNamesAreTheKernels) {
     limits.insert(limit);
   }
   EXPECT_THAT(kernels, testing::Eq(LoadTable().kernels));
-  EXPECT_THAT(limits, testing::ElementsAre(
-                          "(4096 - 1)",
-                          testing::Eq(absl::StrCat(kLongestNameEverywhere))));
+  EXPECT_THAT(limits, testing::ElementsAre("(4096 - 1)"));
   EXPECT_THAT(kLongestName, testing::Eq(4096 - 1));
 }
 

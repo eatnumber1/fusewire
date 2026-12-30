@@ -1,12 +1,23 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-# The analysis of //kernel/extract run over each release of Linux that bedrock
-# has, and the check that its table is what they give.
-load("@bedrock//third_party/linux:releases.bzl", "RELEASES")
+# The analysis of //kernel/extract run over each release of Linux that fusewire
+# supports, and the check that its table is what they give.
+load("@bedrock//third_party/linux:releases.bzl", BEDROCK_RELEASES = "RELEASES")
 load("@bedrock//tools:style_checks.bzl", "style_findings_here")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_test")
 load(":rows.bzl", "kernel_bundle", "kernel_rows")
 
-# The rows of each stable release since 6.14, from the tree of its x86-64
+# The stable releases that bedrock has, from fusewire's minimum on
+# (fusewire/kernel_ring.h).
+RELEASES = [
+    release
+    for release in BEDROCK_RELEASES
+    if [int(part) for part in release.split(".")[:2]] >= [
+        6,
+        18,
+    ]
+]
+
+# The rows of each of RELEASES, from the tree of its x86-64
 # .config. The action fails if `make olddefconfig` changes that .config. `make
 # fs/fuse/` builds what the config builds into the kernel and logs each compile
 # command.
