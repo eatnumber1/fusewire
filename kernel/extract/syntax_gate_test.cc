@@ -186,21 +186,23 @@ TEST(SyntaxGateTest, CanonicalIdiomsAcceptValidFormsAndRefuseBogusOffsets) {
   cfg.allow_typed_external_roots = kFileBit;
   EXPECT_THAT(
       RunGateOn(R"(
-        static struct box *from_stmt_expr(struct target *t) {
+        static struct target *from_stmt_expr(struct list_head *pos) {
           return ({
-            void *__mptr = (void *)(t);
-            (struct box *)((char *)__mptr - __builtin_offsetof(struct box, val));
+            void *__mptr = (void *)(pos);
+            (struct target *)(__mptr -
+                              __builtin_offsetof(struct target, link));
           });
         }
-        static struct box *from_direct(struct target *t) {
-          return (void *)((char *)t - __builtin_offsetof(struct box, val));
+        static struct target *from_direct(struct list_head *pos) {
+          return (struct target *)((void *)(pos) -
+                                   __builtin_offsetof(struct target, link));
         }
         static struct target *from_list_first(struct list_head *h) {
           return ({
             struct list_head *pos = h->next;
             pos != h ? ({
               void *__mptr = (void *)(pos);
-              (struct target *)((char *)__mptr -
+              (struct target *)(__mptr -
                                 __builtin_offsetof(struct target, link));
             }) : (struct target *)0;
           });
@@ -262,6 +264,46 @@ TEST(SyntaxGateTest, CanonicalIdiomsAcceptValidFormsAndRefuseBogusOffsets) {
                 cfg, /*track_cb=*/true)
           .refusals,
       IsEmpty());
+
+  // Old forms the 6.18 and 7.4 kernels do not write: a tracked pointer
+  // handed to container_of, or a (char *) cast of the void * temporary.
+  EXPECT_THAT(
+      RunGateOn(R"(
+        static struct box *old_from_stmt_expr(struct target *t) {
+          return ({
+            void *__mptr = (void *)(t);
+            (struct box *)((char *)__mptr - __builtin_offsetof(struct box, val));
+          });
+        }
+      )",
+                cfg, /*track_cb=*/true)
+          .refusals,
+      Contains(HasSubstr("disallowed cast of tracked type to void *")));
+  EXPECT_THAT(
+      RunGateOn(R"(
+        static struct box *old_from_direct(struct target *t) {
+          return (void *)((char *)t - __builtin_offsetof(struct box, val));
+        }
+      )",
+                cfg, /*track_cb=*/true)
+          .refusals,
+      Contains(HasSubstr("disallowed pointer cast")));
+  EXPECT_THAT(
+      RunGateOn(R"(
+        static struct target *old_from_list_first(struct list_head *h) {
+          return ({
+            struct list_head *pos = h->next;
+            pos != h ? ({
+              void *__mptr = (void *)(pos);
+              (struct target *)((char *)__mptr -
+                                __builtin_offsetof(struct target, link));
+            }) : (struct target *)0;
+          });
+        }
+      )",
+                cfg, /*track_cb=*/true)
+          .refusals,
+      Contains(HasSubstr("disallowed pointer cast")));
 
   EXPECT_THAT(
       RunGateOn(R"(
@@ -1431,10 +1473,11 @@ TEST(SyntaxGateTest, RefusesReview210FindingsAndAcceptsKernelMacros) {
   // Real kernel macro expansions still pass.
   EXPECT_THAT(
       RunGateOn(R"(
-        static struct box *kernel_container_of(struct target *t) {
+        static struct target *kernel_container_of(struct list_head *pos) {
           return ({
             _Static_assert(1, "ok");
-            (struct box *)((void *)t - __builtin_offsetof(struct box, val));
+            (struct target *)((void *)pos -
+                              __builtin_offsetof(struct target, link));
           });
         }
         struct bucket { struct list_head *processing; };
@@ -1442,7 +1485,7 @@ TEST(SyntaxGateTest, RefusesReview210FindingsAndAcceptsKernelMacros) {
                                                        int i) {
           return ({
             void *__mptr = (void *)(&b->processing[i])->next;
-            (struct target *)((char *)__mptr -
+            (struct target *)(__mptr -
                               __builtin_offsetof(struct target, link));
           });
         }
@@ -1455,7 +1498,7 @@ TEST(SyntaxGateTest, RefusesReview210FindingsAndAcceptsKernelMacros) {
             });
             pos__ != head__ ? ({
               void *__mptr = (void *)pos__;
-              (struct target *)((char *)__mptr -
+              (struct target *)(__mptr -
                                 __builtin_offsetof(struct target, link));
             }) : (struct target *)0;
           });
@@ -1515,6 +1558,51 @@ TEST(SyntaxGateTest, RefusesReview210FindingsAndAcceptsKernelMacros) {
       )")
           .refusals,
       IsEmpty());
+
+  EXPECT_THAT(
+      RunGateOn(R"(
+        static struct box *old_kernel_container_of(struct target *t) {
+          return ({
+            _Static_assert(1, "ok");
+            (struct box *)((void *)t - __builtin_offsetof(struct box, val));
+          });
+        }
+      )")
+          .refusals,
+      Contains(HasSubstr("disallowed cast of tracked type to void *")));
+  EXPECT_THAT(
+      RunGateOn(R"(
+        struct bucket { struct list_head *processing; };
+        static struct target *old_kernel_array_bucket_list(struct bucket *b,
+                                                           int i) {
+          return ({
+            void *__mptr = (void *)(&b->processing[i])->next;
+            (struct target *)((char *)__mptr -
+                              __builtin_offsetof(struct target, link));
+          });
+        }
+      )")
+          .refusals,
+      Contains(HasSubstr("disallowed pointer cast")));
+  EXPECT_THAT(
+      RunGateOn(R"(
+        static struct target *old_kernel_list_first(struct list_head *h) {
+          return ({
+            struct list_head *head__ = h;
+            struct list_head *pos__ = ({
+              do { if (0) __compiletime_assert_err(); } while (0);
+              (*(struct list_head *const volatile *)&head__->next);
+            });
+            pos__ != head__ ? ({
+              void *__mptr = (void *)pos__;
+              (struct target *)((char *)__mptr -
+                                __builtin_offsetof(struct target, link));
+            }) : (struct target *)0;
+          });
+        }
+      )")
+          .refusals,
+      Contains(HasSubstr("disallowed pointer cast")));
 }
 
 void CheckPositiveGateBranchCases() {
@@ -1550,7 +1638,7 @@ void CheckPositiveGateBranchCases() {
         struct list_head *pos__ = head__->next;
         head__ != pos__ ? ({
           void *__mptr = (void *)pos__;
-          (struct target *)((char *)__mptr -
+          (struct target *)(__mptr -
                             __builtin_offsetof(struct target, link));
         }) : (struct target *)0;
       });
@@ -2135,6 +2223,22 @@ TEST(SyntaxGateTest, CoversMendBranchesAndEdgeCases) {
   CheckPositiveGateBranchCases();
   CheckNegativeGateBranchCases();
   CheckMatcherEdgeBranchCases();
+  EXPECT_THAT(
+      RunGateOn(R"(
+        static struct target *old_t_rev(struct list_head *h) {
+          return ({
+            struct list_head *head__ = h;
+            struct list_head *pos__ = head__->next;
+            head__ != pos__ ? ({
+              void *__mptr = (void *)pos__;
+              (struct target *)((char *)__mptr -
+                                __builtin_offsetof(struct target, link));
+            }) : (struct target *)0;
+          });
+        }
+      )")
+          .refusals,
+      Contains(HasSubstr("disallowed pointer cast")));
 }
 
 // Whole list of refusals. The reason text is still to be written, so each
