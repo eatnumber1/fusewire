@@ -53,8 +53,10 @@ struct StatxReply {
 template <typename Node>
 struct Entry {
   // The number that the kernel calls the node by, which the file system
-  // chooses. Never 0, but for a name that does not exist: the kernel keeps that
-  // for `entry_timeout`, and `node` is null.
+  // chooses. Not OwnFile::kNode (own_file.h), the largest of all, which the
+  // server has: the program gets EIO for an entry with it. Never 0, but for a
+  // name that does not exist: the kernel keeps that for `entry_timeout`, and
+  // `node` is null.
   uint64_t id = 0;
   absl_nullable NodeRef<Node> node = nullptr;
   uint64_t generation = 0;

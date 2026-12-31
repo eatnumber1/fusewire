@@ -30,6 +30,7 @@
 #include "absl/base/attributes.h"
 #include "absl/base/nullability.h"
 #include "absl/functional/function_ref.h"
+#include "absl/log/log.h"
 #include "absl/status/status.h"
 #include "absl/status/status_macros.h"
 #include "absl/status/statusor.h"
@@ -39,6 +40,7 @@
 #include "fusewire/fuse_wire.h"
 #include "fusewire/kernel_holds.h"
 #include "fusewire/node_ref.h"
+#include "fusewire/own_file.h"
 #include "fusewire/replies.h"
 #include "fusewire/ring_slot.h"
 #include "fusewire/transfer.h"
@@ -561,6 +563,8 @@ class FileSystemServer final : public RequestServer {
     return holds_.TypeOf(request.oldnodeid);
   }
 
+  // The failure of an entry with the node number of the server's own file.
+  static absl::Status ReservedNumber();
   // Refuses an entry that the kernel would refuse. It says nothing of that,
   // and forgets nothing, so the server would keep the node for ever.
   static absl::Status Check(const Entry<Node> &entry);
@@ -748,7 +752,15 @@ auto FileSystemServer<F>::Find(const Header &,
 }
 
 template <FileSystem F>
+absl::Status FileSystemServer<F>::ReservedNumber() {
+  LOG_FIRST_N(ERROR, 1) << "The file system gave an entry the node number of "
+                           "the server's own file, which is refused";
+  return bedrock::ErrnoToStatus(EIO, "an entry with a reserved number");
+}
+
+template <FileSystem F>
 absl::Status FileSystemServer<F>::Check(const Entry<Node> &entry) {
+  if (entry.id == OwnFile::kNode) return ReservedNumber();
   if ((entry.id == 0) != (entry.node == nullptr)) {
     return bedrock::ErrnoToStatus(EIO, "an entry with only half of a node");
   }
@@ -773,6 +785,7 @@ absl::Status FileSystemServer<F>::CheckMade(const Entry<Node> &entry,
 template <FileSystem F>
 absl::Status FileSystemServer<F>::Check(const DirEntryPlus<Node> &entry) {
   RETURN_IF_ERROR(CheckName(entry.name));
+  if (entry.entry.id == OwnFile::kNode) return ReservedNumber();
   if (entry.name != "." && entry.name != ".." &&
       (entry.entry.id == 0) != (entry.entry.node == nullptr)) {
     return bedrock::ErrnoToStatus(EIO, "an entry with only half of a node");

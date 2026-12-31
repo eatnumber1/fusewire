@@ -690,12 +690,14 @@ cc_library(
         ":kernel_holds",
         ":linux_uapi_fuse",
         ":node_ref",
+        ":own_file",
         ":replies",
         ":ring_slot",
         ":transfer",
         "@absl//absl/base:core_headers",
         "@absl//absl/base:nullability",
         "@absl//absl/functional:function_ref",
+        "@absl//absl/log",
         "@absl//absl/status",
         "@absl//absl/status:status_macros",
         "@absl//absl/status:statusor",
@@ -717,6 +719,7 @@ cc_test(
         ":fuse_wire",
         ":linux_uapi_fuse",
         ":node_ref",
+        ":own_file",
         ":put_whole",
         ":replies",
         ":ring_slot",
@@ -784,6 +787,7 @@ cc_library(
     deps = [
         ":fuse_device",
         ":fuse_wire",
+        ":own_file",
         ":ring_slot",
         "@absl//absl/base:core_headers",
         "@absl//absl/base:nullability",
@@ -869,6 +873,7 @@ cc_library(
         ":fuse_wire",
         ":init_answer",
         ":init_choice",
+        ":own_file",
         ":ring_server",
         ":ring_slot",
         ":ring_threads",
@@ -1012,6 +1017,57 @@ cc_library(
     ],
 )
 
+# A regular file of the server's own mount that no program sees.
+cc_library(
+    name = "own_file",
+    srcs = ["own_file.cc"],
+    hdrs = ["own_file.h"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":fuse_wire",
+        ":linux_uapi_fuse",
+        ":ring_slot",
+        "@absl//absl/functional:any_invocable",
+        "@absl//absl/log",
+        "@absl//absl/status",
+        "@absl//absl/status:status_macros",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@absl//absl/time",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock:syscalls_process",
+        "@bedrock//bedrock:thread",
+        "@ringwork//ringwork:co",
+    ],
+)
+
+cc_test(
+    name = "own_file_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["own_file_test.cc"],
+    deps = [
+        ":fuse_wire",
+        ":linux_uapi_fuse",
+        ":own_file",
+        ":ring_slot",
+        "//fusewire/testonly:fake_queue",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/time",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+        "@ringwork//ringwork:co",
+    ],
+)
+
 # The threads that serve a connection.
 cc_library(
     name = "ring_server",
@@ -1021,6 +1077,7 @@ cc_library(
     deps = [
         ":device_messages",
         ":init_answer",
+        ":own_file",
         ":own_requests",
         ":payload_pool",
         ":ring_slot",

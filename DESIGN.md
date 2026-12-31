@@ -214,8 +214,15 @@ one is answered. So the thread has the kernel send a request of its own to the
 new slot, in one of two ways:
 
 - `FUSE_NOTIFY_RETRIEVE` of no bytes (`TakeWaitingRequest`). It is the cheap
-  one, and needs a request for a regular file that is still served, and a thread
-  fixed to the CPU of the queue.
+  one, and needs a regular file that the kernel knows, and a thread fixed to the
+  CPU of the queue. The server has a file of its own for that (`OwnFile`), which
+  the kernel keeps because an inotify watch holds it. A short process looks it
+  up when the server has begun to serve, by a random name that is new for each
+  connection. So no name is reserved, but the largest node number is. The
+  process goes through a copy of the mount that the server took before it
+  answered INIT, so an unmount meanwhile doesn't fail with `EBUSY`. The start
+  doesn't wait for the file, whose lookup may itself have to wait for a slot.
+  Once it is there, each thread asks again for what waits.
 - Otherwise `ustat(2)` with the device number of the mount, which the kernel
   makes a `FUSE_STATFS` of (`OwnRequests`). The server answers it itself. The
   call is made by a short process that shares the server's memory, and not by a
@@ -225,7 +232,11 @@ new slot, in one of two ways:
 A request still waits until another is answered if the queue is that of a CPU
 which the process may not use, if a limit on threads leaves no room for the
 call, or if the process may not use the mount itself (`allow_other`). The first
-two are logged.
+two are logged. It also does if there is no file and `ustat(2)` is refused, as
+by a seccomp filter, which is logged too. Before the server had its own file, it
+could still use one that it served just then: two refusals at once are now
+worse. The file never comes if `ustat` is refused, and the requests of its
+lookup's CPU all wait for others before that lookup has a slot.
 
 **A request stays on one thread.** A coroutine runs only on the thread that its
 request came to. A call on the
@@ -781,8 +792,6 @@ may block. With two such programs it did not finish. It also has the messages of
 
 - The model in `formal/`, in place of the pool's steps in `ring_server.tla`. It
   lacks a cancelled no-op.
-- A regular file of the server's own for the no-ops: `FUSE_NOTIFY_RETRIEVE`
-  needs one that the kernel knows. The prototype takes the first that is opened.
 - An interrupt has to find a request that is on the shared list.
 - A thread in a call must not be the one that the kernel wakes for a message of
   `/dev/fuse`, such as a forget.

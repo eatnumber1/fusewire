@@ -5,6 +5,7 @@ examples/loopback/BUILD.bazel | BuildBuddy's machines have no io_uring | uncache
 fusewire/BUILD.bazel | BuildBuddy's machines have no io_uring | uncached_tests | 1
 fusewire/connection.h | written before the check came | long_comment_blocks | 1
 fusewire/guest/ring_mount.h | written before the check came | no_test_only_comments | 1
+fusewire/own_file.cc | the name of the own file is one that no program can say beforehand | unseeded_random | 1
 fusewire/ring_server.h | written before the check came | long_comment_blocks | 1
 fusewire/ring_slot.h | written before the check came | long_comment_blocks | 1
 fusewire/served.h | written before the check came | no_test_only_comments | 1

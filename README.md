@@ -32,6 +32,7 @@ as they are, and what is missing.
 | `kernel_ring` | Whether the kernel has FUSE over io_uring and it is turned on |
 | `ring_server` | The threads that serve a connection, one for each CPU, each with a ring |
 | `own_requests` | Requests that the server has the kernel send it, so that one that waits gets a slot |
+| `own_file` | A regular file of the server's own mount that no program sees, which one of the ways to do that needs |
 | `ring_threads` | Which threads a server has, one for each CPU, and which queues of the kernel each serves |
 | `ring_slot` | The memory of one request at a time, and the commands that hand it to the kernel and back |
 | `payload_pool` | The memory that all slots of a queue share for zero copy, and the commands that make such a queue |

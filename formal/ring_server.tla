@@ -23,8 +23,10 @@ CONSTANTS
   WaitsFor,      \* [Requests -> SUBSET Requests]: it is answered only once
                  \* these are, as a lock's is once the unlock is.
   Stuck,         \* The requests that are answered only if they are cancelled.
-  Regular,       \* The requests about a regular file, which
-                 \* TakeWaitingRequest needs.  Else OwnRequests::Ask follows.
+  File,          \* When the kernel has the server's own file (OwnFile), which
+                 \* TakeWaitingRequest needs: "there" from the start, "later",
+                 \* or "never".  Without it OwnRequests::Ask follows.
+  AskWorks,      \* Whether the kernel lets Ask call ustat(2).
   Signalled,     \* The requests whose program may get a signal.
   FirstSlots,    \* kSlotsOfQueue.
   MaxSlots,      \* The most slots that a lane of the model can have.
@@ -41,18 +43,20 @@ CONSTANTS
 ASSUME /\ LaneOf \in [Requests -> Lanes]
        /\ WaitsFor \in [Requests -> SUBSET Requests]
        /\ Stuck \subseteq Requests
-       /\ Regular \subseteq Requests
        /\ Signalled \subseteq Requests
        /\ Works \subseteq Lanes
        /\ FirstSlots \in 1..MaxSlots
-       /\ {MayEnd, MayFail, ForgetsFirst, OwnCpu, MayUseCpu} \subseteq BOOLEAN
+       /\ {MayEnd, MayFail, ForgetsFirst, AskWorks, OwnCpu,
+           MayUseCpu} \subseteq BOOLEAN
+       /\ File \in {"there", "later", "never"}
        /\ OwnCpu => MayUseCpu
        /\ Mistake \in {"none", "add no slot", "add without a wake",
                        "take no waiting request", "interrupts first",
                        "cancel once", "free at the end", "keep a failure",
                        "ask who serves it", "do not cancel the work",
                        "keep a failure of the work",
-                       "do not wait for the work"}
+                       "do not wait for the work",
+                       "tell no thread of the file"}
 
 VARIABLES
   \* The programs and the kernel.
@@ -75,12 +79,14 @@ VARIABLES
   cq,         \* [Lanes -> Seq]: completions that the lane has not handled.
   wake,       \* [Lanes -> BOOLEAN]: whether the eventfd is written.
   \* The server.
+  file,       \* OwnFile::known().
   pc,         \* [Lanes -> ...]: where the thread is in its loop.
   slot,       \* [Slots -> ...]: the coroutine: "none", "kernel" while a
               \* command is out, "serving", "ended", "failed".
   serves,     \* [Slots -> request]: header().
   cancelled,  \* The slots whose coroutine is cancelled.
-  added,      \* [Lanes -> BOOLEAN]: Queue::added.
+  added,      \* [Lanes -> BOOLEAN]: whether TakeWaiting has to follow, as the
+              \* queue has a slot more (Queue::take), or the server its file.
   asks,       \* [Lanes -> Nat]: the processes of OwnRequests::Ask that have yet
               \* to call ustat on the lane's CPU.
   interrupts, \* [Lanes -> SUBSET Requests]: Lane::interrupts_.
@@ -92,8 +98,8 @@ VARIABLES
   work        \* [Lanes -> ...]: the coroutine RequestServer::Work: "runs",
               \* "cancelled", "ended", "failed".
 
-vars == <<req, signal, phase, queue, ent, entReq, device, sq, cq, wake, pc,
-          slot, serves, cancelled, added, asks, interrupts, cancelAll,
+vars == <<req, signal, phase, queue, ent, entReq, device, sq, cq, wake, file,
+          pc, slot, serves, cancelled, added, asks, interrupts, cancelAll,
           sawEnd, reported, reader, work>>
 
 Slots == Lanes \X (1..MaxSlots)
@@ -134,6 +140,7 @@ Init ==
   /\ sq = [l \in Lanes |-> <<>>]
   /\ cq = [l \in Lanes |-> <<>>]
   /\ wake = [l \in Lanes |-> FALSE]
+  /\ file = (File = "there")
   /\ pc = [l \in Lanes |-> "enter"]
   /\ slot = [s \in Slots |-> IF s[2] <= FirstSlots THEN "kernel" ELSE "none"]
   /\ serves = [s \in Slots |-> None]
@@ -499,18 +506,30 @@ CheckEnded(l) ==
 
 \* Lane::TakeWaiting, the cheap way: the kernel sends a request of its own to
 \* the queue of the CPU that this runs on.
-CanTakeWaiting(l) ==
-  /\ OwnCpu
-  /\ \E s \in Serving(l) : serves[s] \in Regular /\ entReq[s] = serves[s]
-  /\ ~Stopped
+CanTakeWaiting == OwnCpu /\ file /\ ~Stopped
 \* As in Send, the end may come between the kernel's two looks.  If the cheap
 \* way fails, OwnRequests::Ask starts a process, or fails if that may not run.
 \* That it cannot start one, for a limit on threads, is not modelled.
 TakeWaiting(l) ==
-  \/ CanTakeWaiting(l) /\ QueueRequest(l, Notify) /\ UNCHANGED asks
-  \/ /\ ~CanTakeWaiting(l) \/ ~Connected
-     /\ asks' = IF MayUseCpu THEN [asks EXCEPT ![l] = @ + 1] ELSE asks
+  \/ CanTakeWaiting /\ QueueRequest(l, Notify) /\ UNCHANGED asks
+  \/ /\ ~CanTakeWaiting \/ ~Connected
+     /\ asks' = IF MayUseCpu /\ AskWorks
+                   THEN [asks EXCEPT ![l] = @ + 1] ELSE asks
      /\ UNCHANGED <<ent, entReq, queue>>
+
+\* The kernel has the file, and OwnFile's thread tells each lane, whose requests
+\* may have waited since a time when neither way worked.  That its own lookup
+\* waits for a slot too is not modelled: the file comes at any time.
+MakeFile ==
+  /\ File = "later" /\ ~file /\ Connected
+  /\ file' = TRUE
+  /\ IF Mistake = "tell no thread of the file"
+       THEN UNCHANGED <<added, wake>>
+       ELSE /\ added' = [l \in Lanes |-> TRUE]
+            /\ wake' = [l \in Lanes |-> wake[l] \/ pc[l] # "exited"]
+  /\ UNCHANGED <<req, signal, phase, queue, ent, entReq, device, sq, cq, pc,
+                 slot, serves, cancelled, asks, interrupts, cancelAll, sawEnd,
+                 reported, reader, work>>
 
 AddFreeSlots(l) ==
   /\ pc[l] = "slots"
@@ -540,13 +559,17 @@ LaneStep(l) ==
   \/ HandleInterrupts(l) \/ CheckEnded(l) \/ AddFreeSlots(l)
 Abort == Disconnect \/ EndDevice \/ StopQueues
 
+\* Every other step leaves the file.
+Keep(step) == step /\ UNCHANGED file
+
 Next ==
-  \/ \E r \in Requests : Send(r) \/ Signal(r)
-  \/ AskForEnd \/ Abort
-  \/ \E s \in Slots : \/ Teardown(s) \/ TaskWork(s) \/ NextRequest(s)
-                      \/ FinishOperation(s)
-  \/ \E l \in Lanes : \/ LaneStep(l) \/ SeeDevice(l) \/ SendOwn(l)
-                      \/ FinishWork(l)
+  \/ MakeFile
+  \/ \E r \in Requests : Keep(Send(r)) \/ Keep(Signal(r))
+  \/ Keep(AskForEnd) \/ Keep(Abort)
+  \/ \E s \in Slots : \/ Keep(Teardown(s)) \/ Keep(TaskWork(s))
+                      \/ Keep(NextRequest(s)) \/ Keep(FinishOperation(s))
+  \/ \E l \in Lanes : \/ Keep(LaneStep(l)) \/ Keep(SeeDevice(l))
+                      \/ Keep(SendOwn(l)) \/ Keep(FinishWork(l))
 
 \* The threads run, the kernel goes on with what it has begun, and what a
 \* coroutine awaits finishes if it can.  That what is cancelled finishes is
@@ -554,15 +577,19 @@ Next ==
 \* part under co::Shielded, runs to its end first.  No program has to do
 \* anything, but each request that another waits for is made (Send).
 Fairness ==
-  /\ WF_vars(Abort)
+  /\ WF_vars(MakeFile)
+  /\ WF_vars(Keep(Abort))
   \* The kernel wakes one, and no other while that one has not read.
-  /\ WF_vars(\E l \in Lanes : SeeDevice(l))
-  /\ \A r \in Requests : WF_vars(Send(r))
-  /\ \A s \in Slots : /\ WF_vars(Teardown(s)) /\ WF_vars(TaskWork(s))
-                      /\ WF_vars(NextRequest(s)) /\ WF_vars(FinishOperation(s))
-  /\ \A l \in Lanes : /\ WF_vars(LaneStep(l)) /\ WF_vars(SendOwn(l))
+  /\ WF_vars(\E l \in Lanes : Keep(SeeDevice(l)))
+  /\ \A r \in Requests : WF_vars(Keep(Send(r)))
+  /\ \A s \in Slots : /\ WF_vars(Keep(Teardown(s)))
+                      /\ WF_vars(Keep(TaskWork(s)))
+                      /\ WF_vars(Keep(NextRequest(s)))
+                      /\ WF_vars(Keep(FinishOperation(s)))
+  /\ \A l \in Lanes : /\ WF_vars(Keep(LaneStep(l)))
+                      /\ WF_vars(Keep(SendOwn(l)))
                       \* It need not fail.
-                      /\ WF_vars(work[l] = "cancelled" /\ FinishWork(l))
+                      /\ WF_vars(work[l] = "cancelled" /\ Keep(FinishWork(l)))
 
 Spec == Init /\ [][Next]_vars /\ Fairness
 
@@ -578,6 +605,7 @@ TypeOK ==
   /\ entReq \in [Slots -> Requests \cup {Notify, Own, None}]
   /\ device \subseteq Requests
   /\ wake \in [Lanes -> BOOLEAN]
+  /\ file \in BOOLEAN
   /\ pc \in [Lanes -> {"enter", "reap", "ended", "slots", "exited"}]
   /\ slot \in [Slots -> {"none", "kernel", "serving", "ended", "failed"}]
   /\ serves \in [Slots -> Requests \cup {Notify, None}]

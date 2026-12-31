@@ -34,6 +34,7 @@
 #include "bedrock/syscalls_process.h"
 #include "bedrock/thread.h"
 #include "fusewire/device_messages.h"
+#include "fusewire/own_file.h"
 #include "fusewire/own_requests.h"
 #include "fusewire/payload_pool.h"
 #include "fusewire/ring_slot.h"
@@ -52,12 +53,14 @@ namespace {
 // wait their turn (co::Ring::Create).
 constexpr unsigned kRingEntries = 256;
 
-// Has `own` answer its requests of one queue, and `others` serve the rest. Sets
-// `none_free` when all slots of the queue serve one. All three outlive this.
+// Has `own` and `file` answer their requests of one queue, and `others` serve
+// the rest. Sets `none_free` when all slots of the queue serve one. All four
+// outlive this.
 class OwnFirst final : public SlotServer {
  public:
-  OwnFirst(OwnRequests &own, AfterForgets &others, bool &none_free)
-      : own_(own), others_(others), none_free_(none_free) {}
+  OwnFirst(OwnRequests &own, OwnFile &file, AfterForgets &others,
+           bool &none_free)
+      : own_(own), file_(file), others_(others), none_free_(none_free) {}
   OwnFirst(const OwnFirst &) = delete;
   OwnFirst &operator=(const OwnFirst &) = delete;
   OwnFirst(OwnFirst &&) = delete;
@@ -69,8 +72,9 @@ class OwnFirst final : public SlotServer {
       RingSlot &slot) override {
     ++serving_;
     if (AllServe()) none_free_ = true;
-    return own_.IsOurs(slot.header()) ? OwnRequests::Answer(slot)
-                                      : others_.Serve(slot);
+    if (own_.IsOurs(slot.header())) return OwnRequests::Answer(slot);
+    if (file_.IsOurs(slot.header(), slot.payload())) return file_.Answer(slot);
+    return others_.Serve(slot);
   }
   void Served() override { --serving_; }
 
@@ -81,6 +85,7 @@ class OwnFirst final : public SlotServer {
 
  private:
   OwnRequests &own_;
+  OwnFile &file_;
   AfterForgets &others_;
   bool &none_free_;
   size_t slots_ = 0;
@@ -201,8 +206,9 @@ class RingServer::Lane {
   // `thread` is the number of its thread in `messages`, which stays on `cpu`,
   // and `mount` is OwnRequests'.
   Lane(RequestServer &server, DeviceMessages &messages, size_t thread, int cpu,
-       dev_t mount)
-      : messages_(messages),
+       dev_t mount, OwnFile &file)
+      : file_(file),
+        messages_(messages),
         thread_(thread),
         cpu_(cpu),
         in_order_(server, messages, thread),
@@ -220,7 +226,7 @@ class RingServer::Lane {
 
   // Has this serve `queue`. Before AddFirstSlots.
   void Add(uint16_t queue) {
-    queues_.emplace_back(queue, requests_, in_order_, look_);
+    queues_.emplace_back(queue, requests_, file_, in_order_, look_);
   }
 
   // Readies its queues for zero copy, as many as the kernel lets and the ring
@@ -263,7 +269,9 @@ class RingServer::Lane {
   // Gives each queue whose slots all serve a request one more. After RunOnce.
   void AddFreeSlots(const bedrock::FileDescriptor &device, size_t payload_size)
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
-    if (!look_ || cancel_all_) return;
+    if (cancel_all_) return;
+    LookForNewFile();
+    if (!look_) return;
     look_ = false;
     for (Queue &queue : queues_) {
       if (queue.server.AllServe()) {
@@ -274,14 +282,21 @@ class RingServer::Lane {
           continue;
         }
         AddSlot(queue, device, payload_size);
-        queue.added = true;
+        queue.take = true;
         look_ = true;
         // The next RunOnce hands it over and returns.
         Wake();
-      } else if (std::exchange(queue.added, false)) {
+      } else if (std::exchange(queue.take, false)) {
         TakeWaiting(queue, device);
       }
     }
+  }
+
+  // Has the thread take the requests that wait, for the own file is there now.
+  // From any thread, once.
+  void FileIsThere() {
+    file_is_new_ = true;
+    Wake();
   }
 
   // Starts to read what the device says beside the ring.
@@ -393,17 +408,18 @@ class RingServer::Lane {
   // One of the kernel's queues, and its slots.
   struct Queue {
     // OwnFirst's.
-    Queue(uint16_t queue, OwnRequests &own, AfterForgets &others,
+    Queue(uint16_t queue, OwnRequests &own, OwnFile &file, AfterForgets &others,
           bool &none_free)
-        : number(queue), server(own, others, none_free) {}
+        : number(queue), server(own, file, others, none_free) {}
 
     uint16_t number;
     OwnFirst server;
     // If it is for zero copy. Before the slots, which use it.
     std::optional<PayloadPool> pool;
     std::vector<std::unique_ptr<Served>> slots;
-    // Whether it has a slot more, and TakeWaiting has not followed.
-    bool added = false;
+    // Whether TakeWaiting has to follow, once a slot is free: it has a slot
+    // more, or the own file is new.
+    bool take = false;
   };
 
   // Whether `queue` may have a slot more. One without a pool always may.
@@ -436,17 +452,21 @@ class RingServer::Lane {
   void TakeWaiting(const Queue &queue, const bedrock::FileDescriptor &device) {
     // The cheap way needs a regular file, and the kernel puts what it asks for
     // on the queue of this CPU.
-    if (sched_getcpu() == queue.number) {
-      for (const std::unique_ptr<Served> &slot : queue.slots) {
-        if (slot->slot.serving() &&
-            TakeWaitingRequest(device, slot->slot.header().nodeid, taken_++)
-                .ok()) {
-          return;
-        }
-      }
+    if (sched_getcpu() == queue.number && file_.known() &&
+        TakeWaitingRequest(device, OwnFile::kNode, taken_++).ok()) {
+      return;
     }
     bedrock::LogIfFailed(requests_.Ask(queue.number),
                          "a slot for a request that waits");
+  }
+
+  // Once the own file is new: a request may have waited from before, when it
+  // could not be asked for.
+  void LookForNewFile() {
+    if (!file_is_new_.load()) return;
+    file_is_new_ = false;
+    for (Queue &queue : queues_) queue.take = true;
+    look_ = true;
   }
 
   // How the reader of the device ended. OK while it has not.
@@ -463,6 +483,7 @@ class RingServer::Lane {
     return std::exchange(interrupts_, {});
   }
 
+  OwnFile &file_;
   DeviceMessages &messages_;
   const size_t thread_;
   const int cpu_;
@@ -489,6 +510,7 @@ class RingServer::Lane {
   uint64_t taken_ = 0;
   std::optional<Reader> reader_;
   std::atomic<bool> work_asked_ = false;
+  std::atomic<bool> file_is_new_ = false;
   std::optional<Work> work_;
   absl::Mutex mutex_;
   // Those of all of queues_, for other threads.
@@ -516,6 +538,15 @@ absl::Status RingServer::Start(std::span<const RingThread> plan) {
     if (!StartThread(thread.queues, number, thread.cpu).ok()) break;
   }
   return WaitForStart();
+}
+
+absl::Status RingServer::MakeOwnFile(bedrock::FileDescriptor copy) {
+  return own_file_.Start(std::move(copy), [this] { OwnFileIsThere(); });
+}
+
+void RingServer::OwnFileIsThere() {
+  absl::MutexLock lock(mutex_);
+  for (Lane *lane : lanes_) lane->FileIsThere();
 }
 
 absl::Status RingServer::StartThread(std::span<const uint16_t> queues,
@@ -568,7 +599,8 @@ void RingServer::CancelAll() {
 }
 
 void RingServer::Run(std::span<const uint16_t> queues, size_t number, int cpu) {
-  auto lane = std::make_unique<Lane>(server_, messages_, number, cpu, mount_);
+  auto lane = std::make_unique<Lane>(server_, messages_, number, cpu, mount_,
+                                     own_file_);
   if (absl::Status opened = lane->Open(pool_); !opened.ok()) {
     Started(opened);
     return;

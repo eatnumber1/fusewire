@@ -19,6 +19,7 @@
 #include "bedrock/thread.h"
 #include "fusewire/device_messages.h"
 #include "fusewire/init_answer.h"
+#include "fusewire/own_file.h"
 #include "fusewire/ring_slot.h"
 #include "fusewire/ring_threads.h"
 
@@ -89,6 +90,12 @@ class RingServer {
   absl::Status Start(std::span<const RingThread> plan)
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_);
 
+  // Starts to make the threads' OwnFile through `copy`, after a good Start, and
+  // does not wait (OwnFile::Start). Once it is there, each thread looks for
+  // requests that wait. Without it they ask by OwnRequests alone.
+  absl::Status MakeOwnFile(bedrock::FileDescriptor copy)
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_);
+
   // Readable once a thread has ended after a good Start: the connection has
   // ended, or on_failure ends it. Nothing else makes it readable, so a thread
   // that waits for it sleeps while requests are served. One that waits for
@@ -121,6 +128,9 @@ class RingServer {
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_);
   void Started(const absl::Status &status)
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_);
+  // Has each thread look for requests that wait, now that OwnFile is there.
+  // On the thread of OwnFile.
+  void OwnFileIsThere() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_);
   // Cancels every request that is served, on all the threads.
   void CancelAll() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_);
   // Runs `lane` until its coroutines have ended, or until its ring fails, which
@@ -145,6 +155,11 @@ class RingServer {
   absl::Status started_ ABSL_GUARDED_BY(mutex_);
   // Of the threads that serve.
   std::vector<Lane *> lanes_ ABSL_GUARDED_BY(mutex_);
+  // Its thread uses mutex_ and lanes_, so it is after them. No join of the two
+  // members below can hang: a thread of threads_ ends with the connection, and
+  // that of own_file_ waits for requests that the end fails. It takes mutex_,
+  // which nobody who joins it holds.
+  OwnFile own_file_;
   // Last: they use the members above until they are joined.
   std::vector<bedrock::Thread> threads_;
 };

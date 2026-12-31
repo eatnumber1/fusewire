@@ -12,6 +12,7 @@ cc_library(
     deps = [
         "@absl//absl/status:status_macros",
         "@absl//absl/status:statusor",
+        "@absl//absl/strings",
         "@bedrock//bedrock:backing_syscalls",
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock/testonly:files",
@@ -37,6 +38,7 @@ ring_guest_test(
         "//fusewire:kernel_ring",
         "//fusewire:linux_uapi_fuse",
         "//fusewire:notices",
+        "//fusewire:own_file",
         "//fusewire:own_requests",
         "//fusewire:ring_server",
         "//fusewire:ring_slot",
@@ -64,6 +66,7 @@ ring_guest_test(
         "@bedrock//bedrock:whole_file",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@bedrock//bedrock/testonly:files",
+        "@bedrock//bedrock/testonly:syscalls_extra",
         "@bedrock//test/qemu:guest",
         "@googletest//:gtest",
         "@googletest//:gtest_main",

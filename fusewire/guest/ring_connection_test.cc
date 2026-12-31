@@ -23,6 +23,7 @@
 #include <stdlib.h>
 #include <sys/poll.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/sysmacros.h>
 #include <sys/types.h>
 
@@ -66,6 +67,7 @@
 #include "bedrock/syscalls_process.h"
 #include "bedrock/testonly/assert_ok_and_assign.h"
 #include "bedrock/testonly/files.h"
+#include "bedrock/testonly/syscalls_extra.h"
 #include "bedrock/thread.h"
 #include "bedrock/unforked_memory.h"
 #include "bedrock/whole_file.h"
@@ -78,6 +80,7 @@
 #include "fusewire/init_choice.h"
 #include "fusewire/kernel_ring.h"
 #include "fusewire/notices.h"
+#include "fusewire/own_file.h"
 #include "fusewire/own_requests.h"
 #include "fusewire/ring_server.h"
 #include "fusewire/ring_slot.h"
@@ -105,6 +108,7 @@ using ::testing::IsEmpty;
 using ::testing::Lt;
 using ::testing::Not;
 using ::testing::NotNull;
+using ::testing::Optional;
 using ::testing::SizeIs;
 
 // The files of the mount, by node. A stat of the second one, and of the
@@ -173,8 +177,21 @@ class TestFiles final : public RequestServer {
       absl::Status waited = co_await unstuck_.Wait();
       if (!waited.ok()) co_return waited;
     }
-    bedrock::Store(slot.reply_payload(), AttributesOf(node));
+    fuse_attr_out attr = AttributesOf(node);
+    absl::Status held = co_await HoldTheFirstOfTheRoot(node, attr);
+    if (!held.ok()) co_return held;
+    bedrock::Store(slot.reply_payload(), attr);
     co_return sizeof(fuse_attr_out);
+  }
+
+  // If asked to: has the kernel keep the root's attributes, and holds the first
+  // request for them.
+  co::Co<absl::Status> HoldTheFirstOfTheRoot(uint64_t node, fuse_attr_out &attr)
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    if (node != FUSE_ROOT_ID || !HoldsRoot()) co_return absl::OkStatus();
+    attr.attr_valid = kKeptFor;
+    if (!TakeRootHold()) co_return absl::OkStatus();
+    co_return co_await root_release_.Wait();
   }
 
   co::Co<absl::Status> Forget(std::span<const dcfs::ForgetOne> forgets) override
@@ -272,6 +289,35 @@ class TestFiles final : public RequestServer {
     absl::MutexLock lock(mutex_);
     readable_ = true;
   }
+  // Has the first request for the attributes of the root wait until
+  // ReleaseRootGetattr, and has the kernel keep the root's attributes.
+  void HoldRootGetattr() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    absl::MutexLock lock(mutex_);
+    hold_root_ = true;
+  }
+  void WaitUntilRootHeld() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    absl::MutexLock lock(mutex_);
+    mutex_.Await(absl::Condition(&root_held_));
+  }
+  void ReleaseRootGetattr() { root_release_.Set(); }
+  // Has the request for the attributes of the root unmount `mountpoint`, the
+  // first time, without MNT_DETACH.
+  void UnmountAtRootGetattr(std::string mountpoint)
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    absl::MutexLock lock(mutex_);
+    to_unmount_ = std::move(mountpoint);
+  }
+  // How that went. Nothing if no such request has come.
+  std::optional<absl::Status> unmounted()
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    absl::MutexLock lock(mutex_);
+    return unmounted_;
+  }
+  // Whether a forget of the server's own node has come.
+  bool forgot_own_node() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    absl::MutexLock lock(mutex_);
+    return forgot_own_node_;
+  }
   // How many lookups the kernel has not forgotten.
   uint64_t lookups() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
     absl::MutexLock lock(mutex_);
@@ -367,6 +413,10 @@ class TestFiles final : public RequestServer {
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
     absl::MutexLock lock(mutex_);
     cpus_.push_back(sched_getcpu());
+    if (header.opcode == FUSE_GETATTR && header.nodeid == FUSE_ROOT_ID &&
+        !to_unmount_.empty()) {
+      unmounted_ = bedrock::BackingUmount2(std::exchange(to_unmount_, {}), 0);
+    }
     if (header.opcode == FUSE_STATFS) ++statfs_;
     if (header.opcode == FUSE_GETATTR && IsStuck(header.nodeid)) {
       ++stuck_stats_;
@@ -389,6 +439,15 @@ class TestFiles final : public RequestServer {
     };
     mutex_.Await(absl::Condition(&unblocked));
   }
+  bool HoldsRoot() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    absl::MutexLock lock(mutex_);
+    return hold_root_;
+  }
+  // Whether this is the request that waits.
+  bool TakeRootHold() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    absl::MutexLock lock(mutex_);
+    return !std::exchange(root_held_, true);
+  }
   void CountLookup() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
     absl::MutexLock lock(mutex_);
     ++lookups_;
@@ -396,7 +455,10 @@ class TestFiles final : public RequestServer {
   void CountForgets(std::span<const dcfs::ForgetOne> forgets)
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
     absl::MutexLock lock(mutex_);
-    for (const dcfs::ForgetOne &each : forgets) lookups_ -= each.nlookup;
+    for (const dcfs::ForgetOne &each : forgets) {
+      if (each.nodeid == OwnFile::kNode) forgot_own_node_ = true;
+      lookups_ -= each.nlookup;
+    }
   }
 
   static co::Co<absl::Status> TakeATurn() {
@@ -424,12 +486,18 @@ class TestFiles final : public RequestServer {
     return ++together_count_;
   }
 
+  co::Event root_release_;
   co::Event unstuck_;
   co::Event together_;
   co::Event work_fails_;
   absl::Mutex mutex_;
   std::vector<int> cpus_ ABSL_GUARDED_BY(mutex_);
   uint64_t lookups_ ABSL_GUARDED_BY(mutex_) = 0;
+  bool forgot_own_node_ ABSL_GUARDED_BY(mutex_) = false;
+  bool hold_root_ ABSL_GUARDED_BY(mutex_) = false;
+  bool root_held_ ABSL_GUARDED_BY(mutex_) = false;
+  std::string to_unmount_ ABSL_GUARDED_BY(mutex_);
+  std::optional<absl::Status> unmounted_ ABSL_GUARDED_BY(mutex_);
   int statfs_ ABSL_GUARDED_BY(mutex_) = 0;
   int stuck_stats_ ABSL_GUARDED_BY(mutex_) = 0;
   bool blocked_ ABSL_GUARDED_BY(mutex_) = false;
@@ -485,6 +553,32 @@ class Gate {
 
   absl::BlockingCounter arriving_;
   absl::Notification open_;
+};
+
+// Learns from the log what became of the own file of a server that starts from
+// now on.
+class OwnFileOutcome {
+ public:
+  OwnFileOutcome() {
+    EXPECT_CALL(log_, Log(_, _, HasSubstr(std::string(OwnFile::kMade))))
+        .WillRepeatedly([this] {
+          made_ = true;
+          known_.Notify();
+        });
+    EXPECT_CALL(log_, Log(_, _, HasSubstr(std::string(OwnFile::kWithout))))
+        .WillRepeatedly([this] { known_.Notify(); });
+    log_.StartCapturingLogs();
+  }
+  // Waits until the server has the file or has given it up. Whether it has it.
+  bool WaitUntilMade() {
+    known_.WaitForNotification();
+    return made_;
+  }
+
+ private:
+  bool made_ = false;
+  absl::Notification known_;
+  absl::ScopedMockLog log_{absl::MockLogDefault::kIgnoreUnexpected};
 };
 
 // A program that calls stat once, on a thread of its own.
@@ -631,16 +725,25 @@ class RingConnectionTest : public ::testing::Test {
     ASSERT_OK_AND_ASSIGN(pool_, bedrock::BlockingPool::Create("blocking"));
     ASSERT_OK_AND_ASSIGN(plan_, RingThreadsHere());
     ASSERT_OK_AND_ASSIGN(stop_, bedrock::syscalls::eventfd(0));
-    ASSERT_THAT(StartConnection(), IsOk());
+    ASSERT_NO_FATAL_FAILURE(StartWithOwnFile());
   }
 
-  // Has the test start another connection, with a mount of its own.
-  void EndConnection() {
+  // Start does not wait for the own file, and most tests are about a server
+  // that has it.
+  void StartWithOwnFile() {
+    OwnFileOutcome file;
+    ASSERT_THAT(StartConnection(), IsOk());
+    ASSERT_TRUE(file.WaitUntilMade());
+  }
+
+  // Has the test start another connection, with a mount of its own, which has
+  // `options`.
+  void EndConnection(std::string_view options = "") {
     ASSERT_THAT(Stop(), IsOk());
     connection_.reset();
     ASSERT_THAT(bedrock::BackingUmount2(mountpoint_, 0), IsOk());
     ASSERT_OK_AND_ASSIGN(device_, OpenDevice());
-    ASSERT_OK_AND_ASSIGN(mountpoint_, Mount(device_));
+    ASSERT_OK_AND_ASSIGN(mountpoint_, Mount(device_, options));
     ASSERT_OK_AND_ASSIGN(stop_, bedrock::syscalls::eventfd(0));
   }
 
@@ -668,6 +771,13 @@ class RingConnectionTest : public ::testing::Test {
 
   std::string Path(std::string_view name) const {
     return absl::StrCat(mountpoint_, "/", name);
+  }
+
+  // Starts the connection with the system call `number` refused to the calling
+  // thread and to those that it starts from then on.
+  void StartWithout(uint32_t number) {
+    ASSERT_THAT(bedrock::RefuseSyscall(number, std::nullopt, EPERM, 0), IsOk());
+    ASSERT_THAT(StartConnection(), IsOk());
   }
 
   // Has a stat of `stuck` wait in every slot that the queue of `cpu` starts
@@ -754,15 +864,137 @@ TEST_F(RingConnectionTest, ARequestIsServedHoweverManyOfItsCpuWait) {
   StatWhileOthersWait(kStuckName, plan_.front().cpu);
 }
 
-// The kernel has no FUSE_NOTIFY_RETRIEVE of a directory. The file system does
-// not see the requests that take its place, and does see those of programs.
-TEST_F(RingConnectionTest, ARequestIsServedHoweverManyWaitForADirectory) {
+class WithoutOwnFileTest
+    : public RingConnectionTest,
+      public ::testing::WithParamInterface<std::string_view> {};
+
+// With a sysctl of inotify at 0 the server cannot make its own file: it has
+// no instance, or looks the name up and cannot watch it. It then asks by
+// OwnRequests. The file system does not see those requests, and does see
+// those of programs. Nor does it see a forget of the server's own node, which
+// the kernel drops when it has no watch. The guest is a virtual machine.
+// No proof: crux-llvm runs no kernel and no second thread. None tried.
+// NOLINTNEXTLINE(misc-override-with-different-visibility): gtest macro code
+TEST_P(WithoutOwnFileTest, ARequestIsServedHoweverManyWaitForADirectory) {
+  ASSERT_NO_FATAL_FAILURE(EndConnection());
+  std::string limit = absl::StrCat("/proc/sys/fs/inotify/", GetParam());
+  ASSERT_OK_AND_ASSIGN(std::string before, bedrock::ReadProcFile(limit));
+  absl::Cleanup restore = [&] {
+    EXPECT_THAT(bedrock::WriteStringToFile(limit, before), IsOk());
+  };
+  ASSERT_THAT(bedrock::WriteStringToFile(limit, "0"), IsOk());
+  {
+    OwnFileOutcome file;
+    ASSERT_THAT(StartConnection(), IsOk());
+    ASSERT_FALSE(file.WaitUntilMade());
+  }
+
   EXPECT_THAT(bedrock::GetErrnoFromStatus(
                   bedrock::syscalls::statfs(mountpoint_).status()),
               IsOkAndHolds(ENOSYS));
   EXPECT_EQ(files_.TakeStatfs(), 1);
+
+  ASSERT_EQ(StatErrno(Path(kFileName)), 0);
+  // The names and inodes that nothing uses (proc_sys_vm(5)).
+  ASSERT_THAT(bedrock::WriteStringToFile("/proc/sys/vm/drop_caches", "2"),
+              IsOk());
+  // TestFiles::ForgetsFirst, so this is served after every forget that the
+  // drop queued. chosen: a name that is not there, so that no lookup counts.
+  EXPECT_EQ(StatErrno(Path("other")), ENOENT);
+  EXPECT_EQ(files_.lookups(), 0);
+  EXPECT_FALSE(files_.forgot_own_node());
+
   StatWhileOthersWait(kStuckDirectoryName, plan_.front().cpu);
   EXPECT_EQ(files_.TakeStatfs(), 0);
+}
+
+// NOLINTNEXTLINE(modernize-type-traits): gtest macro code
+INSTANTIATE_TEST_SUITE_P(
+    Limits, WithoutOwnFileTest,
+    ::testing::Values(std::string_view("max_user_watches"),
+                      std::string_view("max_user_instances")),
+    [](const ::testing::TestParamInfo<std::string_view> &row) {
+      return std::string(row.param);
+    });
+
+// The walk to the server's own file holds the mount that it goes through, so
+// it goes through a copy of it: a program may unmount meanwhile. With
+// default_permissions the walk first asks the file system for the attributes
+// of the root (fs/fuse/dir.c:fuse_permission), and nothing else does so before
+// Start has returned. The connection then ends by itself.
+// No proof: what an unmount finds busy takes a kernel. None tried.
+TEST_F(RingConnectionTest, AProgramCanUnmountWhileStartMakesTheOwnFile) {
+  ASSERT_NO_FATAL_FAILURE(EndConnection("default_permissions"));
+  files_.UnmountAtRootGetattr(mountpoint_);
+  ASSERT_NO_FATAL_FAILURE(StartWithOwnFile());
+  ASSERT_THAT(files_.unmounted(), Optional(IsOk()));
+  mountpoint_.clear();
+  EXPECT_THAT(connection_->Serve(stop_), IsOk());
+}
+
+// Without a copy of the mount the server makes no file of its own, and asks by
+// OwnRequests. The filter stays on the thread that starts the connection.
+// No proof: crux-llvm runs no kernel and no seccomp filter. None tried.
+TEST_F(RingConnectionTest, AStartThatCannotCopyTheMountServesAllTheSame) {
+  ASSERT_NO_FATAL_FAILURE(EndConnection());
+  {
+    absl::ScopedMockLog log(absl::MockLogDefault::kIgnoreUnexpected);
+    EXPECT_CALL(log, Log(_, _, HasSubstr(std::string(OwnFile::kWithout))));
+    log.StartCapturingLogs();
+    ASSERT_THAT(bedrock::Thread::Start({.name = "start"},
+                                       [this] { StartWithout(SYS_open_tree); }),
+                IsOk());
+  }
+  ASSERT_THAT(connection_, NotNull());
+  EXPECT_EQ(StatErrno(Path(kFileName)), 0);
+}
+
+// Start returns while the walk to the own file is held, at the root's
+// attributes. Requests wait from before the file is there, where ustat(2)
+// cannot bring them a slot. Then its lookup takes the slot that the full queue
+// got, and the threads look for what waits. Only the own file can bring them:
+// ustat(2) is refused, and no other regular file is served.
+// No proof: it takes the kernel's queues and a second thread, which crux-llvm
+// does not run. None tried.
+TEST_F(RingConnectionTest, ARequestThatWaitedBeforeTheFileIsServedOnceItIs) {
+  ASSERT_NO_FATAL_FAILURE(EndConnection("default_permissions"));
+  files_.HoldRootGetattr();
+  cpu_set_t cpu = OnlyCpu(plan_.front().cpu);
+  std::optional<bedrock::Thread> starter;
+  absl::Notification started;
+  ASSERT_OK_AND_ASSIGN(
+      bedrock::Thread thread,
+      bedrock::Thread::Start({.name = "start", .affinity = cpu},
+                             [this, &started] {
+                               StartWithout(SYS_ustat);
+                               started.Notify();
+                             }));
+  starter.emplace(std::move(thread));
+  started.WaitForNotification();
+  files_.WaitUntilRootHeld();
+  // Its walk has the root's attributes, which the kernel then keeps. chosen: a
+  // name that is not there, so that the server has served no regular file.
+  StatProgram first(Path("other"));
+  ASSERT_THAT(first.Start(signal_, cpu), IsOk());
+  EXPECT_EQ(first.Errno(), ENOENT);
+  // chosen: a few more than the slots that the queue starts with.
+  constexpr int kBurst = kTogether + 8;
+  Gate gate(kBurst);
+  std::vector<std::unique_ptr<StatProgram>> waiting;
+  for (int i = 0; i < kBurst; ++i) {
+    waiting.push_back(std::make_unique<StatProgram>(
+        Path(absl::StrCat(kStuckLookup, i)), &gate));
+    ASSERT_THAT(waiting.back()->Start(signal_, cpu), IsOk());
+  }
+  ASSERT_THAT(gate.Open(cpu), IsOk());
+  // One slot serves the held request.
+  files_.WaitUntilStuckLookups(kTogether - 1);
+  files_.ReleaseRootGetattr();
+  files_.WaitUntilStuckLookups(kBurst);
+  ASSERT_THAT(Stop(), IsOk());
+  for (const std::unique_ptr<StatProgram> &each : waiting) {
+    EXPECT_EQ(each->Errno(), ECONNABORTED);
+  }
 }
 
 // As under taskset(1): the queue of the other CPU goes to the thread of this
@@ -772,7 +1004,7 @@ TEST_F(RingConnectionTest, ARequestIsServedHoweverManyWaitOnACpuWithoutThread) {
   ASSERT_NO_FATAL_FAILURE(EndConnection());
   ASSERT_THAT(bedrock::Thread::Start(
                   {.name = "start", .affinity = OnlyCpu(plan_[0].cpu)},
-                  [this] { ASSERT_THAT(StartConnection(), IsOk()); }),
+                  [this] { StartWithOwnFile(); }),
               IsOk());
   ASSERT_THAT(connection_, NotNull());
   StatWhileOthersWait(kStuckName, plan_[1].cpu);
@@ -819,8 +1051,10 @@ TEST_P(LargestWriteTest, WithZeroCopyTheDataIsInPagesWhereTheKernelCan) {
   ASSERT_OK_AND_ASSIGN(files_.pages_file,
                        bedrock::syscalls::mkstemp(pages_path));
   OfferSeen choose = {.max_write = GetParam()};
+  OwnFileOutcome file;
   ASSERT_OK_AND_ASSIGN(connection_, Connection::Start(device_, mountpoint_,
                                                       choose, files_, *pool_));
+  ASSERT_TRUE(file.WaitUntilMade());
   std::string data;
   data.reserve(kPagesSize);
   // chosen: a prime, so that no two pages are alike.
@@ -859,8 +1093,10 @@ TEST_F(RingConnectionTest, AQueueWithoutRoomServesOnceARequestHasEnded) {
       log, Log(absl::LogSeverity::kWarning, _, HasSubstr("it can't have more")))
       .WillRepeatedly([&full] { full.Notify(); });
   log.StartCapturingLogs();
+  OwnFileOutcome file;
   ASSERT_OK_AND_ASSIGN(connection_, Connection::Start(device_, mountpoint_,
                                                       choose, files_, *pool_));
+  ASSERT_TRUE(file.WaitUntilMade());
   cpu_set_t cpu = OnlyCpu(plan_.front().cpu);
   std::vector<std::unique_ptr<StatProgram>> stuck;
   for (int i = 0; i < kBuffers; ++i) {
