@@ -17,6 +17,7 @@
 #include "absl/container/btree_set.h"
 #include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
+#include "absl/functional/function_ref.h"
 #include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
 #include "clang/AST/ASTContext.h"
@@ -264,24 +265,30 @@ bool IsConstCbTableAssign(const BinaryOperator *absl_nonnull assign) {
   return qt.isConstQualified() && (addr == nullptr || v->hasGlobalStorage());
 }
 
-void MarkSubtree(const Stmt *absl_nonnull root,
-                 absl::flat_hash_set<const Stmt *> &marked) {
-  Statements st;
-  st.TraverseStmt(const_cast<Stmt *>(root));
-  for (const Stmt *s : st.all) {
-    marked.insert(s);
-  }
+// One node a matcher excuses from one gate rule. The node and its children
+// still meet every other rule.
+enum class ExcuseRule {
+  kVoidToTracked,
+  kOpaqueAddr,
+  kOpaqueRaw,
+  kMemberAddrCast,
+};
+
+struct IdiomExcuse {
+  const Stmt *absl_nonnull node;
+  ExcuseRule rule;
+  std::string_view meaning;
+};
+
+bool IsIncrementOrDecrement(const UnaryOperator *absl_nonnull u) {
+  return u->isIncrementDecrementOp();
 }
 
-struct PureIdiomOpts {
-  // Specific AST nodes that ARE the idiom's own operation (their operands are
-  // still inspected by `IsPureIdiomSubtree`).
-  absl::flat_hash_set<const Stmt *> core_ops = {};
-  // `include/linux/alloc_tag.h` (`alloc_hooks` / `alloc_hooks_tag`).
-  bool allow_alloc_tag = false;
-  // `include/linux/overflow.h` (`__alloc_objs` / `kzalloc_obj` in Linux 7.0+).
-  bool allow_size_overflow = false;
-};
+bool IsErrorAttrCall(const CallExpr *absl_nonnull call) {
+  const FunctionDecl *cf = call->getDirectCallee();
+  return cf != nullptr && call->getNumArgs() == 0 &&
+         cf->hasAttr<clang::ErrorAttr>();
+}
 
 bool IsPureBuiltinName(std::string_view name) {
   constexpr std::array<std::string_view, 8> kPureBuiltins = {
@@ -297,141 +304,153 @@ bool IsPureBuiltinName(std::string_view name) {
   return absl::c_linear_search(kPureBuiltins, name);
 }
 
-bool IsPureIdiomCall(const CallExpr *absl_nonnull call,
-                     const FuseProgram *absl_nullable prog,
-                     const PureIdiomOpts &opts) {
+bool IsPureBuiltinCall(const CallExpr *absl_nonnull call) {
+  const FunctionDecl *cf = call->getDirectCallee();
+  return cf != nullptr && cf->getBuiltinID() != 0 &&
+         IsPureBuiltinName(NameOf(cf));
+}
+
+// `compiletime_assert` is `if (0) error_fn();` (often inside `do { } while (0)`).
+bool IsGuardedCompiletimeAssert(const Stmt *absl_nonnull root,
+                                const CallExpr *absl_nonnull call,
+                                const ASTContext &ctx) {
+  if (!IsErrorAttrCall(call)) {
+    return false;
+  }
+  Statements st;
+  st.TraverseStmt(const_cast<Stmt *>(root));
+  return absl::c_any_of(st.all, [&](const Stmt *absl_nonnull s) {
+    const auto *ifs = llvm::dyn_cast<clang::IfStmt>(s);
+    if (ifs == nullptr || ConstantOf(ifs->getCond(), ctx) != 0) {
+      return false;
+    }
+    Statements inner;
+    inner.TraverseStmt(const_cast<Stmt *>(ifs->getThen()));
+    return absl::c_linear_search(inner.all, static_cast<const Stmt *>(call));
+  });
+}
+
+// fs/fuse/dev.c:fuse_request_find passes `&fpq->processing[hash]` to
+// list_for_each_entry. The subscript base decays to `struct list_head *`.
+bool IsListHeadSubscript(const clang::ArraySubscriptExpr *absl_nonnull sub) {
+  const Expr *base = sub->getBase();
+  QualType bt = base->getType();
+  if (bt.isNull() || !bt->isPointerType()) {
+    return false;
+  }
+  return llvm::isa<MemberExpr, DeclRefExpr>(base->IgnoreParenImpCasts()) &&
+         IsRecord(bt->getPointeeType(), "list_head");
+}
+
+bool HasDisallowedSubscript(const Stmt *absl_nonnull root) {
+  Statements st;
+  st.TraverseStmt(const_cast<Stmt *>(root));
+  return absl::c_any_of(st.all, [](const Stmt *absl_nonnull s) {
+    const auto *sub = llvm::dyn_cast<clang::ArraySubscriptExpr>(s);
+    return sub != nullptr && !IsListHeadSubscript(sub);
+  });
+}
+
+bool IsAllocTagStatic(const VarDecl *absl_nonnull vd,
+                      const TrackedTypes &types) {
+  return vd->hasGlobalStorage() && !types.IsTracked(vd->getType()) &&
+         (IsRecord(vd->getType(), "alloc_tag") ||
+          IsRecord(vd->getType(), "alloc_tag_counters"));
+}
+
+bool HasDisallowedAllocDecl(const Stmt *absl_nonnull root,
+                            const TrackedTypes &types) {
+  Statements st;
+  st.TraverseStmt(const_cast<Stmt *>(root));
+  return absl::c_any_of(st.all, [&](const Stmt *absl_nonnull s) {
+    const auto *ds = llvm::dyn_cast<DeclStmt>(s);
+    if (ds == nullptr) {
+      return false;
+    }
+    return absl::c_any_of(ds->decls(), [&](const Decl *absl_nonnull d) {
+      const auto *vd = llvm::dyn_cast<VarDecl>(d);
+      if (vd == nullptr) {
+        return false;
+      }
+      if (vd->hasAttr<clang::CleanupAttr>()) {
+        return true;
+      }
+      return vd->hasGlobalStorage() && !IsAllocTagStatic(vd, types);
+    });
+  });
+}
+
+bool IsAllocHelperCall(const CallExpr *absl_nonnull call,
+                       const FuseProgram &prog) {
   const FunctionDecl *cf = call->getDirectCallee();
   if (cf == nullptr) {
     return false;
   }
-  // Compile-time assert error function (`__attribute__((__error__(...)))`).
-  if (call->getNumArgs() == 0 && cf->hasAttr<clang::ErrorAttr>()) {
+  if (cf->getBuiltinID() != 0) {
     return true;
   }
-  std::string_view n = NameOf(cf);
-  if (cf->getBuiltinID() != 0 && IsPureBuiltinName(n)) {
-    return true;
-  }
-  if (prog != nullptr && prog->Ours(cf) != nullptr) {
+  if (prog.Ours(cf) != nullptr) {
     return false;
   }
-  if (opts.allow_alloc_tag &&
-      (n == "mem_alloc_profiling_enabled" || n == "alloc_tag_save" ||
-       n == "alloc_tag_restore")) {
+  std::string_view n = NameOf(cf);
+  return n == "mem_alloc_profiling_enabled" || n == "alloc_tag_save" ||
+         n == "alloc_tag_restore" || n == "size_mul" || n == "size_add";
+}
+
+bool IsAllocOwnCall(const CallExpr *absl_nonnull call, const FuseProgram &prog,
+                    const ASTContext &ctx) {
+  if (IsAllocHelperCall(call, prog)) {
     return true;
   }
-  return opts.allow_size_overflow && (n == "size_mul" || n == "size_add");
+  const FunctionDecl *cf = call->getDirectCallee();
+  return cf != nullptr && AllocCallZeroed(call, cf, prog, ctx).has_value();
 }
 
-bool IsPureIdiomDeclStmt(const DeclStmt *absl_nonnull ds,
-                         const PureIdiomOpts &opts) {
-  return absl::c_all_of(ds->decls(), [&](const Decl *absl_nonnull d) {
-    if (llvm::isa<clang::StaticAssertDecl>(d)) {
-      return true;
-    }
-    // `include/linux/compiler_types.h` `compiletime_assert`: local extern
-    // error-attribute function declaration inside `do { ... } while (0)`.
-    if (const auto *fd = llvm::dyn_cast<FunctionDecl>(d)) {
-      return fd->hasAttr<clang::ErrorAttr>();
-    }
-    const auto *vd = llvm::dyn_cast<VarDecl>(d);
-    if (vd == nullptr || vd->hasAttr<clang::CleanupAttr>()) {
-      return false;
-    }
-    return !vd->hasGlobalStorage() ||
-           (opts.allow_alloc_tag &&
-            (IsRecord(vd->getType(), "alloc_tag") ||
-             IsRecord(vd->getType(), "alloc_tag_counters")));
-  });
-}
-
-bool IsPureIdiomUnary(const UnaryOperator *absl_nonnull u) {
-  switch (u->getOpcode()) {
-    case clang::UO_Plus:
-    case clang::UO_Minus:
-    case clang::UO_Not:
-    case clang::UO_LNot:
-    case clang::UO_AddrOf:
-    case clang::UO_Extension:
-      return true;
-    case clang::UO_Deref:
-      return !u->getSubExpr()->getType()->getPointeeType().isVolatileQualified();
-    default:
-      return false;
-  }
-}
-
-bool IsPureIdiomNode(const Stmt *absl_nonnull s, const ASTContext &ctx,
-                     const FuseProgram *absl_nullable prog,
-                     const PureIdiomOpts &opts) {
-  if (opts.core_ops.contains(s)) {
-    return true;
-  }
-  switch (s->getStmtClass()) {
-    case Stmt::CompoundStmtClass:
-    case Stmt::StmtExprClass:
-    case Stmt::NullStmtClass:
-    case Stmt::ParenExprClass:
-    case Stmt::ConditionalOperatorClass:
-    case Stmt::IfStmtClass:
-    case Stmt::GenericSelectionExprClass:
-    case Stmt::IntegerLiteralClass:
-    case Stmt::StringLiteralClass:
-    case Stmt::PredefinedExprClass:
-    case Stmt::ConstantExprClass:
-    case Stmt::ImplicitValueInitExprClass:
-    case Stmt::InitListExprClass:
-    case Stmt::DesignatedInitExprClass:
-    // include/linux/slab.h: __kmalloc_token(...) expands to
-    // ((kmalloc_token_t){}).
-    case Stmt::CompoundLiteralExprClass:
-    case Stmt::UnaryExprOrTypeTraitExprClass:
-    case Stmt::OffsetOfExprClass:
-    case Stmt::TypeTraitExprClass:
-    case Stmt::DeclRefExprClass:
-    case Stmt::MemberExprClass:
-    case Stmt::ImplicitCastExprClass:
-    case Stmt::CStyleCastExprClass:
-      return true;
-    // fs/fuse/dev.c:fuse_request_find passes `&fpq->processing[hash]` to
-    // `list_for_each_entry` (`container_of`), where `processing` is a
-    // `struct list_head *`. Allow indexing a `struct list_head` array or
-    // pointer via a direct `MemberExpr` or `DeclRefExpr` (never
-    // `(&x->field)[i]` or a tracked pointer).
-    case Stmt::ArraySubscriptExprClass: {
-      const Expr *base = llvm::cast<clang::ArraySubscriptExpr>(s)->getBase();
-      return llvm::isa<MemberExpr, DeclRefExpr>(base->IgnoreParenImpCasts()) &&
-             IsRecord(base->getType()->getPointeeType(), "list_head");
-    }
-    case Stmt::DoStmtClass:
-      return ConstantOf(llvm::cast<DoStmt>(s)->getCond(), ctx) == 0;
-    case Stmt::UnaryOperatorClass:
-      return IsPureIdiomUnary(llvm::cast<UnaryOperator>(s));
-    case Stmt::BinaryOperatorClass: {
-      const auto *b = llvm::cast<BinaryOperator>(s);
-      return !b->isAssignmentOp() && b->getOpcode() != clang::BO_Comma;
-    }
-    case Stmt::DeclStmtClass:
-      return IsPureIdiomDeclStmt(llvm::cast<DeclStmt>(s), opts);
-    case Stmt::CallExprClass:
-      return IsPureIdiomCall(llvm::cast<CallExpr>(s), prog, opts);
-    default:
-      return false;
-  }
-}
-
-// Verifies that every AST node in `root` outside `opts.core_ops` is pure and
-// side-effect-free. Called at every `MarkSubtree` site so no idiom matcher can
-// hide arbitrary calls, stores, or control flow from the syntax gate.
-bool IsPureIdiomSubtree(const Stmt *absl_nonnull root, const ASTContext &ctx,
-                        const FuseProgram *absl_nullable prog,
-                        const PureIdiomOpts &opts = {}) {
+const CallExpr *absl_nullable ForeignIdiomCall(
+    const Stmt *absl_nonnull root, const ASTContext &ctx,
+    absl::FunctionRef<bool(const CallExpr *absl_nonnull)> own_call) {
   Statements st;
   st.TraverseStmt(const_cast<Stmt *>(root));
-  return absl::c_all_of(st.all, [&](const Stmt *absl_nonnull s) {
-    return IsPureIdiomNode(s, ctx, prog, opts);
-  });
+  for (const Stmt *s : st.all) {
+    if (const auto *call = llvm::dyn_cast<CallExpr>(s);
+        call != nullptr && !own_call(call) && !IsPureBuiltinCall(call) &&
+        !IsGuardedCompiletimeAssert(root, call, ctx)) {
+      return call;
+    }
+  }
+  return nullptr;
 }
+
+// A matcher refuses an assignment, ++/-- or call that is not the idiom's own
+// operation: a client takes the idiom for one value and would miss it.
+bool IdiomHasForeignEffect(
+    const Stmt *absl_nonnull root, const ASTContext &ctx,
+    const absl::flat_hash_set<const Stmt *> &own_ops,
+    absl::FunctionRef<bool(const CallExpr *absl_nonnull)> own_call) {
+  Statements st;
+  st.TraverseStmt(const_cast<Stmt *>(root));
+  for (const Stmt *s : st.all) {
+    if (own_ops.contains(s)) {
+      continue;
+    }
+    if (const auto *bin = llvm::dyn_cast<BinaryOperator>(s);
+        bin != nullptr && bin->isAssignmentOp()) {
+      return true;
+    }
+    if (const auto *u = llvm::dyn_cast<UnaryOperator>(s);
+        u != nullptr && IsIncrementOrDecrement(u)) {
+      return true;
+    }
+    if (const auto *call = llvm::dyn_cast<CallExpr>(s);
+        call != nullptr && !own_call(call) && !IsPureBuiltinCall(call) &&
+        !IsGuardedCompiletimeAssert(root, call, ctx)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool NoOwnCall(const CallExpr *absl_nonnull) { return false; }
 
 // Peels only ParenExpr and no-op casts (never bitcasts or arithmetic).
 const Expr *absl_nonnull StripParenNoOp(const Expr *absl_nonnull e) {
@@ -492,8 +511,8 @@ const MemberExpr *absl_nullable MatchReadOnceMember(
   const Expr *deref = nullptr;
   const MemberExpr *m =
       MatchVolatileMemberDeref(last, require_void_ptr, deref);
-  if (m == nullptr ||
-      !IsPureIdiomSubtree(se, ctx, nullptr, {.core_ops = {deref}})) {
+  if (m == nullptr || deref == nullptr ||
+      IdiomHasForeignEffect(se, ctx, {deref}, NoOwnCall)) {
     return nullptr;
   }
   if (deref_out != nullptr) {
@@ -534,7 +553,7 @@ bool IsRbNodeSelfOp(const BinaryOperator *absl_nonnull bin,
   const MemberExpr *lm = lbase == nullptr ? nullptr : MemberOf(lbase);
   const MemberExpr *rm = rbase == nullptr ? nullptr : MemberOf(rbase);
   return lm != nullptr && rm != nullptr && FieldOf(lm) == FieldOf(rm) &&
-         IsPureIdiomSubtree(bin, ctx, nullptr, {.core_ops = {bin}});
+         !IdiomHasForeignEffect(bin, ctx, {bin}, NoOwnCall);
 }
 
 // Matches Linux `fd_file(f)`: `(struct file *)((f).word & ~flags)`.
@@ -580,8 +599,7 @@ const BinaryOperator *absl_nullable MatchWriteOnceVoidField(
     found = b;
     slot_out = m;
   }
-  if (found == nullptr ||
-      !IsPureIdiomSubtree(ds, ctx, nullptr, {.core_ops = {found, deref}})) {
+  if (found == nullptr || deref == nullptr) {
     return nullptr;
   }
   return found;
@@ -804,29 +822,181 @@ class GateRunner {
     });
   }
 
+  void NoteExcuse(const Stmt *absl_nonnull node, ExcuseRule rule,
+                  std::string_view meaning) {
+    excuses_[node].push_back({.node = node, .rule = rule, .meaning = meaning});
+  }
+
+  bool Excused(const Stmt *absl_nonnull node, ExcuseRule rule) const {
+    auto it = excuses_.find(node);
+    if (it == excuses_.end()) {
+      return false;
+    }
+    return absl::c_any_of(it->second, [&](const IdiomExcuse &e) {
+      return e.rule == rule;
+    });
+  }
+
+  bool ContainerOfCastFits(const CastExpr *absl_nonnull cast,
+                           const ContainerOfInfo &co,
+                           const ASTContext &ctx) const {
+    if (!IsVoidPtrType(cast->getSubExpr()->IgnoreParenImpCasts()->getType()) &&
+        !IsVoidPtrType(cast->getSubExpr()->getType())) {
+      return false;
+    }
+    const RecordDecl *outer =
+        cast->getType()->getPointeeType()->getAsRecordDecl();
+    if (outer == nullptr || CanonicalRecord(outer) != CanonicalRecord(co.outer)) {
+      return false;
+    }
+    QualType src_t = co.src_ptr->getType().getCanonicalType();
+    if (!src_t->isPointerType()) {
+      return false;
+    }
+    (void)ctx;
+    return HasFieldAtOffset(co.outer, co.offset, src_t->getPointeeType(), 0);
+  }
+
+  void ExcuseContainerOfCasts(const Stmt *absl_nonnull idiom,
+                              const ContainerOfInfo &co,
+                              const ASTContext &ctx) {
+    Statements st;
+    st.TraverseStmt(const_cast<Stmt *>(idiom));
+    for (const Stmt *s : st.all) {
+      const auto *cast = llvm::dyn_cast<CastExpr>(s);
+      if (cast == nullptr || !IsVoidPtrType(cast->getSubExpr()->getType()) ||
+          !types_.IsNonCbTracked(cast->getType())) {
+        continue;
+      }
+      if (!ContainerOfCastFits(cast, co, ctx)) {
+        continue;
+      }
+      NoteExcuse(cast, ExcuseRule::kVoidToTracked,
+                 "container_of outer cast to the tracked object");
+    }
+  }
+
+  void ExcuseReadOrWriteOnce(const MemberExpr *absl_nonnull slot,
+                             const Stmt *absl_nonnull idiom, bool read_once) {
+    if (NameOfField(FieldOf(slot)) != kFilePrivateData) {
+      return;
+    }
+    Statements st;
+    st.TraverseStmt(const_cast<Stmt *>(idiom));
+    for (const Stmt *s : st.all) {
+      if (const auto *u = llvm::dyn_cast<UnaryOperator>(s);
+          u != nullptr && u->getOpcode() == clang::UO_AddrOf) {
+        const MemberExpr *m = MemberOf(u->getSubExpr()->IgnoreParens());
+        if (m != nullptr && FieldOf(m) == FieldOf(slot)) {
+          // The slot type is verified by the typed READ_ONCE cast recorded in
+          // opaque_reads, or by the WRITE_ONCE store checked against those
+          // reads.
+          NoteExcuse(u, ExcuseRule::kOpaqueAddr,
+                     "READ_ONCE/WRITE_ONCE address of file.private_data");
+        }
+      }
+      // Kernel READ_ONCE is
+      // `*(const volatile __unqual_scalar_typeof(x) *)&(x)`, and
+      // `__unqual_scalar_typeof` is `typeof(_Generic((x), ..., default: (x)))`.
+      // Those `(x)` nodes are the READ_ONCE value the gate sees as a raw
+      // void * use. The slot type is verified by the typed READ_ONCE cast
+      // recorded in opaque_reads.
+      if (read_once) {
+        if (const auto *m = llvm::dyn_cast<MemberExpr>(s);
+            m != nullptr && FieldOf(m) == FieldOf(slot)) {
+          NoteExcuse(m, ExcuseRule::kOpaqueRaw,
+                     "READ_ONCE value of file.private_data");
+        }
+      }
+    }
+  }
+
+  void ExcuseRbNodeAddr(const BinaryOperator *absl_nonnull bin) {
+    Statements st;
+    st.TraverseStmt(const_cast<BinaryOperator *>(bin));
+    for (const Stmt *s : st.all) {
+      const auto *u = llvm::dyn_cast<UnaryOperator>(s);
+      if (u == nullptr || u->getOpcode() != clang::UO_AddrOf) {
+        continue;
+      }
+      const MemberExpr *m = MemberOf(u->getSubExpr()->IgnoreParens());
+      if (m == nullptr) {
+        continue;
+      }
+      // Unit tests use target.rb; the kernels use fuse_file.polled_node. The
+      // matcher has already required both sides to name this same member.
+      NoteExcuse(u, ExcuseRule::kMemberAddrCast,
+                 "RB_CLEAR_NODE/RB_EMPTY_NODE address of the rb_node member");
+    }
+  }
+
+  void MarkDomainSubtree(const Stmt *absl_nonnull root) {
+    Statements st;
+    st.TraverseStmt(const_cast<Stmt *>(root));
+    for (const Stmt *s : st.all) {
+      domain_skipped_.insert(s);
+    }
+  }
+
   void CollectStmtExprIdiom(const StmtExpr *absl_nonnull se,
-                            const FuseFunction &f, const ParentMap &parent,
-                            absl::flat_hash_set<const Stmt *> &in_idiom) {
+                            const FuseFunction &f, const ParentMap &parent) {
     const ASTContext &ctx = f.decl->getASTContext();
-    if (CanonicalContainerOf(se, ctx).has_value() ||
-        IsListFirstEntryOrNull(se, ctx).has_value() ||
-        AllocStmtExprZeroed(se, prog_, types_, ctx).has_value()) {
-      MarkSubtree(se, in_idiom);
+    auto note_se = [&](const StmtExpr *absl_nonnull root) {
+      Statements st;
+      st.TraverseStmt(const_cast<StmtExpr *>(root));
+      for (const Stmt *s : st.all) {
+        if (const auto *inner = llvm::dyn_cast<StmtExpr>(s)) {
+          checked_idiom_se_.insert(inner);
+        }
+      }
+    };
+    if (std::optional<ContainerOfInfo> co = CanonicalContainerOf(se, ctx);
+        co.has_value()) {
+      note_se(se);
+      ExcuseContainerOfCasts(se, *co, ctx);
+      return;
+    }
+    if (std::optional<ContainerOfInfo> co = IsListFirstEntryOrNull(se, ctx);
+        co.has_value()) {
+      note_se(se);
+      const Expr *last = LastOf(se);
+      const auto *cond =
+          last == nullptr
+              ? nullptr
+              : llvm::dyn_cast<clang::ConditionalOperator>(
+                    last->IgnoreParenCasts());
+      const auto *inner =
+          cond == nullptr ? nullptr
+                          : llvm::dyn_cast<StmtExpr>(
+                                cond->getTrueExpr()->IgnoreParenCasts());
+      if (inner != nullptr) {
+        checked_idiom_se_.insert(inner);
+        ExcuseContainerOfCasts(inner, *co, ctx);
+      }
+      return;
+    }
+    if (AllocStmtExprZeroed(se, prog_, types_, ctx).has_value()) {
+      Statements st;
+      st.TraverseStmt(const_cast<StmtExpr *>(se));
+      for (const Stmt *s : st.all) {
+        if (const auto *inner = llvm::dyn_cast<StmtExpr>(s)) {
+          checked_idiom_se_.insert(inner);
+        }
+      }
       return;
     }
     if (const MemberExpr *rm =
             MatchReadOnceMember(se, ctx, /*require_void_ptr=*/true)) {
-      MarkSubtree(se, in_idiom);
+      note_se(se);
+      ExcuseReadOrWriteOnce(rm, se, /*read_once=*/true);
       CheckOpaqueReadUse(se, NameOfField(FieldOf(rm)), f, parent,
                          types_.IsTracked(rm->getBase()->getType()));
     }
   }
 
-  void CollectDoStmtIdiom(const DoStmt *absl_nonnull ds, const FuseFunction &f,
-                          absl::flat_hash_set<const Stmt *> &in_idiom) {
+  void CollectDoStmtIdiom(const DoStmt *absl_nonnull ds, const FuseFunction &f) {
     const ASTContext &ctx = f.decl->getASTContext();
     if (IsWriteOnceConstCbTable(ds, types_, ctx)) {
-      MarkSubtree(ds, in_idiom);
       return;
     }
     const MemberExpr *slot_m = nullptr;
@@ -839,30 +1009,50 @@ class GateRunner {
           !config_.opaque_slots.contains(slot)) {
         return;
       }
-      MarkSubtree(ds, in_idiom);
+      if (const CallExpr *foreign =
+              ForeignIdiomCall(ds, ctx, NoOwnCall);
+          foreign != nullptr) {
+        const FunctionDecl *cf = foreign->getDirectCallee();
+        Refuse(f.where,
+               absl::StrCat("call ",
+                            cf == nullptr ? "indirect" : NameOf(cf),
+                            " inside WRITE_ONCE",
+                            LocationText(foreign, ctx)));
+      }
+      Statements wo;
+      wo.TraverseStmt(const_cast<DoStmt *>(ds));
+      for (const Stmt *s : wo.all) {
+        if (const auto *u = llvm::dyn_cast<UnaryOperator>(s);
+            u != nullptr && IsIncrementOrDecrement(u)) {
+          Refuse(f.where, absl::StrCat("increment inside WRITE_ONCE",
+                                       LocationText(u, ctx)));
+        }
+      }
+      ExcuseReadOrWriteOnce(slot_m, ds, /*read_once=*/false);
       RecordOpaqueStore(f.where, &f, std::move(slot), rhs_type, is_null);
     }
   }
 
-  void CollectIdioms(const FuseFunction &f, const ParentMap &parent,
-                     absl::flat_hash_set<const Stmt *> &in_idiom) {
+  void CollectIdioms(const FuseFunction &f, const ParentMap &parent) {
     const ASTContext &ctx = f.decl->getASTContext();
     for (const Stmt *s : f.stmts) {
       if (config_.is_domain_idiom.has_value() &&
           (*config_.is_domain_idiom)(s, ctx) &&
-          IsPureIdiomSubtree(s, ctx, &prog_, {.core_ops = {s}})) {
-        MarkSubtree(s, in_idiom);
+          !IdiomHasForeignEffect(s, ctx, {s}, NoOwnCall)) {
+        // PR 201's end_once sets is_domain_idiom; keep its skip.
+        MarkDomainSubtree(s);
       } else if (const auto *se = llvm::dyn_cast<StmtExpr>(s)) {
-        CollectStmtExprIdiom(se, f, parent, in_idiom);
+        CollectStmtExprIdiom(se, f, parent);
       } else if (const auto *cast = llvm::dyn_cast<CastExpr>(s);
                  cast != nullptr &&
                  CanonicalDirectContainerOf(cast, ctx).has_value()) {
-        MarkSubtree(cast, in_idiom);
+        ExcuseContainerOfCasts(cast, *CanonicalDirectContainerOf(cast, ctx),
+                               ctx);
       } else if (const auto *bin = llvm::dyn_cast<BinaryOperator>(s);
                  bin != nullptr && IsRbNodeSelfOp(bin, ctx)) {
-        MarkSubtree(bin, in_idiom);
+        ExcuseRbNodeAddr(bin);
       } else if (const auto *ds = llvm::dyn_cast<DoStmt>(s)) {
-        CollectDoStmtIdiom(ds, f, in_idiom);
+        CollectDoStmtIdiom(ds, f);
       }
     }
   }
@@ -931,6 +1121,9 @@ class GateRunner {
         return;
       }
     }
+    if (Excused(expr, ExcuseRule::kOpaqueRaw)) {
+      return;
+    }
     raw_opaque_reads_.push_back({
         .where = f.where,
         .fn = &f,
@@ -957,6 +1150,9 @@ class GateRunner {
     }
     std::string reason = absl::StrCat("takes address of opaque slot ", slot,
                                       LocationText(u, ctx));
+    if (Excused(u, ExcuseRule::kOpaqueAddr)) {
+      return;
+    }
     if (base_tracked) {
       Refuse(f.where, reason);
       return;
@@ -1258,6 +1454,9 @@ class GateRunner {
         r != nullptr && CheckVoidFromOpaqueOrCbParam(r, sub, *cctx.fn)) {
       return true;
     }
+    if (Excused(cast, ExcuseRule::kVoidToTracked)) {
+      return true;
+    }
     Refuse(cctx.where, absl::StrCat("unverified void * cast to tracked type",
                                     LocationText(cast, cctx.ctx)));
     return false;
@@ -1308,8 +1507,16 @@ class GateRunner {
     if (const auto *bin = llvm::dyn_cast<BinaryOperator>(p);
         bin != nullptr && bin->getOpcode() == clang::BO_Assign) {
       const MemberExpr *lm = MemberOf(bin->getLHS()->IgnoreParenCasts());
-      return lm != nullptr &&
-             config_.opaque_slots.contains(NameOfField(FieldOf(lm)));
+      if (lm != nullptr &&
+          config_.opaque_slots.contains(NameOfField(FieldOf(lm)))) {
+        return true;
+      }
+      const Expr *deref = nullptr;
+      const MemberExpr *wm =
+          MatchVolatileMemberDeref(bin->getLHS(), /*require_void_ptr=*/true,
+                                   deref);
+      return wm != nullptr &&
+             config_.opaque_slots.contains(NameOfField(FieldOf(wm)));
     }
     const auto *init = llvm::dyn_cast<InitListExpr>(p);
     return init != nullptr && IsAllowedVoidInitTarget(init, cast);
@@ -1380,6 +1587,9 @@ class GateRunner {
     if (c->getCastKind() == clang::CK_PointerToIntegral ||
         (c->getCastKind() == clang::CK_BitCast &&
          !IsVoidPtrType(c->getType()))) {
+      if (Excused(u, ExcuseRule::kMemberAddrCast)) {
+        return true;
+      }
       Refuse(cctx.where, absl::StrCat("casts address of member ", fn,
                                       LocationText(u, cctx.ctx)));
       return false;
@@ -1659,7 +1869,8 @@ class GateRunner {
       case Stmt::ConditionalOperatorClass:
         return CheckConditionalStmt(llvm::cast<ConditionalOperator>(s), cctx);
       case Stmt::StmtExprClass:
-        if (config_.allow_checked_stmt_expr) {
+        if (config_.allow_checked_stmt_expr ||
+            checked_idiom_se_.contains(llvm::cast<StmtExpr>(s))) {
           return true;
         }
         Refuse(cctx.where,
@@ -1715,12 +1926,11 @@ class GateRunner {
   }
 
   bool CheckStmtInFunction(const Stmt *absl_nonnull s, const FuseFunction &f,
-                           const ParentMap &parent,
-                           const absl::flat_hash_set<const Stmt *> &in_idiom) {
+                           const ParentMap &parent) {
     if (const auto *asm_stmt = llvm::dyn_cast<GCCAsmStmt>(s)) {
       return CheckAsmStmt(asm_stmt, f);
     }
-    if (in_idiom.contains(s)) {
+    if (domain_skipped_.contains(s)) {
       return true;
     }
     RecordOpaqueStoreStmt(s, f);
@@ -1754,10 +1964,12 @@ class GateRunner {
     }
     ParentCollector parents;
     parents.TraverseStmt(const_cast<Stmt *>(f.decl->getBody()));
-    absl::flat_hash_set<const Stmt *> in_idiom;
-    CollectIdioms(f, parents.parent, in_idiom);
+    excuses_.clear();
+    checked_idiom_se_.clear();
+    domain_skipped_.clear();
+    CollectIdioms(f, parents.parent);
     for (const Stmt *s : f.stmts) {
-      if (!CheckStmtInFunction(s, f, parents.parent, in_idiom)) {
+      if (!CheckStmtInFunction(s, f, parents.parent)) {
         return;
       }
     }
@@ -2016,6 +2228,9 @@ class GateRunner {
   std::vector<RawOpaqueRead> raw_opaque_reads_;
   absl::flat_hash_set<std::string> void_ptr_ptr_fields_;
   bool used_fl_owner_cast_ = false;
+  absl::flat_hash_map<const Stmt *, std::vector<IdiomExcuse>> excuses_;
+  absl::flat_hash_set<const StmtExpr *> checked_idiom_se_;
+  absl::flat_hash_set<const Stmt *> domain_skipped_;
 };
 
 }  // namespace
@@ -2257,7 +2472,9 @@ const Expr *absl_nullable UnwrapAssumeAligned(const Expr *absl_nonnull e,
     for (unsigned i = 1; i < call->getNumArgs(); ++i) {
       const Expr *a = call->getArg(i);
       if (types.IsTracked(a->IgnoreParenCasts()->getType()) ||
-          !IsPureIdiomSubtree(a, ctx, &prog)) {
+          IdiomHasForeignEffect(a, ctx, {}, [&](const CallExpr *c) {
+            return IsAllocOwnCall(c, prog, ctx);
+          })) {
         return nullptr;
       }
     }
@@ -2283,14 +2500,15 @@ bool IsAllocTagSaveAssign(const BinaryOperator *absl_nonnull bin,
   const FunctionDecl *cf = call == nullptr ? nullptr : call->getDirectCallee();
   return cf != nullptr && prog.Ours(cf) == nullptr &&
          NameOf(cf) == "alloc_tag_save" &&
-         IsPureIdiomSubtree(bin->getRHS(), ctx, &prog,
-                            {.allow_alloc_tag = true});
+         !IdiomHasForeignEffect(bin->getRHS(), ctx, {},
+                                [&](const CallExpr *c) {
+                                  return IsAllocOwnCall(c, prog, ctx);
+                                });
 }
 
 bool CheckAllocBranchStmt(const Stmt *absl_nonnull st,
                           const VarDecl *absl_nonnull res_var,
                           const ASTContext &ctx, const FuseProgram &prog,
-                          const PureIdiomOpts &opts,
                           const Expr *absl_nullable &rhs) {
   if (const auto *b = llvm::dyn_cast<BinaryOperator>(st);
       b != nullptr && b->getOpcode() == clang::BO_Assign) {
@@ -2303,7 +2521,9 @@ bool CheckAllocBranchStmt(const Stmt *absl_nonnull st,
     }
     return IsAllocTagSaveAssign(b, ctx, prog);
   }
-  return IsPureIdiomSubtree(st, ctx, &prog, opts);
+  return !IdiomHasForeignEffect(st, ctx, {}, [&](const CallExpr *c) {
+    return IsAllocOwnCall(c, prog, ctx);
+  });
 }
 
 const Expr *absl_nullable ExtractAllocBranchRhs(const Stmt *absl_nonnull branch,
@@ -2317,9 +2537,8 @@ const Expr *absl_nullable ExtractAllocBranchRhs(const Stmt *absl_nonnull branch,
     stmts.push_back(branch);
   }
   const Expr *rhs = nullptr;
-  PureIdiomOpts opts{.allow_alloc_tag = true, .allow_size_overflow = true};
   bool ok = absl::c_all_of(stmts, [&](const Stmt *absl_nonnull st) {
-    return CheckAllocBranchStmt(st, res_var, ctx, prog, opts, rhs);
+    return CheckAllocBranchStmt(st, res_var, ctx, prog, rhs);
   });
   return ok ? rhs : nullptr;
 }
@@ -2327,11 +2546,13 @@ const Expr *absl_nullable ExtractAllocBranchRhs(const Stmt *absl_nonnull branch,
 bool OtherStmtsPure(const StmtExpr *absl_nonnull se,
                     const Stmt *absl_nullable skip1,
                     const Stmt *absl_nullable skip2, const FuseProgram &prog,
-                    const ASTContext &ctx, const PureIdiomOpts &opts) {
+                    const ASTContext &ctx) {
   return absl::c_all_of(
       se->getSubStmt()->body(), [&](const Stmt *absl_nonnull st) {
         return st == skip1 || st == skip2 ||
-               IsPureIdiomSubtree(st, ctx, &prog, opts);
+               !IdiomHasForeignEffect(st, ctx, {}, [&](const CallExpr *c) {
+                 return IsAllocHelperCall(c, prog);
+               });
       });
 }
 
@@ -2339,7 +2560,7 @@ bool ExpandAllocIfStmt(const StmtExpr *absl_nonnull se,
                        const VarDecl *absl_nonnull res_var,
                        const DeclStmt *absl_nonnull res_ds,
                        const Expr *absl_nonnull last, const FuseProgram &prog,
-                       const ASTContext &ctx, const PureIdiomOpts &opts,
+                       const ASTContext &ctx,
                        std::vector<const Expr *> &work) {
   const clang::IfStmt *ifs = nullptr;
   for (const Stmt *st : se->getSubStmt()->body()) {
@@ -2351,12 +2572,16 @@ bool ExpandAllocIfStmt(const StmtExpr *absl_nonnull se,
       ifs = i;
       continue;
     }
-    if (!IsPureIdiomSubtree(st, ctx, &prog, opts)) {
+    if (IdiomHasForeignEffect(st, ctx, {}, [&](const CallExpr *c) {
+          return IsAllocOwnCall(c, prog, ctx);
+        })) {
       return false;
     }
   }
   if (ifs == nullptr || ifs->getElse() == nullptr ||
-      !IsPureIdiomSubtree(ifs->getCond(), ctx, &prog, opts)) {
+      IdiomHasForeignEffect(ifs->getCond(), ctx, {}, [&](const CallExpr *c) {
+        return IsAllocOwnCall(c, prog, ctx);
+      })) {
     return false;
   }
   const Expr *t_rhs = ExtractAllocBranchRhs(ifs->getThen(), res_var, ctx, prog);
@@ -2376,24 +2601,23 @@ bool ExpandAllocStmtExpr(const StmtExpr *absl_nonnull se,
   if (last == nullptr || !last->getType()->isPointerType()) {
     return false;
   }
-  PureIdiomOpts opts{.allow_alloc_tag = true, .allow_size_overflow = true};
   const DeclStmt *res_ds = nullptr;
   const VarDecl *res_var = DeclaredVarIn(se, NamedVariable(last), res_ds);
   if (res_var == nullptr) {
-    if (!OtherStmtsPure(se, last, nullptr, prog, ctx, opts)) {
+    if (!OtherStmtsPure(se, last, nullptr, prog, ctx)) {
       return false;
     }
     work.push_back(last);
     return true;
   }
   if (res_var->hasInit()) {
-    if (!OtherStmtsPure(se, last, res_ds, prog, ctx, opts)) {
+    if (!OtherStmtsPure(se, last, res_ds, prog, ctx)) {
       return false;
     }
     work.push_back(res_var->getInit());
     return true;
   }
-  return ExpandAllocIfStmt(se, res_var, res_ds, last, prog, ctx, opts, work);
+  return ExpandAllocIfStmt(se, res_var, res_ds, last, prog, ctx, work);
 }
 
 bool ParseContainerSub(const Expr *absl_nonnull inner_expr,
@@ -2454,8 +2678,7 @@ bool MatchesListEntryCond(const ConditionalOperator *absl_nonnull cond,
 std::optional<bool> CheckAllocCallLeaf(const Expr *absl_nonnull cur,
                                        const FuseProgram &prog,
                                        const TrackedTypes &types,
-                                       const ASTContext &ctx,
-                                       const PureIdiomOpts &arg_opts) {
+                                       const ASTContext &ctx) {
   const auto *call = llvm::dyn_cast<CallExpr>(cur);
   const FunctionDecl *cf = call == nullptr ? nullptr : call->getDirectCallee();
   if (cf == nullptr) {
@@ -2468,7 +2691,9 @@ std::optional<bool> CheckAllocCallLeaf(const Expr *absl_nonnull cur,
   bool args_ok = absl::c_all_of(
       call->arguments(), [&](const Expr *absl_nonnull a) {
         return !types.IsTracked(a->IgnoreParenCasts()->getType()) &&
-               IsPureIdiomSubtree(a, ctx, &prog, arg_opts);
+               !IdiomHasForeignEffect(a, ctx, {}, [&](const CallExpr *c) {
+                 return IsAllocOwnCall(c, prog, ctx);
+               });
       });
   return args_ok ? z : std::nullopt;
 }
@@ -2513,7 +2738,8 @@ std::optional<ContainerOfInfo> CanonicalContainerOf(const StmtExpr *absl_nonnull
       se->getSubStmt()->body(), [&](const Stmt *absl_nonnull st) {
         return st == last || llvm::isa<DeclStmt>(st);
       });
-  if (!decls_only || !IsPureIdiomSubtree(se, ctx, nullptr)) {
+  if (!decls_only || IdiomHasForeignEffect(se, ctx, {}, NoOwnCall) ||
+      HasDisallowedSubscript(se)) {
     return std::nullopt;
   }
   const Expr *lhs = last;
@@ -2536,7 +2762,7 @@ std::optional<ContainerOfInfo> CanonicalDirectContainerOf(
   const RecordDecl *outer =
       lt->isPointerType() ? lt->getPointeeType()->getAsRecordDecl() : nullptr;
   if (outer == nullptr || outer->getDefinition() == nullptr ||
-      !IsPureIdiomSubtree(cast, ctx, nullptr)) {
+      IdiomHasForeignEffect(cast, ctx, {}, NoOwnCall)) {
     return std::nullopt;
   }
   const Expr *inner = cast->getSubExpr()->IgnoreParenCasts();
@@ -2587,11 +2813,11 @@ std::optional<ContainerOfInfo> IsListFirstEntryOrNull(
       NamedVariable(co->src_ptr) != pos_var) {
     return std::nullopt;
   }
-  PureIdiomOpts opts;
+  absl::flat_hash_set<const Stmt *> own;
   if (ro_deref != nullptr) {
-    opts.core_ops.insert(ro_deref);
+    own.insert(ro_deref);
   }
-  return IsPureIdiomSubtree(se, ctx, nullptr, opts) ? co : std::nullopt;
+  return IdiomHasForeignEffect(se, ctx, own, NoOwnCall) ? std::nullopt : co;
 }
 
 bool PureBitOrHas(const Expr *absl_nonnull e, std::string_view bit_name,
@@ -2675,8 +2901,10 @@ std::optional<bool> AllocStmtExprZeroed(const StmtExpr *absl_nonnull se,
                                         const FuseProgram &prog,
                                         const TrackedTypes &types,
                                         const ASTContext &ctx) {
+  if (HasDisallowedAllocDecl(se, types)) {
+    return std::nullopt;
+  }
   bool all_zeroed = true;
-  PureIdiomOpts arg_opts{.allow_alloc_tag = true, .allow_size_overflow = true};
   std::vector<const Expr *> work = {se};
   while (!work.empty()) {
     const Expr *cur = UnwrapAssumeAligned(work.back(), ctx, prog, types);
@@ -2690,8 +2918,7 @@ std::optional<bool> AllocStmtExprZeroed(const StmtExpr *absl_nonnull se,
       }
       continue;
     }
-    std::optional<bool> z =
-        CheckAllocCallLeaf(cur, prog, types, ctx, arg_opts);
+    std::optional<bool> z = CheckAllocCallLeaf(cur, prog, types, ctx);
     if (!z.has_value()) {
       return std::nullopt;
     }
@@ -2727,8 +2954,8 @@ bool IsWriteOnceConstCbTable(const Stmt *absl_nonnull root,
     }
     found = assign;
   }
-  return found != nullptr &&
-         IsPureIdiomSubtree(ds, ctx, nullptr, {.core_ops = {found, deref}});
+  return found != nullptr && deref != nullptr &&
+         !IdiomHasForeignEffect(ds, ctx, {found, deref}, NoOwnCall);
 }
 
 bool IsSafeListComma(const BinaryOperator *absl_nonnull bin,
