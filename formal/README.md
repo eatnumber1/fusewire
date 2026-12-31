@@ -1,6 +1,6 @@
 # Models of the ring server
 
-Three models of what the threads of a `RingServer` and the kernel do at the same
+Four models of what the threads of a `RingServer` and the kernel do at the same
 time, in TLA+. The checker TLC goes through every order of the steps, for a few
 requests, slots and threads, and tests what has to hold in each state. A test
 that runs the server sees some of those orders, and a review as many as the
@@ -11,9 +11,11 @@ reader thinks of.
 | [kernel_holds.tla](kernel_holds.tla) | The lookups of a node, which the kernel and `KernelHolds` both count, while replies go through the ring and forgets through `/dev/fuse` |
 | [ring_server.tla](ring_server.tla) | The threads, their slots and the kernel's entries for them: the slots that are added, the interrupts, and the end of a connection. [MCring_server.tla](MCring_server.tla) has the values for its constants |
 | [cpu_ring.tla](cpu_ring.tla) | The threads of one CPU that make calls that may block themselves, and steal from a list what others have not started. **A design: the server does not have it yet** |
+| [uring_end.tla](uring_end.tla) | The end of a connection while the kernel copies requests to and from the ring. It is of the kernel alone |
 
 The first two describe the code as it is, against Linux 6.18.68, and each of
-their steps names the function that it stands for. dircachefs, whose
+their steps names the function that it stands for. The last describes Linux 7.3
+and 6.18 so. dircachefs, whose
 [formal/README.md](https://github.com/eatnumber1/dircachefs/blob/main/formal/README.md#tla-in-five-minutes)
 explains TLA+ in five minutes, has the rule that runs TLC.
 
@@ -39,6 +41,9 @@ explains TLA+ in five minutes, has the rule that runs TLC.
 | `StartedStays` | A request that has started never changes its thread |
 | `Served` | A request ends or gets into a call of its own, also when no call ever returns |
 | `DeviceRead` | Each message of `/dev/fuse` is read, also when no call ever returns |
+| `NoCopyAfterReturn` | The kernel copies no arguments of a request whose program has gone on: they were on its stack. This and the rest are `uring_end`'s |
+| `EndedOnce` | The kernel ends a request once, so it frees none that is in use |
+| `AbortEndsRequests` | After an abort each request ends, also when the server commits nothing more. It needs `ServerRuns`, below |
 
 ## What the models found
 
@@ -64,6 +69,42 @@ thread that sees an interrupt has seen its request before. The mistake
 interrupt may be another, and quicker: so it looks for the request in the memory
 that the kernel writes, and not among those that are served. The mistake
 `ask who serves it` shows that.
+
+The kernel's own end of a ring had two faults, which 6.18.39, 7.1.4 and 7.2 do
+not have. 6.18 to 6.18.38 and 6.19 to 7.1.3 do, and so do 6.14.11, 6.15.11,
+6.16.12 and 6.17.13. That comes from reading the `dev_uring.c` of 6.18 and 7.3
+and from the model: no kernel was made to show them. Which releases have them
+is a match of text, the lines that the two fixes took out, in the source of
+each:
+
+- A commit finds a request before it is copied to the ring. It ends the
+  request, and the kernel reads on from a stack that is gone
+  (`uring_end_6_18_any_commit`). The entry still names the request, so it is
+  ended again: at once if the copy then fails, else by an abort
+  (`uring_end_6_18_any_commit_ended_twice`). Only a server that commits what
+  the ring has not given it does this: with one that does not,
+  `uring_end_6_18_test` holds. Linux commit 1efd3d474fc0 mends it
+  (`uring_end_6_18_with_1efd3d474fc0`).
+- A commit looks whether the queue is stopped before it has the lock. An abort
+  then ends the same request too (`uring_end_6_18_ended_twice`). This can
+  happen to a server that does nothing wrong. Linux commit b70a3aca1693 mends
+  it (`uring_end_6_18_with_b70a3aca1693`).
+
+The second end is not harmless. `FR_FINISHED` keeps `args->end` from running
+twice, and then `fuse_request_end` only puts the request. But the memory is not
+safe: a synchronous request has two references and gets three puts, and a
+background one, which has one, is written to after it was freed.
+
+`ServerRuns` is an assumption about the server. A request that a program makes
+is copied by task work, which waits for the server's task. With `DEFER_TASKRUN`
+it runs when that task enters io_uring for completions, or ends. The abort does
+not reach an entry whose request waits there. So with a server that is alive and
+does neither, a program waits for ever after an abort, and no signal ends its
+wait (`uring_end_server_stays_away`).
+
+6.18.39 also changed what is done with such a send when the task ends: it ends
+the request, and does not send the entry. The model has that as
+`SendsCancelled`.
 
 ## Mistakes that the models find
 
@@ -108,6 +149,13 @@ them.
   its own. `ring_late_directories` has it with one lane.
 - Background requests, which the kernel holds back by a limit of its own, open
   files, and a number that the file system gives to a second node.
+- In `uring_end`: background requests, which have one reference and whose
+  arguments are not on a stack. 7.3's buffer pools, with which a request may
+  stay queued while an entry is available. 7.3's zero copy, where the teardown
+  ends a request and leaves its pages registered: a privileged server can then
+  still reach them after the program has gone on, and `NoCopyAfterReturn` says
+  nothing of that. Entries that are registered during the run, and entries that
+  are freed.
 - The order of the kernel's memory accesses, and of the server's: each step is
   as if at one moment, which the locks of both sides are there for.
 
