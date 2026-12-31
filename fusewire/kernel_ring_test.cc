@@ -4,6 +4,8 @@
 #include <string>
 #include <string_view>
 
+#include "absl/base/log_severity.h"
+#include "absl/log/scoped_mock_log.h"
 #include "absl/status/status.h"
 #include "absl/status/status_matchers.h"
 #include "absl/strings/str_cat.h"
@@ -18,6 +20,7 @@ namespace {
 using ::absl_testing::IsOk;
 using ::absl_testing::IsOkAndHolds;
 using ::absl_testing::StatusIs;
+using ::testing::_;
 using ::testing::AllOf;
 using ::testing::HasSubstr;
 
@@ -64,6 +67,10 @@ TEST(RequireKernelRingTest, TakesLinux618AndLater) {
 
 TEST(RequireKernelRingTest, RefusesASwitchThatIsOffAndLeavesItOff) {
   std::string path = TextFile("off", "N\n");
+  // A release with the known fault, which is not warned of when refused.
+  absl::ScopedMockLog log(absl::MockLogDefault::kIgnoreUnexpected);
+  EXPECT_CALL(log, Log(absl::LogSeverity::kWarning, _, _)).Times(0);
+  log.StartCapturingLogs();
   EXPECT_THAT(RequireKernelRing(path, Supported()),
               StatusIs(absl::StatusCode::kFailedPrecondition,
                        AllOf(HasSubstr(absl::StrCat("write 1 to ", path)),
@@ -79,6 +86,51 @@ TEST(RequireKernelRingTest, SaysThatTheKernelHasNoSwitch) {
                              HasSubstr("Linux 6.18 or later"),
                              HasSubstr("CONFIG_FUSE_IO_URING"))));
 }
+
+struct Release {
+  std::string_view name;
+  std::string_view release;
+  bool has_fault;
+};
+
+class KnownFaultTest : public ::testing::TestWithParam<Release> {};
+
+// No proof: tried static_assert, which has the range in kernel_ring.cc. The
+// parsing uses absl's StrSplit and SimpleAtoi, which are not constexpr, and
+// the warning is a log line of a run.
+// NOLINTNEXTLINE(misc-override-with-different-visibility): gtest macro code
+TEST_P(KnownFaultTest, IsAcceptedAndWarnedOfOnce) {
+  auto [name, release, has_fault] = GetParam();
+  std::string on = TextFile("on", "Y\n");
+  std::string file = TextFile("release", absl::StrCat(release, "\n"));
+  absl::ScopedMockLog log(absl::MockLogDefault::kIgnoreUnexpected);
+  EXPECT_CALL(log, Log(absl::LogSeverity::kWarning, _, _)).Times(0);
+  EXPECT_CALL(
+      log,
+      Log(absl::LogSeverity::kWarning, _,
+          AllOf(HasSubstr(absl::StrCat("Linux ", release, " may have")),
+                HasSubstr("6.18.39 and 7.1.4"),
+                HasSubstr("unless your distribution has the fix"))))
+      .Times(has_fault ? 1 : 0);
+  log.StartCapturingLogs();
+  EXPECT_THAT(RequireKernelRing(on, file), IsOk());
+}
+
+// NOLINTNEXTLINE(modernize-type-traits): gtest macro code
+INSTANTIATE_TEST_SUITE_P(
+    Releases, KnownFaultTest,
+    ::testing::Values(
+        Release{"NoThirdNumber", "6.18", true},
+        Release{"OddThirdNumber", "6.18.x", true},
+        Release{"Suffix", "6.18.12-0-virt", true},
+        Release{"FixedSuffix", "6.18.68-0-virt", false},
+        Release{"FixedWithAPlus", "6.18.68+", false},
+        Release{"NumberAfterADash", "6.18-45-generic", true},
+        Release{"Candidate", "6.19-rc1", true},
+        Release{"Later", "7.3.9", false}),
+    [](const ::testing::TestParamInfo<Release>& named) {
+      return std::string(named.param.name);
+    });
 
 }  // namespace
 }  // namespace fusewire

@@ -532,6 +532,7 @@ cc_library(
     hdrs = ["kernel_ring.h"],
     visibility = ["//visibility:public"],
     deps = [
+        "@absl//absl/log",
         "@absl//absl/status",
         "@absl//absl/status:status_macros",
         "@absl//absl/status:statusor",
@@ -548,6 +549,8 @@ cc_test(
     srcs = ["kernel_ring_test.cc"],
     deps = [
         ":kernel_ring",
+        "@absl//absl/base:log_severity",
+        "@absl//absl/log:scoped_mock_log",
         "@absl//absl/status",
         "@absl//absl/status:status_matchers",
         "@absl//absl/strings",
