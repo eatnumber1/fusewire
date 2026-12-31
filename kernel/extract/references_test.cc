@@ -963,6 +963,33 @@ INSTANTIATE_TEST_SUITE_P(
           hand_off(ctx->read_ctx);
         }
       )"},
+        // iomap_file_buffered_write fills iomap_iter.private with the file it
+        // is given, which fuse_iomap_read_folio_range reads.
+        ReferencesNear{"FileThroughIomapIter",
+                       R"(
+        struct inode_like { int n; };
+        struct iomap_iter { struct inode_like *inode; void *private; int n; };
+        long iomap_write(struct inode_like *inode, void *private, int n);
+        int near_read_range(const struct iomap_iter *iter) {
+          struct file *file = iter->private;
+          return file != 0;
+        }
+        long near_write(struct inode_like *inode, struct file *file) {
+          return iomap_write(inode, file, 0);
+        }
+      )",
+                       R"(
+        struct inode_like { int n; };
+        struct iomap_iter { struct inode_like *inode; void *private; int n; };
+        int next(struct iomap_iter *iter, int *steps);
+        long iomap_write(struct inode_like *inode, void *private, int n) {
+          int steps[2] = { 1, 2 };
+          struct iomap_iter iter = { .inode = inode, .private = private,
+                                     .n = 1 };
+          while (next(&iter, steps)) n++;
+          return n;
+        }
+      )"},
         // Near 210-4a: reading a nested untracked field of fuse_io_args
         // stays accepted.
         ReferencesNear{"NestedOpcodeRead",
@@ -977,6 +1004,19 @@ INSTANTIATE_TEST_SUITE_P(
     [](const ::testing::TestParamInfo<ReferencesNear> &param) {
       return std::string(param.param.name);
     });
+
+// 210-4a: nested field address clobbers fuse file through opcode.
+// Node: MemberExpr opcode in clobber_via_nested.
+TEST(ReferencesTest, NestedOpcodeAddressClobbersFuseFile) {
+  EXPECT_THAT(
+      Follow(absl::StrCat(kFile, R"(
+        void clobber_via_nested(struct fuse_io_args *ia) {
+          *(void **)((char *)&ia->args.opcode + 16) = 0;
+        }
+      )")).refused,
+      ElementsAre("fs/fuse/file.c:clobber_via_nested: casts address of member "
+                  "fuse_io_args.args:168 ia->args.opcode"));
+}
 
 }  // namespace
 }  // namespace dcfs

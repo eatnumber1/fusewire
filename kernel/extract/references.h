@@ -23,16 +23,28 @@
 //   direct_IO fails after that and is released still, so a file with none is
 //   refused.
 //   kzalloc gives zeroed memory, and refcount_t's functions do as they say.
+//   a file whose private_data is read as a fuse_dev is one of /dev/fuse, for
+//   whose operations fs/fuse asks first.
+//   an array is not indexed beyond its end.
 //   a pointer to a member that container_of is given by a list, or by who calls,
 //   is of an object of the type that container_of names.
-// syntax_gate.h asks of fs/fuse's code that the address of one field is not used
-// to get at another, and that neither the object nor a file is copied by its
-// bytes through a void *, which private_data is. It does not yet ask that, and
-// it is taken for granted, of
-//   a field in a struct or an array in the object;
-//   an address of a field that is stored in a void *, but by a declaration;
-//   what a global is initialised with, for the void * that an object is kept in;
-//   functions outside fs/fuse that are given a void * with the object behind it.
+// fs/fuse gets at no field by the address of another, and copies neither the
+// object nor a file by its bytes. syntax_gate.h asks that of its code: what is
+// derived from the object, from an address in it or from private_data is
+// refused in each use that the gate does not know. It cannot see, so this is
+// taken for granted too:
+//   a function outside fs/fuse is known by its name, and does with what it is
+//   given only what the kernel's function of that name does: of linux/err.h,
+//   list.h, rbtree.h, refcount.h, slab.h and wait.h, the tracepoints, each that
+//   a unit of fs/iomap has, its headers' included, and any that has a parameter
+//   of the type for a struct file * or for the address of a field;
+//   it keeps no address of a part of the object, and gets at no other part;
+//   nobody outside fs/fuse stores in a void * that fs/fuse keeps the object in,
+//   and fs/iomap fills iomap_iter.private with what fs/fuse gave it for that;
+//   the union of a struct fs_parameter is read as what its `type` says;
+//   the number of an fl_owner_t is made a pointer in no other function;
+//   a struct that has a pointer to a file, or an address in the object, is not
+//   copied by its bytes and then read as something else.
 #ifndef KERNEL_EXTRACT_REFERENCES_H_
 #define KERNEL_EXTRACT_REFERENCES_H_
 

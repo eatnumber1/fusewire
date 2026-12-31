@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #include "kernel/extract/syntax_gate.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -20,6 +21,7 @@
 #include "absl/functional/function_ref.h"
 #include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
+#include "absl/strings/str_replace.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/Attr.h"
 #include "clang/AST/Decl.h"
@@ -296,6 +298,9 @@ enum class ExcuseRule {
   // The address of an rb_node that RB_CLEAR_NODE and RB_EMPTY_NODE compare
   // with, or store in, that same node.
   kMemberAddrCast,
+  // An address of a part of a tracked object that container_of takes: the type
+  // and the offset of the object are asked for.
+  kPartAddress,
   // The cast of WRITE_ONCE(x->ops, &const_table) that adds volatile.
   kVolatileCast,
   // The statement expression that an idiom is.
@@ -534,7 +539,9 @@ std::optional<VolatileAccess> MatchReadOnceMember(
   return access;
 }
 
-bool IsPtrComparisonParent(const Stmt *absl_nonnull p) {
+// Whether `p`, the parent of `e`, only compares its value.
+bool IsPtrComparisonParent(const Stmt *absl_nonnull p,
+                           const Expr *absl_nonnull e) {
   if (const auto *u = llvm::dyn_cast<UnaryOperator>(p)) {
     return u->getOpcode() == clang::UO_LNot;
   }
@@ -545,7 +552,10 @@ bool IsPtrComparisonParent(const Stmt *absl_nonnull p) {
   if (const auto *c = llvm::dyn_cast<CastExpr>(p)) {
     return c->getCastKind() == clang::CK_PointerToBoolean;
   }
-  return llvm::isa<clang::IfStmt, clang::WhileStmt, ConditionalOperator>(p);
+  if (const auto *c = llvm::dyn_cast<ConditionalOperator>(p)) {
+    return c->getCond()->IgnoreParenImpCasts() == e->IgnoreParenImpCasts();
+  }
+  return llvm::isa<clang::IfStmt, clang::WhileStmt>(p);
 }
 
 bool IsSameExpr(const Expr *absl_nonnull a, const Expr *absl_nonnull b,
@@ -682,10 +692,225 @@ const Stmt *absl_nonnull ParentPastL2R(const Stmt *absl_nonnull s,
   return ParentPastImpl(s, parent, /*skip_all_imp_casts=*/false);
 }
 
+// An address of a part of a tracked object, as an expression has it.
+struct PartAddress {
+  // The member of the tracked object that the part is in; empty for none.
+  std::string member = {};
+  // What names the part where that is not the member itself.
+  const Expr *absl_nullable by = nullptr;
+  // It is of an element of an array, of which it may go to another.
+  bool in_array = false;
+};
+
+// `e` where an array decays to it: the array.
+const Expr *absl_nullable DecayedArray(const Expr *absl_nonnull e) {
+  const auto *decay = llvm::dyn_cast<clang::ImplicitCastExpr>(e->IgnoreParens());
+  return decay != nullptr &&
+                 decay->getCastKind() == clang::CK_ArrayToPointerDecay
+             ? decay->getSubExpr()
+             : nullptr;
+}
+
+// Where a value goes: past what gives it on as it is, to who uses it.
+struct ValueUse {
+  const Stmt *absl_nonnull at;     // who uses it
+  const Expr *absl_nonnull value;  // the last expression that gave it on
+};
+
+// The field that a value is stored in, by an assignment or by its name as an
+// object is made.
+const FieldDecl *absl_nullable FieldGiven(const ValueUse &use) {
+  if (const auto *made = llvm::dyn_cast<clang::DesignatedInitExpr>(use.at)) {
+    const auto *last = made->getDesignator(made->size() - 1);
+    return last->isFieldDesignator() ? last->getFieldDecl() : nullptr;
+  }
+  const auto *bin = llvm::dyn_cast<BinaryOperator>(use.at);
+  const MemberExpr *to = bin != nullptr && bin->getRHS() == use.value
+                             ? MemberOf(bin->getLHS()->IgnoreParens())
+                             : nullptr;
+  return to != nullptr && bin->getOpcode() == clang::BO_Assign ? FieldOf(to)
+                                                               : nullptr;
+}
+
+// The functions of fs/fuse that `call` may call: for a call through a field of
+// its own, each that has the type.
+std::vector<const FuseFunction *> MayCall(const CallExpr *absl_nonnull call,
+                                          const FuseProgram &prog) {
+  if (const FunctionDecl *callee = call->getDirectCallee()) {
+    const FuseFunction *ours = prog.Ours(callee);
+    return ours == nullptr ? std::vector<const FuseFunction *>{}
+                           : std::vector<const FuseFunction *>{ours};
+  }
+  const MemberExpr *through = MemberOf(call->getCallee()->IgnoreParenImpCasts());
+  std::vector<const FuseFunction *> called;
+  if (through == nullptr ||
+      !prog.FileOf(FieldOf(through)).starts_with("fs/fuse/")) {
+    return called;
+  }
+  // By its text, since each file has types of its own.
+  std::string type =
+      through->getType()->getPointeeType().getCanonicalType().getAsString();
+  for (const auto &f : prog.functions()) {
+    if (f->decl->getType().getCanonicalType().getAsString() == type) {
+      called.push_back(f.get());
+    }
+  }
+  return called;
+}
+
+// The variables that `ds` initialises with the value of `use`.
+std::vector<const VarDecl *> VariablesDeclared(
+    const ValueUse &use, const DeclStmt *absl_nonnull ds) {
+  std::vector<const VarDecl *> to;
+  for (const VarDecl *vd : VarDeclsOf(ds)) {
+    if (vd->getInit() == use.value) {
+      to.push_back(vd);
+    }
+  }
+  return to;
+}
+
+// The variable that `bin` assigns the value of `use` to; empty for none.
+std::vector<const VarDecl *> VariablesAssigned(
+    const ValueUse &use, const BinaryOperator *absl_nonnull bin) {
+  const VarDecl *vd =
+      bin->getOpcode() == clang::BO_Assign && bin->getRHS() == use.value
+          ? NamedVariable(bin->getLHS())
+          : nullptr;
+  if (vd == nullptr) {
+    return {};
+  }
+  return {vd};
+}
+
+// The parameters of fs/fuse's own that `call` passes the value of `use` to.
+std::vector<const VarDecl *> ParametersPassed(
+    const ValueUse &use, const CallExpr *absl_nonnull call,
+    const FuseProgram &prog) {
+  std::vector<const VarDecl *> to;
+  for (const FuseFunction *callee : MayCall(call, prog)) {
+    for (unsigned i = 0; i < callee->decl->getNumParams(); ++i) {
+      if (call->getArg(i) == use.value) {
+        to.push_back(callee->decl->getParamDecl(i));
+      }
+    }
+  }
+  return to;
+}
+
+// The variables and the parameters of fs/fuse's own that a value goes to.
+std::vector<const VarDecl *> VariablesGiven(const ValueUse &use,
+                                            const FuseProgram &prog) {
+  if (const auto *ds = llvm::dyn_cast<DeclStmt>(use.at)) {
+    return VariablesDeclared(use, ds);
+  }
+  if (const auto *bin = llvm::dyn_cast<BinaryOperator>(use.at)) {
+    return VariablesAssigned(use, bin);
+  }
+  if (const auto *call = llvm::dyn_cast<CallExpr>(use.at)) {
+    return ParametersPassed(use, call, prog);
+  }
+  return {};
+}
+
+// Where a field is in its struct, how large it is and whether it is a pointer.
+struct FieldPlace {
+  int64_t offset;
+  int64_t size;
+  bool is_pointer;
+  bool operator==(const FieldPlace &) const = default;
+};
+
+// Whether a pointer to a `from` may be used as one to a `to`: structs whose
+// fields have the same places and sizes, as fuse_in_arg and fuse_arg.
+bool HaveOneLayout(QualType from, QualType to) {
+  const RecordDecl *a = from->getAsRecordDecl();
+  const RecordDecl *b = to->getAsRecordDecl();
+  if (a == nullptr || b == nullptr || a->isUnion() || b->isUnion()) {
+    return false;
+  }
+  auto places = [&](const RecordDecl *absl_nonnull r) {
+    std::vector<FieldPlace> each;
+    for (const FieldDecl *field : r->fields()) {
+      each.push_back({.offset = OffsetOf(field),
+                      .size = static_cast<int64_t>(
+                          r->getASTContext().getTypeSize(field->getType())),
+                      .is_pointer = field->getType()->isPointerType()});
+    }
+    return each;
+  };
+  return places(a) == places(b);
+}
+
+// Whether `cast` gives its operand on as it is.
+bool CastGivesOn(const CastExpr *absl_nonnull cast) {
+  bool as_it_is =
+      cast->getCastKind() == clang::CK_BitCast &&
+      (IsVoidPtrType(cast->getType()) ||
+       HaveOneLayout(cast->getSubExpr()->getType()->getPointeeType(),
+                     cast->getType()->getPointeeType()));
+  return as_it_is || cast->getCastKind() == clang::CK_NoOp ||
+         cast->getCastKind() == clang::CK_LValueToRValue;
+}
+
+// The statement expression that has the value of `value`, the last statement of
+// its body `block`; null where `block` is no such body or ends otherwise.
+const StmtExpr *absl_nullable StmtExprEndedBy(
+    const clang::CompoundStmt *absl_nonnull block,
+    const Expr *absl_nonnull value, const ParentMap &parent) {
+  auto around = parent.find(block);
+  const auto *se = around == parent.end()
+                       ? nullptr
+                       : llvm::dyn_cast<StmtExpr>(around->second);
+  return se == nullptr || LastOf(se) != value ? nullptr : se;
+}
+
+// The expression that gives `value` on as it is, where `user`, its parent, is
+// or ends one; null where `user` does something else with it.
+const Expr *absl_nullable GivenOn(const Expr *absl_nonnull value,
+                                  const Stmt *absl_nonnull user,
+                                  const ParentMap &parent) {
+  if (const auto *cast = llvm::dyn_cast<CastExpr>(user)) {
+    return CastGivesOn(cast) ? cast : nullptr;
+  }
+  if (const auto *cond = llvm::dyn_cast<ConditionalOperator>(user)) {
+    return cond->getCond() == value ? nullptr : cond;
+  }
+  if (const auto *bin = llvm::dyn_cast<BinaryOperator>(user)) {
+    bool gives =
+        bin->getOpcode() == clang::BO_Comma && bin->getRHS() == value;
+    return gives ? bin : nullptr;
+  }
+  if (const auto *block = llvm::dyn_cast<clang::CompoundStmt>(user)) {
+    return StmtExprEndedBy(block, value, parent);
+  }
+  return llvm::dyn_cast<clang::ParenExpr>(user);
+}
+
+ValueUse UseOf(const Expr *absl_nonnull e, const ParentMap &parent) {
+  ValueUse use = {.at = e, .value = e};
+  for (;;) {
+    auto it = parent.find(use.value);
+    if (it == parent.end()) {
+      // The whole of what a global is initialised with.
+      use.at = use.value;
+      return use;
+    }
+    use.at = it->second;
+    const Expr *on = GivenOn(use.value, use.at, parent);
+    if (on == nullptr) {
+      return use;
+    }
+    use.value = on;
+  }
+}
+
 struct RawOpaqueRead {
   std::string where;
   const FuseFunction *absl_nonnull fn;
   std::string slot;
+  // As a type that is not tracked: right where nothing tracked is in the slot.
+  bool as_other = false;
   std::string reason;
 };
 
@@ -696,6 +921,12 @@ class GateRunner {
       : prog_(prog), types_(types), config_(config) {}
 
   SyntaxGateResult Run() {
+    for (const auto &fp : prog_.functions()) {
+      ParentCollector parents;
+      parents.TraverseStmt(const_cast<Stmt *>(fp->decl->getBody()));
+      parents_[fp.get()] = std::move(parents.parent);
+    }
+    FollowParts();
     CheckGlobals();
     for (const auto &fp : prog_.functions()) {
       CheckFunction(*fp);
@@ -752,12 +983,28 @@ class GateRunner {
                rv->getType().getCanonicalType().getUnqualifiedType();
   }
 
+  // Returns nothing: it refuses what `ref`, in the initialiser of `v`, may not
+  // name there.
+  void CheckGlobalRef(const DeclRefExpr *absl_nonnull ref,
+                      const VarDecl *absl_nonnull v, std::string_view where) {
+    const auto *fn = llvm::dyn_cast<FunctionDecl>(ref->getDecl());
+    if (fn != nullptr && IsSensitiveFn(fn) &&
+        !config_.cb_table_vars.contains(v->getCanonicalDecl())) {
+      Refuse(where, "sensitive function stored in non-cb-table global");
+    }
+    const auto *rv = llvm::dyn_cast<VarDecl>(ref->getDecl());
+    if (rv != nullptr &&
+        config_.cb_table_vars.contains(rv->getCanonicalDecl()) &&
+        !IsConstTableArrayOf(v, rv)) {
+      Refuse(where, "callback table aliased in another global");
+    }
+  }
+
   void CheckGlobalInit(const VarDecl *absl_nonnull v, std::string_view where,
                        bool is_cb) {
     if (!v->hasInit()) {
       return;
     }
-    bool is_cb_var = config_.cb_table_vars.contains(v->getCanonicalDecl());
     ParentCollector parents;
     parents.TraverseStmt(const_cast<Expr *>(v->getInit()));
     Statements st;
@@ -768,18 +1015,13 @@ class GateRunner {
                       .in_cb_table_init = is_cb};
     for (const Stmt *s : st.all) {
       if (const auto *ref = llvm::dyn_cast<DeclRefExpr>(s)) {
-        const auto *fn = llvm::dyn_cast<FunctionDecl>(ref->getDecl());
-        if (fn != nullptr && IsSensitiveFn(fn) && !is_cb_var) {
-          Refuse(where, "sensitive function stored in non-cb-table global");
-        }
-        const auto *rv = llvm::dyn_cast<VarDecl>(ref->getDecl());
-        if (rv != nullptr &&
-            config_.cb_table_vars.contains(rv->getCanonicalDecl()) &&
-            !IsConstTableArrayOf(v, rv)) {
-          Refuse(where, "callback table aliased in another global");
-        }
+        CheckGlobalRef(ref, v, where);
       }
-      if (StmtTouchesTracked(s) && !CheckTrackedStmt(s, cctx, parents.parent)) {
+      RecordOpaqueStoreStmt(s, where, nullptr, cctx.ctx);
+      if (!CheckPartAddress(s, cctx, parents.parent) ||
+          !CheckUnionStmt(s, cctx) ||
+          (StmtTouchesTracked(s) &&
+           !CheckTrackedStmt(s, cctx, parents.parent))) {
         return;
       }
     }
@@ -838,7 +1080,7 @@ class GateRunner {
   // ---- Idioms ----
 
   void RecordOpaqueStore(std::string_view where,
-                         const FuseFunction *absl_nonnull fn,
+                         const FuseFunction *absl_nullable fn,
                          std::string slot, QualType rhs_type, bool is_null) {
     if (!is_null && types_.IsTracked(rhs_type)) {
       tracked_stored_slots_.insert(slot);
@@ -882,6 +1124,8 @@ class GateRunner {
     if (co.cast != nullptr) {
       excuses_.insert({co.cast, ExcuseRule::kVoidToTracked});
     }
+    excuses_.insert({co.src_ptr, ExcuseRule::kPartAddress});
+    excuses_.insert({co.base, ExcuseRule::kPartAddress});
   }
 
   void ExcuseReadOnce(const StmtExpr *absl_nonnull se,
@@ -979,20 +1223,43 @@ class GateRunner {
 
   // ---- Opaque slot recording & read-use checking ----
 
-  void RecordOpaqueStoreStmt(const Stmt *absl_nonnull s,
-                             const FuseFunction &f) {
-    const ASTContext &ctx = f.decl->getASTContext();
+  void RecordSlotsFilledBy(const CallExpr *absl_nonnull call,
+                           std::string_view where,
+                           const FuseFunction *absl_nullable f,
+                           const ASTContext &ctx) {
+    const FunctionDecl *callee = call->getDirectCallee();
+    if (callee == nullptr || prog_.Ours(callee) != nullptr) {
+      return;
+    }
+    for (unsigned i = 0; i < call->getNumArgs(); ++i) {
+      auto it = config_.slots_filled_by.find(
+          absl::StrCat(NameOf(callee), " ", i));
+      if (it != config_.slots_filled_by.end()) {
+        RecordOpaqueStore(where, f, it->second,
+                          call->getArg(i)->IgnoreParenCasts()->getType(),
+                          IsNullExpr(call->getArg(i), ctx));
+      }
+    }
+  }
+
+  // `f` is null for what a global is initialised with.
+  void RecordOpaqueStoreStmt(const Stmt *absl_nonnull s, std::string_view where,
+                             const FuseFunction *absl_nullable f,
+                             const ASTContext &ctx) {
     if (const auto *bin = llvm::dyn_cast<BinaryOperator>(s);
         bin != nullptr && bin->getOpcode() == clang::BO_Assign) {
       const MemberExpr *lm = MemberOf(bin->getLHS()->IgnoreParenCasts());
       if (lm != nullptr) {
         std::string slot = NameOfField(FieldOf(lm));
         if (IsOpaqueSlotField(slot, FieldOf(lm)->getType())) {
-          RecordOpaqueStore(f.where, &f, std::move(slot),
+          RecordOpaqueStore(where, f, std::move(slot),
                             bin->getRHS()->IgnoreParenCasts()->getType(),
                             IsNullExpr(bin->getRHS(), ctx));
         }
       }
+    }
+    if (const auto *call = llvm::dyn_cast<CallExpr>(s)) {
+      RecordSlotsFilledBy(call, where, f, ctx);
     }
     const auto *init = llvm::dyn_cast<InitListExpr>(s);
     if (init == nullptr || !init->isSemanticForm()) {
@@ -1006,11 +1273,40 @@ class GateRunner {
     for (const auto &[fname, fexpr] : FieldsOf(init)) {
       std::string full = absl::StrCat(rec, ".", fname);
       if (IsOpaqueSlotField(full, fexpr->getType())) {
-        RecordOpaqueStore(f.where, &f, std::move(full),
+        RecordOpaqueStore(where, f, std::move(full),
                           fexpr->IgnoreParenCasts()->getType(),
                           IsNullExpr(fexpr, ctx));
       }
     }
+  }
+
+  // Whether the cast `c` reads the slot as a record type, which this then
+  // notes.
+  bool SettleRecordRead(const CastExpr *absl_nonnull c,
+                        const Expr *absl_nonnull expr, const std::string &slot,
+                        const FuseFunction &f) {
+    const RecordDecl *r = RecordOf(c->getType());
+    if (r == nullptr) {
+      return false;
+    }
+    if (types_.IsTracked(c->getType())) {
+      res_.opaque_reads[slot].insert(RecordKey(r));
+      opaque_readers_[slot].insert(&f);
+      return true;
+    }
+    if (config_.slot_types_of_others.contains(
+            absl::StrCat(slot, " ", RecordKey(r)))) {
+      return true;
+    }
+    raw_opaque_reads_.push_back({
+        .where = f.where,
+        .fn = &f,
+        .slot = slot,
+        .as_other = true,
+        .reason = absl::StrCat("reads opaque slot ", slot, " as ", RecordKey(r),
+                               LocationText(expr, f.decl->getASTContext())),
+    });
+    return true;
   }
 
   void CheckOpaqueReadUse(const Expr *absl_nonnull expr,
@@ -1018,7 +1314,7 @@ class GateRunner {
                           const ParentMap &parent, bool base_tracked) {
     const ASTContext &ctx = f.decl->getASTContext();
     const Stmt *p = ParentPastL2R(expr, parent);
-    if (IsPtrComparisonParent(p)) {
+    if (IsPtrComparisonParent(p, expr)) {
       return;
     }
     if (const auto *b = llvm::dyn_cast<BinaryOperator>(p);
@@ -1032,14 +1328,9 @@ class GateRunner {
       return;
     }
     if (const auto *c = llvm::dyn_cast<CastExpr>(p);
-        c != nullptr && c->getCastKind() == clang::CK_BitCast) {
-      if (const RecordDecl *r = RecordOf(c->getType()); r != nullptr) {
-        if (types_.IsTracked(c->getType())) {
-          res_.opaque_reads[slot].insert(RecordKey(r));
-          opaque_readers_[slot].insert(&f);
-        }
-        return;
-      }
+        c != nullptr && c->getCastKind() == clang::CK_BitCast &&
+        SettleRecordRead(c, expr, slot, f)) {
+      return;
     }
     if (Excused(expr, ExcuseRule::kOpaqueRaw)) {
       return;
@@ -1085,6 +1376,339 @@ class GateRunner {
     });
   }
 
+  // ---- Addresses of parts of tracked objects ----
+
+  // The pointer or the array that `->`, a subscript or `*` in `e` goes through;
+  // null where `e` is none of them.
+  static const Expr *absl_nullable PointerThrough(const Expr *absl_nonnull e) {
+    if (const auto *m = llvm::dyn_cast<MemberExpr>(e)) {
+      return m->getBase();
+    }
+    if (const auto *a = llvm::dyn_cast<clang::ArraySubscriptExpr>(e)) {
+      return a->getBase();
+    }
+    const auto *u = llvm::dyn_cast<UnaryOperator>(e);
+    return u == nullptr ? nullptr : u->getSubExpr();
+  }
+
+  // The part of a tracked object that `named` is, through each struct and array
+  // on the way to it.
+  PartAddress PartNamed(const Expr *absl_nonnull named) const {
+    const Expr *e = named;
+    for (;;) {
+      e = e->IgnoreParens();
+      const auto *m = llvm::dyn_cast<MemberExpr>(e);
+      if (m != nullptr && types_.IsTracked(m->getBase()->getType())) {
+        return {.member = NameOfField(FieldOf(m)),
+                .by = named->IgnoreParens() == m ? nullptr : named};
+      }
+      if (m != nullptr && !m->isArrow()) {
+        e = m->getBase();
+        continue;
+      }
+      const Expr *pointer = PointerThrough(e);
+      if (pointer == nullptr) {
+        return {};
+      }
+      const Expr *array = DecayedArray(pointer);
+      if (array == nullptr) {
+        PartAddress of = PartHeld(pointer->IgnoreParenImpCasts());
+        return {.member = of.member, .by = named};
+      }
+      e = array;
+    }
+  }
+
+  // The part whose address the variable or the field `e` may hold.
+  PartAddress PartHeld(const Expr *absl_nonnull e) const {
+    if (const MemberExpr *m = MemberOf(e)) {
+      auto it = part_fields_.find(NameOfField(FieldOf(m)));
+      return it == part_fields_.end() ? PartAddress{} : HeldBy(it->second, e);
+    }
+    const VarDecl *var = NamedVariable(e);
+    auto it = var == nullptr ? part_vars_.end()
+                             : part_vars_.find(var->getCanonicalDecl());
+    return it == part_vars_.end() ? PartAddress{} : HeldBy(it->second, e);
+  }
+
+  static PartAddress HeldBy(PartAddress part, const Expr *absl_nonnull by) {
+    part.by = by;
+    return part;
+  }
+
+  // The part whose address `s` itself makes, or reads from a variable. An
+  // object that is tracked by its own type is followed by that, and a slot for
+  // a `void *` is checked where it is named.
+  PartAddress AddressOfPart(const Stmt *absl_nonnull s) const {
+    if (llvm::isa<DeclRefExpr, MemberExpr>(s)) {
+      return PartHeld(llvm::cast<Expr>(s));
+    }
+    const auto *u = llvm::dyn_cast<UnaryOperator>(s);
+    const auto *decay = llvm::dyn_cast<clang::ImplicitCastExpr>(s);
+    const Expr *named = nullptr;
+    if (u != nullptr && u->getOpcode() == clang::UO_AddrOf) {
+      named = u->getSubExpr();
+    } else if (decay != nullptr) {
+      named = DecayedArray(decay);
+    }
+    if (named == nullptr || types_.IsTracked(named->getType())) {
+      return {};
+    }
+    PartAddress part = PartNamed(named);
+    part.in_array = decay != nullptr ||
+                    llvm::isa<clang::ArraySubscriptExpr>(named->IgnoreParens());
+    return part;
+  }
+
+  // Notes that `held` may be `part`.
+  static bool Hold(PartAddress &held, const PartAddress &part) {
+    if (held.member.empty()) {
+      held = part;
+      return true;
+    }
+    bool fewer = held.in_array && !part.in_array;
+    held.in_array &= part.in_array;
+    return fewer;
+  }
+
+  // Whether what is stored in `field` is followed to who reads it: fs/fuse
+  // alone does, and by this name alone.
+  bool IsFollowed(const FieldDecl *absl_nonnull field) const {
+    return !IsVoidPtrType(field->getType()) &&
+           !field->getParent()->isUnion() &&
+           prog_.FileOf(field).starts_with("fs/fuse/");
+  }
+
+  // Whether what `s` makes or reads adds to what a variable or a field may
+  // hold.
+  bool FollowPart(const Stmt *absl_nonnull s, const ParentMap &parent) {
+    PartAddress part = AddressOfPart(s);
+    if (part.member.empty()) {
+      return false;
+    }
+    bool grew = false;
+    ValueUse use = UseOf(llvm::cast<Expr>(s), parent);
+    if (const FieldDecl *field = FieldGiven(use);
+        field != nullptr && IsFollowed(field)) {
+      grew |= Hold(part_fields_[NameOfField(field)], part);
+    }
+    for (const VarDecl *to : VariablesGiven(use, prog_)) {
+      grew |= Hold(part_vars_[to->getCanonicalDecl()], part);
+    }
+    return grew;
+  }
+
+  // Finds the variables and the fields that such an address goes to.
+  void FollowParts() {
+    bool grew = true;
+    while (grew) {
+      grew = false;
+      for (const auto &fp : prog_.functions()) {
+        for (const Stmt *s : fp->stmts) {
+          grew |= FollowPart(s, parents_.at(fp.get()));
+        }
+      }
+    }
+  }
+
+  // Why the cast of the address `e` of a part may reach another part; empty
+  // where it cannot.
+  std::string_view WhyCastLeaves(const CastExpr *absl_nonnull cast,
+                                 const Expr *absl_nonnull e) const {
+    return cast->getCastKind() == clang::CK_PointerToBoolean ||
+                   cast->getCastKind() == clang::CK_ToVoid ||
+                   Excused(e, ExcuseRule::kMemberAddrCast)
+               ? ""
+               : "casts address of member $0";
+  }
+
+  // Why passing the address of a part to `call` may reach another part, where
+  // `given` says that a parameter takes it; empty where it cannot.
+  std::string_view WhyCallLeaves(const CallExpr *absl_nonnull call,
+                                 bool given) const {
+    // CheckExtCallStmt asks what a function of others may be given.
+    const FunctionDecl *callee = call->getDirectCallee();
+    if (given || (callee != nullptr && prog_.Ours(callee) == nullptr)) {
+      return "";
+    }
+    return callee == nullptr ? "gives an indirect call the address of member $0"
+                             : "gives no parameter the address of member $0";
+  }
+
+  // Why giving the local `var` the address of a part may reach another part;
+  // empty where it cannot.
+  static std::string_view WhyLocalLeaves(const VarDecl *absl_nonnull var) {
+    if (var->hasAttr<clang::CleanupAttr>()) {
+      return "gives a cleanup the address of member $0";
+    }
+    return IsVoidPtrType(var->getType())
+               ? "stores address of member $0 in void *"
+               : "";
+  }
+
+  // Why the operator `bin` on the address `e` of a part may reach another part;
+  // empty where it cannot.
+  std::string_view WhyBinaryLeaves(const BinaryOperator *absl_nonnull bin,
+                                   const ValueUse &use,
+                                   const Expr *absl_nonnull e, bool in_array,
+                                   const CheckContext &cctx) const {
+    if (bin->getOpcode() == clang::BO_Assign && bin->getRHS() == use.value &&
+        IsStoreWithItsSize(bin, e, cctx)) {
+      return "";
+    }
+    if (bin->getOpcode() == clang::BO_Assign) {
+      return bin->getLHS() == use.value || IsSlotAddress(e)
+                 ? ""
+                 : "stores address of member $0";
+    }
+    const Expr *other =
+        bin->getLHS() == use.value ? bin->getRHS() : bin->getLHS();
+    return bin->isComparisonOp() || bin->isLogicalOp() ||
+                   bin->getOpcode() == clang::BO_Comma ||
+                   (in_array && StaysInArray(use.value, other, 0, cctx.ctx))
+               ? ""
+               : "pointer arithmetic on member $0";
+  }
+
+  // Why the operator `u` on the address of a part may reach another part; empty
+  // where it cannot.
+  static std::string_view WhyUnaryLeaves(const UnaryOperator *absl_nonnull u,
+                                         bool in_array) {
+    if (u->getOpcode() == clang::UO_Deref || u->getOpcode() == clang::UO_LNot ||
+        (in_array && u->isIncrementDecrementOp())) {
+      return "";
+    }
+    return u->getOpcode() == clang::UO_AddrOf
+               ? "takes address of a pointer to member $0"
+               : "pointer arithmetic on member $0";
+  }
+
+  // Why the subscript `at` of the address `value` of a part may reach another
+  // part; empty where it cannot.
+  static std::string_view WhySubscriptLeaves(
+      const clang::ArraySubscriptExpr *absl_nonnull at,
+      const Expr *absl_nonnull value, bool in_array, const ASTContext &ctx) {
+    bool stays = in_array ? StaysInArray(value, at->getIdx(), 1, ctx)
+                          : ConstantOf(at->getIdx(), ctx) == 0;
+    return stays ? "" : "subscript on member $0";
+  }
+
+  // Why the use of the address `e` of a part may reach another part, with `$0`
+  // for the member; empty where it cannot.
+  std::string_view WhyLeavesPart(const ValueUse &use, const Expr *absl_nonnull e,
+                                 bool in_array, const CheckContext &cctx) const {
+    if (cctx.fn == nullptr || !config_.allow_unconverted_field_addr) {
+      return "takes address of member $0";
+    }
+    if (Excused(e, ExcuseRule::kPartAddress)) {
+      return "";
+    }
+    if (const auto *cast = llvm::dyn_cast<CastExpr>(use.at)) {
+      return WhyCastLeaves(cast, e);
+    }
+    std::vector<const VarDecl *> to = VariablesGiven(use, prog_);
+    if (const auto *call = llvm::dyn_cast<CallExpr>(use.at)) {
+      return WhyCallLeaves(call, !to.empty());
+    }
+    if (!to.empty() && to.front()->hasLocalStorage()) {
+      return WhyLocalLeaves(to.front());
+    }
+    if (const FieldDecl *field = FieldGiven(use);
+        field != nullptr && IsFollowed(field)) {
+      return "";
+    }
+    if (const auto *bin = llvm::dyn_cast<BinaryOperator>(use.at)) {
+      return WhyBinaryLeaves(bin, use, e, in_array, cctx);
+    }
+    if (const auto *u = llvm::dyn_cast<UnaryOperator>(use.at)) {
+      return WhyUnaryLeaves(u, in_array);
+    }
+    if (const auto *at = llvm::dyn_cast<clang::ArraySubscriptExpr>(use.at)) {
+      return WhySubscriptLeaves(at, use.value, in_array, cctx.ctx);
+    }
+    if (llvm::isa<ReturnStmt>(use.at)) {
+      return "returns address of member $0";
+    }
+    return llvm::isa<MemberExpr, ConditionalOperator, clang::CompoundStmt,
+                     clang::IfStmt, clang::WhileStmt, DoStmt, clang::ForStmt,
+                     clang::UnaryExprOrTypeTraitExpr>(use.at)
+               ? ""
+               : "stores address of member $0";
+  }
+
+  // Whether `index` from `array` is not known to leave it: a number that is
+  // beyond its end, less `room`, does.
+  static bool StaysInArray(const Expr *absl_nonnull array,
+                           const Expr *absl_nonnull index, int64_t room,
+                           const ASTContext &ctx) {
+    const Expr *whole = DecayedArray(array);
+    const auto *type =
+        whole == nullptr ? nullptr : ctx.getAsConstantArrayType(whole->getType());
+    std::optional<int64_t> at = ConstantOf(index, ctx);
+    return type == nullptr || !at.has_value() ||
+           (*at >= 0 && *at + room <= static_cast<int64_t>(type->getZExtSize()));
+  }
+
+  // Whether `store` puts the address `e` in a slot of `sized_slots`, and the
+  // function gives the same object no size but one that the part has.
+  bool IsStoreWithItsSize(const BinaryOperator *absl_nonnull store,
+                          const Expr *absl_nonnull e,
+                          const CheckContext &cctx) const {
+    const MemberExpr *slot = MemberOf(store->getLHS()->IgnoreParens());
+    if (slot == nullptr ||
+        !config_.sized_slots.contains(NameOfField(FieldOf(slot)))) {
+      return false;
+    }
+    int64_t has =
+        cctx.ctx.getTypeSizeInChars(e->getType()->getPointeeType())
+            .getQuantity();
+    bool sized = false;
+    for (const Stmt *s : cctx.fn->stmts) {
+      const auto *bin = llvm::dyn_cast<BinaryOperator>(s);
+      const MemberExpr *size = bin == nullptr || !bin->isAssignmentOp()
+                                   ? nullptr
+                                   : MemberOf(bin->getLHS()->IgnoreParens());
+      if (size == nullptr || FieldOf(size)->getName() != "size" ||
+          !IsSameExpr(size->getBase(), slot->getBase(), cctx.ctx)) {
+        continue;
+      }
+      std::optional<int64_t> given = ConstantOf(bin->getRHS(), cctx.ctx);
+      if (bin->getOpcode() != clang::BO_Assign || !given.has_value() ||
+          *given > has) {
+        return false;
+      }
+      sized = true;
+    }
+    return sized;
+  }
+
+  // Whether `e` is the address of a slot for a `void *`: RecordOpaqueSlotAddr
+  // asks where it is stored.
+  static bool IsSlotAddress(const Expr *absl_nonnull e) {
+    const Expr *slot = AddressedBy(e);
+    return slot != nullptr && IsVoidPtrType(slot->getType());
+  }
+
+  bool CheckPartAddress(const Stmt *absl_nonnull s, const CheckContext &cctx,
+                        const ParentMap &parent) {
+    PartAddress part = AddressOfPart(s);
+    if (part.member.empty()) {
+      return true;
+    }
+    const auto *e = llvm::cast<Expr>(s);
+    std::string_view why = WhyLeavesPart(
+        UseOf(e, parent), e, part.in_array, cctx);
+    if (why.empty()) {
+      return true;
+    }
+    const Expr *by = part.by;
+    Refuse(cctx.where, absl::StrCat(absl::StrReplaceAll(why, {{"$0", part.member}}),
+                                    by == nullptr
+                                        ? LocationText(s, cctx.ctx)
+                                        : LocationAndNodeSource(by, cctx.ctx)));
+    return false;
+  }
+
   // ---- Tracked-touch predicates ----
 
   bool ArgTouchesTracked(const Expr *absl_nonnull a) const {
@@ -1092,9 +1716,24 @@ class GateRunner {
         types_.IsTracked(a->IgnoreParenCasts()->getType())) {
       return true;
     }
-    const Expr *ad = AddressedBy(a->IgnoreParenCasts());
-    const MemberExpr *m = ad == nullptr ? nullptr : MemberOf(ad);
-    return m != nullptr && types_.IsTracked(m->getBase()->getType());
+    return ArgIsPart(a);
+  }
+
+  // Whether the argument `a` is an address of a part of a tracked object.
+  bool ArgIsPart(const Expr *absl_nonnull a) const {
+    Statements st;
+    st.TraverseStmt(const_cast<Expr *>(a));
+    return absl::c_any_of(st.all, [&](const Stmt *absl_nonnull s) {
+      return !AddressOfPart(s).member.empty() && ArgHasValueOf(a, s);
+    });
+  }
+
+  // Whether `s`, in the argument `a`, is what gives it its value.
+  static bool ArgHasValueOf(const Expr *absl_nonnull a,
+                            const Stmt *absl_nonnull s) {
+    ParentCollector parents;
+    parents.TraverseStmt(const_cast<Expr *>(a));
+    return UseOf(llvm::cast<Expr>(s), parents.parent).value == a;
   }
 
   bool BinaryTouchesTracked(const BinaryOperator *absl_nonnull bin) const {
@@ -1175,12 +1814,31 @@ class GateRunner {
 
   // ---- Per-StmtClass checks ----
 
+  // Whether nothing is called with `vd` as its scope ends, or only what
+  // `cleanups` names, for its very type.
+  bool IsCleanupKnown(const VarDecl *absl_nonnull vd) const {
+    const auto *cleanup = vd->getAttr<clang::CleanupAttr>();
+    if (cleanup == nullptr) {
+      return true;
+    }
+    const RecordDecl *r = RecordOf(vd->getType());
+    return r != nullptr && prog_.Ours(cleanup->getFunctionDecl()) == nullptr &&
+           config_.cleanups.contains(absl::StrCat(
+               NameOf(cleanup->getFunctionDecl()), " ", RecordKey(r)));
+  }
+
   bool CheckDeclVar(const VarDecl *absl_nonnull vd,
                     const DeclStmt *absl_nonnull ds,
                     const CheckContext &cctx) {
     if (types_.InfoOfType(vd->getType()).has_cb_table &&
         vd->getType()->isRecordType()) {
       Refuse(cctx.where, absl::StrCat("local callback table ",
+                                      vd->getNameAsString(),
+                                      LocationText(ds, cctx.ctx)));
+      return false;
+    }
+    if (!IsCleanupKnown(vd)) {
+      Refuse(cctx.where, absl::StrCat("cleanup of tracked variable ",
                                       vd->getNameAsString(),
                                       LocationText(ds, cctx.ctx)));
       return false;
@@ -1279,28 +1937,46 @@ class GateRunner {
                           LocationText(m, cctx.ctx)));
       return false;
     }
-    const FieldDecl *fd = FieldOf(m);
-    const RecordDecl *rec = fd->getParent();
-    bool union_tracked =
-        m->getType()->isRecordType()
-            ? types_.IsNonCbTracked(m->getType())
-            : (types_.InfoOfType(m->getType()).mask() &
-               types_.ptr_root_mask()) != 0;
-    if (rec->isUnion() && union_tracked) {
-      bool any_other_non_tracked =
-          absl::c_any_of(rec->fields(), [&](const FieldDecl *absl_nonnull o) {
-            return o != fd && !types_.IsNonCbTracked(o->getType());
-          });
-      bool val_union_ok =
-          rec->getIdentifier() == nullptr &&
-          types_.InfoOfRecord(rec).val_mask != 0;
-      if (any_other_non_tracked && !val_union_ok) {
-        Refuse(cctx.where, absl::StrCat("union member access on tracked type",
-                                        LocationText(m, cctx.ctx)));
-        return false;
+    return true;
+  }
+
+  // Whether another member of the union `rec` may read what a tracked one has
+  // as something else.
+  bool MixesTracked(const RecordDecl *absl_nonnull rec) const {
+    if (!rec->isUnion() ||
+        (rec->isAnonymousStructOrUnion() &&
+         config_.structs_that_tell.contains(
+             RecordKey(llvm::cast<RecordDecl>(rec->getParent()))))) {
+      return false;
+    }
+    std::vector<QualType> tracked;
+    size_t members = 0;
+    for (const FieldDecl *each : rec->fields()) {
+      ++members;
+      if (types_.IsNonCbTracked(each->getType())) {
+        tracked.push_back(each->getType().getCanonicalType());
       }
     }
-    return true;
+    return !tracked.empty() &&
+           (tracked.size() != members ||
+            absl::c_any_of(tracked,
+                           [&](QualType t) { return t != tracked.front(); }));
+  }
+
+  bool CheckUnionStmt(const Stmt *absl_nonnull s, const CheckContext &cctx) {
+    const RecordDecl *rec = nullptr;
+    if (const auto *m = llvm::dyn_cast<MemberExpr>(s)) {
+      rec = FieldOf(m)->getParent();
+    } else if (const auto *init = llvm::dyn_cast<InitListExpr>(s);
+               init != nullptr && init->isSemanticForm()) {
+      rec = init->getType()->getAsRecordDecl();
+    }
+    if (rec == nullptr || !MixesTracked(rec)) {
+      return true;
+    }
+    Refuse(cctx.where, absl::StrCat("union member access on tracked type",
+                                    LocationAndNodeSource(s, cctx.ctx)));
+    return false;
   }
 
   bool CheckVoidFromOpaqueOrCbParam(const RecordDecl *absl_nonnull r,
@@ -1345,6 +2021,70 @@ class GateRunner {
     return true;
   }
 
+  // Whether the number `e` is a constant or has the value of an `int`, so that
+  // it is too short for a pointer.
+  static bool IsOfAnInt(const Expr *absl_nonnull e, const ASTContext &ctx) {
+    return ConstantOf(e, ctx).has_value() ||
+           ctx.getTypeSize(e->IgnoreParenCasts()->getType()) <=
+               ctx.getTypeSize(ctx.IntTy);
+  }
+
+  // Whether `call` gives the number `e` to a function that only prints it, with
+  // a format as printk's.
+  static bool IsPrinted(const Expr *absl_nonnull e,
+                        const CallExpr *absl_nonnull call) {
+    const FunctionDecl *callee = call->getDirectCallee();
+    const auto *format =
+        callee == nullptr ? nullptr : callee->getAttr<clang::FormatAttr>();
+    if (format == nullptr || format->getFirstArg() == 0) {
+      return false;
+    }
+    // The attribute counts from 1.
+    for (auto i = static_cast<unsigned>(format->getFirstArg() - 1);
+         i < call->getNumArgs(); ++i) {
+      if (call->getArg(i)->IgnoreParenImpCasts() == e) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // Whether `call`, of a function of linux/err.h, gives on no more of a tracked
+  // object than an error.
+  static bool GivesOnlyAnError(const CallExpr *absl_nonnull call,
+                               std::string_view name, const CheckContext &cctx,
+                               const ParentMap &parent) {
+    if (name == "ERR_CAST") {
+      return false;
+    }
+    if (name != "PTR_ERR") {
+      return true;
+    }
+    const Stmt *p = ParentPast(call, parent);
+    if (const auto *to = llvm::dyn_cast<CallExpr>(p)) {
+      return IsPrinted(call, to);
+    }
+    const auto *number = llvm::dyn_cast<BinaryOperator>(p);
+    const auto *cut = llvm::dyn_cast<CastExpr>(parent.at(call));
+    return (number != nullptr && number->isComparisonOp()) ||
+           (cut != nullptr && cut->getCastKind() == clang::CK_IntegralCast &&
+            cctx.ctx.getTypeSize(cut->getType()) <=
+                cctx.ctx.getTypeSize(cctx.ctx.IntTy));
+  }
+
+  bool CheckErrorCall(const CallExpr *absl_nonnull call,
+                      const CheckContext &cctx, const ParentMap &parent) {
+    const FunctionDecl *callee = call->getDirectCallee();
+    if (callee == nullptr || prog_.Ours(callee) != nullptr ||
+        GivesOnlyAnError(call, NameOf(callee), cctx, parent)) {
+      return true;
+    }
+    Refuse(cctx.where, absl::StrCat(NameOf(callee),
+                                    " may give a tracked object on",
+                                    LocationText(call, cctx.ctx)));
+    return false;
+  }
+
   bool CheckVoidToTrackedCast(const CastExpr *absl_nonnull cast,
                               const Expr *absl_nonnull sub,
                               const CheckContext &cctx) {
@@ -1358,9 +2098,9 @@ class GateRunner {
     }
     if (const auto *call = llvm::dyn_cast<CallExpr>(sub)) {
       const FunctionDecl *cf = call->getDirectCallee();
-      if (cf != nullptr &&
+      if (cf != nullptr && prog_.Ours(cf) == nullptr &&
           (AllocCallZeroed(call, cf, prog_, cctx.ctx).has_value() ||
-           IsErrPtrHelper(NameOf(cf)))) {
+           (NameOf(cf) == "ERR_PTR" && IsOfAnInt(call->getArg(0), cctx.ctx)))) {
         return true;
       }
     }
@@ -1388,8 +2128,9 @@ class GateRunner {
       return false;
     }
     std::string_view n = NameOf(cf);
-    if (IsFreeHelper(n) || IsErrPtrHelper(n) || IsMemsetName(n) ||
-        config_.caller_defs.contains(n) || IsAllowedExternalCall(n)) {
+    if (prog_.Ours(cf) == nullptr &&
+        (IsFreeHelper(n) || IsErrPtrHelper(n) || IsMemsetName(n) ||
+         config_.caller_defs.contains(n) || IsAllowedExternalCall(n))) {
       return true;
     }
     if (IsFlOwnerTypedef(cast->getType()) && prog_.Ours(cf) != nullptr &&
@@ -1500,35 +2241,9 @@ class GateRunner {
     }
   }
 
-  bool CheckAddrOfMemberCast(const CastExpr *absl_nonnull c,
-                             const UnaryOperator *absl_nonnull u,
-                             std::string_view fn, const CheckContext &cctx,
-                             const ParentMap &parent) {
-    if (c->getCastKind() == clang::CK_PointerToIntegral ||
-        (c->getCastKind() == clang::CK_BitCast &&
-         !IsVoidPtrType(c->getType()))) {
-      if (Excused(u, ExcuseRule::kMemberAddrCast)) {
-        return true;
-      }
-      Refuse(cctx.where, absl::StrCat("casts address of member ", fn,
-                                      LocationText(u, cctx.ctx)));
-      return false;
-    }
-    if (c->getCastKind() != clang::CK_BitCast) {
-      return true;
-    }
-    const Stmt *cp = ParentPast(c, parent);
-    if (llvm::isa<DeclStmt>(cp)) {
-      Refuse(cctx.where, absl::StrCat("stores address of member ", fn,
-                                      " in void *", LocationText(u, cctx.ctx)));
-      return false;
-    }
-    return true;
-  }
-
   bool CheckAddrOfMember(const UnaryOperator *absl_nonnull u,
                          const MemberExpr *absl_nonnull m,
-                         const CheckContext &cctx, const ParentMap &parent) {
+                         const CheckContext &cctx) {
     std::string fn = NameOfField(FieldOf(m));
     if (types_.IsNonCbTracked(m->getType()) && m->getType()->isPointerType()) {
       Refuse(cctx.where, absl::StrCat("takes address of tracked pointer field ",
@@ -1540,34 +2255,12 @@ class GateRunner {
                                       LocationText(u, cctx.ctx)));
       return false;
     }
-    if (types_.IsTracked(m->getType())) {
-      return true;
-    }
-    if (!config_.allow_unconverted_field_addr) {
-      Refuse(cctx.where, absl::StrCat("takes address of member ", fn,
-                                      LocationText(u, cctx.ctx)));
-      return false;
-    }
-    const Stmt *p = ParentPastL2R(u, parent);
-    if (const auto *c = llvm::dyn_cast<CastExpr>(p)) {
-      return CheckAddrOfMemberCast(c, u, fn, cctx, parent);
-    }
-    if (const auto *b = llvm::dyn_cast<BinaryOperator>(p);
-        b != nullptr && b->isAdditiveOp()) {
-      Refuse(cctx.where, absl::StrCat("pointer arithmetic on member ", fn,
-                                      LocationText(u, cctx.ctx)));
-      return false;
-    }
-    if (llvm::isa<clang::ArraySubscriptExpr>(p)) {
-      Refuse(cctx.where, absl::StrCat("subscript on member ", fn,
-                                      LocationText(u, cctx.ctx)));
-      return false;
-    }
+    // CheckPartAddress has asked for the rest.
     return true;
   }
 
   bool CheckUnaryStmt(const UnaryOperator *absl_nonnull u,
-                      const CheckContext &cctx, const ParentMap &parent) {
+                      const CheckContext &cctx) {
     switch (u->getOpcode()) {
       case clang::UO_LNot:
       case clang::UO_Deref:
@@ -1575,7 +2268,7 @@ class GateRunner {
       case clang::UO_AddrOf: {
         const Expr *sub = u->getSubExpr()->IgnoreParens();
         if (const MemberExpr *m = MemberOf(sub)) {
-          return CheckAddrOfMember(u, m, cctx, parent);
+          return CheckAddrOfMember(u, m, cctx);
         }
         if (const VarDecl *vd = NamedVariable(sub);
             vd != nullptr &&
@@ -1657,12 +2350,10 @@ class GateRunner {
     if (!types_.IsTracked(at)) {
       const Expr *ad = AddressedBy(a->IgnoreParenCasts());
       const MemberExpr *m = ad == nullptr ? nullptr : MemberOf(ad);
-      if (m == nullptr) {
-        return false;
-      }
       return config_.allow_typed_field_addr_ext_calls ||
-             (types_.InfoOfType(m->getBase()->getType()).val_mask &
-              config_.allow_typed_external_roots) != 0;
+             (m != nullptr &&
+              (types_.InfoOfType(m->getBase()->getType()).val_mask &
+               config_.allow_typed_external_roots) != 0);
     }
     return at->isPointerType() &&
            (types_.InfoOfType(at).val_mask &
@@ -1726,9 +2417,31 @@ class GateRunner {
     return false;
   }
 
+  // Whether `call` gives a tracked object to no parameter: what a function takes
+  // by va_arg has the type that it says there.
+  bool GivesToNoParameter(const CallExpr *absl_nonnull call) const {
+    const auto *type = call->getCallee()
+                           ->getType()
+                           ->getPointeeType()
+                           ->getAs<clang::FunctionProtoType>();
+    unsigned named = type == nullptr ? 0 : type->getNumParams();
+    for (unsigned i = named; i < call->getNumArgs(); ++i) {
+      if (types_.IsTracked(call->getArg(i)->IgnoreParenCasts()->getType())) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   bool CheckCallStmt(const CallExpr *absl_nonnull call,
                      const CheckContext &cctx) {
     const FunctionDecl *callee = call->getDirectCallee();
+    if ((callee == nullptr || prog_.Ours(callee) != nullptr) &&
+        GivesToNoParameter(call)) {
+      Refuse(cctx.where, absl::StrCat("gives no parameter a tracked object",
+                                      LocationText(call, cctx.ctx)));
+      return false;
+    }
     if (callee == nullptr) {
       const MemberExpr *m = MemberOf(call->getCallee()->IgnoreParenImpCasts());
       if (m != nullptr &&
@@ -1783,7 +2496,7 @@ class GateRunner {
       case Stmt::CStyleCastExprClass:
         return CheckCastStmt(llvm::cast<CastExpr>(s), cctx, parent);
       case Stmt::UnaryOperatorClass:
-        return CheckUnaryStmt(llvm::cast<UnaryOperator>(s), cctx, parent);
+        return CheckUnaryStmt(llvm::cast<UnaryOperator>(s), cctx);
       case Stmt::BinaryOperatorClass:
         return CheckBinaryStmt(llvm::cast<BinaryOperator>(s), cctx);
       case Stmt::ConditionalOperatorClass:
@@ -1798,7 +2511,8 @@ class GateRunner {
                             LocationText(s, cctx.ctx)));
         return false;
       case Stmt::CallExprClass:
-        return CheckCallStmt(llvm::cast<CallExpr>(s), cctx);
+        return CheckErrorCall(llvm::cast<CallExpr>(s), cctx, parent) &&
+               CheckCallStmt(llvm::cast<CallExpr>(s), cctx);
       default:
         Refuse(cctx.where, absl::StrCat("unsupported C form ",
                                         s->getStmtClassName(),
@@ -1830,7 +2544,8 @@ class GateRunner {
       return;
     }
     const FunctionDecl *cf = call->getDirectCallee();
-    if (cf == nullptr || !config_.caller_defs.contains(NameOf(cf))) {
+    if (cf == nullptr || prog_.Ours(cf) != nullptr ||
+        !config_.caller_defs.contains(NameOf(cf))) {
       return;
     }
     for (const Expr *a : call->arguments()) {
@@ -1850,7 +2565,11 @@ class GateRunner {
     if (const auto *asm_stmt = llvm::dyn_cast<GCCAsmStmt>(s)) {
       return CheckAsmStmt(asm_stmt, f);
     }
-    RecordOpaqueStoreStmt(s, f);
+    RecordOpaqueStoreStmt(s, f.where, &f, f.decl->getASTContext());
+    if (llvm::isa<clang::VAArgExpr>(s)) {
+      Refuse(f.where, absl::StrCat("takes an argument that has no parameter",
+                                   LocationText(s, f.decl->getASTContext())));
+    }
     if (const auto *m = llvm::dyn_cast<MemberExpr>(s)) {
       const FieldDecl *fd = FieldOf(m);
       std::string slot = NameOfField(fd);
@@ -1861,6 +2580,10 @@ class GateRunner {
     }
     if (const auto *call = llvm::dyn_cast<CallExpr>(s)) {
       RecordCallerCbParams(call, f);
+      if (const FuseFunction *callee = prog_.Ours(call->getDirectCallee());
+          callee != nullptr && config_.allow_cb_void_params) {
+        RecordCbParamStore(call, *callee, f);
+      }
     }
     if (config_.check_domain_stmt.has_value()) {
       if (std::string why = (*config_.check_domain_stmt)(s, f); !why.empty()) {
@@ -1872,19 +2595,19 @@ class GateRunner {
                       .ctx = f.decl->getASTContext(),
                       .fn = &f,
                       .in_cb_table_init = false};
-    return !StmtTouchesTracked(s) || CheckTrackedStmt(s, cctx, parent);
+    return CheckPartAddress(s, cctx, parent) && CheckUnionStmt(s, cctx) &&
+           (!StmtTouchesTracked(s) || CheckTrackedStmt(s, cctx, parent));
   }
 
   void CheckFunction(const FuseFunction &f) {
     if (RefuseSignature(f)) {
       return;
     }
-    ParentCollector parents;
-    parents.TraverseStmt(const_cast<Stmt *>(f.decl->getBody()));
+    const ParentMap &parents = parents_.at(&f);
     excuses_.clear();
-    CollectIdioms(f, parents.parent);
+    CollectIdioms(f, parents);
     for (const Stmt *s : f.stmts) {
-      if (!CheckStmtInFunction(s, f, parents.parent)) {
+      if (!CheckStmtInFunction(s, f, parents)) {
         return;
       }
     }
@@ -1977,15 +2700,20 @@ class GateRunner {
         Refuse("fs/fuse",
                absl::StrCat("opaque slot ", slot, " read as multiple types"));
       }
-      if (!slot.starts_with(kCbParamPrefix)) {
-        continue;
-      }
       bool has_store = absl::c_any_of(
           res_.opaque_stores,
           [&](const OpaqueStoreRecord &st) { return st.slot == slot; });
-      if (!has_store) {
+      if (has_store) {
+        continue;
+      }
+      if (slot.starts_with(kCbParamPrefix)) {
         Refuse(slot.substr(kCbParamPrefix.size()),
                "unverified void * parameter cast to tracked type");
+        continue;
+      }
+      for (const FuseFunction *reader : opaque_readers_[slot]) {
+        Refuse(reader->where,
+               absl::StrCat("reads opaque slot ", slot, ", which none fills"));
       }
     }
   }
@@ -2035,7 +2763,7 @@ class GateRunner {
       const absl::flat_hash_set<const FuseFunction *> &shared_or_called) {
     for (const RawOpaqueRead &r : raw_opaque_reads_) {
       if (!res_.opaque_reads.contains(r.slot) &&
-          !config_.opaque_slots.contains(r.slot) &&
+          (r.as_other || !config_.opaque_slots.contains(r.slot)) &&
           !tracked_stored_slots_.contains(r.slot)) {
         continue;
       }
@@ -2047,7 +2775,60 @@ class GateRunner {
     }
   }
 
+  // Whether `ref` names a function where it is called, or where a function of
+  // others that calls back is given it: RecordCallerCbParams notes with what.
+  bool IsCalledOrCallsBack(const DeclRefExpr *absl_nonnull ref,
+                           const ParentMap &parent) const {
+    const auto *call = llvm::dyn_cast<CallExpr>(ParentPast(ref, parent));
+    if (call == nullptr) {
+      return false;
+    }
+    const FunctionDecl *callee = call->getDirectCallee();
+    return call->getCallee()->IgnoreParenImpCasts() == ref ||
+           (callee != nullptr && prog_.Ours(callee) == nullptr &&
+            config_.caller_defs.contains(NameOf(callee)));
+  }
+
+  // Whether `fn` takes an object from a `void *` parameter, so that each who
+  // calls it has to be known.
+  bool ReadsCbParam(const FuseFunction *absl_nullable fn) const {
+    return fn != nullptr &&
+           res_.opaque_reads.contains(absl::StrCat(kCbParamPrefix, fn->where));
+  }
+
+  void CheckCbParamCallers() {
+    auto check = [&](const Stmt *absl_nonnull s, std::string_view where,
+                     const ParentMap *absl_nullable parent) {
+      const auto *ref = llvm::dyn_cast<DeclRefExpr>(s);
+      const auto *fn =
+          ref == nullptr ? nullptr : llvm::dyn_cast<FunctionDecl>(ref->getDecl());
+      if (ReadsCbParam(prog_.Ours(fn)) &&
+          (parent == nullptr || !IsCalledOrCallsBack(ref, *parent))) {
+        Refuse(where, absl::StrCat("gives ", NameOf(fn),
+                                   ", which takes an object from a void *, to "
+                                   "one who is not known to call it with that"));
+      }
+    };
+    for (const auto &fp : prog_.functions()) {
+      for (const Stmt *s : fp->stmts) {
+        check(s, fp->where, &parents_.at(fp.get()));
+      }
+    }
+    for (const VarDecl *v : prog_.variables()) {
+      if (!v->hasInit() || IsDiscardedGlobal(v)) {
+        continue;
+      }
+      Statements st;
+      st.TraverseStmt(const_cast<Expr *>(v->getInit()));
+      for (const Stmt *s : st.all) {
+        check(s, absl::StrCat(prog_.FileOf(v), ":", v->getName().str()),
+              /*parent=*/nullptr);
+      }
+    }
+  }
+
   void CheckOpaqueSlots() {
+    CheckCbParamCallers();
     absl::flat_hash_set<const FuseFunction *> disjoint_fop_only;
     absl::flat_hash_set<const FuseFunction *> shared_or_called;
     ComputeDisjointFop(disjoint_fop_only, shared_or_called);
@@ -2056,29 +2837,41 @@ class GateRunner {
     CheckRawOpaqueReads(disjoint_fop_only, shared_or_called);
   }
 
-  void CheckVoidPtrPtrDeref(const UnaryOperator *absl_nonnull u,
-                            const FuseFunction &f, const ParentMap &parent) {
-    const MemberExpr *m = MemberOf(u->getSubExpr()->IgnoreParenImpCasts());
-    if (m == nullptr ||
-        !void_ptr_ptr_fields_.contains(NameOfField(FieldOf(m)))) {
-      return;
-    }
-    const ASTContext &ctx = f.decl->getASTContext();
+  // Whether `u`, which reaches the slot that a `void **` field points to, only
+  // compares what is there or stores a pointer that is not tracked.
+  bool IsSafeSlotDeref(const UnaryOperator *absl_nonnull u,
+                       const ParentMap &parent) const {
     const Stmt *p = ParentPastL2R(u, parent);
-    if (IsPtrComparisonParent(p)) {
+    if (IsPtrComparisonParent(p, u)) {
+      return true;
+    }
+    const auto *b = llvm::dyn_cast<BinaryOperator>(p);
+    if (b == nullptr || b->getOpcode() != clang::BO_Assign ||
+        b->getLHS()->IgnoreParenImpCasts() != u) {
+      return false;
+    }
+    QualType rt = b->getRHS()->IgnoreParenCasts()->getType();
+    return !types_.IsTracked(rt) && !IsVoidPtrType(rt);
+  }
+
+  // `m` is a `void **` field that has the address of an opaque slot: it is
+  // filled, compared, or followed on the spot, and goes nowhere else.
+  void CheckVoidPtrPtrUse(const MemberExpr *absl_nonnull m,
+                          const FuseFunction &f, const ParentMap &parent) {
+    const Stmt *p = ParentPastL2R(m, parent);
+    const auto *b = llvm::dyn_cast<BinaryOperator>(p);
+    const auto *u = llvm::dyn_cast<UnaryOperator>(p);
+    bool filled = b != nullptr && b->getOpcode() == clang::BO_Assign &&
+                  b->getLHS()->IgnoreParens() == m;
+    bool followed = u != nullptr && u->getOpcode() == clang::UO_Deref;
+    if (filled || (!followed && IsPtrComparisonParent(p, m)) ||
+        (followed && IsSafeSlotDeref(u, parent))) {
       return;
     }
-    if (const auto *b = llvm::dyn_cast<BinaryOperator>(p);
-        b != nullptr && b->getOpcode() == clang::BO_Assign &&
-        b->getLHS()->IgnoreParenImpCasts() == u) {
-      QualType rt = b->getRHS()->IgnoreParenCasts()->getType();
-      if (!types_.IsTracked(rt) && !IsVoidPtrType(rt)) {
-        return;
-      }
-    }
-    Refuse(f.where, absl::StrCat("unsafe dereference of opaque slot pointer ",
-                                 NameOfField(FieldOf(m)),
-                                 LocationText(u, ctx)));
+    Refuse(f.where,
+           absl::StrCat(followed ? "unsafe dereference" : "unsafe use",
+                        " of opaque slot pointer ", NameOfField(FieldOf(m)),
+                        LocationText(m, f.decl->getASTContext())));
   }
 
   void CheckVoidPtrPtrTargets() {
@@ -2086,38 +2879,89 @@ class GateRunner {
       return;
     }
     for (const auto &fp : prog_.functions()) {
-      ParentCollector parents;
-      parents.TraverseStmt(const_cast<Stmt *>(fp->decl->getBody()));
       for (const Stmt *s : fp->stmts) {
-        if (const auto *u = llvm::dyn_cast<UnaryOperator>(s);
-            u != nullptr && u->getOpcode() == clang::UO_Deref) {
-          CheckVoidPtrPtrDeref(u, *fp, parents.parent);
+        if (const auto *m = llvm::dyn_cast<MemberExpr>(s);
+            m != nullptr &&
+            void_ptr_ptr_fields_.contains(NameOfField(FieldOf(m)))) {
+          CheckVoidPtrPtrUse(m, *fp, parents_.at(fp.get()));
         }
       }
     }
   }
 
-  // Verifies that when a typed-external root (e.g. `struct file *`) is cast to
-  // `fl_owner_t` (an opaque lock-owner identity token), no `fl_owner_t` value
-  // in fs/fuse is ever cast to a pointer, dereferenced, or passed to a byte
-  // copy.
-  void CheckFlOwnerStmt(const Stmt *absl_nonnull s, const FuseFunction &f) {
-    const ASTContext &ctx = f.decl->getASTContext();
-    if (const auto *c = llvm::dyn_cast<CastExpr>(s);
-        c != nullptr && IsFlOwnerTypedef(c->getSubExpr()->getType()) &&
-        c->getCastKind() == clang::CK_BitCast) {
-      Refuse(f.where,
-             absl::StrCat("fl_owner_t cast to pointer", LocationText(c, ctx)));
+  // Whether what `use` gives the value to is an `fl_owner_t` too, by its name.
+  bool IsGivenToAnOwner(const ValueUse &use, const FuseFunction &f) const {
+    if (const FieldDecl *field = FieldGiven(use)) {
+      return IsFlOwnerTypedef(field->getType());
     }
-    if (const auto *call = llvm::dyn_cast<CallExpr>(s)) {
-      const FunctionDecl *cf = call->getDirectCallee();
-      if (cf != nullptr &&
-          (IsByteCopyName(NameOf(cf)) || IsMemsetName(NameOf(cf))) &&
-          absl::c_any_of(call->arguments(), [](const Expr *absl_nonnull a) {
-            return IsFlOwnerTypedef(a->IgnoreParenImpCasts()->getType());
-          })) {
-        Refuse(f.where, absl::StrCat("fl_owner_t passed to ", NameOf(cf),
-                                     LocationText(call, ctx)));
+    if (llvm::isa<ReturnStmt>(use.at)) {
+      return IsFlOwnerTypedef(f.decl->getReturnType());
+    }
+    if (const auto *call = llvm::dyn_cast<CallExpr>(use.at)) {
+      const FunctionDecl *callee = call->getDirectCallee();
+      auto i = static_cast<unsigned>(
+          std::find(call->arg_begin(), call->arg_end(), use.value) -
+          call->arg_begin());
+      return callee != nullptr && i < callee->getNumParams() &&
+             IsFlOwnerTypedef(callee->getParamDecl(i)->getType());
+    }
+    std::vector<const VarDecl *> to = VariablesGiven(use, prog_);
+    return !to.empty() && IsFlOwnerTypedef(to.front()->getType());
+  }
+
+  // Whether `use` of an `fl_owner_t` only compares it, makes a number of it or
+  // gives it to another.
+  bool IsOwnerKept(const ValueUse &use, const FuseFunction &f) const {
+    if (IsPtrComparisonParent(use.at, use.value)) {
+      return true;
+    }
+    if (const auto *cast = llvm::dyn_cast<CastExpr>(use.at)) {
+      return cast->getCastKind() == clang::CK_PointerToIntegral ||
+             cast->getCastKind() == clang::CK_ToVoid;
+    }
+    const auto *bin = llvm::dyn_cast<BinaryOperator>(use.at);
+    bool filled = bin != nullptr && bin->getOpcode() == clang::BO_Assign &&
+                  bin->getLHS() == use.value;
+    return filled || llvm::isa<clang::CompoundStmt>(use.at) ||
+           IsGivenToAnOwner(use, f);
+  }
+
+  // Once an object is cast to `fl_owner_t`, which says whose a lock is, each
+  // value of that type in fs/fuse may be one: it goes to no other pointer.
+  void CheckFlOwnerStmt(const Stmt *absl_nonnull s, const FuseFunction &f) {
+    const auto *e = llvm::dyn_cast<Expr>(s);
+    // The text of a static assertion has no type.
+    if (e == nullptr || e->getType().isNull() ||
+        !IsFlOwnerTypedef(e->getType())) {
+      return;
+    }
+    ValueUse use = UseOf(e, parents_.at(&f));
+    if (!IsOwnerKept(use, f)) {
+      Refuse(f.where, absl::StrCat("fl_owner_t goes to another type",
+                                   LocationText(e, f.decl->getASTContext())));
+    }
+  }
+
+  // A function that makes a number of an fl_owner_t makes no pointer of a
+  // number.
+  void CheckOwnerNumbers(const FuseFunction &f) {
+    bool has_number = absl::c_any_of(f.stmts, [](const Stmt *absl_nonnull s) {
+      const auto *cast = llvm::dyn_cast<CastExpr>(s);
+      return cast != nullptr &&
+             cast->getCastKind() == clang::CK_PointerToIntegral &&
+             IsFlOwnerTypedef(cast->getSubExpr()->getType());
+    });
+    if (!has_number) {
+      return;
+    }
+    for (const Stmt *s : f.stmts) {
+      const auto *cast = llvm::dyn_cast<CastExpr>(s);
+      if (cast != nullptr &&
+          cast->getCastKind() == clang::CK_IntegralToPointer) {
+        Refuse(f.where,
+               absl::StrCat(
+                   "makes a pointer of a number",
+                   LocationAndNodeSource(cast, f.decl->getASTContext())));
       }
     }
   }
@@ -2127,6 +2971,7 @@ class GateRunner {
       return;
     }
     for (const auto &fp : prog_.functions()) {
+      CheckOwnerNumbers(*fp);
       for (const Stmt *s : fp->stmts) {
         CheckFlOwnerStmt(s, *fp);
       }
@@ -2144,6 +2989,12 @@ class GateRunner {
   absl::flat_hash_set<std::string> void_ptr_ptr_fields_;
   bool used_fl_owner_cast_ = false;
   absl::flat_hash_set<std::pair<const Stmt *, ExcuseRule>> excuses_;
+  absl::flat_hash_map<const FuseFunction *, ParentMap> parents_;
+  // The variables that may hold an address of a part of a tracked object, with
+  // the member that it is in.
+  absl::flat_hash_map<const VarDecl *, PartAddress> part_vars_;
+  // The same of the fields of fs/fuse's own, by their names.
+  absl::flat_hash_map<std::string, PartAddress> part_fields_;
 };
 
 }  // namespace
@@ -2258,7 +3109,6 @@ TrackedTypes TrackedTypes::Build(std::span<ASTContext *const> units,
       cb_root_mask |= bit;
     }
   }
-  out.ptr_root_mask_ = ptr_root_mask;
   SeedRootMasks(out.all_records_, out.roots_, out.records_);
   CloseTrackedRecords(out.all_records_, out.roots_, ptr_root_mask, cb_root_mask,
                       out.records_);
@@ -2626,6 +3476,7 @@ bool MayBeInside(const Expr *absl_nonnull obj,
 // has no field there of the type that `src` points to.
 std::optional<ContainerOfInfo> ContainerAround(const Expr *absl_nonnull result,
                                                const Expr *absl_nonnull src,
+                                               const Expr *absl_nonnull base,
                                                int64_t off) {
   QualType lt = result->getType().getCanonicalType();
   const RecordDecl *outer =
@@ -2644,6 +3495,7 @@ std::optional<ContainerOfInfo> ContainerAround(const Expr *absl_nonnull result,
   const auto *cast = llvm::cast<CastExpr>(result->IgnoreParens());
   bool of_void = IsVoidPtrType(cast->getSubExpr()->getType());
   return ContainerOfInfo{.src_ptr = src,
+                         .base = base,
                          .outer = outer,
                          .offset = off,
                          .cast = of_void ? cast : nullptr};
@@ -2692,7 +3544,8 @@ std::optional<ContainerOfInfo> CanonicalContainerOf(const StmtExpr *absl_nonnull
   if (!ParseContainerSub(last, ctx, lhs, off)) {
     return std::nullopt;
   }
-  return ContainerAround(last, ExtractMptrSrc(se, lhs), off);
+  return ContainerAround(last, ExtractMptrSrc(se, lhs), StripPointerCasts(lhs),
+                         off);
 }
 
 std::optional<ContainerOfInfo> CanonicalDirectContainerOf(
@@ -2703,7 +3556,8 @@ std::optional<ContainerOfInfo> CanonicalDirectContainerOf(
       IdiomHasForeignEffect(cast, ctx, {}, NoOwnCall)) {
     return std::nullopt;
   }
-  return ContainerAround(cast, StripPointerCasts(lhs), off);
+  const Expr *src = StripPointerCasts(lhs);
+  return ContainerAround(cast, src, src, off);
 }
 
 std::optional<ContainerOfInfo> IsListFirstEntryOrNull(
