@@ -35,6 +35,7 @@
 #include "kernel/extract/kinds.h"
 #include "kernel/extract/path_body.h"
 #include "kernel/extract/program.h"
+#include "llvm/ADT/StringRef.h"
 #include "llvm/Support/Casting.h"
 
 namespace dcfs {
@@ -88,6 +89,44 @@ bool IsErrPtrHelper(std::string_view name) {
 
 bool IsFreeHelper(std::string_view name) {
   return name == "kfree" || name == "kmem_cache_free";
+}
+
+std::string CollapseSource(std::string_view text) {
+  std::string out;
+  bool pending_space = false;
+  for (char c : text) {
+    if (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' ||
+        c == '\v') {
+      pending_space = !out.empty();
+      continue;
+    }
+    if (pending_space) {
+      out.push_back(' ');
+      pending_space = false;
+    }
+    out.push_back(static_cast<char>(c));
+  }
+  return out;
+}
+
+// `:LINE` and the expansion source text of `s`, for a refusal whose fixture
+// names the node.
+std::string LocationAndNodeSource(const Stmt *absl_nonnull s,
+                                  const ASTContext &ctx) {
+  std::string loc = LocationText(s, ctx);
+  const clang::SourceManager &sm = ctx.getSourceManager();
+  bool invalid = false;
+  llvm::StringRef text = clang::Lexer::getSourceText(
+      sm.getExpansionRange(s->getSourceRange()), sm, ctx.getLangOpts(),
+      &invalid);
+  if (invalid || text.empty()) {
+    return loc;
+  }
+  std::string src = CollapseSource(text);
+  if (src.empty()) {
+    return loc;
+  }
+  return absl::StrCat(loc, " ", src);
 }
 
 class RecordCollector final : public WholeTreeVisitor {
@@ -1559,8 +1598,9 @@ class GateRunner {
         return true;
       case clang::CK_LValueToRValue:
         if (dst->isRecordType() && types_.IsNonCbTracked(dst)) {
-          Refuse(cctx.where, absl::StrCat("whole-record copy of tracked type",
-                                          LocationText(cast, cctx.ctx)));
+          Refuse(cctx.where,
+                 absl::StrCat("whole-record copy of tracked type",
+                              LocationAndNodeSource(cast, cctx.ctx)));
           return false;
         }
         return true;
@@ -1570,12 +1610,14 @@ class GateRunner {
         if (IsLinuxFdFileCast(cast)) {
           return true;
         }
-        Refuse(cctx.where, absl::StrCat("disallowed cast kind on tracked type",
-                                        LocationText(cast, cctx.ctx)));
+        Refuse(cctx.where,
+               absl::StrCat("disallowed cast kind on tracked type",
+                            LocationAndNodeSource(cast, cctx.ctx)));
         return false;
       default:
-        Refuse(cctx.where, absl::StrCat("disallowed cast kind on tracked type",
-                                        LocationText(cast, cctx.ctx)));
+        Refuse(cctx.where,
+               absl::StrCat("disallowed cast kind on tracked type",
+                            LocationAndNodeSource(cast, cctx.ctx)));
         return false;
     }
   }
@@ -1883,7 +1925,7 @@ class GateRunner {
         Refuse(cctx.where, absl::StrCat("unsupported C form ",
                                         s->getStmtClassName(),
                                         " on tracked object",
-                                        LocationText(s, cctx.ctx)));
+                                        LocationAndNodeSource(s, cctx.ctx)));
         return false;
     }
   }
