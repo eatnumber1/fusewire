@@ -367,8 +367,10 @@ ReadDevice ==
   /\ interrupts' = [l \in Lanes |-> interrupts[l] \cup (device \cap Holds(l))]
   /\ wake' = [l \in Lanes |-> wake[l] \/ device \cap Holds(l) # {}]
 
-\* The coroutine of `s` has its answer: RingSlot::Serve.  What the slot had is
-\* forgotten, so that states which differ in it alone are one.
+\* The coroutine of `s` has its answer: RingSlot::TakeReply, and Fetch submits.
+\* That is once RunOnce has returned, and sooner here: the kernel sees nothing
+\* of it before the next RunOnce.  What the slot had is forgotten, so that
+\* states which differ in it alone are one.
 Reply(s) ==
   /\ serves' = [serves EXCEPT ![s] = None]
   /\ cancelled' = cancelled \ {s}
@@ -384,7 +386,10 @@ Serve(s, r) ==
   /\ serves' = [serves EXCEPT ![s] = r]
   /\ UNCHANGED <<sq, cancelled>>
 
-\* RingSlot::Serve has the request that the kernel put into `s`.
+\* RingSlot::Finished takes the request that the kernel put into `s`, and
+\* Lane::StartArrived starts its coroutine.  That is after HandleInterrupts, and
+\* before it here: an interrupt between the two is remembered, and the coroutine
+\* starts cancelled, so it comes to the same.
 \* OwnRequests::Serve answers one of its own at once, before any forgets.
 Take(l, s, r) ==
   /\ IF r \in {Notify, Own}

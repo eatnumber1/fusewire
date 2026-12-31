@@ -33,6 +33,7 @@
 #include "fusewire/fuse_wire.h"
 #include "fusewire/ring_slot.h"
 #include "fusewire/testonly/fake_queue.h"
+#include "fusewire/testonly/serving_slot.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "ringwork/co.h"
@@ -96,8 +97,7 @@ class OwnFileTest : public ::testing::Test {
   FakeQueue queue_;
   OwnFile file_;
   AnswerServer server_{file_};
-  RingSlot slot_{device_, /*queue=*/0, kPayloadSize};
-  co::Request<absl::Status> serving_{queue_, slot_.Serve(server_)};
+  ServingSlot serving_{queue_, device_, /*queue=*/0, kPayloadSize, server_};
 };
 
 struct IsOursCase {

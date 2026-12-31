@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #include "fusewire/ring_server.h"
 
+#include <linux/fuse.h>
 #include <sched.h>
 #include <sys/types.h>
 
@@ -13,7 +14,6 @@
 #include <optional>
 #include <span>
 #include <utility>
-#include <variant>
 #include <vector>
 
 #include "absl/algorithm/container.h"
@@ -76,7 +76,8 @@ class OwnFirst final : public SlotServer {
     if (file_.IsOurs(slot.header(), slot.payload())) return file_.Answer(slot);
     return others_.Serve(slot);
   }
-  void Served() override { --serving_; }
+  // A coroutine of Serve has ended.
+  void Answered() { --serving_; }
 
   // The queue has a slot more.
   void AddSlot() { ++slots_; }
@@ -114,6 +115,8 @@ bool IsEnd(const absl::Status &ended) {
   return error == ENOTCONN || error == ECONNABORTED || error == ENODEV;
 }
 
+class Served;
+
 // How the slots of a thread ended that have.
 class SlotEnds {
  public:
@@ -146,29 +149,89 @@ class SlotEnds {
   bool met_the_end_ = false;
 };
 
-// Serves the requests that `slot` gets, and tells `ends` of its end.
-co::Co<std::monostate> ServeSlot(RingSlot &slot, SlotServer &server,
-                                 SlotEnds &ends) {
-  ends.Add(co_await slot.Serve(server));
-  co_return std::monostate();
+// Slots of a thread that are linked through themselves, the oldest first. A
+// slot is in one such list at most: it gets no request before the one that it
+// has is answered. No std::vector, which may grow where a coroutine adds
+// (@bedrock//tools/bounded).
+class SlotList {
+ public:
+  // `slot` is in no list.
+  void Add(Served &slot);
+  // Takes the oldest, if there is one.
+  Served *absl_nullable Take();
+
+ private:
+  Served *absl_nullable first_ = nullptr;
+  Served *absl_nullable last_ = nullptr;
+};
+
+// What the slots of a thread share. The members outlive them.
+struct SlotsOfThread {
+  co::Io &io;
+  SlotEnds &ends;
+  // The slots that have a request whose coroutine has not started.
+  SlotList &arrived;
+};
+
+// A slot of a queue. `server` and what is in `thread` outlive it.
+class Served final : public SlotOwner {
+ public:
+  Served(const SlotsOfThread &thread, const bedrock::FileDescriptor &device,
+         uint16_t queue, size_t payload_size, OwnFirst &server)
+      : thread_(thread),
+        server_(server),
+        slot_(device, queue, payload_size, *this) {}
+  // With RingSlot's `pool` and `place`.
+  Served(const SlotsOfThread &thread, const bedrock::FileDescriptor &device,
+         uint16_t queue, PayloadPool &pool, uint16_t place, OwnFirst &server)
+      : thread_(thread),
+        server_(server),
+        slot_(device, queue, pool, place, *this) {}
+
+  void Fetched(RingSlot & /*slot*/, const absl::Status &status) override {
+    if (status.ok()) {
+      thread_.arrived.Add(*this);
+    } else {
+      thread_.ends.Add(status);
+    }
+  }
+
+  // Has the server answer the request that has come.
+  void Start() { slot_.Start(thread_.io, server_); }
+  // After Start: if the server has answered, sends the reply, asks for the next
+  // request and returns true.
+  bool Answer() {
+    if (!slot_.TakeReply()) return false;
+    // The server never saw a request of the kernel's own.
+    if (slot_.header().opcode != FUSE_NOTIFY_REPLY) server_.Answered();
+    slot_.Fetch(thread_.io);
+    return true;
+  }
+
+  RingSlot &slot() { return slot_; }
+
+ private:
+  // For its `next_`.
+  friend class SlotList;
+
+  const SlotsOfThread thread_;
+  // The one after this in the SlotList that this is in.
+  Served *absl_nullable next_ = nullptr;
+  OwnFirst &server_;
+  RingSlot slot_;
+};
+
+void SlotList::Add(Served &slot) {
+  slot.next_ = nullptr;
+  (first_ == nullptr ? first_ : last_->next_) = &slot;
+  last_ = &slot;
 }
 
-// A slot and the coroutine that serves it. `server` and `ends` outlive it.
-struct Served {
-  Served(co::Io &io, const bedrock::FileDescriptor &device, uint16_t queue,
-         size_t payload_size, SlotServer &server, SlotEnds &ends)
-      : slot(device, queue, payload_size),
-        request(io, ServeSlot(slot, server, ends)) {}
-  // With RingSlot's `pool` and `place`.
-  Served(co::Io &io, const bedrock::FileDescriptor &device, uint16_t queue,
-         PayloadPool &pool, uint16_t place, SlotServer &server, SlotEnds &ends)
-      : slot(device, queue, pool, place),
-        request(io, ServeSlot(slot, server, ends)) {}
-
-  RingSlot slot;
-  // Last: its coroutine uses the slot.
-  co::Request<std::monostate> request;
-};
+Served *absl_nullable SlotList::Take() {
+  Served *slot = first_;
+  if (slot != nullptr) first_ = slot->next_;
+  return slot;
+}
 
 // Makes the kernel's queue `queue` one for zero copy, with a pool that is then
 // in `pool`. If it fails without one, the queue is as before.
@@ -299,6 +362,25 @@ class RingServer::Lane {
     Wake();
   }
 
+  // Starts the coroutine of each request that has come, the oldest first, and
+  // answers those that end at once. Not from a coroutine.
+  void StartArrived() {
+    while (Served *slot = arrived_.Take()) {
+      slot->Start();
+      if (!slot->Answer()) waiting_.Add(*slot);
+    }
+  }
+
+  // Answers the requests whose server has answered since. After RunOnce, where
+  // alone a coroutine that waits goes on, and before HandleInterrupts. Not from
+  // a coroutine.
+  void AnswerEnded() {
+    SlotList waited = std::exchange(waiting_, {});
+    while (Served *slot = waited.Take()) {
+      if (!slot->Answer()) waiting_.Add(*slot);
+    }
+  }
+
   // Starts to read what the device says beside the ring.
   void ReadDevice() {
     reader_.emplace(*ring_, messages_, thread_);
@@ -364,14 +446,14 @@ class RingServer::Lane {
     for (uint64_t unique : TakeInterrupts()) {
       for (const Queue &queue : queues_) {
         for (const std::unique_ptr<Served> &slot : queue.slots) {
-          slot->slot.Interrupt(unique);
+          slot->slot().Interrupt(unique);
         }
       }
     }
     if (!cancel_all_) return;
     for (const Queue &queue : queues_) {
       for (const std::unique_ptr<Served> &slot : queue.slots) {
-        slot->slot.Interrupt(slot->slot.header().unique);
+        slot->slot().Interrupt(slot->slot().header().unique);
       }
     }
     if (work_.has_value()) work_->request.Cancel();
@@ -432,20 +514,20 @@ class RingServer::Lane {
   // `queue` HasRoom.
   void AddSlot(Queue &queue, const bedrock::FileDescriptor &device,
                size_t payload_size) ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    SlotsOfThread thread = {.io = *ring_, .ends = ends_, .arrived = arrived_};
     queue.slots.push_back(
         queue.pool.has_value()
-            ? std::make_unique<Served>(*ring_, device, queue.number,
-                                       *queue.pool, places_++, queue.server,
-                                       ends_)
-            : std::make_unique<Served>(*ring_, device, queue.number,
-                                       payload_size, queue.server, ends_));
+            ? std::make_unique<Served>(thread, device, queue.number,
+                                       *queue.pool, places_++, queue.server)
+            : std::make_unique<Served>(thread, device, queue.number,
+                                       payload_size, queue.server));
     queue.server.AddSlot();
     ends_.AddSlot();
     {
       absl::MutexLock lock(mutex_);
-      slots_.push_back(&queue.slots.back()->slot);
+      slots_.push_back(&queue.slots.back()->slot());
     }
-    queue.slots.back()->request.Start();
+    queue.slots.back()->slot().Fetch(*ring_);
   }
 
   // Has a free slot of `queue` take a request that found none.
@@ -497,6 +579,10 @@ class RingServer::Lane {
   std::optional<co::PoolIo> blocking_;
   absl_nullable std::unique_ptr<co::Ring> ring_;
   SlotEnds ends_;
+  SlotList arrived_;
+  // Those whose coroutine has started and not ended, or has ended within the
+  // RunOnce that runs.
+  SlotList waiting_;
   // Whether AddFreeSlots has to look at the queues: a slot was the last free
   // one, or was added.
   bool look_ = false;
@@ -653,8 +739,10 @@ absl::Status RingServer::RunToEnd(Lane &lane, bool reported) {
   bool work_reported = false;
   bool ended = false;
   while (true) {
+    lane.AnswerEnded();
     lane.ReturnToCpu();
     lane.HandleInterrupts();
+    lane.StartArrived();
     lane.StartWorkIfAsked(server_);
     ReportOnce(on_failure_, lane.ends().failure(), reported);
     ReportOnce(on_failure_, lane.ReaderFailed(), reader_reported);

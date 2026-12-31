@@ -44,8 +44,8 @@
 #include "fusewire/own_file.h"
 #include "fusewire/put_whole.h"
 #include "fusewire/replies.h"
-#include "fusewire/ring_slot.h"
 #include "fusewire/testonly/fake_queue.h"
+#include "fusewire/testonly/serving_slot.h"
 #include "fusewire/transfer.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
@@ -615,8 +615,7 @@ class FileSystemTest : public ::testing::Test {
   FakeFileSystem files_;
   FakeNode root_{FUSE_ROOT_ID};
   FileSystemServer<FakeFileSystem> server_{files_, root_};
-  RingSlot slot_{device_, 0, kPayloadSize};
-  co::Request<absl::Status> serving_{queue_, slot_.Serve(server_)};
+  ServingSlot serving_{queue_, device_, 0, kPayloadSize, server_};
   // The open files that a test starts with, as the server numbers them.
   uint64_t first_file_ = kNone;
   uint64_t second_file_ = kNone;
@@ -902,11 +901,11 @@ TEST_F(FileSystemTest, TheFileSystemIsToldOnceOfTheNodesThatAMessageForgets) {
 // No proof tried: crux-llvm runs no coroutine, and a request comes by one.
 TEST_F(FileSystemTest, TheFileSystemSaysWhetherForgetsComeFirst) {
   StatErrno(kNode);
-  EXPECT_FALSE(server_.ForgetsFirst(slot_));
+  EXPECT_FALSE(server_.ForgetsFirst(serving_.slot()));
   StatErrno(kOther);
-  EXPECT_TRUE(server_.ForgetsFirst(slot_));
+  EXPECT_TRUE(server_.ForgetsFirst(serving_.slot()));
   Send(FUSE_LOOKUP, "", Name("n"), kOther);
-  EXPECT_FALSE(server_.ForgetsFirst(slot_));
+  EXPECT_FALSE(server_.ForgetsFirst(serving_.slot()));
 }
 
 TEST_F(FileSystemTest, ANodeIsKeptForEachReplyThatGivesIt) {
@@ -1606,8 +1605,7 @@ class TransferTest : public ::testing::TestWithParam<bool> {
   TransferFiles files_;
   FakeNode root_{FUSE_ROOT_ID};
   FileSystemServer<TransferFiles> server_{files_, root_};
-  RingSlot slot_{device_, 0, kPayloadSize};
-  co::Request<absl::Status> serving_{queue_, slot_.Serve(server_)};
+  ServingSlot serving_{queue_, device_, 0, kPayloadSize, server_};
   uint64_t file_ = kNone;
 };
 // NOLINTNEXTLINE(modernize-type-traits): gtest macro code
@@ -1663,8 +1661,7 @@ TEST(MixedFilesTest, AnOpenPicksTheFormForItsFile) {
   std::string path = ::testing::TempDir() + "/mixed.XXXXXX";
   ASSERT_OK_AND_ASSIGN(bedrock::FileDescriptor device,
                        bedrock::syscalls::mkstemp(path));
-  RingSlot slot(device, 0, kPayloadSize);
-  co::Request<absl::Status> serving(queue, slot.Serve(server));
+  ServingSlot serving(queue, device, 0, kPayloadSize, server);
   serving.Start();
   auto open_read_and_write = [&](bool by_transfer) {
     files.by_transfer = by_transfer;
@@ -1781,8 +1778,7 @@ void ExpectCountAtOnce(const bedrock::FileDescriptor &device, uint32_t opcode,
   FakeNode root(FUSE_ROOT_ID);
   FileSystemServer server(files, root);
   FakeQueue queue;
-  RingSlot slot(device, 0, kPayloadSize);
-  co::Request<absl::Status> serving(queue, slot.Serve(server));
+  ServingSlot serving(queue, device, 0, kPayloadSize, server);
   serving.Start();
   queue.Send(FUSE_OPENDIR, kUnique, Raw(fuse_open_in{}), "", FUSE_ROOT_ID);
   std::string op_header;
@@ -1844,8 +1840,7 @@ class Served {
   F files_;
   FakeNode root_{FUSE_ROOT_ID};
   FileSystemServer<F> server_{files_, root_};
-  RingSlot slot_{device_, 0, kPayloadSize};
-  co::Request<absl::Status> serving_{queue_, slot_.Serve(server_)};
+  ServingSlot serving_{queue_, device_, 0, kPayloadSize, server_};
 };
 
 // Tests of the way from the decoder to the reply in a slot, which the proof of

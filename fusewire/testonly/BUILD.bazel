@@ -22,6 +22,20 @@ cc_library(
     ],
 )
 
+# A slot that serves each request it gets with a SlotServer.
+cc_library(
+    name = "serving_slot",
+    srcs = ["serving_slot.cc"],
+    hdrs = ["serving_slot.h"],
+    visibility = ["//fusewire:__pkg__"],
+    deps = [
+        "//fusewire:ring_slot",
+        "@absl//absl/status",
+        "@bedrock//bedrock:syscalls",
+        "@ringwork//ringwork:io",
+    ],
+)
+
 # The buffer a FUSE server of a test's own reads /dev/fuse into, which a fork in
 # another thread does not copy (fuse_read_buffer.h).
 cc_library(
