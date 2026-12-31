@@ -7,7 +7,7 @@
 # memory from the heap `op/NAME:allocations` times.
 # shrink-only: count prefix=op/
 # op/NAME COUNT, fn/NAME<TAB>COUNT<TAB>FUNCTION
-op/lookup 171518
+op/lookup 168218
 op/lookup:allocations 200
 op/lookup:close 100
 op/lookup:newfstat 100
@@ -24,12 +24,12 @@ op/read:io_uring_enter 100
 op/write 128310
 op/write:allocations 200
 op/write:io_uring_enter 100
-fn/lookup	18900	__memcpy_avx_unaligned_erms
+fn/lookup	16000	__memcpy_avx_unaligned_erms
 fn/lookup	12800	free
 fn/lookup	10600	loopback::SourceNodes::Enter(bedrock::FileDescriptor)
 fn/lookup	8000	co::Co<std::__1::__invoke_result_impl<void, loopback::Loopback::Lookup(dcfs::RequestHeader const&, loopback::SourceNode&, dcfs::LookupRequest const&)::$_0&>::type> loopback::(anonymous namespace)::Cal...
 fn/lookup	7600	malloc
-fn/lookup	7500	co::Co<std::__1::__invoke_result_impl<void, loopback::Loopback::Lookup(dcfs::RequestHeader const&, loopback::SourceNode&, dcfs::LookupRequest const&)::$_0&>::type> loopback::(anonymous namespace)::Cal...
+fn/lookup	7400	co::Co<std::__1::__invoke_result_impl<void, loopback::Loopback::Lookup(dcfs::RequestHeader const&, loopback::SourceNode&, dcfs::LookupRequest const&)::$_0&>::type> loopback::(anonymous namespace)::Cal...
 fn/lookup	7200	bedrock::syscalls::openat(bedrock::DirFd, std::__1::basic_string_view<char, std::__1::char_traits<char> >, int, unsigned int)
 fn/lookup	6700	loopback::(anonymous namespace)::Example::Lookup()
 fn/lookup	6200	loopback::Loopback::Lookup(dcfs::RequestHeader const&, loopback::SourceNode&, dcfs::LookupRequest const&) [clone .resume]'2
@@ -41,8 +41,8 @@ fn/lookup	4800	bedrock::FileDescriptor::FileDescriptor(bedrock::FileDescriptor&&
 fn/lookup	3900	co::Scope::Submit(co::Operation&, std::__1::coroutine_handle<void>)
 fn/lookup	3600	int absl::lts_20260817::functional_internal::InvokeObject<loopback::(anonymous namespace)::CallOnPool<loopback::Loopback::Lookup(dcfs::RequestHeader const&, loopback::SourceNode&, dcfs::LookupRequest ...
 fn/lookup	3300	bedrock::FileDescriptor::~FileDescriptor()
-fn/lookup	3300	bedrock::syscalls::fstat(bedrock::FileDescriptor const&)
 fn/lookup	3300	loopback::Loopback::Lookup(dcfs::RequestHeader const&, loopback::SourceNode&, dcfs::LookupRequest const&)
+fn/lookup	3100	bedrock::syscalls::fstat(bedrock::FileDescriptor const&)
 fn/lookup	3000	bedrock::syscalls::close(bedrock::FileDescriptor&&)
 fn/getattr	19400	loopback::Loopback::Getattr(dcfs::RequestHeader const&, loopback::SourceNode&, loopback::SourceFile*, dcfs::GetattrRequest const&) [clone .resume]
 fn/getattr	18400	co::syscalls::statx(bedrock::DirFd, std::__1::basic_string_view<char, std::__1::char_traits<char> >, int, unsigned int) [clone .resume]
