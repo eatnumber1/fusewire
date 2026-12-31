@@ -294,7 +294,9 @@
 # by others too, with more locks, as nfsd calls vfs_fsync, and no row says so.
 # Page faults that end in mm/memory.c (fuse_page_mkwrite), and unmounting
 # (fs/namespace.c), are not in those files either, so a function without a row
-# is called with locks that are not known.
+# is called with locks that are not known. Nor has one a row that is called
+# through a parameter and not a table, as iomap_iter calls fuse_iomap_next from
+# 7.4 on: until 7.3 that was in fuse_iomap_ops.
 #   RELEASES FILE:FUNC reply#N if `COND` where WHERE | then END | else END |
 #       for=NAME, NAME
 #   RELEASES FILE:FUNC reply#N holds if `COND` | for=NAME, NAME
@@ -365,8 +367,11 @@
 #   of the function that stores the address alone: where another one makes it
 #   larger, more than the part is copied, and that is not refused;
 #   the functions that TRACE_EVENT writes are called as the types they have;
-#   nobody outside fs/fuse stores in a void * that fs/fuse keeps the object in,
-#   and fs/iomap fills iomap_iter.private with what fs/fuse gave it for that;
+#   nobody outside fs/fuse and fs/iomap stores in a void * that fs/fuse keeps
+#   the object in; fs/iomap only gives back what it is given in one, which
+#   outside_slots.h asks of it: a function that it calls through a pointer is
+#   taken for one of fs/fuse or one that fs/iomap names, and one to which it
+#   gives the address of a struct that is beside a void * reaches no other;
 #   the union of a struct fs_parameter is read as what its `type` says;
 #   the number of an fl_owner_t is made a pointer in no other function;
 #   a struct that has a pointer to a file, or an address in the object, is not
@@ -1966,6 +1971,19 @@ releases 7.4
 6.18- locks fs/fuse/file.c:fuse_fsync | queues FUSE_WRITE | holds inode.i_rwsem of file->f_inode
 6.18- locks fs/fuse/file.c:fuse_fsync | takes inode.i_rwsem of file->f_inode | holds nothing
 6.18- locks fs/fuse/file.c:fuse_fsync | waits for FUSE_FSYNC | holds inode.i_rwsem of file->f_inode
+6.18-7.2.5 locks fs/fuse/file.c:fuse_iomap_begin | is called | holds folio.flags and what calls iomap_page_mkwrite holds
+6.18-7.1.13 locks fs/fuse/file.c:fuse_iomap_begin | is called | holds what calls iomap_file_buffered_write holds
+6.18-7.2.5 locks fs/fuse/file.c:fuse_iomap_begin | is called | holds what calls iomap_file_unshare holds
+7.2-7.2.5 locks fs/fuse/file.c:fuse_iomap_begin | is called | holds what calls iomap_fsverity_write holds
+6.18-7.2.5 locks fs/fuse/file.c:fuse_iomap_begin | is called | holds what calls iomap_read_folio holds
+6.18-7.2.5 locks fs/fuse/file.c:fuse_iomap_begin | is called | holds what calls iomap_readahead holds
+6.18-7.2.5 locks fs/fuse/file.c:fuse_iomap_begin | is called | holds what calls iomap_truncate_page holds
+7.3-7.3.11 locks fs/fuse/file.c:fuse_iomap_next | is called | holds folio.flags and what calls iomap_page_mkwrite holds
+7.3-7.3.11 locks fs/fuse/file.c:fuse_iomap_next | is called | holds what calls iomap_file_unshare holds
+7.3-7.3.11 locks fs/fuse/file.c:fuse_iomap_next | is called | holds what calls iomap_fsverity_write holds
+7.3-7.3.11 locks fs/fuse/file.c:fuse_iomap_next | is called | holds what calls iomap_read_folio holds
+7.3-7.3.11 locks fs/fuse/file.c:fuse_iomap_next | is called | holds what calls iomap_readahead holds
+7.3-7.3.11 locks fs/fuse/file.c:fuse_iomap_next | is called | holds what calls iomap_truncate_page holds
 6.18-7.1.13 locks fs/fuse/file.c:fuse_iomap_read_folio_range | is called | holds folio.flags of folio and what calls iomap_file_buffered_write holds
 6.18- locks fs/fuse/file.c:fuse_iomap_read_folio_range | is called | holds folio.flags of folio and what calls iomap_file_unshare holds
 7.2- locks fs/fuse/file.c:fuse_iomap_read_folio_range | is called | holds folio.flags of folio and what calls iomap_fsverity_write holds
@@ -1987,6 +2005,7 @@ releases 7.4
 6.19-7.0.14 locks fs/fuse/file.c:fuse_iomap_read_submit | queues FUSE_RELEASE | holds nothing
 6.19-7.0.14 locks fs/fuse/file.c:fuse_iomap_read_submit | queues FUSE_RELEASEDIR | holds nothing
 6.19-7.0.14 locks fs/fuse/file.c:fuse_iomap_read_submit | waits for FUSE_READ | holds nothing
+7.1-7.1.13 locks fs/fuse/file.c:fuse_iomap_submit_read | is called | holds what calls iomap_bio_read_folio_range holds
 7.1-7.1.13 locks fs/fuse/file.c:fuse_iomap_submit_read | is called | holds what calls iomap_read_folio holds
 7.1-7.1.13 locks fs/fuse/file.c:fuse_iomap_submit_read | is called | holds what calls iomap_readahead holds
 7.1-7.1.13 locks fs/fuse/file.c:fuse_iomap_submit_read | queues FUSE_READ | holds nothing

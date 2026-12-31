@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //
 // Which locks the rest of the kernel has when it calls a function of fs/fuse
-// through a table of operations. What the rows say is at `locks` in table.txt.
+// through a table of operations. What the rows say, and which calls have none,
+// is at `locks` in table.txt.
 #ifndef KERNEL_EXTRACT_CALLER_LOCKS_H_
 #define KERNEL_EXTRACT_CALLER_LOCKS_H_
 

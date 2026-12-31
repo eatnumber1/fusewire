@@ -722,6 +722,8 @@ TEST(SyntaxGateTest, CoversOptionsHooksOpaqueAndIdioms) {
   cfg.allow_same_type_ternary = true;
   cfg.allow_checked_stmt_expr = true;
   cfg.caller_defs = {"ext_caller"};
+  cfg.slots_filled_by["ext_caller 1"] = "ext_call.arg";
+  cfg.opaque_slots.insert("ext_call.arg");
   cfg.opaque_slots.insert("wpc.priv");
   cfg.allowed_external_calls = {"ext_take_void", "ext_take_file"};
   EXPECT_THAT(
@@ -1046,6 +1048,8 @@ TEST(SyntaxGateTest, CoversNegativeOptionsAndDomainHooks) {
     hcfg.allow_unconverted_field_addr = false;
     hcfg.allow_cb_void_params = true;
     hcfg.caller_defs = {"ext_caller"};
+    hcfg.slots_filled_by["ext_caller 1"] = "ext_call.arg";
+    hcfg.opaque_slots.insert("ext_call.arg");
     hcfg.allowed_external_calls = {"ext_take_void", "ext_take_ops"};
     hcfg.opaque_slots.insert("file.private_data");
     for (const auto &fp : hprog.functions()) {
@@ -1664,6 +1668,8 @@ void CheckPositiveGateBranchCases() {
   cfg.opaque_slots.insert("file.private_data");
   cfg.allow_cb_void_params = true;
   cfg.caller_defs = {"ext_caller"};
+  cfg.slots_filled_by["ext_caller 1"] = "ext_call.arg";
+  cfg.opaque_slots.insert("ext_call.arg");
   for (const clang::VarDecl *v : prog.variables()) {
     if (v->getName() == "k_t1") {
       cfg.cb_table_vars.insert(v->getCanonicalDecl());
@@ -2295,6 +2301,8 @@ SyntaxGateConfig DefectCfg(const GateDefect &d) {
   if (d.callers) {
     cfg.allow_cb_void_params = true;
     cfg.caller_defs = {"ext_caller"};
+    cfg.slots_filled_by["ext_caller 1"] = "ext_call.arg";
+    cfg.opaque_slots.insert("ext_call.arg");
   }
   return cfg;
 }
