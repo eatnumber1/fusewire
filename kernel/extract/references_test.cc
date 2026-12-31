@@ -3,9 +3,11 @@
 // Whether the references of an object are followed (references.h), on a small
 // file.c with the shapes of the kernels' own, and on one change of it at a
 // time that breaks what is to be shown.
+// No proof: what Clang makes of C has no model to prove against. None tried.
 #include "kernel/extract/references.h"
 
 #include <memory>
+#include <ostream>
 #include <span>
 #include <string>
 #include <string_view>
@@ -31,6 +33,7 @@ namespace {
 
 using ::testing::Contains;
 using ::testing::ElementsAre;
+using ::testing::ElementsAreArray;
 using ::testing::HasSubstr;
 using ::testing::IsEmpty;
 
@@ -812,6 +815,168 @@ TEST(ReferencesTest, AnObjectWithNothingToSendIsNotFollowed) {
                   .refused,
               ElementsAre("it has two objects to send"));
 }
+
+// The former premise of references.h ("the address of one field is not used to
+// get at another, but by container_of, whose struct is there; and neither the
+// object nor a file is copied by its bytes through a void *, which private_data
+// is") is derived by the refuse-by-default syntax gate.
+// No proof: what Clang makes of C has no model to prove against. None tried.
+TEST(ReferencesTest, FieldAddressesAndVoidCopiesAreRefused) {
+  for (const auto &[bad, refused] :
+       std::vector<std::pair<std::string_view, std::vector<std::string>>>{
+           // Address of one field of fuse_file cast/offset to reach another.
+           {"void more(struct fuse_file *ff) {"
+            "  *(struct fuse_release_args **)((char *)&ff->id + 8) = 0;"
+            "}",
+            {"fs/fuse/file.c:more: casts address of member fuse_file.id:166"}},
+           // Address of one field of struct file cast/offset to reach another.
+           {"void more(struct file *file, struct fuse_file *ff) {"
+            "  *(void **)((char *)&file->flags + 8) = ff;"
+            "}",
+            {"fs/fuse/file.c:more: casts address of member file.flags:166"}},
+           // Address of one field of a holder cast/offset to reach another.
+           {"void more(struct fuse_io_args *ia, struct fuse_file *ff) {"
+            "  *(struct fuse_file **)((char *)&ia->args + 16) = ff;"
+            "}",
+            {"fs/fuse/file.c:more: disallowed pointer cast on tracked type:166"}},
+           // Bogus container_of offset (not the field's real offset).
+           {"void more(struct fuse_args *args) {"
+            "  struct fuse_io_args *ia = (void *)((char *)args - 8);"
+            "  if (ia) send(&ia->args);"
+            "}",
+            {"fs/fuse/file.c:more: unverified void * cast to tracked type:166 "
+             "(void *)((char *)args - 8)"}},
+           // Object copied by bytes through a void * local.
+           {"void more(struct fuse_file *ff, void *dst) {"
+            "  void *p = ff;"
+            "  __builtin_memcpy(dst, p, sizeof(*ff));"
+            "}",
+            {"fs/fuse/file.c:more: disallowed cast of tracked type to void "
+             "*:166"}},
+           // File copied by bytes through a void * local.
+           {"void more(struct file *file, void *dst) {"
+            "  void *p = file;"
+            "  __builtin_memcpy(dst, p, sizeof(*file));"
+            "}",
+            {"fs/fuse/file.c:more: disallowed cast of tracked type to void "
+             "*:166"}},
+           // Object copied by bytes directly through file->private_data void *.
+           {"void more(struct file *file, void *dst) {"
+            "  __builtin_memcpy(dst, file->private_data, 16);"
+            "}",
+            {"fs/fuse/file.c:more: raw void * use of opaque slot "
+             "file.private_data:166"}},
+           // file->private_data smuggled into a void * local.
+           {"void more(struct file *file, void *dst) {"
+            "  void *p = file->private_data;"
+            "  __builtin_memcpy(dst, p, 16);"
+            "}",
+            {"fs/fuse/file.c:more: raw void * use of opaque slot "
+             "file.private_data:166"}},
+           // Multi-hop pointer chain to fuse_file cast to void *.
+           {"struct outer { struct fuse_io_args *ia; };"
+            "void more(struct outer *o, void *dst) {"
+            "  void *p = o;"
+            "  __builtin_memcpy(dst, p, sizeof(*o));"
+            "}",
+            {"fs/fuse/file.c:more: disallowed cast of tracked type to void "
+             "*:166"}},
+           // Tracked pointer stored into unlisted void * field and handed off.
+           {"struct stash { void *p; };"
+            "void hand_off(void *p);"
+            "void more(struct stash *s, struct fuse_file *ff) {"
+            "  s->p = ff;"
+            "  hand_off(s->p);"
+            "}",
+            {"fs/fuse/file.c:more: disallowed cast of tracked type to void "
+             "*:166",
+             "fs/fuse/file.c:more: unverified tracked store into void * slot "
+             "stash.p"}},
+       }) {
+    EXPECT_THAT(Follow(absl::StrCat(kFile, bad)).refused,
+                ElementsAreArray(refused))
+        << bad;
+  }
+  // Caller-unit opaque slot discovery skips static/uncalled/non-iomap
+  // functions and non-record / forward-declared parameters.
+  EXPECT_THAT(
+      Follow(absl::StrCat(kFile,
+                          "struct fwd_only;"
+                          "void iomap_aux(int x, struct fwd_only *p);"
+                          "void other_call(void);"
+                          "void call_aux(void) { iomap_aux(0, 0); other_call(); }"),
+             absl::StrCat(
+                 kIomap,
+                 "struct fwd_only;"
+                 "static void iomap_static(struct wpc *w) { (void)w; }"
+                 "void iomap_uncalled(struct wpc *w) { (void)w; }"
+                 "void iomap_aux(int x, struct fwd_only *p) { (void)x; (void)p; }\n"
+                 "# 1 \"/src/fs/other.c\"\n"
+                 "void other_call(void) {}\n"))
+          .refused,
+      IsEmpty());
+}
+
+struct ReferencesNear {
+  std::string_view name;
+  std::string_view file;        // after kFile
+  std::string_view iomap = {};  // after kIomap
+};
+
+void PrintTo(const ReferencesNear &n, std::ostream *absl_nonnull os) {
+  *os << n.name;
+}
+
+class ReferencesNearTest : public ::testing::TestWithParam<ReferencesNear> {};
+
+// NOLINTNEXTLINE(misc-override-with-different-visibility): gtest macro code
+TEST_P(ReferencesNearTest, KernelFormStaysAccepted) {
+  const ReferencesNear &n = GetParam();
+  References shown = Follow(absl::StrCat(kFile, n.file),
+                            absl::StrCat(kIomap, n.iomap));
+  EXPECT_THAT(shown.held_in, ElementsAre("fuse_io_args.ff"));
+  EXPECT_THAT(shown.refused, IsEmpty());
+}
+
+// NOLINTNEXTLINE(modernize-type-traits): gtest macro expansion.
+INSTANTIATE_TEST_SUITE_P(
+    Cases, ReferencesNearTest,
+    ::testing::Values(
+        // Near 210-2a: iomap_readahead of a ctx whose read_ctx holds an
+        // untracked pointer, the kernel's real form of that handoff, must
+        // stay accepted.
+        ReferencesNear{"UntrackedReadCtxHandoff",
+                       R"(
+        struct untracked_box { int n; };
+        struct iomap_read_folio_ctx { void *read_ctx; };
+        void iomap_readahead(struct iomap_read_folio_ctx *ctx);
+        void near_2a_untracked_read_ctx(struct iomap_read_folio_ctx *ctx,
+                                        struct untracked_box *b) {
+          ctx->read_ctx = b;
+          iomap_readahead(ctx);
+        }
+      )",
+                       R"(
+        struct iomap_read_folio_ctx { void *read_ctx; };
+        void hand_off(void *p);
+        void iomap_readahead(struct iomap_read_folio_ctx *ctx) {
+          hand_off(ctx->read_ctx);
+        }
+      )"},
+        // Near 210-4a: reading a nested untracked field of fuse_io_args
+        // stays accepted.
+        ReferencesNear{"NestedOpcodeRead",
+                       R"(
+        int near_4a_nested_opcode_read(struct fuse_io_args *ia) {
+          return ia->args.opcode;
+        }
+      )"},
+        // Near 210-2b: the kernel's iomap_writepages callback path stays
+        // accepted.
+        ReferencesNear{"KernelIomapWritepages", ""}),
+    [](const ::testing::TestParamInfo<ReferencesNear> &param) {
+      return std::string(param.param.name);
+    });
 
 }  // namespace
 }  // namespace dcfs
