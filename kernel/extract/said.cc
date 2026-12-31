@@ -121,11 +121,13 @@ std::string CopiedInUnsaid(const FuseProgram &program,
 }
 
 // The expression that the value of `e` is, past parentheses, casts, a statement
-// in an expression, as READ_ONCE is, and an address that is read at once.
+// in an expression, as READ_ONCE is, a comma, whose value is its right side,
+// and an address that is read at once.
 const Expr *absl_nonnull Bare(const Expr *absl_nonnull e) {
   for (;;) {
     e = e->IgnoreParenCasts();
     const auto *unary = llvm::dyn_cast<clang::UnaryOperator>(e);
+    const auto *comma = llvm::dyn_cast<clang::BinaryOperator>(e);
     if (const auto *block = llvm::dyn_cast<clang::StmtExpr>(e)) {
       const auto *last =
           llvm::dyn_cast_or_null<Expr>(block->getSubStmt()->body_back());
@@ -133,6 +135,9 @@ const Expr *absl_nonnull Bare(const Expr *absl_nonnull e) {
         return e;
       }
       e = last;
+    } else if (comma != nullptr && comma->getOpcode() == clang::BO_Comma) {
+      // C11 6.5.17p2: the value of a comma is the value of its right side.
+      e = comma->getRHS();
     } else if (unary != nullptr && unary->getOpcode() == clang::UO_Deref) {
       const auto *address = llvm::dyn_cast<clang::UnaryOperator>(
           unary->getSubExpr()->IgnoreParenCasts());
@@ -186,6 +191,19 @@ std::vector<const clang::FieldDecl *> StoredBy(const Stmt *absl_nonnull s) {
     }
   }
   return fields;
+}
+
+// Whether `f` stores another field of the same record as `field`.
+bool Companion(const clang::FieldDecl *absl_nonnull field,
+               const FuseFunction &f) {
+  for (const Stmt *s : f.stmts) {
+    for (const clang::FieldDecl *stored : StoredBy(s)) {
+      if (stored != field && stored->getParent() == field->getParent()) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 std::string NameOfField(const clang::FieldDecl *absl_nonnull field) {
@@ -339,8 +357,8 @@ void Said::NoteLocals(const Stmt &s) {
 
 std::vector<Paths::Side> Said::Around(const Stmt *absl_nonnull branch,
                                       const Expr *absl_nonnull asks,
-                                      const FuseFunction &f) {
-  std::vector<Paths::Side> around = PathsOf(f).Around(branch, asks);
+                                      const FuseFunction &f, bool past) {
+  std::vector<Paths::Side> around = PathsOf(f).Around(branch, asks, past);
   std::erase_if(
       around, [&](const Paths::Side &each) { return !Has(each.condition, f); });
   return around;
@@ -384,6 +402,13 @@ bool Said::IsUnder(const Stmt *absl_nonnull s, const FuseFunction &f) {
   return absl::c_any_of(it->second, [&](const Expr *absl_nonnull each) {
     return Tells(each, f);
   });
+}
+
+bool Said::UnderAll(const Stmt *absl_nonnull s, const FuseFunction &f) {
+  return absl::c_any_of(PathsOf(f).DecidingAll(s),
+                        [&](const Expr *absl_nonnull each) {
+                          return Tells(each, f);
+                        });
 }
 
 // Whether `pointer` is one that a function gave for a value that the daemon
@@ -517,8 +542,13 @@ bool Said::Keep(const Stmt *absl_nonnull s, const FuseFunction &f) {
     }
     bool says = assign != nullptr && MayCarry(field->getType()) &&
                 Look(assign->getRHS(), f, /*for_flow=*/true);
-    if (says || (own && SaysItRan(s, *field, context) &&
-                 !IsOfOneRequest(field->getParent()) && IsUnder(s, f))) {
+    // A flag stored with a value the daemon wrote, as inode.c's
+    // rootmode_present with rootmode: the other side of the check refuses,
+    // and the flag still says that the option was given.
+    bool ran = own && SaysItRan(s, *field, context) &&
+               !IsOfOneRequest(field->getParent());
+    if (says || (ran && (IsUnder(s, f) ||
+                         (Companion(field, f) && UnderAll(s, f))))) {
       kept_.insert(std::move(name));
       grew = true;
     }

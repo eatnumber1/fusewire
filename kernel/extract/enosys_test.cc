@@ -357,6 +357,7 @@ TEST(EnosysTest, AnotherWayToWriteItIsTheSame) {
            {kAccess, "if (fc->no_access) return 0;",
             "_Bool no = fc->no_access || !mask; if (no) return 0;"},
            {kAccess, "unsigned no_access:1;", "signed no_access:2;"},
+           {kAccess, "err = 0;", "err = (ask(), 0);"},
            {kPointer, "return err ? ERR_PTR(err) : (void *)0;",
             "return ERR_PTR(err);"},
        }) {

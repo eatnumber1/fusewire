@@ -127,6 +127,14 @@ const Expr *absl_nullable PredicateOf(const Stmt *absl_nonnull s,
                                       const FuseFunction &f, const Said &said) {
   const auto *end = llvm::dyn_cast<clang::ReturnStmt>(s);
   const Expr *value = end == nullptr ? nullptr : end->getRetValue();
+  while (value != nullptr) {
+    value = value->IgnoreParenCasts();
+    const auto *comma = llvm::dyn_cast<clang::BinaryOperator>(value);
+    if (comma == nullptr || comma->getOpcode() != clang::BO_Comma) {
+      break;
+    }
+    value = comma->getRHS();
+  }
   return value != nullptr && IsTruth(value) && said.Has(value, f) ? value
                                                                   : nullptr;
 }
@@ -249,8 +257,12 @@ std::optional<Condition> ConditionUnder(const Stmt *absl_nonnull s,
     return std::nullopt;
   }
   // What is kept is of another answer than the one that is at hand.
+  // A said refusal before this condition is past, and still says that this
+  // condition is of the answer at hand: ext_map.c's dax_error after a
+  // missing backing.
   bool of_this = absl::c_any_of(
-      said.Around(s, branch->getCond(), f), [&](const Paths::Side &each) {
+      said.Around(s, branch->getCond(), f, /*past=*/true),
+      [&](const Paths::Side &each) {
         return !AsksForAnError(each.condition, context) &&
                said.KeptIn(each.condition).empty();
       });

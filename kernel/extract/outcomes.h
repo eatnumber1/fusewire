@@ -79,9 +79,11 @@ class Paths {
   // What decides at once whether `branch`, which asks for `asks`, is run, but
   // for what its own parts say: of the conditions of Deciding, those that each
   // path that comes there was asked, with the same answer. After is not none
-  // for `branch`.
+  // for `branch`. When `past` is true, a condition whose other side refuses is
+  // kept too: it still says that `branch` is of this answer.
   std::vector<Side> Around(const clang::Stmt *absl_nonnull branch,
-                           const clang::Expr *absl_nonnull asks) const;
+                           const clang::Expr *absl_nonnull asks,
+                           bool past = false) const;
 
  private:
   // The constants that a value may be; empty where it may be anything.

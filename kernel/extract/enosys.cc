@@ -145,8 +145,12 @@ void AddNumbers(const Expr *absl_nullable value,
     if (one == nullptr) {
       continue;
     }
-    if (const auto *either = llvm::dyn_cast<clang::ConditionalOperator>(
-            one->IgnoreParenCasts())) {
+    one = one->IgnoreParenCasts();
+    if (const auto *comma = llvm::dyn_cast<BinaryOperator>(one);
+        comma != nullptr && comma->getOpcode() == clang::BO_Comma) {
+      values.push_back(comma->getRHS());
+    } else if (const auto *either =
+                   llvm::dyn_cast<clang::ConditionalOperator>(one)) {
       values.push_back(either->getTrueExpr());
       values.push_back(either->getFalseExpr());
     } else if (ConstantOf(one, context).has_value()) {
