@@ -27,6 +27,7 @@
 #include "clang/AST/Stmt.h"
 #include "clang/AST/Type.h"
 #include "kernel/extract/counted_code.h"
+#include "kernel/extract/kernel_functions.h"
 #include "kernel/extract/kinds.h"
 #include "kernel/extract/path_body.h"
 #include "kernel/extract/path_runner.h"
@@ -82,8 +83,10 @@ bool MayHoldAt(const State &s, PathCell cell, std::string_view field) {
 
 class Follower : private PathRunner {
  public:
-  Follower(CountedCode code, int max_steps)
-      : PathRunner(max_steps, /*counts=*/false), code_(std::move(code)) {}
+  Follower(const FuseProgram &prog, CountedCode code, int max_steps)
+      : PathRunner(max_steps, /*counts=*/false),
+        prog_(prog),
+        code_(std::move(code)) {}
   References Follow();
 
  private:
@@ -153,7 +156,7 @@ class Follower : private PathRunner {
   void Cleanup(State &s, const clang::VarDecl & /*var*/) override {
     CallOther(s, {});
   }
-  std::optional<Outcomes> CallKnown(State &s, std::string_view name,
+  std::optional<Outcomes> CallKnown(State &s, const FunctionDecl &callee,
                                     const CallExpr *absl_nonnull e,
                                     const std::vector<Val> &arguments);
   Outcomes CallCount(State s, std::string_view name, Val object,
@@ -172,6 +175,7 @@ class Follower : private PathRunner {
     refused_.insert(status.refused.begin(), status.refused.end());
   }
 
+  const FuseProgram &prog_;
   CountedCode code_;
   absl::btree_set<std::string> demanded_;  // the holders that were found
   absl::flat_hash_map<const FunctionDecl *, std::unique_ptr<Status>> statuses_;
@@ -626,8 +630,9 @@ std::optional<Val> ErrorCall(const State &s, std::string_view name,
 }
 
 std::optional<Follower::Outcomes> Follower::CallKnown(
-    State &s, std::string_view name, const CallExpr *absl_nonnull e,
+    State &s, const FunctionDecl &callee, const CallExpr *absl_nonnull e,
     const std::vector<Val> &arguments) {
+  std::string_view name = NameOf(&callee);
   auto one = [&](Val v) {
     Outcomes out;
     out.push_back({.state = std::move(s), .returned = v});
@@ -635,6 +640,9 @@ std::optional<Follower::Outcomes> Follower::CallKnown(
   };
   if (name == "__builtin_expect") {
     return one(arguments[0]);
+  }
+  if (!prog_.IsKnown(callee)) {
+    return std::nullopt;
   }
   if (IsZeroedAllocation(name)) {
     return one(s.New({.zeroed = true, .allocated = true}));
@@ -670,7 +678,7 @@ Follower::Outcomes Follower::Call(State s, const CallExpr *absl_nonnull e) {
     callee = llvm::dyn_cast<FunctionDecl>(v.decl);
   }
   if (callee != nullptr) {
-    if (auto known = CallKnown(s, NameOf(callee), e, arguments)) {
+    if (auto known = CallKnown(s, *callee, e, arguments)) {
       return *std::move(known);
     }
   }
@@ -922,10 +930,9 @@ absl::flat_hash_set<std::string_view> DirectCalleesOf(const FuseProgram &prog) {
 }
 
 absl::btree_set<std::string> GateRefusals(
-    const clang::FieldDecl *absl_nonnull count,
+    const FuseProgram &prog, const clang::FieldDecl *absl_nonnull count,
     std::span<clang::ASTContext *const> units,
-    std::span<clang::ASTContext *const> callers, std::string_view root) {
-  FuseProgram prog(units, root);
+    std::span<clang::ASTContext *const> callers) {
   std::array<RootTypeSpec, 2> roots = {{
       {.name = std::string(OwnerOf(count)),
        .track_pointers = true,
@@ -941,10 +948,11 @@ absl::btree_set<std::string> GateRefusals(
       if (f == nullptr || !f->doesThisDeclarationHaveABody()) {
         continue;
       }
+      if (!prog.FileOf(f).starts_with("fs/iomap/")) {
+        continue;
+      }
       cfg.caller_defs.insert(f->getName().str());
-      if (f->isExternallyVisible() &&
-          prog.FileOf(f).starts_with("fs/iomap/") &&
-          called.contains(NameOf(f))) {
+      if (f->isExternallyVisible() && called.contains(NameOf(f))) {
         AddCallerOpaqueSlots(f, cfg);
         AddSlotsFilledBy(f, cfg);
       }
@@ -963,8 +971,6 @@ absl::btree_set<std::string> GateRefusals(
   cfg.allow_same_type_ternary = true;
   cfg.allow_checked_stmt_expr = true;
   cfg.allowed_external_calls = {"__builtin_expect"};
-  cfg.allowed_external_prefixes = {"trace_", "refcount_", "list_", "rb_",
-                                   "wake_up"};
   return RunSyntaxGate(prog, types, cfg).refusals;
 }
 
@@ -973,9 +979,13 @@ absl::btree_set<std::string> GateRefusals(
 References FollowReferences(const clang::FieldDecl *absl_nonnull count,
                             std::span<clang::ASTContext *const> units,
                             std::span<clang::ASTContext *const> callers,
-                            std::string_view root, int max_steps) {
+                            std::string_view root, int max_steps,
+                            std::optional<std::span<const KernelFunction>>
+                                known) {
+  FuseProgram prog(units, root, FuseProgram::kFuseFiles, known);
   References out =
-      Follower(CountedCode(count, units, callers, root), max_steps).Follow();
+      Follower(prog, CountedCode(count, units, callers, root), max_steps)
+          .Follow();
   absl::btree_set<std::string> all(out.refused.begin(), out.refused.end());
   bool no_sent_shape =
       out.refused.size() == 1 &&
@@ -983,7 +993,7 @@ References FollowReferences(const clang::FieldDecl *absl_nonnull count,
        out.refused[0] == "it has two objects to send");
   if (!no_sent_shape) {
     absl::btree_set<std::string> gate =
-        GateRefusals(count, units, callers, root);
+        GateRefusals(prog, count, units, callers);
     all.insert(gate.begin(), gate.end());
   }
   out.refused.assign(all.begin(), all.end());

@@ -7,6 +7,7 @@
 #include "kernel/extract/references.h"
 
 #include <memory>
+#include <optional>
 #include <ostream>
 #include <span>
 #include <string>
@@ -26,6 +27,7 @@
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "kernel/extract/analysis.h"
+#include "kernel/extract/kernel_functions.h"
 #include "llvm/Support/Casting.h"
 
 namespace dcfs {
@@ -235,7 +237,9 @@ const clang::FieldDecl *absl_nonnull CountOf(const clang::ASTContext &unit) {
 // What is followed in a file.c of `file` and an outer unit of `iomap`.
 References Follow(std::string_view file, std::string_view iomap = kIomap,
                   std::string_view types = kTypes, int max_steps = kMaxSteps,
-                  std::string_view target = "x86_64-linux-gnu") {
+                  std::string_view target = "x86_64-linux-gnu",
+                  std::optional<std::span<const KernelFunction>> known =
+                      std::nullopt) {
   std::vector<std::unique_ptr<clang::ASTUnit>> units;
   std::vector<clang::ASTContext *> contexts;
   for (const auto &[text, name] :
@@ -252,7 +256,7 @@ References Follow(std::string_view file, std::string_view iomap = kIomap,
   }
   std::span<clang::ASTContext *const> all = contexts;
   return FollowReferences(CountOf(*contexts[0]), all.first(1), all.last(1),
-                          "/src", max_steps);
+                          "/src", max_steps, known);
 }
 
 // `text` with its one `from` made `to`.
@@ -801,6 +805,15 @@ TEST(ReferencesTest, AFunctionWithTooManyPathsIsRefused) {
   constexpr int kFewSteps = 20;
   EXPECT_THAT(Follow(kFile, kIomap, kTypes, kFewSteps).refused,
               Contains(HasSubstr("it has too many paths")));
+}
+
+TEST(ReferencesTest, AFunctionWithoutARowIsNotKnown) {
+  EXPECT_THAT(Follow(kFile, kIomap, kTypes, kMaxSteps, "x86_64-linux-gnu",
+                     std::span<const KernelFunction>())
+                  .refused,
+              Contains("fs/fuse/file.c:fuse_file_alloc: it stores in "
+                       "fuse_file.args without the reference that the object "
+                       "was made with"));
 }
 
 TEST(ReferencesTest, AnObjectWithNothingToSendIsNotFollowed) {

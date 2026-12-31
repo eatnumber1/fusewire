@@ -592,7 +592,12 @@ To add a kernel or move to a later release:
 
 1. Move the pins: the header here, and bedrock's, whose list of releases
    (`bedrock/third_party/linux/releases.txt`) and guests' kernels come with it.
-2. Build the rows. Read again each function whose digest changed.
+2. Build the rows. Read again each function whose digest changed. Where fs/fuse
+   gives a followed object, or a file, to a function of the kernel that
+   `kernel/extract/kernel_functions.cc` does not have, or has with another
+   header or type, the build of that release's rows fails and names the
+   function. Read its source in that release, with each that it gives the object
+   to, and add its row.
 3. Regenerate the table with `bazel run //kernel/rows:table_regen`, and read the
    difference. A new opcode is an `op` row that starts at that release.
 4. Run the guest tests. A fact that no longer holds fails by its name.

@@ -250,9 +250,6 @@ struct SyntaxGateConfig {
   // Exact external function names allowed to receive tracked pointers or field
   // addresses without escaping.
   absl::flat_hash_set<std::string> allowed_external_calls = {};
-  // External function name prefixes allowed to receive tracked pointers or
-  // field addresses without escaping.
-  std::vector<std::string> allowed_external_prefixes = {};
 
   // Bitmask of roots allowed in `memset(p, 0, sizeof(*p))`.
   uint32_t allow_zero_memset_roots = 0;

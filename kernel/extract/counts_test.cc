@@ -23,13 +23,20 @@ namespace {
 using ::testing::ElementsAre;
 
 constexpr std::string_view kTypes = R"(
+# 1 "/src/include/linux/types.h"
+typedef _Bool bool;
+typedef unsigned long size_t;
+typedef unsigned int gfp_t;
+# 1 "/src/include/linux/refcount.h"
 typedef struct { int refs; } refcount_t;
-_Bool refcount_dec_and_test(refcount_t *r);
+bool refcount_dec_and_test(refcount_t *r);
 void refcount_inc(refcount_t *r);
 void refcount_set(refcount_t *r, int n);
+# 1 "/src/include/linux/slab.h"
+void *kzalloc_noprof(size_t size, gfp_t flags);
+void kfree(const void *p);
+# 1 "/src/fs/fuse/file.c"
 void send(void *args);
-void *kzalloc_noprof(unsigned long size);
-void kfree(void *p);
 struct fuse_args { int opcode; };
 struct fuse_file { refcount_t count; struct fuse_args *args; };
 struct holder { struct fuse_file *ff; };

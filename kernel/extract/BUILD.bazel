@@ -516,6 +516,7 @@ cc_library(
     tags = ["clang_libraries"],
     visibility = ["//visibility:private"],
     deps = [
+        ":kernel_functions_lib",
         ":kinds_lib",
         "//third_party/clang:analysis",
         "@absl//absl/algorithm:container",
@@ -608,6 +609,15 @@ cc_library(
     ],
 )
 
+# The kernel's functions that may be given an object, and what each does with it
+# (kernel_functions.h).
+cc_library(
+    name = "kernel_functions_lib",
+    srcs = ["kernel_functions.cc"],
+    hdrs = ["kernel_functions.h"],
+    visibility = ["//visibility:private"],
+)
+
 # Parameterized transitive type closure, canonical kernel idiom matchers, and
 # refuse-by-default AST syntax gate (syntax_gate.h).
 cc_library(
@@ -618,6 +628,7 @@ cc_library(
     visibility = ["//visibility:private"],
     deps = [
         ":cfg_worklist_lib",
+        ":kernel_functions_lib",
         ":kinds_lib",
         ":path_runner_lib",
         ":program_lib",
@@ -641,6 +652,7 @@ cc_test(
     deps = [
         ":analysis_lib",
         ":cfg_worklist_lib",
+        ":kernel_functions_lib",
         ":path_runner_lib",
         ":program_lib",
         ":syntax_gate_lib",
@@ -665,6 +677,7 @@ cc_library(
     visibility = ["//visibility:private"],
     deps = [
         ":counted_code_lib",
+        ":kernel_functions_lib",
         ":kinds_lib",
         ":path_runner_lib",
         ":program_lib",
@@ -920,6 +933,7 @@ cc_test(
     tags = ["clang_libraries"],
     deps = [
         ":analysis_lib",
+        ":kernel_functions_lib",
         ":references_lib",
         "//third_party/clang:analysis",
         "//third_party/clang:tooling",

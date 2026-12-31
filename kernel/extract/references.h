@@ -33,13 +33,10 @@
 // derived from the object, from an address in it or from private_data is
 // refused in each use that the gate does not know. It cannot see, so this is
 // taken for granted too:
-//   a function outside fs/fuse is known by its name, and does with what it is
-//   given only what the kernel's function of that name does: of linux/err.h,
-//   list.h, rbtree.h, refcount.h, slab.h and wait.h, the tracepoints, each that
-//   a unit of fs/iomap has, its headers' included, and any that has a parameter
-//   of the type for a struct file * or for the address of a field;
-//   it gets at no other part of the object from the address of one, and copies
-//   no bytes over the object: a copy_from_user to a fuse_file is not refused;
+//   a function outside fs/fuse that is given the object, a file or an address
+//   in one is one of kernel_functions.cc, by its name, its header and its type,
+//   and does what its row there says, which somebody read: it gets at no other
+//   part of the object from the address of one, and copies no bytes over it;
 //   a list, a tree or a wait queue keeps the address of a part that list_add,
 //   rb_link_node or the like is given, and what is read back from it is not
 //   followed: through that another part may be reached, and is not refused;
@@ -56,6 +53,7 @@
 #ifndef KERNEL_EXTRACT_REFERENCES_H_
 #define KERNEL_EXTRACT_REFERENCES_H_
 
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -64,6 +62,7 @@
 #include "absl/base/nullability.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/Decl.h"
+#include "kernel/extract/kernel_functions.h"
 
 namespace dcfs {
 
@@ -82,11 +81,13 @@ struct References {
 // the object, counts, in `units`, those of fs/fuse, and through the functions
 // of `callers`, other units of the kernel that call them back. `root` is the
 // prefix stripped from file names. A function that takes more than `max_steps`
-// with those that it calls is refused.
+// with those that it calls is refused. `known` is as FuseProgram's (program.h).
 References FollowReferences(const clang::FieldDecl *absl_nonnull count,
                             std::span<clang::ASTContext *const> units,
                             std::span<clang::ASTContext *const> callers,
-                            std::string_view root, int max_steps = kMaxSteps);
+                            std::string_view root, int max_steps = kMaxSteps,
+                            std::optional<std::span<const KernelFunction>>
+                                known = KernelFunctions());
 
 }  // namespace dcfs
 

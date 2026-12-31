@@ -8,6 +8,7 @@
 
 #include <array>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -23,6 +24,7 @@
 #include "clang/AST/Expr.h"
 #include "clang/AST/Stmt.h"
 #include "clang/AST/Type.h"
+#include "kernel/extract/kernel_functions.h"
 #include "kernel/extract/kinds.h"
 
 namespace dcfs {
@@ -72,9 +74,13 @@ class FuseProgram {
   static constexpr std::array<std::string_view, 1> kFuseFiles = {"fs/fuse/"};
 
   // `root` is the kernel's tree, which the units' files are named in. The
-  // functions are those in the files that begin with one of `within`.
+  // functions are those in the files that begin with one of `within`. `known`
+  // are those outside fs/fuse that it may give an object; without it each is,
+  // for a test of something else.
   FuseProgram(std::span<clang::ASTContext *const> units, std::string_view root,
-              std::span<const std::string_view> within = kFuseFiles);
+              std::span<const std::string_view> within = kFuseFiles,
+              std::optional<std::span<const KernelFunction>> known =
+                  KernelFunctions());
 
   // The file of `d`, in the kernel's tree.
   std::string FileOf(const clang::Decl *absl_nonnull d) const;
@@ -89,12 +95,24 @@ class FuseProgram {
   // none, or null.
   const FuseFunction *absl_nullable Ours(
       const clang::FunctionDecl *absl_nullable f) const;
+  // The row of the kernel's function that `f` is, by its name, and by the file
+  // and the type of each of its declarations; null for none.
+  const KernelFunction *absl_nullable RowOf(
+      const clang::FunctionDecl &f) const;
+  // Whether `f`, which is not one of functions(), does what its name says.
+  bool IsKnown(const clang::FunctionDecl &f) const {
+    return !known_.has_value() || RowOf(f) != nullptr;
+  }
+  // Whether `f`, of fs/fuse or not, has the name of a function of the kernel's
+  // headers that it is not.
+  bool IsImpostor(const clang::FunctionDecl &f) const;
   // The functions that `f` leads to by calls of a name, and itself.
   absl::flat_hash_set<const FuseFunction *> LedToBy(
       const FuseFunction &f) const;
 
  private:
   std::string root_;
+  std::optional<std::span<const KernelFunction>> known_;
   std::vector<std::unique_ptr<FuseFunction>> functions_;
   std::vector<const clang::VarDecl *> variables_;
   absl::flat_hash_map<const clang::FunctionDecl *, const FuseFunction *>

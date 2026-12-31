@@ -2,6 +2,7 @@
 #include "kernel/extract/program.h"
 
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -23,6 +24,7 @@
 #include "clang/AST/Type.h"
 #include "clang/Basic/SourceLocation.h"
 #include "clang/Basic/SourceManager.h"
+#include "kernel/extract/kernel_functions.h"
 #include "llvm/Support/Casting.h"
 
 namespace dcfs {
@@ -98,8 +100,9 @@ absl::btree_map<std::string, const clang::Expr *> FieldsOf(
 
 FuseProgram::FuseProgram(std::span<clang::ASTContext *const> units,
                          std::string_view root,
-                         std::span<const std::string_view> within)
-    : root_(absl::StrCat(root, "/")) {
+                         std::span<const std::string_view> within,
+                         std::optional<std::span<const KernelFunction>> known)
+    : root_(absl::StrCat(root, "/")), known_(known) {
   for (const clang::ASTContext *unit : units) {
     for (const clang::Decl *decl : unit->getTranslationUnitDecl()->decls()) {
       if (const auto *var = llvm::dyn_cast<clang::VarDecl>(decl)) {
@@ -147,6 +150,32 @@ const FuseFunction *absl_nullable FuseProgram::Ours(
   }
   auto it = extern_.find(f->getName().str());
   return it == extern_.end() ? nullptr : it->second;
+}
+
+const KernelFunction *absl_nullable FuseProgram::RowOf(
+    const clang::FunctionDecl &f) const {
+  if (!known_.has_value()) {
+    return nullptr;
+  }
+  for (const KernelFunction &row : *known_) {
+    if (row.name == NameOf(&f) &&
+        absl::c_all_of(f.redecls(),
+                       [&](const clang::FunctionDecl *absl_nonnull d) {
+                         return FileOf(d) == row.header &&
+                                d->getType().getAsString() == row.type;
+                       })) {
+      return &row;
+    }
+  }
+  return nullptr;
+}
+
+bool FuseProgram::IsImpostor(const clang::FunctionDecl &f) const {
+  return known_.has_value() && RowOf(f) == nullptr &&
+         absl::c_any_of(*known_, [&](const KernelFunction &row) {
+           return row.name == NameOf(&f) &&
+                  !row.header.starts_with("fs/fuse/");
+         });
 }
 
 absl::flat_hash_set<const FuseFunction *> FuseProgram::LedToBy(
