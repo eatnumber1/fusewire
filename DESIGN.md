@@ -713,7 +713,9 @@ slot is then that ring's (`fuse_uring_commit_fetch`).
 5. A thread that finds no request left leaves the finished replies to one that
    runs, if there is one, and sleeps. Else the slots would be split, and so
    would the batches: the kernel gives a request to the slot that was freed
-   last.
+   last. Replies are left so once at most, and the next thread that finishes
+   sends them. Else two threads that messages of `/dev/fuse` keep awake could
+   leave them to each other for ever.
 6. A no-op is answered when no thread outside a call has an empty slot. Only if
    there is no such no-op is a slot added.
 
@@ -723,6 +725,14 @@ state to "runs" first, so that the next one sees it and sends no second wake. A
 thread looks at the list and says that it waits under one lock, so no wake is
 lost. One that blocks outside `co::Blocking` still counts as running, which is
 why every call that may block goes through that.
+
+A thread waits for messages of `/dev/fuse` only while it is in no call. If one
+has woken it and it is about to make a call, it leaves the reading to another,
+as it does with a request. But a message brings no slot, so step 6 holds as if
+the list were empty. A thread reads once each time that it wakes. If there
+is more, it sends its replies first and then wakes itself: with messages that
+keep coming, they would else never be sent. An interrupt also finds a request
+that is still on the list, which then ends once it waits.
 
 The call goes to the shared pool, as today, if it would leave no thread of the
 CPU outside a call, or if the thread still waits for an answer of that pool. So
@@ -763,12 +773,14 @@ A TLA+ model of stealing, with calls that may never return, shows that nothing
 is tied to a thread in a call, that one thread stays out of calls, and that each
 request is answered unless its own call doesn't return. TLC went through 3
 threads with 2 programs and 2 threads with 3, where the requests of one program
-may block. With two such programs it did not finish.
+may block. With two such programs it did not finish. It also has the messages of
+`/dev/fuse`, interrupts and the end, in smaller cases
+([formal/README.md](formal/README.md#what-is-not-modelled)).
 
 **What the build needs besides.**
 
 - The model in `formal/`, in place of the pool's steps in `ring_server.tla`. It
-  lacks interrupts, forgets, the end of a connection and a cancelled no-op.
+  lacks a cancelled no-op.
 - A regular file of the server's own for the no-ops: `FUSE_NOTIFY_RETRIEVE`
   needs one that the kernel knows. The prototype takes the first that is opened.
 - An interrupt has to find a request that is on the shared list.
