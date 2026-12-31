@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-// How many instructions fusewire takes for a request: from where the kernel's
-// answer to the ring lets the slot's coroutine go on, to the command that gives
-// the slot back with the reply. The kernel's own, those of the file system and
-// those of the loop around the ring are not in it. No proof tried: it is
-// callgrind that counts.
+// How many instructions fusewire takes for a request: from where the slot gets
+// the kernel's answer from the ring, to the command that gives the slot back
+// with the reply. The kernel's own, those of the file system and those of the
+// loop around the ring are not in it, but those of the slot's owner here
+// (testonly/serving_slot.h) are. No proof tried: it is callgrind that counts.
 #include "bedrock/testonly/instruction_counts.h"
 
 #include <fcntl.h>
@@ -41,8 +41,8 @@
 #include "fusewire/file_system_server.h"
 #include "fusewire/fuse_wire.h"
 #include "fusewire/node_ref.h"
-#include "fusewire/ring_slot.h"
 #include "fusewire/testonly/fake_queue.h"
+#include "fusewire/testonly/serving_slot.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "ringwork/co.h"
@@ -186,7 +186,7 @@ constexpr std::string_view kTwoNames("n\0m\0", 4);
 class Served {
  public:
   explicit Served(const bedrock::FileDescriptor &device)
-      : slot_(device, 0, kPayloadSize) {}
+      : serving_(queue_, device, 0, kPayloadSize, server_) {}
 
   void Send(uint32_t opcode, std::string_view op_header,
             std::string_view payload, uint64_t node = kNode) {
@@ -206,6 +206,7 @@ class Served {
   void Answer() {
     files_.Answer();
     queue_.inbox().FinishAnswered();
+    serving_.Answer();
     CHECK_EQ(queue_.reply_header().error, 0);
   }
   // Opens a file, and returns its number.
@@ -238,8 +239,7 @@ class Served {
   Still files_;
   StillNode root_;
   FileSystemServer<Still> server_{files_, root_};
-  RingSlot slot_;
-  co::Request<absl::Status> serving_{queue_, slot_.Serve(server_)};
+  ServingSlot serving_;
   const uint64_t file_ = Begin();
   std::vector<uint64_t> opened_;
 };

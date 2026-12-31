@@ -15,6 +15,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <utility>
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
@@ -40,76 +41,96 @@ int NoRing() { return -EOPNOTSUPP; }
 }  // namespace
 
 SlotServer::~SlotServer() = default;
+SlotOwner::~SlotOwner() = default;
 co::Co<absl::Status> RequestServer::Work() { co_return absl::OkStatus(); }
 bool RequestServer::ForgetsFirst(const RingSlot &) const { return false; }
 
 RingSlot::RingSlot(const bedrock::FileDescriptor &device, uint16_t queue,
-                   size_t payload_size)
+                   size_t payload_size, SlotOwner &owner)
     : device_(device),
       queue_(queue),
       buffers_(std::make_unique<fuse_uring_req_header>()),
-      own_payload_(bedrock::UnforkedMemory::OfSize(payload_size)) {
+      own_payload_(bedrock::UnforkedMemory::OfSize(payload_size)),
+      owner_(owner) {
   if (own_payload_.ok()) payload_ = own_payload_->bytes();
 }
 
 RingSlot::RingSlot(const bedrock::FileDescriptor &device, uint16_t queue,
-                   PayloadPool &pool, uint16_t place)
+                   PayloadPool &pool, uint16_t place, SlotOwner &owner)
     : device_(device),
       queue_(queue),
       buffers_(std::make_unique<fuse_uring_req_header>()),
       own_payload_(bedrock::UnforkedMemory()),
       pool_(&pool),
-      place_(place) {}
+      place_(place),
+      owner_(owner) {}
 
-co::Co<absl::Status> RingSlot::Register() {
-  if (!own_payload_.ok()) co_return own_payload_.status();
-  // The kernel reads it when the entry is submitted.
-  std::array<iovec, 2> buffers = {
-      iovec{.iov_base = buffers_.get(), .iov_len = sizeof(*buffers_)},
-      iovec{.iov_base = payload_.data(), .iov_len = payload_.size()}};
-  absl::StatusOr<int> registered = co_await co::OnRing(
-      "FUSE_IO_URING_CMD_REGISTER",
-      [&](co::RingEntry &entry) {
-        fuse_uring_cmd_req request = {};
-        request.qid = queue_;
-        request.ent_zero_copy_buf_index = place_;
-        PrepareCommand(entry, device_, FUSE_IO_URING_CMD_REGISTER, request);
-        entry.sqe.addr = reinterpret_cast<uintptr_t>(buffers.data());
-        entry.sqe.len = buffers.size();
-      },
-      NoRing);
-  if (!registered.ok()) co_return registered.status();
-  TakeRequest();
-  co_return absl::OkStatus();
+void RingSlot::Fetch(co::Io &io) {
+  if (!own_payload_.ok()) {
+    owner_.Fetched(*this, own_payload_.status());
+    return;
+  }
+  command_.emplace(prepare_, NoRing, finish_);
+  if (std::optional<int> answered = io.Submit(*command_)) Finished(*answered);
 }
 
-co::Co<absl::Status> RingSlot::Serve(SlotServer &server) {
-  absl::Status registered = co_await Register();
-  if (!registered.ok()) co_return registered;
-  while (true) {
-    if (header_.opcode == FUSE_NOTIFY_REPLY) {
-      PutReplyHeader(0, 0);
-    } else {
-      serving_.emplace();
-      interrupted_ = false;
-      absl::StatusOr<size_t> size =
-          co_await co::Cancellable(*serving_, server.Serve(*this));
-      serving_.reset();
-      server.Served();
-      PutReplyHeader(size);
-    }
-    absl::StatusOr<int> committed = co_await co::OnRing(
-        "FUSE_IO_URING_CMD_COMMIT_AND_FETCH",
-        [&](co::RingEntry &entry) { PrepareCommit(entry); }, NoRing);
-    if (!committed.ok()) co_return committed.status();
-    TakeRequest();
+void RingSlot::PrepareEntry(co::RingEntry &entry) {
+  fuse_uring_cmd_req request = {};
+  request.qid = queue_;
+  if (registered_) {
+    request.commit_id = buffers_->ring_ent_in_out.commit_id;
+    PrepareCommand(entry, device_, FUSE_IO_URING_CMD_COMMIT_AND_FETCH, request);
+    return;
   }
+  request.ent_zero_copy_buf_index = place_;
+  PrepareCommand(entry, device_, FUSE_IO_URING_CMD_REGISTER, request);
+  registration_ = {
+      iovec{.iov_base = buffers_.get(), .iov_len = sizeof(*buffers_)},
+      iovec{.iov_base = payload_.data(), .iov_len = payload_.size()}};
+  entry.sqe.addr = reinterpret_cast<uintptr_t>(registration_.data());
+  entry.sqe.len = static_cast<uint32_t>(registration_.size());
+}
+
+void RingSlot::Finished(int result) {
+  if (result < 0) {
+    owner_.Fetched(*this, bedrock::ErrnoToStatus(
+                              -result, registered_
+                                           ? "FUSE_IO_URING_CMD_COMMIT_AND_FETCH"
+                                           : "FUSE_IO_URING_CMD_REGISTER"));
+    return;
+  }
+  registered_ = true;
+  TakeRequest();
+  owner_.Fetched(*this, absl::OkStatus());
+}
+
+void RingSlot::Start(co::Io &io, SlotServer &server) {
+  if (header_.opcode == FUSE_NOTIFY_REPLY) return;
+  serving_.emplace(io, server, *this);
+  if (interrupted_) serving_->request.Cancel();
+  serving_->request.Start();
+}
+
+bool RingSlot::TakeReply() {
+  if (!unanswered_) return false;
+  if (header_.opcode == FUSE_NOTIFY_REPLY) {
+    PutReplyHeader(0, 0);
+  } else {
+    if (!serving_.has_value()) return false;
+    std::optional<absl::StatusOr<size_t>> &result = serving_->request.result();
+    if (!result.has_value()) return false;
+    absl::StatusOr<size_t> size = *std::move(result);
+    serving_.reset();
+    PutReplyHeader(size);
+  }
+  unanswered_ = false;
+  return true;
 }
 
 void RingSlot::Interrupt(uint64_t unique) {
-  if (!serving_.has_value() || header_.unique != unique) return;
+  if (!unanswered_ || header_.unique != unique) return;
   interrupted_ = true;
-  serving_->Cancel();
+  if (serving_.has_value()) serving_->request.Cancel();
 }
 
 bool RingSlot::Has(uint64_t unique) const {
@@ -142,13 +163,6 @@ void RingSlot::PutReplyHeader(int error, size_t size) {
   buffers_->ring_ent_in_out.payload_sz = static_cast<uint32_t>(size);
 }
 
-void RingSlot::PrepareCommit(co::RingEntry &entry) const {
-  fuse_uring_cmd_req request = {};
-  request.commit_id = buffers_->ring_ent_in_out.commit_id;
-  request.qid = queue_;
-  PrepareCommand(entry, device_, FUSE_IO_URING_CMD_COMMIT_AND_FETCH, request);
-}
-
 void RingSlot::TakeRequest() {
   header_ = bedrock::Load<fuse_in_header>(buffers_->in_out);
   if (pool_ != nullptr) {
@@ -160,6 +174,8 @@ void RingSlot::TakeRequest() {
                    : pool_->At(buffers_->ring_ent_in_out.offset);
   }
   bedrock::KernelWrote(payload().data(), payload().size());
+  unanswered_ = true;
+  interrupted_ = false;
 }
 
 const absl::StatusOr<dcfs::DecodedRequest> &RingSlot::Decode() {

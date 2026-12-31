@@ -180,9 +180,8 @@ instead of 10 once it was back (Linux 6.18.44, 4 CPUs). The queue of a CPU that
 was offline at the start keeps the thread that it got then.
 
 A `RingSlot` is memory for one request at a time, and its reply is written over
-the request. Each slot has one coroutine, which hands the slot to the kernel,
-serves what comes, and replies. The reply and the wait for the next request are
-one command.
+the request. The reply and the wait for the next request are one command. Each
+request has a coroutine of its own, the file system's.
 
 The kernel writes a request into the slot's payload, or a message of `/dev/fuse`
 into its buffer, without pinning the page. A `fork` of any thread at that moment
@@ -249,7 +248,9 @@ the reply may have moved to another CPU meanwhile, which changes nothing here.
 ### The life of a request
 
 1. The kernel writes the request into a slot and completes its command. The
-   thread's `Ring::RunOnce` runs the slot's coroutine.
+   thread's `Ring::RunOnce` puts the slot on the thread's list, and the thread
+   starts the request's coroutine once it has handled the interrupts that have
+   come. One of these for a request on the list has it start cancelled.
 2. If the file system asks for it (`ForgetsFirst`), every forget that is on
    `/dev/fuse` is served first ([below](#forgets-and-their-order)).
 3. `FileSystemServer` decodes it, and finds the node and the open file that it
@@ -257,7 +258,9 @@ the reply may have moved to another CPU meanwhile, which changes nothing here.
    method is called.
 4. The method runs, on the thread that the request came to, and must not block
    that thread. It awaits io_uring operations, or calls on the `BlockingPool`.
-5. The result is checked, recorded and encoded into the slot, and sent.
+5. The result is checked, recorded and encoded into the slot. After each
+   `RunOnce` the thread looks which of its requests have ended, and sends their
+   replies with the next one.
 
 ### Forgets and their order
 

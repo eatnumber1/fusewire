@@ -21,6 +21,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include "absl/base/nullability.h"
 #include "absl/status/status.h"
@@ -37,6 +38,7 @@
 #include "fusewire/fuse_wire.h"
 #include "fusewire/payload_pool.h"
 #include "fusewire/testonly/fake_queue.h"
+#include "fusewire/testonly/serving_slot.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "ringwork/co.h"
@@ -52,6 +54,7 @@ namespace {
 using ::absl_testing::IsOk;
 using ::absl_testing::IsOkAndHolds;
 using ::testing::AllOf;
+using ::testing::ElementsAre;
 using ::testing::Eq;
 using ::testing::Field;
 using ::testing::Ge;
@@ -66,11 +69,27 @@ constexpr size_t kPayloadSize = 8192;
 constexpr uint64_t kUnique = 42;
 constexpr uint64_t kCommitId = FakeQueue::kCommitId;
 
-// What the result of a coroutine is that has ended with the errno `error`.
-auto EndedWith(int error) {
-  return Optional(
-      ::testing::ResultOf(&bedrock::GetErrnoFromStatus, IsOkAndHolds(error)));
+// A status with the errno `error`.
+auto Errno(int error) {
+  return ::testing::ResultOf(&bedrock::GetErrnoFromStatus, IsOkAndHolds(error));
 }
+
+// What the result of a coroutine is that has ended with the errno `error`.
+auto EndedWith(int error) { return Optional(Errno(error)); }
+
+// Keeps what its slot tells it, and does nothing else.
+class Keeper final : public SlotOwner {
+ public:
+  void Fetched(RingSlot &, const absl::Status &status) override {
+    fetched_.push_back(status);
+  }
+
+  // The statuses of all Fetched, the oldest first.
+  const std::vector<absl::Status> &fetched() const { return fetched_; }
+
+ private:
+  std::vector<absl::Status> fetched_;
+};
 
 class RingSlotTest : public ::testing::Test {
  protected:
@@ -94,21 +113,21 @@ class RingSlotTest : public ::testing::Test {
   std::string path_ = ::testing::TempDir() + "/device.XXXXXX";
   bedrock::FileDescriptor device_;
   FakeQueue queue_;
-  RingSlot slot_{device_, kQueue, kPayloadSize};
+  Keeper keeper_;
+  RingSlot slot_{device_, kQueue, kPayloadSize, keeper_};
 };
 
 TEST_F(RingSlotTest, RegisterGivesTheKernelItsBuffers) {
-  co::Request<absl::Status> request(queue_, slot_.Register());
-  request.Start();
+  slot_.Fetch(queue_);
   EXPECT_THAT(queue_.entry().opcode, Eq(IORING_OP_URING_CMD));
   EXPECT_TRUE(IsOfTheDevice(queue_.entry()));
   EXPECT_THAT(queue_.entry().cmd_op, Eq(FUSE_IO_URING_CMD_REGISTER));
   EXPECT_THAT(queue_.command().qid, Eq(kQueue));
   EXPECT_THAT(queue_.command().flags, Eq(0u));
   EXPECT_THAT(queue_.payload_buffer(), SizeIs(kPayloadSize));
-  EXPECT_THAT(request.result(), Eq(std::nullopt));
+  EXPECT_THAT(keeper_.fetched(), IsEmpty());
   queue_.Fail(EAGAIN);
-  EXPECT_THAT(request.result(), EndedWith(EAGAIN));
+  EXPECT_THAT(keeper_.fetched(), ElementsAre(Errno(EAGAIN)));
 }
 
 // The kernel copies a request to a page that it has not pinned, and a fork in
@@ -117,8 +136,7 @@ TEST_F(RingSlotTest, RegisterGivesTheKernelItsBuffers) {
 // proof tried: what a fork leaves out is the kernel's, whose code none here
 // reads.
 TEST_F(RingSlotTest, AChildDoesNotHaveThePayload) {
-  co::Request<absl::Status> request(queue_, slot_.Register());
-  request.Start();
+  slot_.Fetch(queue_);
   // The kernel only reads the address.
   void *payload = const_cast<char *>(queue_.payload_buffer().data());
   // Not fork(2), after which a sanitizer may start a thread in the child, and
@@ -136,22 +154,21 @@ TEST_F(RingSlotTest, AChildDoesNotHaveThePayload) {
   queue_.Fail(ENOTCONN);
 }
 
-// No proof tried: Register is a coroutine over ringwork and liburing, and the
-// proofs have no stand-ins for those. That OfSize gives the errno is proved
+// No proof tried: Fetch submits to ringwork and liburing, and the proofs have
+// no stand-ins for those. That OfSize gives the errno is proved
 // (bedrock/syscalls_proof/unforked_memory_proof_test.cc).
 TEST_F(RingSlotTest, WithoutMemoryForThePayloadThereIsNoCommand) {
-  RingSlot slot(device_, kQueue, std::numeric_limits<size_t>::max() / 2);
-  co::Request<absl::Status> request(queue_, slot.Register());
-  request.Start();
-  EXPECT_THAT(request.result(), EndedWith(ENOMEM));
+  RingSlot slot(device_, kQueue, std::numeric_limits<size_t>::max() / 2,
+                keeper_);
+  slot.Fetch(queue_);
+  EXPECT_THAT(keeper_.fetched(), ElementsAre(Errno(ENOMEM)));
 }
 
 // No proof tried: see above.
 TEST_F(RingSlotTest, ARequestIsRead) {
-  co::Request<absl::Status> request(queue_, slot_.Register());
-  request.Start();
+  slot_.Fetch(queue_);
   queue_.Send(FUSE_WRITE, kUnique, "op", "written");
-  ASSERT_THAT(request.result(), Optional(IsOk()));
+  ASSERT_THAT(keeper_.fetched(), ElementsAre(IsOk()));
   EXPECT_THAT(slot_.header().opcode, Eq(FUSE_WRITE));
   EXPECT_THAT(slot_.header().unique, Eq(kUnique));
   EXPECT_THAT(std::string_view(slot_.op_header().data(), 2), Eq("op"));
@@ -177,19 +194,17 @@ class PooledRingSlotTest : public RingSlotTest {
     given.Start();
     queue_.Succeed();
     ASSERT_THAT(given.result(), Optional(IsOk()));
-    pooled_ = std::make_unique<Pooled>(queue_, device_, std::move(pool));
-    pooled_->registered.Start();
+    pooled_ = std::make_unique<Pooled>(device_, std::move(pool), keeper_);
+    pooled_->slot.Fetch(queue_);
   }
 
   struct Pooled {
-    Pooled(co::Io &io, const bedrock::FileDescriptor &device, PayloadPool given)
-        : pool(std::move(given)),
-          slot(device, kQueue, pool, kPlace),
-          registered(io, slot.Register()) {}
+    Pooled(const bedrock::FileDescriptor &device, PayloadPool given,
+           SlotOwner &owner)
+        : pool(std::move(given)), slot(device, kQueue, pool, kPlace, owner) {}
 
     PayloadPool pool;
     RingSlot slot;
-    co::Request<absl::Status> registered;
   };
 
   absl_nullable std::unique_ptr<Pooled> pooled_;
@@ -218,7 +233,7 @@ TEST_F(PooledRingSlotTest, RegisterGivesTheKernelItsPlaceAndNoPayload) {
 // No proof tried: see above.
 TEST_F(PooledRingSlotTest, APayloadAndItsReplyAreInTheBufferOfTheRequest) {
   queue_.SendFromPool(FUSE_LOOKUP, kUnique, "name", kOffset);
-  ASSERT_THAT(pooled_->registered.result(), Optional(IsOk()));
+  ASSERT_THAT(keeper_.fetched(), ElementsAre(IsOk()));
   EXPECT_THAT(pooled_->slot.pages(), Eq(std::nullopt));
   EXPECT_THAT(std::string_view(pooled_->slot.payload().data(),
                                pooled_->slot.payload().size()),
@@ -236,7 +251,7 @@ TEST_F(PooledRingSlotTest, AReadIntoPagesHasNoBuffer) {
   queue_.SendPages(FUSE_READ,
                    {reinterpret_cast<const char *>(&read), sizeof(read)},
                    /*size=*/0, /*offset=*/0);
-  ASSERT_THAT(pooled_->registered.result(), Optional(IsOk()));
+  ASSERT_THAT(keeper_.fetched(), ElementsAre(IsOk()));
   EXPECT_THAT(pooled_->slot.payload(), IsEmpty());
   EXPECT_THAT(pooled_->slot.reply_payload(), IsEmpty());
   EXPECT_THAT(pooled_->slot.pages(), Optional(PagesOf(read.size)));
@@ -246,7 +261,7 @@ TEST_F(PooledRingSlotTest, AReadIntoPagesHasNoBuffer) {
 TEST_F(PooledRingSlotTest, AWriteFromPagesHasABufferForItsReply) {
   constexpr uint32_t kSize = 100;
   queue_.SendPages(FUSE_WRITE, "", kSize, kOffset);
-  ASSERT_THAT(pooled_->registered.result(), Optional(IsOk()));
+  ASSERT_THAT(keeper_.fetched(), ElementsAre(IsOk()));
   EXPECT_THAT(pooled_->slot.payload(), IsEmpty());
   EXPECT_THAT(pooled_->slot.reply_payload().data(),
               Eq(&queue_.pool()[kOffset]));
@@ -279,7 +294,7 @@ class ReadlinkServer final : public RequestServer {
 
 TEST_F(RingSlotTest, ServeRepliesToEachRequestUntilTheConnectionEnds) {
   ReadlinkServer server;
-  co::Request<absl::Status> serving(queue_, slot_.Serve(server));
+  ServingSlot serving(queue_, device_, kQueue, kPayloadSize, server);
   serving.Start();
   EXPECT_THAT(queue_.entry().cmd_op, Eq(FUSE_IO_URING_CMD_REGISTER));
 
@@ -326,27 +341,58 @@ class WaitingServer final : public RequestServer {
 
 TEST_F(RingSlotTest, AnInterruptEndsItsRequestAloneWithEintr) {
   WaitingServer server;
-  co::Request<absl::Status> serving(queue_, slot_.Serve(server));
+  ServingSlot serving(queue_, device_, kQueue, kPayloadSize, server);
   serving.Start();
   queue_.Send(FUSE_LOOKUP, kUnique, "", "name");
-  slot_.Interrupt(kUnique + 1);
+  serving.slot().Interrupt(kUnique + 1);
   queue_.inbox().FinishAnswered();
   EXPECT_THAT(queue_.entry().cmd_op, Eq(FUSE_IO_URING_CMD_REGISTER));
 
-  slot_.Interrupt(kUnique);
+  serving.slot().Interrupt(kUnique);
   queue_.inbox().FinishAnswered();
+  serving.Answer();
   EXPECT_THAT(queue_.entry().cmd_op, Eq(FUSE_IO_URING_CMD_COMMIT_AND_FETCH));
   EXPECT_THAT(queue_.reply_header().unique, Eq(kUnique));
   EXPECT_THAT(queue_.reply_header().error, Eq(-EINTR));
 
   // It comes too late, and the next request is not cancelled.
-  slot_.Interrupt(kUnique);
+  serving.slot().Interrupt(kUnique);
   queue_.Send(FUSE_LOOKUP, kUnique + 1, "", "name");
   server.GoOn();
   queue_.inbox().FinishAnswered();
+  serving.Answer();
   EXPECT_THAT(queue_.reply_header().unique, Eq(kUnique + 1));
   EXPECT_THAT(queue_.reply_header().error, Eq(0));
   queue_.Fail(ENOTCONN);
+}
+
+// As where a request waits on a list before its coroutine starts.
+// No proof tried: it starts a coroutine, and crux-llvm runs none.
+TEST_F(RingSlotTest, AnInterruptBeforeStartEndsItsRequestAlone) {
+  WaitingServer server;
+  slot_.Fetch(queue_);
+  queue_.Send(FUSE_LOOKUP, kUnique, "", "name");
+  ASSERT_THAT(keeper_.fetched(), ElementsAre(IsOk()));
+  slot_.Interrupt(kUnique);
+  EXPECT_FALSE(slot_.TakeReply());
+  slot_.Start(queue_, server);
+  EXPECT_TRUE(slot_.TakeReply());
+  EXPECT_THAT(queue_.reply_header().error, Eq(-EINTR));
+  // Once for each request.
+  EXPECT_FALSE(slot_.TakeReply());
+  // Ends it if the interrupt was lost.
+  server.GoOn();
+  queue_.inbox().FinishAnswered();
+
+  WaitingServer next_server;
+  slot_.Fetch(queue_);
+  queue_.Send(FUSE_LOOKUP, kUnique + 1, "", "name");
+  slot_.Start(queue_, next_server);
+  EXPECT_FALSE(slot_.TakeReply());
+  next_server.GoOn();
+  queue_.inbox().FinishAnswered();
+  EXPECT_TRUE(slot_.TakeReply());
+  EXPECT_THAT(queue_.reply_header().error, Eq(0));
 }
 
 // Where the number lies is proved as ring_slot.cc compiles (static_assert).
@@ -354,18 +400,20 @@ TEST_F(RingSlotTest, AnInterruptEndsItsRequestAloneWithEintr) {
 // to prove a coroutine with an Io, which nothing here uses yet.
 TEST_F(RingSlotTest, HasARequestFromBeforeServeSeesItUntilTheNext) {
   WaitingServer server;
-  co::Request<absl::Status> serving(queue_, slot_.Serve(server));
+  ServingSlot serving(queue_, device_, kQueue, kPayloadSize, server);
   serving.Start();
-  EXPECT_FALSE(slot_.Has(kUnique));
+  RingSlot &slot = serving.slot();
+  EXPECT_FALSE(slot.Has(kUnique));
   queue_.Send(FUSE_LOOKUP, kUnique, "", "name");
-  EXPECT_TRUE(slot_.Has(kUnique));
-  EXPECT_FALSE(slot_.Has(kUnique + 1));
+  EXPECT_TRUE(slot.Has(kUnique));
+  EXPECT_FALSE(slot.Has(kUnique + 1));
   server.GoOn();
   queue_.inbox().FinishAnswered();
+  serving.Answer();
   // The reply is on its way.
-  EXPECT_TRUE(slot_.Has(kUnique));
+  EXPECT_TRUE(slot.Has(kUnique));
   queue_.Send(FUSE_LOOKUP, kUnique + 1, "", "name");
-  EXPECT_FALSE(slot_.Has(kUnique));
+  EXPECT_FALSE(slot.Has(kUnique));
   queue_.Fail(ENOTCONN);
 }
 
@@ -394,9 +442,8 @@ TEST_F(RingSlotTest, ANumberOfOursIsNoneOfTheKernels) {
 TEST_F(RingSlotTest, WithoutARingThereIsNoCommand) {
   co::FakeIo calls;
   calls.FinishAtOnce();
-  co::Request<absl::Status> request(calls, slot_.Register());
-  request.Start();
-  EXPECT_THAT(request.result(), EndedWith(EOPNOTSUPP));
+  slot_.Fetch(calls);
+  EXPECT_THAT(keeper_.fetched(), ElementsAre(Errno(EOPNOTSUPP)));
 }
 
 }  // namespace

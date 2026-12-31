@@ -2,8 +2,11 @@
 #ifndef FUSEWIRE_RING_SLOT_H_
 #define FUSEWIRE_RING_SLOT_H_
 
+// include-cleaner attributes struct iovec to this header, not <sys/uio.h>.
+#include <bits/types/struct_iovec.h>
 #include <linux/fuse.h>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -18,6 +21,7 @@
 #include "fusewire/fuse_wire.h"
 #include "fusewire/payload_pool.h"
 #include "ringwork/co.h"
+#include "ringwork/io.h"
 #include "ringwork/registered_buffer.h"
 
 namespace fusewire {
@@ -46,10 +50,22 @@ class SlotServer {
   // co::Shielded. Linux v6.18 says nothing of a signal from before the request
   // is sent, so a program may still wait for the whole of it.
   virtual co::Co<absl::StatusOr<size_t>> Serve(RingSlot &slot) = 0;
+};
 
-  // A coroutine of Serve has ended, and its reply is not sent yet. On its
-  // thread, which this must not block.
-  virtual void Served() {}
+// Whom a slot tells what happens to it. It is called on the slot's thread,
+// which it must not block.
+class SlotOwner {
+ public:
+  SlotOwner() = default;
+  SlotOwner(const SlotOwner &) = delete;
+  SlotOwner &operator=(const SlotOwner &) = delete;
+  SlotOwner(SlotOwner &&) = delete;
+  SlotOwner &operator=(SlotOwner &&) = delete;
+  virtual ~SlotOwner();
+
+  // A request is in `slot`; or, on an error, the slot has ended (ENOTCONN,
+  // ECONNABORTED, ...). From the Io of RingSlot::Fetch, or from Fetch itself.
+  virtual void Fetched(RingSlot &slot, const absl::Status &status) = 0;
 };
 
 // What answers all requests of a connection, also those that come beside the
@@ -99,54 +115,65 @@ class RequestServer : public SlotServer {
 // Memory that the kernel puts one request at a time into and takes its reply
 // from: an entry of FUSE over io_uring (fs/fuse/dev_uring.c, Linux v6.18).
 //
-//   absl::Status ended = co_await slot.Serve(server);
+//   slot.Fetch(ring);           // Then owner.Fetched(slot, status).
+//   slot.Start(ring, server);   // If it is OK.
+//   if (slot.TakeReply()) ...   // Now, or once `ring` has run: Fetch again.
 //
-// The kernel writes to it while one of the two coroutines waits for it, and
-// io_uring cannot cancel that: it ends with a request, or with ENOTCONN or
-// ECONNABORTED once the connection has ended. One that starts in a scope that
-// is cancelled already gives ECANCELED, and the kernel sees no command.
+// The kernel writes to it between Fetch and Fetched, and io_uring cannot cancel
+// that: it ends with a request, or with ENOTCONN or ECONNABORTED once the
+// connection has ended.
 class RingSlot {
  public:
   // For the kernel's queue `queue`, which is that of the CPU of this number.
   // `device` is the FUSE device and outlives this. The kernel refuses a
   // `payload_size` below the largest request or reply of the connection.
+  // `owner` outlives this.
   RingSlot(const bedrock::FileDescriptor &device, uint16_t queue,
-           size_t payload_size);
+           size_t payload_size, SlotOwner &owner);
   // The same for a queue that has `pool` (PayloadPool::GiveTo), which outlives
   // this. For zero copy the kernel puts the pages of a request at `place` of
   // the table of buffers of the ring that this is registered with. No other
   // slot of the ring has that place, and the table is larger.
   RingSlot(const bedrock::FileDescriptor &device, uint16_t queue,
-           PayloadPool &pool, uint16_t place);
+           PayloadPool &pool, uint16_t place, SlotOwner &owner);
   RingSlot(const RingSlot &) = delete;
   RingSlot &operator=(const RingSlot &) = delete;
   RingSlot(RingSlot &&) = delete;
   RingSlot &operator=(RingSlot &&) = delete;
   ~RingSlot() = default;
 
-  // Gives this to the kernel, once, and waits for the first request. EAGAIN
-  // before the reply to FUSE_INIT has granted FUSE_OVER_IO_URING, and ENOMEM
-  // when there was no memory for the payload.
-  co::Co<absl::Status> Register();
+  // The first time, gives this to the kernel, which waits for the first
+  // request: EAGAIN before the reply to FUSE_INIT has granted
+  // FUSE_OVER_IO_URING. Later, after TakeReply, sends the reply and asks for
+  // the next request. The kernel fails the call of a program with EIO or EINVAL
+  // when it cannot use a reply, and says nothing here. owner.Fetched says how
+  // it ended, from `io` or before this returns. ENOMEM when there was no memory
+  // for the payload, and then the kernel sees no command. `io` outlives the
+  // command.
+  void Fetch(co::Io &io);
 
-  // Registers this, and for as long as the connection lasts has `server` serve
-  // each request, one after the other, and sends its replies. The kernel fails
-  // the call of a program with EIO or EINVAL when it cannot use a reply, and
-  // says nothing here. It answers a FUSE_NOTIFY_REPLY itself, which only a
-  // TakeWaitingRequest asks for. Returns how the last command ended. `server`
-  // and this outlive the co::Request that runs it.
-  co::Co<absl::Status> Serve(SlotServer &server);
+  // Has `server` answer the request that is here, with a coroutine of its own
+  // on `io`. A FUSE_NOTIFY_REPLY, which only a TakeWaitingRequest asks for, is
+  // answered without the server. Once for each request. `io` and `server`
+  // outlive the coroutine.
+  void Start(co::Io &io, SlotServer &server);
 
-  // Cancels the server's coroutine if Serve waits for one that answers the
-  // request `unique`, and otherwise does nothing. On the thread of Serve, and
-  // not from a coroutine.
+  // False until Start has been called and the server's coroutine has ended.
+  // Then makes the header of the reply, which the next Fetch sends, and returns
+  // true, once for each request. Not from a coroutine.
+  bool TakeReply();
+
+  // Cancels the server's coroutine for the request `unique`, or has it start
+  // cancelled if Start has not been called. It does nothing for another
+  // request, or once TakeReply was true. On the thread of the slot, and not
+  // from a coroutine.
   void Interrupt(uint64_t unique);
   // Whether the kernel has put the request `unique` here, and no other since:
-  // it may be answered already, or on its way to Serve. From any thread. The
+  // it may be answered already, or on its way to Fetched. From any thread. The
   // kernel sends the interrupt of a request only once it is here
   // (fs/fuse/dev_uring.c:fuse_uring_prepare_send, Linux v6.18).
   bool Has(uint64_t unique) const;
-  // This and what follows only once Register has given a request.
+  // This and what follows only once Fetched has given a request.
   //
   // The request, until its reply. The parts that /dev/fuse gives as one message
   // are apart here.
@@ -178,15 +205,34 @@ class RingSlot {
   std::optional<co::syscalls::RegisteredBuffer> pages() const;
 
  private:
+  // Writes the entry of the command that Fetch submits. It may be called more
+  // than once for one command, and writes the same each time.
+  struct Prepare {
+    void operator()(co::RingEntry &entry) const { slot.PrepareEntry(entry); }
+    RingSlot &slot;
+  };
+  // Takes its answer.
+  struct Finish {
+    void operator()(int result) const { slot.Finished(result); }
+    RingSlot &slot;
+  };
+
+  void PrepareEntry(co::RingEntry &entry);
+  void Finished(int result);
   // Makes the header of the reply that the server answered, or of its failure.
   void PutReplyHeader(const absl::StatusOr<size_t> &size);
   // Makes the header of a reply with the first `size` bytes of
   // `reply_payload()` and with `error`, 0 or a negative errno.
   void PutReplyHeader(int error, size_t size);
-  // Has `entry` send the reply and wait for the next request.
-  void PrepareCommit(co::RingEntry &entry) const;
   // Takes in the request that the kernel has written.
   void TakeRequest();
+  // The coroutine that answers a request.
+  struct Serving {
+    Serving(co::Io &io, SlotServer &server, RingSlot &slot)
+        : request(io, server.Serve(slot)) {}
+
+    co::Request<absl::StatusOr<size_t>> request;
+  };
   // Whether the kernel has not copied the data of the request.
   bool zero_copy() const {
     return (buffers_->ring_ent_in_out.flags & FUSE_URING_ENT_ZERO_COPY) != 0;
@@ -197,20 +243,32 @@ class RingSlot {
   // The kernel copies these through the page tables, so a fork takes nothing
   // from them (fs/fuse/dev_uring.c:copy_header_to_ring, Linux v6.18 and v7.3).
   const std::unique_ptr<fuse_uring_req_header> buffers_;
-  // Its size is of address space, and memory comes with its use. Register
-  // returns the failure to make it. None with a pool.
+  // Its size is of address space, and memory comes with its use. Fetch gives
+  // the failure to make it. None with a pool.
   absl::StatusOr<bedrock::UnforkedMemory> own_payload_;
   PayloadPool *absl_nullable pool_ = nullptr;
   uint16_t place_ = 0;
   // The memory for the payloads of the request and its reply.
   std::span<char> payload_;
   fuse_in_header header_ = {};
+  // Those of the registration, which the kernel reads when the entry is
+  // submitted.
+  std::array<iovec, 2> registration_ = {};
+  SlotOwner &owner_;
+  Prepare prepare_{*this};
+  Finish finish_{*this};
+  // Whether the kernel has this.
+  bool registered_ = false;
+  // The command that is in flight. Made anew for each: an Io takes one once.
+  std::optional<co::FunctionOperation> command_;
   // What the last Decode made.
   std::optional<absl::StatusOr<dcfs::DecodedRequest>> decoded_;
-  // Of the request that Serve has the server answer. Empty between requests.
-  std::optional<co::CancelSource> serving_;
+  // Whether a request is here whose reply is not made.
+  bool unanswered_ = false;
   // Whether that request was interrupted.
   bool interrupted_ = false;
+  // Its coroutine, from Start until TakeReply. Last: it uses the rest.
+  std::optional<Serving> serving_;
 };
 
 // Has a free slot of the caller's CPU take a request that waits because it

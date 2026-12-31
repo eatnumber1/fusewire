@@ -39,6 +39,7 @@
 #include "bedrock/testonly/assert_ok_and_assign.h"
 #include "fusewire/fuse_wire.h"
 #include "fusewire/ring_slot.h"
+#include "fusewire/testonly/serving_slot.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "ringwork/co.h"
@@ -261,9 +262,11 @@ TEST_F(DeviceMessagesTest, ARequestThatIsCancelledAsItWaitsIsServed) {
   co::Request<absl::Status> reader(io_, messages_.Serve(0));
   reader.Start();
   AfterForgets in_order(server_, messages_, 1);
-  RingSlot slot(device_, 0, kPayloadSize);
   co::FakeIo other;
-  co::Request<absl::StatusOr<size_t>> request(other, in_order.Serve(slot));
+  // Never started: only a slot for in_order to be asked about.
+  ServingSlot slot(other, device_, 0, kPayloadSize, in_order);
+  co::Request<absl::StatusOr<size_t>> request(other,
+                                              in_order.Serve(slot.slot()));
   request.Start();
   EXPECT_THAT(server_.requests, Eq(0));
   request.Cancel();
