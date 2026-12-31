@@ -41,6 +41,7 @@
 #include "fusewire/file_system_server.h"
 #include "fusewire/fuse_wire.h"
 #include "fusewire/node_ref.h"
+#include "fusewire/own_file.h"
 #include "fusewire/put_whole.h"
 #include "fusewire/replies.h"
 #include "fusewire/ring_slot.h"
@@ -945,8 +946,8 @@ TEST_F(FileSystemTest, ANameThatDoesNotExistHoldsNothing) {
   EXPECT_THAT(StatErrno(0), Eq(ESTALE));
 }
 
-// No proof tried: the proofs have no stand-ins for what the server is made of,
-// ringwork and Abseil.
+// No proof: not tried, as the proofs have no stand-ins for what the server is
+// made of, ringwork and Abseil.
 TEST_F(FileSystemTest, AnEntryMayBeOfEachTypeThatLinuxHas) {
   constexpr std::array<mode_t, 7> kTypes = {S_IFREG, S_IFDIR, S_IFLNK, S_IFCHR,
                                             S_IFBLK, S_IFIFO, S_IFSOCK};
@@ -968,6 +969,34 @@ TEST_F(FileSystemTest, AReplyThatItsRoomIsTooSmallForIsRefused) {
   answer.Start();
   EXPECT_THAT(answer.result(), Optional(ResultOf(ErrnoOf, Eq(EIO))));
 }
+
+// The server's own file has this number, so no entry of a file system may.
+class ReservedNumberTest : public FileSystemTest,
+                           public ::testing::WithParamInterface<uint32_t> {};
+
+// No proof tried: the proofs have no stand-ins for what the server is made of.
+// NOLINTNEXTLINE(misc-override-with-different-visibility): gtest macro code
+TEST_P(ReservedNumberTest, AnEntryWithItIsRefused) {
+  files_.gives = OwnFile::kNode;
+  files_.names = {"n"};
+  switch (GetParam()) {
+    case FUSE_LOOKUP:
+      Send(FUSE_LOOKUP, "", Name("n"));
+      break;
+    case FUSE_CREATE:
+      Send(FUSE_CREATE, Raw(fuse_create_in{}), Name("n"));
+      break;
+    default:
+      Send(FUSE_READDIRPLUS, ReadHeader(first_file_, kPayloadSize), "");
+  }
+  EXPECT_THAT(Error(), Eq(EIO));
+  EXPECT_THAT(StatErrno(OwnFile::kNode), Eq(ESTALE));
+}
+
+// NOLINTNEXTLINE(modernize-type-traits): gtest macro code
+INSTANTIATE_TEST_SUITE_P(Ways, ReservedNumberTest,
+                         ::testing::Values(FUSE_LOOKUP, FUSE_CREATE,
+                                           FUSE_READDIRPLUS));
 
 // The kernel gives each of them up without a forget.
 TEST_F(FileSystemTest, AnEntryThatTheKernelRefusesIsNotKept) {

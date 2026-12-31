@@ -53,7 +53,8 @@ class SlotServer {
 };
 
 // What answers all requests of a connection, also those that come beside the
-// slots.
+// slots. No node of it may have the number OwnFile::kNode (own_file.h), the
+// largest of all: the server's own file has it.
 class RequestServer : public SlotServer {
  public:
   // Declared again so that a call of it can't lead to AfterForgets, which is
@@ -145,9 +146,6 @@ class RingSlot {
   // kernel sends the interrupt of a request only once it is here
   // (fs/fuse/dev_uring.c:fuse_uring_prepare_send, Linux v6.18).
   bool Has(uint64_t unique) const;
-  // Whether Serve waits for the server's coroutine. On the thread of Serve.
-  bool serving() const { return serving_.has_value(); }
-
   // This and what follows only once Register has given a request.
   //
   // The request, until its reply. The parts that /dev/fuse gives as one message

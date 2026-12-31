@@ -2,6 +2,7 @@
 #include "fusewire/connection.h"
 
 #include <fcntl.h>
+#include <linux/mount.h>
 #include <linux/stat.h>
 #include <sys/sysmacros.h>
 #include <sys/types.h>
@@ -23,10 +24,12 @@
 #include "bedrock/blocking_pool.h"
 #include "bedrock/fd.h"
 #include "bedrock/status.h"
+#include "bedrock/syscalls.h"
 #include "fusewire/connection_end.h"
 #include "fusewire/fuse_wire.h"
 #include "fusewire/init_answer.h"
 #include "fusewire/init_choice.h"
+#include "fusewire/own_file.h"
 #include "fusewire/ring_server.h"
 #include "fusewire/ring_slot.h"
 #include "fusewire/ring_threads.h"
@@ -55,11 +58,25 @@ absl::StatusOr<absl_nonnull std::unique_ptr<Connection>> Connection::Start(
                    ConnectionAbort::Open(root.stx_dev_minor));
   // From here on its destructor ends the connection.
   auto connection = absl::WrapUnique(new Connection(std::move(abort)));
+  // For the own file, which is made through it and not at the mountpoint: a
+  // walk holds the mount that it goes through, so a program that unmounts
+  // meanwhile would get EBUSY. Taken before the kernel has the answer to INIT,
+  // so that no program that waits for the mount to answer can have unmounted it
+  // yet.
+  absl::StatusOr<bedrock::FileDescriptor> copy = bedrock::syscalls::open_tree(
+      bedrock::DirFd::Cwd(), mountpoint, OPEN_TREE_CLONE);
   ASSIGN_OR_RETURN(PayloadSize payload, AnswerInit(device, choose));
   dev_t mount = makedev(root.stx_dev_major, root.stx_dev_minor);
   connection->threads_.emplace(device, mount, payload, server, pool,
                                connection->on_failure_);
   RETURN_IF_ERROR(StartHere(*connection->threads_));
+  // Last, and nothing waits for it: programs may fill the queues before the
+  // file is there, which only it could then empty.
+  absl::Status started = copy.status();
+  if (started.ok()) {
+    started = connection->threads_->MakeOwnFile(*std::move(copy));
+  }
+  OwnFile::LogWithout(started);
   return connection;
 }
 

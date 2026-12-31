@@ -38,6 +38,7 @@
 #include "bedrock/unforked_memory.h"
 #include "fusewire/fuse_device.h"
 #include "fusewire/fuse_wire.h"
+#include "fusewire/own_file.h"
 #include "fusewire/ring_slot.h"
 #include "ringwork/co.h"
 #include "ringwork/event.h"
@@ -102,6 +103,22 @@ void Refuse(const bedrock::FileDescriptor &device,
       iovec{.iov_base = reply.data(), .iov_len = reply.size()}};
   bedrock::LogIfFailed(dcfs::WriteFuseDevice(device, parts),
                        "the answer to a request of /dev/fuse");
+}
+
+// Moves the forgets of `lot`, at most kForgetsInOneGo, that are the server's
+// to the front, and gives those. The server's own node is not the file
+// system's: the kernel forgets it only when the watch that holds it could not
+// be made. Here and not where the message is read, so that a thread does no
+// more for a long one before others get a turn.
+std::span<const dcfs::ForgetOne> WithoutOwnNode(
+    std::span<dcfs::ForgetOne> lot) {
+  size_t kept = 0;
+  // A round for each that there may be, not that there are: of the latter
+  // bounded_work_test finds no maximum.
+  for (size_t i = 0; i < kForgetsInOneGo; ++i) {
+    if (i < lot.size() && lot[i].nodeid != OwnFile::kNode) lot[kept++] = lot[i];
+  }
+  return lot.first(kept);
 }
 
 }  // namespace
@@ -200,15 +217,16 @@ co::Co<absl::StatusOr<bool>> DeviceMessages::ServeOne(Thread &thread,
       Read(thread);
   if (!read.ok()) co_return read.status();
   if (!read->has_value()) co_return false;
-  std::span<const dcfs::ForgetOne> forgets = **read;
+  std::span<dcfs::ForgetOne> forgets = **read;
   // One that has no forgets counts too.
   if (forgets.empty()) ++served;
   while (true) {
     auto lot =
         forgets.first(std::min(forgets.size(), kForgetsInOneGo - served));
-    if (!lot.empty()) {
+    auto for_server = WithoutOwnNode(lot);
+    if (!for_server.empty()) {
       // Shielded, as below.
-      absl::Status told = co_await co::Shielded(server_.Forget(lot));
+      absl::Status told = co_await co::Shielded(server_.Forget(for_server));
       bedrock::LogIfFailed(told, "what follows a forget");
     }
     served += lot.size();

@@ -49,14 +49,21 @@ explains TLA+ in five minutes, has the rule that runs TLC.
 
 `EveryRequestAnswered` failed in three ways. In each a request waited in the
 kernel although a slot was free, and stayed there until another was answered.
-That is for ever if the other waits for it, as a lock does for the unlock.
-`OwnRequests::Ask` mends them, and a test holds each:
+That is for ever if the other waits for it, as a lock does for the unlock. The
+server's own file (`OwnFile`) mends the first two, and `OwnRequests::Ask` the
+third, and all where there is no such file. A test holds each:
 
 - `ring_none_served`: **no slot serves a request when `AddFreeSlots` looks.**
   This was not known before. A thread adds a slot, and in the same `RunOnce` the
-  requests that were served finish. So no node is left to ask with.
-- `ring_directories`: every request that is served is about a directory.
+  requests that were served finish. So no node of theirs was left to ask with.
+- `ring_without_file`: every request that is served is about a directory, and
+  the server has no file of its own.
 - `ring_other_cpu`: the thread does not run on the CPU of the queue.
+
+The file may come only while requests wait, and `ustat` may be refused until
+then. `ring_file_comes_later` shows that all are answered once it is there, as
+its thread tells each lane. The mistake `tell no thread of the file` shows that
+this is needed.
 
 Where `OwnRequests::Ask` has no effect, a request still waits so: the test
 `ring_gap_cpu_not_allowed` holds one such case, a CPU that the process may not
@@ -126,6 +133,9 @@ them.
   at most. An interrupt has them only where no request blocks. With calls it has
   one program, whose request blocks or waits for the signal: with two, TLC went
   through 25 million states, found nothing, and did not finish.
+- The lookup of the server's own file, which may wait for a slot itself. In the
+  model the file comes at any time. If its lookup never gets a slot and `ustat`
+  is refused, requests wait as in the gap above.
 - The start: `ring_server` begins when the kernel has the first slots of each
   queue. Nor a ring that fails, whose slots are leaked.
 - **The limit on the slots of a queue for zero copy**, 4095 where a buffer has 1
@@ -146,7 +156,7 @@ them.
 - An interrupt and the end of a connection in one run, and a refused slot
   together with either.
 - The end of a connection with two lanes while one of them asks for a request of
-  its own. `ring_late_directories` has it with one lane.
+  its own. `ring_late_without_file` has it with one lane.
 - Background requests, which the kernel holds back by a limit of its own, open
   files, and a number that the file system gives to a second node.
 - In `uring_end`: background requests, which have one reference and whose

@@ -90,7 +90,8 @@ broken_model(
     )
     for config, timeout, resources in [
         # More than 7 million states, though no lane asks for a request of its
-        # own (MayUseCpu). ring_late_directories_test has an end while one does.
+        # own (MayUseCpu). ring_late_without_file_test has an end
+        # while one does.
         ("ring_end", "eternal", "largest"),
         ("ring_failure", "long", "default"),
         ("ring_interrupt", "long", "default"),
@@ -99,6 +100,12 @@ broken_model(
         ("ring_work", "long", "default"),
     ]
 ]
+
+# The server gets its own file only while it serves, and ustat is refused.
+FILE_LATER = {
+    "AskWorks = TRUE": "AskWorks = FALSE",
+    'File = "there"': 'File = "later"',
+}
 
 # An end while a request that comes has the forgets served first, and one while
 # the lane asks for a request of its own.
@@ -114,8 +121,9 @@ broken_model(
         spec = "MCring_server.tla",
     )
     for case, change in {
-        "directories": {"Regular = {r1, r2}": "Regular = {}"},
+        "file_comes_later": FILE_LATER,
         "forgets_first": {"ForgetsFirst = FALSE": "ForgetsFirst = TRUE"},
+        "without_file": {'File = "there"': 'File = "never"'},
     }.items()
 ]
 
@@ -162,11 +170,26 @@ broken_model(
         spec = "MCring_server.tla",
     )
     for case, change in {
-        "directories": {"Regular = {r1, r2, r3}": "Regular = {}"},
+        "file_comes_later": FILE_LATER,
         "none_served": {"WaitForLast": "SecondWaitsForLast"},
         "other_cpu": {"OwnCpu = TRUE": "OwnCpu = FALSE"},
+        "without_file": {'File = "there"': 'File = "never"'},
     }.items()
 ]
+
+broken_model(
+    name = "ring_tell_no_thread_of_the_file_test",
+    size = "large",
+    timeout = "long",
+    srcs = ["ring_server.tla"],
+    change = FILE_LATER | {
+        'Mistake = "none"': 'Mistake = "tell no thread of the file"',
+    },
+    config = "ring_slots.cfg",
+    resources = "default",
+    spec = "MCring_server.tla",
+    violation = TEMPORAL,
+)
 
 # A fault that the code has: a request that waits though a slot is free. Whoever
 # mends it changes the model with the code, and this test to one that holds.

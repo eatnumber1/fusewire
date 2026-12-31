@@ -45,6 +45,10 @@ class Connection {
   // threads at once, and `pool` carries out what a ring cannot (RingServer).
   // They and `device` outlive the connection.
   //
+  // Around when it returns, `server` may get requests about the root that no
+  // program sent: a process looks a name up there (OwnFile), through a copy of
+  // the mount, so that this makes no unmount get EBUSY. Nothing waits for it.
+  //
   // After an error the connection has ended, or ends when `device` is closed.
   static absl::StatusOr<absl_nonnull std::unique_ptr<Connection>> Start(
       const bedrock::FileDescriptor &device, const std::string &mountpoint,
