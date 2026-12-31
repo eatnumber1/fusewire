@@ -37,6 +37,7 @@ explains TLA+ in five minutes, has the rule that runs TLC.
 | `EnoughSlots` | The slots do not grow without end |
 | `ListsAgree` | The lists have the requests that the slots say |
 | `StartedStays` | A request that has started never changes its thread |
+| `NoStaleInterrupt` | No interrupt is left once its request is answered, so none reaches the next one |
 | `Served` | A request ends or gets into a call of its own, also when no call ever returns |
 | `DeviceRead` | Each message of `/dev/fuse` is read, also when no call ever returns |
 

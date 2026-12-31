@@ -439,7 +439,9 @@ Commit(t) ==
                                 /\ slot'[s].st # "answered"}
          names == {slot[s].item : s \in now}
      IN /\ cut' = cut \ now
-        /\ dev' = (dev \ names)
+        /\ dev' = IF Mistake = "keep the interrupt of an answered request"
+                  THEN dev
+                  ELSE (dev \ names)
                     \cup (IF dev \cap names # {} THEN {Forget} ELSE {})
   /\ poll' = [poll EXCEPT ![t] =
        IF pc'[t] = "wait" /\ @ = "off" /\ Polls /\ ~known
@@ -501,6 +503,8 @@ InCall(p) == \E s \in Slots : slot[s].item = p
                   \/ slot[s].st = "serving" /\ pc[slot[s].at] = "call"
                   \/ slot[s].st = "waiting" /\ s \notin cut
 Waits(p) == p \in sent /\ ~InCall(p)
+\* No interrupt outlives its request: it would end the program's next one.
+NoStaleInterrupt == dev \cap Programs \subseteq sent
 \* Each message is read, and what it interrupts ends, also when no call returns.
 DeviceRead == dev # {} ~> dev = {}
 IsWaiting(p) == \E s \in Slots : slot[s].item = p /\ slot[s].st = "waiting"
