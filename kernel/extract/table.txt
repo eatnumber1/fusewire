@@ -378,6 +378,16 @@
 #   copied by its bytes and then read as something else.
 # So is that no array is indexed beyond its end, and that a file whose
 # private_data is read as a fuse_dev is one of /dev/fuse.
+#   RELEASES end FILE:FUNC | at most once, by atomic FR_FINISHED
+#   RELEASES end FILE:FUNC | at most once; never when it fails
+#   RELEASES end FILE:FUNC | at most once; may run when it returns an error
+# whether the `end` of a request's arguments runs at most once, and never when
+# sending them failed (end_once.h). The first is the function that calls `end`,
+# after an atomic test_and_set_bit of FR_FINISHED, which nothing clears. The
+# others send the arguments that they are given, and nothing in fs/fuse gives
+# one of the third kind arguments with an `end`. Each path of each function that
+# has a request or its arguments is followed for that, and what end_once.md says
+# is taken for granted.
 #   RELEASES op VALUE NAME | derived=D
 # one row for each enumerator of `enum fuse_opcode` in that kernel's own
 # include/uapi/linux/fuse.h (read from the AST, not from dcfs's header), in the
@@ -414,6 +424,26 @@ releases 7.4
 6.18- awaits fs/fuse/dev_uring.c:fuse_uring_add_to_pq | reply=yes,no
 6.18- awaits fs/fuse/dev_uring.c:fuse_uring_prepare_send | reply=yes,no
 6.18- counted fs/fuse/file.c:fuse_file_put | count=fuse_file.count | held in=fuse_io_args.ff
+6.18-7.1.13 end fs/fuse/dev.c:__fuse_simple_request | at most once; may run when it returns an error
+7.2- end fs/fuse/dev.c:fuse_chan_send | at most once; may run when it returns an error
+7.2- end fs/fuse/dev.c:fuse_chan_send_bg | at most once; never when it fails
+7.2- end fs/fuse/dev.c:fuse_chan_send_notify_reply | at most once; never when it fails
+6.18- end fs/fuse/dev.c:fuse_request_end | at most once, by atomic FR_FINISHED
+6.18-7.1.13 end fs/fuse/dev.c:fuse_simple_background | at most once; never when it fails
+6.18-7.1.13 end fs/fuse/dev.c:fuse_simple_notify_reply | at most once; never when it fails
+7.2- end fs/fuse/req.c:__fuse_simple_request | at most once; may run when it returns an error
+7.2- end fs/fuse/req.c:fuse_simple_background | at most once; never when it fails
+7.2- end fs/fuse/req.c:fuse_simple_notify_reply | at most once; never when it fails
+6.18-7.1.13 end fs/fuse/dev.c:__fuse_simple_request | at most once; may run when it returns an error
+7.2- end fs/fuse/dev.c:fuse_chan_send | at most once; may run when it returns an error
+7.2- end fs/fuse/dev.c:fuse_chan_send_bg | at most once; never when it fails
+7.2- end fs/fuse/dev.c:fuse_chan_send_notify_reply | at most once; never when it fails
+6.18- end fs/fuse/dev.c:fuse_request_end | at most once, by atomic FR_FINISHED
+6.18-7.1.13 end fs/fuse/dev.c:fuse_simple_background | at most once; never when it fails
+6.18-7.1.13 end fs/fuse/dev.c:fuse_simple_notify_reply | at most once; never when it fails
+7.2- end fs/fuse/req.c:__fuse_simple_request | at most once; may run when it returns an error
+7.2- end fs/fuse/req.c:fuse_simple_background | at most once; never when it fails
+7.2- end fs/fuse/req.c:fuse_simple_notify_reply | at most once; never when it fails
 6.18- enosys asked by nobody | FUSE_DESTROY,FUSE_FORGET,FUSE_GETATTR,FUSE_GETLK,FUSE_INIT,FUSE_LOOKUP,FUSE_MKDIR,FUSE_MKNOD,FUSE_NOTIFY_REPLY,FUSE_READ,FUSE_READDIR,FUSE_READDIRPLUS,FUSE_READLINK,FUSE_RELEASE,FUSE_RELEASEDIR,FUSE_RENAME,FUSE_RMDIR,FUSE_SETATTR,FUSE_SETLK,FUSE_SETLKW,FUSE_STATFS,FUSE_SYMLINK,FUSE_UNLINK,FUSE_WRITE | sent again
 6.18-7.1.13 enosys fs/fuse/dev.c:fuse_dev_do_write | `oh.error == -ENOSYS` | after asking `!oh.unique`, `err`, `oh.unique & FUSE_INT_REQ_BIT`, which is `oh.unique & (1ULL << 0)` | then `fc->no_interrupt = 1` | asked by=fs/fuse/dev.c:request_wait_answer
 7.2- enosys fs/fuse/dev.c:fuse_dev_do_write | `oh.error == -ENOSYS` | after asking `!oh.unique`, `err`, `oh.unique & FUSE_INT_REQ_BIT`, which is `oh.unique & (1ULL << 0)` | then `fch->no_interrupt = 1` | asked by=fs/fuse/dev.c:request_wait_answer

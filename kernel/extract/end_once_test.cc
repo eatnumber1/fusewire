@@ -1,0 +1,3672 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+//
+// Whether a request's `end` runs at most once, and never when sending it
+// failed (end_once.h), on a small fs/fuse with the shapes of the kernels' own,
+// and on one change of it at a time that breaks what is to be shown.
+// No proof: what the analysis makes of C has no model to prove against. None
+// tried.
+#include "kernel/extract/end_once.h"
+
+#include <memory>
+#include <span>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "absl/status/statusor.h"
+#include "absl/strings/str_cat.h"
+#include "absl/strings/str_replace.h"
+#include "clang/AST/ASTContext.h"
+#include "clang/Frontend/ASTUnit.h"
+#include "gmock/gmock.h"
+#include "gtest/gtest.h"
+#include "kernel/extract/analysis.h"
+
+namespace dcfs {
+namespace {
+
+using ::testing::Contains;
+using ::testing::HasSubstr;
+using ::testing::IsSupersetOf;
+using ::testing::Not;
+using ::testing::UnorderedElementsAre;
+
+constexpr std::string_view kHeader = R"(
+# 1 "include/linux/kernel.h"
+typedef unsigned long size_t;
+typedef struct { int refs; } refcount_t;
+int ask(void);
+void look(void *p);
+void *memcpy(void *dst, const void *src, size_t n);
+void *memset(void *dst, int c, size_t n);
+void *ERR_PTR(long error);
+long PTR_ERR(const void *ptr);
+_Bool IS_ERR(const void *ptr);
+enum { ___GFP_IO_BIT, ___GFP_ZERO_BIT, ___GFP_NOFAIL_BIT };
+int _printk(const char *fmt, ...);
+void *kmem_cache_alloc_noprof(void *cache, unsigned flags);
+void kmem_cache_free(void *cache, void *p);
+void *kzalloc_noprof(size_t size, unsigned flags);
+void *kmalloc_noprof(size_t size, unsigned flags);
+struct alloc_tag { int x; };
+struct alloc_tag *alloc_tag_save(struct alloc_tag *tag);
+void alloc_tag_restore(struct alloc_tag *tag, struct alloc_tag *old);
+void kfree(const void *p);
+void refcount_set(refcount_t *r, int n);
+void refcount_inc(refcount_t *r);
+_Bool refcount_dec_and_test(refcount_t *r);
+struct list_head { struct list_head *next, *prev; };
+void INIT_LIST_HEAD(struct list_head *list);
+void list_add_tail(struct list_head *one, struct list_head *head);
+void list_move_tail(struct list_head *one, struct list_head *head);
+void rb_erase(void *node, void *root);
+void list_del_init(struct list_head *one);
+_Bool list_empty(const struct list_head *head);
+struct wait_queue_head { int v; };
+void init_waitqueue_head(struct wait_queue_head *wq);
+void wake_up(struct wait_queue_head *wq);
+void set_bit(long nr, volatile unsigned long *addr);
+void clear_bit(long nr, volatile unsigned long *addr);
+_Bool test_and_set_bit(long nr, volatile unsigned long *addr);
+_Bool test_and_clear_bit(long nr, volatile unsigned long *addr);
+void change_bit(long nr, volatile unsigned long *addr);
+void ___set_bit(unsigned long nr, volatile unsigned long *addr);
+void generic___set_bit(unsigned long nr, volatile unsigned long *addr);
+void ___clear_bit(unsigned long nr, volatile unsigned long *addr);
+_Bool ___test_and_set_bit(unsigned long nr, volatile unsigned long *addr);
+_Bool _test_bit(unsigned long nr, const volatile unsigned long *addr);
+_Bool const_test_bit(unsigned long nr, const volatile unsigned long *addr);
+#define bitop(op, nr, addr)                                      \
+  ((__builtin_constant_p(nr) &&                                  \
+    __builtin_constant_p((unsigned long)(addr) != 0UL) &&        \
+    (unsigned long)(addr) != 0UL &&                              \
+    __builtin_constant_p(*(const unsigned long *)(addr)))        \
+       ? generic##op(nr, addr) : op(nr, addr))
+#define __set_bit(nr, addr) bitop(___set_bit, nr, addr)
+#define __clear_bit(nr, addr) ___clear_bit(nr, addr)
+#define __test_and_set_bit(nr, addr) ___test_and_set_bit(nr, addr)
+#define test_bit(nr, addr)                                       \
+  (__builtin_constant_p(nr) ? const_test_bit(nr, addr) : _test_bit(nr, addr))
+#define container_of(ptr, type, member) ({                       \
+  void *__mptr = (void *)(ptr);                                  \
+  ((type *)(__mptr - __builtin_offsetof(type, member)));         \
+})
+#define list_entry(ptr, type, member) container_of(ptr, type, member)
+#define list_first_entry_or_null(ptr, type, member) ({           \
+  struct list_head *head__ = (ptr);                              \
+  struct list_head *pos__ = head__->next;                        \
+  pos__ != head__ ? list_entry(pos__, type, member) : (void *)0; \
+})
+#define WRITE_ONCE(x, val)                                       \
+  do { *(volatile typeof(x) *)&(x) = (val); } while (0)
+struct file { void *private_data; };
+struct file_operations {
+  int (*open)(struct file *);
+  int (*read)(struct file *);
+};
+extern const struct file_operations ext_fops;
+struct io_uring_cmd { unsigned char pdu[32]; };
+#define io_uring_cmd_to_pdu(cmd, pdu_type)                       \
+  ((void)sizeof(pdu_type), ((pdu_type *)&(cmd)->pdu))
+struct iomap_writepage_ctx { void *wb_ctx; };
+#define kzalloc_obj(x, gfp)                                      \
+  ({ struct alloc_tag _t = {};                                   \
+     struct alloc_tag *_old = alloc_tag_save(&_t);               \
+     void *_res = kzalloc_noprof(sizeof(x), (gfp));              \
+     alloc_tag_restore(&_t, _old);                               \
+     (x *)_res; })
+struct fuse_req;
+extern int ext_hdr_var;
+#define TRACE_EVENT(name, params)                   \
+  struct trace_raw_##name { int x; };               \
+  static int trace_var_##name;                      \
+  static void trace_##name params { (void)trace_var_##name; }
+# 1 "fs/fuse/dev.c"
+enum fuse_req_flag {
+  FR_ISREPLY, FR_FORCE, FR_BACKGROUND, FR_WAITING, FR_ABORTED, FR_INTERRUPTED,
+  FR_LOCKED, FR_PENDING, FR_SENT, FR_FINISHED, FR_PRIVATE, FR_ASYNC, FR_URING
+};
+struct fuse_args {
+  unsigned opcode;
+  _Bool force:1;
+  _Bool noreply:1;
+  void (*end)(struct fuse_args *args, int error);
+};
+struct fuse_req {
+  struct list_head list;
+  struct list_head intr_entry;
+  refcount_t count;
+  unsigned long flags;
+  struct { int error; } out;
+  struct wait_queue_head waitq;
+  struct fuse_args *args;
+  struct fuse_chan *chan;
+  struct fuse_ring_queue *ring_queue;
+  void *ring_entry;
+};
+struct fuse_ring_ent {
+  struct list_head list;
+  struct fuse_req *fuse_req;
+};
+struct fuse_uring_pdu {
+  struct fuse_ring_ent *ent;
+};
+void register_filesystem(struct file_system_type *fs);
+void unregister_filesystem(struct file_system_type *fs);
+struct fuse_iqueue;
+struct fuse_iqueue_ops {
+  void (*send_req)(struct fuse_iqueue *fiq, struct fuse_req *req);
+};
+extern const struct fuse_iqueue_ops ext_fiq_ops;
+struct file_system_type {
+  void (*kill_sb)(struct fuse_chan *fch);
+};
+struct fuse_iqueue {
+  const struct fuse_iqueue_ops *ops;
+  struct list_head pending;
+  int connected;
+};
+struct fuse_ring_queue {
+  struct list_head fuse_req_bg_queue;
+  struct list_head fuse_req_queue;
+  _Bool stopped;
+};
+struct fuse_ring { struct fuse_ring_queue **queues; };
+struct fuse_chan {
+  struct fuse_iqueue iq;
+  struct list_head bg_queue;
+  struct fuse_ring *ring;
+  void *cache;
+  int connected;
+};
+)";
+
+constexpr std::string_view kDev = R"(
+TRACE_EVENT(fuse_request_send, (const struct fuse_req *req, int err))
+static void *__attribute__((section(".discard.addressable")))
+    __discard_sym = (void *)0;
+static int __attribute__((section(".rodata.test"))) __rodata_sym;
+union plain_union { int a; long b; };
+static void fuse_request_init(struct fuse_chan *fch, struct fuse_req *req) {
+  __asm__ volatile("" ::: "memory");
+  do { int barrier_i = 0; barrier_i = 1; barrier_i += 1;
+       int *bp = (void *)0; bp = (void *)0;
+       (void)barrier_i; (void)bp; } while (0);
+  INIT_LIST_HEAD(&req->list);
+  INIT_LIST_HEAD(&req->intr_entry);
+  init_waitqueue_head(&req->waitq);
+  refcount_set(&req->count, 1);
+  __set_bit(FR_PENDING, &req->flags);
+  req->chan = fch;
+}
+static struct fuse_req *fuse_request_alloc(struct fuse_chan *fch,
+                                           unsigned flags) {
+  struct fuse_req *req = kmem_cache_alloc_noprof(
+      fch->cache, flags | +(1U << ___GFP_ZERO_BIT));
+  if (!req) return (void *)0;
+  fuse_request_init(fch, req);
+  return req;
+}
+static struct fuse_req *fuse_request_alloc_wrap(struct fuse_chan *fch,
+                                                unsigned flags) {
+  return fuse_request_alloc(fch, flags);
+}
+static void fuse_request_free(struct fuse_req *req) {
+  struct { struct fuse_req *req; } cs = { .req = req };
+  if (test_bit(FR_ABORTED, &cs.req->flags)) {}
+  if (!list_empty(&req->intr_entry)) look(req->chan);
+  kmem_cache_free(req->chan->cache, req);
+}
+static void fuse_put_request(struct fuse_req *req) {
+  if (__builtin_expect(refcount_dec_and_test(&req->count), 0)) {
+    if (test_bit(FR_WAITING, &req->flags)) __clear_bit(FR_WAITING, &req->flags);
+    fuse_request_free(req);
+  }
+}
+static struct fuse_req *fuse_get_req(struct fuse_chan *fch, _Bool bg) {
+  struct fuse_req *req;
+  int err = -107;
+  if (!fch->connected) goto out;
+  req = fuse_request_alloc(fch, 1U << ___GFP_IO_BIT);
+  err = -12;
+  if (!req) goto out;
+  __set_bit(FR_WAITING, &req->flags);
+  if (bg) __set_bit(FR_BACKGROUND, &req->flags);
+  return req;
+out:
+  return ERR_PTR(err);
+}
+void fuse_request_end(struct fuse_req *req) {
+  if (test_and_set_bit(FR_FINISHED, &req->flags))
+    goto put_request;
+  int seen = 0;
+  seen = 1;
+  if (seen == 1) {}
+  if (ask()) test_and_clear_bit(FR_WAITING, &req->flags);
+  if (ask()) test_and_set_bit(FR_WAITING, &req->flags);
+  if (ask()) trace_fuse_request_send(req, 0);
+  if (test_bit(FR_ASYNC, &req->flags))
+    req->args->end(req->args, req->out.error);
+put_request:
+  fuse_put_request(req);
+}
+static void fuse_dev_queue_req(struct fuse_iqueue *fiq, struct fuse_req *req) {
+  if (fiq->connected) {
+    list_add_tail(&req->list, &fiq->pending);
+  } else {
+    req->out.error = -107;
+    clear_bit(FR_PENDING, &req->flags);
+    if (ask()) test_and_clear_bit(FR_WAITING, &req->flags);
+    struct fuse_req *pos = req, *n = req;
+    for (; ask(); pos = n, n = list_entry(n->list.next, struct fuse_req, list))
+      if (ask()) break;
+    struct fuse_ring_ent *ep = req->ring_entry, *en = ep;
+    for (; ep && ask();
+         ep = en, en = list_entry(en->list.next, struct fuse_ring_ent, list))
+      if (ask()) break;
+    fuse_request_end(req);
+  }
+}
+static const struct fuse_iqueue_ops fuse_dev_fiq_ops = {
+  .send_req = fuse_dev_queue_req,
+};
+static void fuse_install_fiq_ops_ptr(struct fuse_iqueue *fiq,
+                                     const struct fuse_iqueue_ops *ops) {
+  WRITE_ONCE(fiq->ops, ops);
+}
+static void fuse_install_fiq_ops(struct fuse_iqueue *fiq) {
+  const struct fuse_iqueue_ops *cur = fiq->ops;
+  if (cur) {
+    WRITE_ONCE(fiq->ops, &fuse_dev_fiq_ops);
+  }
+  if (ask()) fuse_install_fiq_ops_ptr(fiq, &fuse_dev_fiq_ops);
+}
+static void fuse_send_one(struct fuse_iqueue *fiq, struct fuse_req *req) {
+  fiq->ops->send_req(fiq, req);
+}
+static void fuse_args_to_req(struct fuse_req *req, struct fuse_args *args) {
+  req->args = args;
+  if (args->end) __set_bit(FR_ASYNC, &req->flags);
+}
+static _Bool fuse_uring_queue_bq_req(struct fuse_req *req) {
+  struct fuse_ring *ring = req->chan->ring;
+  struct fuse_ring_queue *queue = ring ? ring->queues[0] : (void *)0;
+  if (!queue) return 0;
+  if (queue->stopped) return 0;
+  set_bit(FR_URING, &req->flags);
+  req->ring_queue = queue;
+  list_add_tail(&req->list, &queue->fuse_req_bg_queue);
+  struct fuse_req *queued =
+      list_first_entry_or_null(&queue->fuse_req_queue, struct fuse_req, list);
+  if (queued) list_del_init(&queued->list);
+  return 1;
+}
+static void uring_set_ent(struct io_uring_cmd *cmd,
+                          struct fuse_ring_ent *ent, struct fuse_req *req) {
+  struct fuse_uring_pdu *pdu = io_uring_cmd_to_pdu(cmd, struct fuse_uring_pdu);
+  pdu->ent = ent;
+  if (ask()) _printk("%p", ent);
+  req->ring_entry = ent;
+}
+static struct fuse_ring_ent *uring_get_ent(struct io_uring_cmd *cmd,
+                                           struct fuse_req *req) {
+  struct fuse_uring_pdu *pdu = io_uring_cmd_to_pdu(cmd, struct fuse_uring_pdu);
+  struct fuse_ring_ent *e = req->ring_entry;
+  if (e) return e;
+  return pdu->ent;
+}
+static int fuse_request_queue_background(struct fuse_req *req) {
+  struct fuse_chan *fch = req->chan;
+  _Bool queued = 0;
+  int pre = 1;
+  (void)pre;
+  __set_bit(FR_ISREPLY, &req->flags);
+  if (fch->ring) {
+    trace_fuse_request_send(req, 0);
+    return fuse_uring_queue_bq_req(req);
+  }
+  if (fch->connected) {
+    list_add_tail(&req->list, &fch->bg_queue);
+    queued = 1;
+  }
+  return queued;
+}
+static int fuse_queue_bg_ret1(struct fuse_req *req) {
+  fuse_request_queue_background(req);
+  return 1;
+}
+static void fuse_adjust_compat(struct fuse_args *args) {
+  if (args) args->opcode = args->opcode;
+}
+long __fuse_simple_request(struct fuse_chan *fch, struct fuse_args *args) {
+  struct fuse_req *req;
+  if (args->force) {
+    req = fuse_request_alloc(fch, (1U << ___GFP_IO_BIT) |
+                                      (1U << ___GFP_NOFAIL_BIT));
+    __set_bit(FR_WAITING, &req->flags);
+    __set_bit(FR_FORCE, &req->flags);
+  } else {
+    req = fuse_get_req(fch, 0);
+    if (IS_ERR(req)) return PTR_ERR(req);
+  }
+  fuse_adjust_compat(args);
+  fuse_args_to_req(req, args);
+  if (!args->noreply) __set_bit(FR_ISREPLY, &req->flags);
+  refcount_inc(&req->count);
+  fuse_send_one(&fch->iq, req);
+  long ret = req->out.error;
+  fuse_put_request(req);
+  return ret;
+}
+static inline long fuse_simple_request(struct fuse_chan *fch,
+                                       struct fuse_args *args) {
+  return __fuse_simple_request(fch, args);
+}
+# 1 "fs/fuse/fuse_i.h"
+static long fuse_hdr_request(struct fuse_chan *fch, struct fuse_args *args) {
+  return __fuse_simple_request(fch, args);
+}
+static int fuse_bg_wrap(struct fuse_chan *fch, struct fuse_args *args);
+# 1 "fs/fuse/dev.c"
+int fuse_simple_background(struct fuse_chan *fch, struct fuse_args *args,
+                           unsigned gfp) {
+  struct fuse_req *req;
+  if (args->force) {
+    req = fuse_request_alloc(fch, gfp);
+    if (__builtin_expect(!req, 0)) return -12;
+    __set_bit(FR_BACKGROUND, &req->flags);
+  } else {
+    req = fuse_get_req(fch, 1);
+    if (IS_ERR(req)) return PTR_ERR(req);
+  }
+  fuse_args_to_req(req, args);
+  if (!fuse_request_queue_background(req)) {
+    fuse_put_request(req);
+    return -107;
+  }
+  return 0;
+}
+int fuse_simple_notify_reply(struct fuse_chan *fch, struct fuse_args *args) {
+  struct fuse_req *req = fuse_get_req(fch, 0);
+  if (IS_ERR(req)) return PTR_ERR(req);
+  __clear_bit(FR_ISREPLY, &req->flags);
+  req->out.error = 0;
+  if (ask()) {
+    struct fuse_req *r_tmp = fuse_get_req(fch, 0);
+    if (!IS_ERR(r_tmp)) fuse_put_request(r_tmp);
+    struct fuse_req *r2 = list_first_entry_or_null(
+        &fch->bg_queue, struct fuse_req, list);
+    if (r2) list_add_tail(&r2->list, &fch->bg_queue);
+  }
+  fuse_args_to_req(req, args);
+  fuse_send_one(&fch->iq, req);
+  return 0;
+}
+# 1 "fs/fuse/fuse_i.h"
+static int fuse_bg_wrap(struct fuse_chan *fch, struct fuse_args *args) {
+  int err = fuse_simple_background(fch, args, 0);
+  int x = 0;
+  x = 1;
+  (void)x;
+  return err;
+}
+# 1 "fs/fuse/dev.c"
+struct fuse_dev { int id; };
+int fuse_ext_dummy_open(struct file *file);
+static int fuse_dev_open_helper(struct file *file, struct fuse_dev *fud) {
+  if (ask()) fuse_ext_dummy_open(file);
+  file->private_data = fud;
+  return 0;
+}
+static int fuse_dev_open(struct file *file) {
+  struct fuse_dev *fud = kzalloc_noprof(sizeof(*fud), 0);
+  return fuse_dev_open_helper(file, fud);
+}
+int fuse_ext_dummy_open(struct file *file) { (void)file; return 0; }
+static const struct file_operations fuse_dev_operations = {
+  .open = fuse_dev_open,
+  .read = fuse_ext_dummy_open,
+};
+# 1 "fs/fuse/file.c"
+struct opaque_ext;
+struct fuse_io_args {
+  struct fuse_args args;
+  struct opaque_ext *op;
+  struct fuse_io_args *next;
+  void *tail;
+  int n;
+  int arr[2];
+};
+struct fuse_writepage_args { struct fuse_io_args ia; struct list_head list; int m; };
+struct fuse_release_args { struct fuse_args args; int *inode; };
+union fuse_file_args {
+  struct { unsigned fh; } open_outarg;
+  struct fuse_release_args release_args;
+};
+struct fuse_file {
+  struct fuse_chan *fch;
+  refcount_t count;
+  union fuse_file_args *args;
+};
+struct fuse_fill_read_data {
+  struct fuse_chan *fch;
+  struct fuse_io_args *ia;
+  struct fuse_io_args *ia2;
+  struct fuse_writepage_args *wpa;
+  _Bool async;
+};
+struct folio { int idx; };
+struct iomap_read_folio_ctx;
+struct iomap_read_ops {
+  unsigned :0;
+  void (*read_folio_range)(struct iomap_read_folio_ctx *ctx);
+  void (*submit_read)(struct iomap_read_folio_ctx *ctx);
+  int flags;
+};
+struct iomap_read_folio_ctx {
+  const struct iomap_read_ops *ops;
+  void *read_ctx;
+  struct folio *cur_folio;
+};
+void iomap_readahead(struct iomap_read_folio_ctx *ctx);
+void iomap_readahead_ops(const struct iomap_read_ops *ops,
+                         struct iomap_read_folio_ctx *ctx);
+void write_cache_pages(void (*cb)(void *), void *data, int flags);
+void write_cache_pages2(void (*cb)(void *), void *data, struct fuse_args *a);
+void ext_wb_cb(void *raw);
+void unfollowed_iomap(struct iomap_read_folio_ctx *ctx);
+static void fuse_read_end(struct fuse_args *args, int err) {
+  struct fuse_io_args *ia = container_of(args, struct fuse_io_args, args);
+  kfree(ia);
+}
+static void fuse_wb_fill(void *raw) {
+  struct fuse_fill_read_data *d = raw;
+  if (d && d->ia) {
+    if (ask()) fuse_simple_background(d->fch, &d->ia->args, 0);
+    else fuse_read_end(&d->ia->args, 0);
+  }
+}
+static void fuse_writepages_compat(struct fuse_chan *fch) {
+  struct fuse_fill_read_data d = { .fch = fch };
+  struct iomap_writepage_ctx wbc = {};
+  wbc.wb_ctx = &d;
+  (void)wbc;
+  write_cache_pages(fuse_wb_fill, &d, 1);
+  if (ask()) write_cache_pages(fuse_wb_fill, (void *)0, 1);
+  if (ask()) write_cache_pages(ext_wb_cb, &d, 1);
+  struct fuse_args wa = {};
+  if (ask()) write_cache_pages2(fuse_wb_fill, (void *)0, &wa);
+}
+static void fuse_writepage_end(struct fuse_args *args, int err) {
+  struct fuse_writepage_args *wpa =
+      container_of(args, struct fuse_writepage_args, ia.args);
+  struct fuse_args *sub = wpa ? &wpa->ia.args : (void *)0;
+  _Bool has_wpa = wpa;
+  if (sub == (void *)0) return;
+  if (has_wpa && sub != (void *)0 && (wpa || (void *)0)) {
+    (void)sizeof(*wpa);
+    struct fuse_writepage_args *next = list_first_entry_or_null(
+        &wpa->list, struct fuse_writepage_args, list);
+    if (next) {
+      list_del_init(&next->list);
+      if (ask()) fuse_simple_background((void *)0, &next->ia.args, 0);
+    }
+  }
+  kmem_cache_free((void *)0, wpa);
+}
+static void fuse_release_end(struct fuse_args *args, int err) { kfree(args); }
+struct fuse_file *fuse_file_alloc(struct fuse_chan *fch) {
+  struct fuse_file *ff = kzalloc_noprof(sizeof(*ff), 0);
+  if (!ff) return (void *)0;
+  ff->fch = fch;
+  ff->args = kzalloc_noprof(sizeof(*ff->args), 0);
+  if (!ff->args) { kfree(ff); return (void *)0; }
+  refcount_set(&ff->count, 1);
+  return ff;
+}
+static int fuse_file_open_cb(struct file *file) {
+  struct fuse_file *ff = file->private_data;
+  return ff ? 0 : -12;
+}
+static const struct file_operations fuse_file_operations = {
+  .open = fuse_file_open_cb,
+};
+void fuse_file_put(struct fuse_file *ff, _Bool sync) {
+  if (refcount_dec_and_test(&ff->count)) {
+    struct fuse_release_args *ra = &ff->args->release_args;
+    struct fuse_args *args = ra ? &ra->args : (void *)0;
+    if (!args) {
+    } else if (sync) {
+      fuse_simple_request(ff->fch, args);
+      fuse_release_end(args, 0);
+    } else {
+      args->end = fuse_release_end;
+      if (fuse_simple_background(ff->fch, args, 0))
+        fuse_release_end(args, -107);
+    }
+    kfree(ff);
+  }
+}
+static struct fuse_io_args *fuse_io_alloc(void) {
+  return kzalloc_obj(struct fuse_io_args, 0);
+}
+static void fuse_send_readpages(struct fuse_io_args *ia, struct fuse_chan *fch,
+                                _Bool async) {
+  int err = 0;
+  if (async) {
+    ia->args.end = fuse_read_end;
+    err = fuse_simple_background(fch, &ia->args, 0);
+    if (!err) return;
+  } else {
+    err = (int)fuse_simple_request(fch, &ia->args);
+  }
+  fuse_read_end(&ia->args, err);
+}
+static void fuse_handle_readahead(struct fuse_fill_read_data *data) {
+  struct fuse_io_args *ia = data->ia;
+  if (ia && ask()) {
+    fuse_send_readpages(ia, data->fch, ask());
+    data->ia = (void *)0;
+    ia = (void *)0;
+  }
+  if (!ia) {
+    if (ask()) return;
+    data->ia = fuse_io_alloc();
+    if (!data->ia) return;
+  }
+}
+static void fuse_iomap_read_folio_range(struct iomap_read_folio_ctx *ctx) {
+  struct fuse_fill_read_data *data = ctx->read_ctx;
+  fuse_handle_readahead(data);
+}
+static void fuse_iomap_read_submit(struct iomap_read_folio_ctx *ctx) {
+  struct fuse_fill_read_data *data = ctx->read_ctx;
+  if (data->ia) fuse_send_readpages(data->ia, data->fch, ask());
+}
+static const struct iomap_read_ops fuse_iomap_read_ops = {
+  .read_folio_range = fuse_iomap_read_folio_range,
+  .submit_read = fuse_iomap_read_submit,
+  .flags = 1,
+};
+static const struct iomap_read_ops fuse_iomap_read_ops_nosubmit = {
+  .read_folio_range = fuse_iomap_read_folio_range,
+  .submit_read = (void *)0,
+};
+static void fuse_kill_sb(struct fuse_chan *fch) {
+  struct fuse_args a = {};
+  fuse_simple_request(fch, &a);
+}
+static struct file_system_type fuse_fs_type = { .kill_sb = fuse_kill_sb };
+static void fuse_init_fs(void) {
+  register_filesystem(&fuse_fs_type);
+  unregister_filesystem(&fuse_fs_type);
+}
+static void fuse_send_readpages_wrap(struct fuse_io_args *ia,
+                                     struct fuse_chan *fch) {
+  fuse_send_readpages(ia, fch, ask());
+}
+static void fuse_handle_readahead_wrap(struct fuse_fill_read_data *data) {
+  fuse_handle_readahead(data);
+}
+void fuse_writepage_locked(struct fuse_chan *fch,
+                           struct fuse_writepage_args *wpa);
+static struct fuse_io_args *id_ia(struct fuse_io_args *ia) { return ia; }
+static void fuse_iomap_direct_submit(struct iomap_read_folio_ctx *ctx) {
+  struct fuse_fill_read_data *data = ctx->read_ctx;
+  if (data->wpa) {
+    fuse_writepage_locked(data->fch, data->wpa);
+  }
+  if (data->ia) {
+    if (ask()) {
+      data->ia = id_ia(data->ia);
+    } else {
+      fuse_simple_background(data->fch, &data->ia->args, 0);
+      data->ia = (void *)0;
+    }
+  }
+}
+static void fuse_iomap_helper(struct iomap_read_folio_ctx *ctx) {
+  iomap_readahead(ctx);
+}
+static const struct iomap_read_ops fuse_iomap_direct_ops = {
+  .submit_read = fuse_iomap_direct_submit,
+};
+void fuse_readahead(struct fuse_chan *fch, _Bool async) {
+  static int readahead_seen = 0;
+  typedef int local_ctx_tag;
+  local_ctx_tag tag = readahead_seen;
+  (void)tag;
+  struct fuse_fill_read_data data = { .fch = fch, .async = async };
+  struct iomap_read_folio_ctx ctx = {
+    .ops = &fuse_iomap_read_ops,
+    .read_ctx = &data,
+  };
+  (void)ctx.cur_folio;
+  struct fuse_file ff_local = {};
+  union fuse_file_args *ff_local_args = ff_local.args;
+  if (ff_local_args) {}
+  if (ask()) {
+    iomap_readahead(&ctx);
+  } else if (ask()) {
+    fuse_iomap_helper(&ctx);
+  } else if (ask()) {
+    struct iomap_read_folio_ctx dctx = {
+      .ops = &fuse_iomap_direct_ops,
+      .read_ctx = &data,
+    };
+    iomap_readahead(&dctx);
+  } else {
+    iomap_readahead_ops(&fuse_iomap_read_ops, &ctx);
+  }
+}
+void fuse_read_folio(struct fuse_chan *fch, _Bool async) {
+  struct fuse_fill_read_data data = { .fch = fch, .async = async };
+  struct iomap_read_folio_ctx ctx = {
+    .ops = &fuse_iomap_read_ops_nosubmit,
+    .read_ctx = &data,
+  };
+  iomap_readahead(&ctx);
+  if (data.ia) fuse_send_readpages(data.ia, data.fch, ask());
+}
+void fuse_read(struct fuse_chan *fch, _Bool async) {
+  struct fuse_io_args *ia = kzalloc_noprof(sizeof(*ia), 0);
+  if (__builtin_expect(!ia, 0)) return;
+  struct fuse_args z = { .end = (void *)0 };
+  memset(&z, 0, sizeof(z));
+  struct fuse_ring_ent z_ent = {};
+  memset(&z_ent, 0, sizeof(z_ent));
+  if (ask()) fuse_simple_request(fch, &z);
+  int err = 0;
+  if (err == 0) {}
+  if (err != -12) {}
+  if (err < 0) {}
+  if (-err) {}
+  if ((void *)0 == ia) return;
+  if (ask() && ia) {}
+  if (async) {
+    ia->args.end = fuse_read_end;
+    err = fuse_simple_background(fch, &ia->args, 0);
+    if (!err) return;
+  } else {
+    err = (int)fuse_simple_request(fch, &ia->args);
+  }
+  fuse_read_end(&ia->args, err);
+}
+void fuse_direct_io(struct fuse_chan *fch) {
+  struct fuse_io_args *ia = fuse_io_alloc();
+  if (!ia) return;
+  while (ask()) {
+    fuse_send_readpages(ia, fch, ask());
+    ia = (void *)0;
+    if (ask()) {
+      ia = fuse_io_alloc();
+      if (!ia) break;
+    }
+  }
+  if (ia) kfree(ia);
+}
+static struct fuse_writepage_args *fuse_writepage_args_setup(
+    struct fuse_chan *fch) {
+  struct fuse_writepage_args *wpa = kzalloc_noprof(sizeof(*wpa), 0);
+  if (!wpa) return (void *)0;
+  if (ask()) {
+    wpa->ia.args.end = fuse_writepage_end;
+  } else {
+    wpa->ia.args.end = &fuse_writepage_end;
+  }
+  INIT_LIST_HEAD(&wpa->list);
+  if (ask()) list_add_tail(&wpa->list, &fch->bg_queue);
+  return wpa;
+}
+void fuse_writepage_locked(struct fuse_chan *fch,
+                           struct fuse_writepage_args *wpa) {
+  int err = fuse_simple_background(fch, &wpa->ia.args, 0);
+  if (err == -12) err = fuse_simple_background(fch, &wpa->ia.args, 0);
+  if (__builtin_expect(!!err, 0)) kfree(wpa);
+}
+static struct fuse_io_args *fuse_io_alloc_err(void) {
+  if (ask()) return ERR_PTR(-12);
+  return fuse_io_alloc();
+}
+static struct fuse_args *id_args(struct fuse_args *a) { return a; }
+static struct fuse_args *wrap_id_args(struct fuse_args *a) {
+  return id_args(a);
+}
+static struct fuse_file *id_ff(struct fuse_file *ff) { return ff; }
+static struct fuse_fill_read_data *id_data(struct fuse_fill_read_data *d) {
+  return d;
+}
+static struct fuse_writepage_args *id_wpa(struct fuse_writepage_args *w) {
+  return w;
+}
+static void fuse_two_async(struct fuse_chan *fch, struct fuse_io_args *a1,
+                           struct fuse_io_args *a2) {
+  int err;
+  if (ask()) err = fuse_simple_background(fch, &a1->args, 0);
+  else err = fuse_simple_background(fch, &a2->args, 0);
+  if (err) {}
+}
+static void fuse_ro_and_send(struct fuse_io_args *ro, struct fuse_io_args *s,
+                             struct fuse_chan *fch) {
+  if (ro) {}
+  fuse_simple_background(fch, &s->args, 0);
+}
+static void fuse_args_and_ff(struct fuse_io_args *ia, struct fuse_file *ff,
+                             struct fuse_chan *fch) {
+  if (ff) {}
+  fuse_simple_background(fch, &ia->args, 0);
+}
+static void fuse_send_async_only(struct fuse_io_args *ia,
+                                 struct fuse_chan *fch) {
+  fuse_simple_background(fch, &ia->args, 0);
+}
+static void fuse_consume_data_ia(struct fuse_fill_read_data *d) {
+  if (d->ia) fuse_simple_background(d->fch, &d->ia->args, 0);
+}
+struct ctx_box {
+  struct iomap_read_folio_ctx ctx;
+  struct iomap_read_ops ops;
+};
+struct plain_cnt {
+  refcount_t count;
+  int *p;
+};
+static struct fuse_req *ret_null_req(void) { return (void *)0; }
+static int *ret_rodata_ptr(void) { return &__rodata_sym; }
+static struct fuse_args *ret_local_args_addr(void) {
+  struct fuse_args a = {};
+  if (ask()) return &a;
+  return (void *)0;
+}
+static void cleanup_int(int *p) { (void)p; }
+static void fuse_l3_misc(struct fuse_chan *fch, struct fuse_file *ff,
+                         struct fuse_io_args *ia, struct fuse_fill_read_data *d,
+                         struct list_head *lh, struct plain_cnt *pc,
+                         void *(*vfn)(void), int (*pred)(void)) {
+  _Static_assert(1, "ok");
+  struct local_tag { int x; } lt_var = {};
+  (void)lt_var;
+  __attribute__((cleanup(cleanup_int))) int guarded = 0;
+  (void)guarded;
+  struct fuse_io_args *uninit_ia;
+  if (ask()) uninit_ia = fuse_io_alloc();
+  if (uninit_ia) {}
+  struct fuse_io_args *p_m = fuse_io_alloc();
+  if (ask()) p_m = id_ia(p_m);
+  if (p_m) {}
+  struct fuse_io_args *comma_ok = (({ ; 0; }), ia);
+  if (comma_ok) {}
+  ({ if (ask()) {} });
+  struct fuse_io_args ia_desig = { .args = { .opcode = 1 }, .arr = { [0] = 2 } };
+  if (ia_desig.args.opcode) {}
+  if (ask()) kfree(vfn());
+  if (ask()) kfree(pc->p);
+  if (ask()) {
+    struct fuse_args *u = &id_ff(ff)->args->release_args.args;
+    if (u) {}
+  }
+  struct fuse_fill_read_data uninit_d;
+  uninit_d.ia = (void *)0;
+  struct iomap_read_folio_ctx uctx;
+  (void)uctx;
+  struct iomap_read_folio_ctx nctx = { .ops = (void *)0,
+                                       .read_ctx = (void *)0 };
+  (void)nctx;
+  struct ctx_box cb = {};
+  struct iomap_read_folio_ctx mctx = { .ops = &cb.ops, .read_ctx = (void *)0 };
+  (void)mctx;
+  struct iomap_read_folio_ctx octx = { .ops = &fuse_iomap_read_ops,
+                                       .read_ctx = (void *)0 };
+  iomap_readahead(&octx);
+  iomap_readahead(&cb.ctx);
+  if (ask()) {
+    fuse_simple_background(fch, id_args(&ia->args), 0);
+    int after_decl = 0;
+    after_decl = 1;
+    (void)after_decl;
+  }
+  if (ask()) {
+    struct fuse_io_args *p1 = fuse_io_alloc();
+    struct fuse_io_args *p2 = p1;
+    p1 = (void *)0;
+    uninit_d.ia = p2;
+    p2 = (void *)0;
+    ia = (void *)0;
+    if (ia) {}
+  }
+  if (ask()) refcount_dec_and_test(&pc->count);
+  refcount_t *rcp = &pc->count;
+  if (ask()) refcount_dec_and_test(rcp);
+  if (ask()) refcount_dec_and_test(&id_ff(ff)->count);
+  int raw_buf[2];
+  if (ask()) memset(raw_buf, 0, sizeof(raw_buf));
+  if (ask()) list_add_tail(lh, &fch->bg_queue);
+  if (ask()) rb_erase((void *)0, (void *)0);
+  if (ask()) list_add_tail(&id_wpa(d->wpa)->list, &fch->bg_queue);
+  if (ask()) fuse_ro_and_send(ia, d->ia, fch);
+  if (ask()) fuse_args_and_ff(id_ia(ia), ff, fch);
+  if (ask()) fuse_send_async_only(id_data(d)->ia, fch);
+  if (ask()) {
+    struct fuse_fill_read_data d2 = { .fch = fch };
+    union fuse_file_args *ffa = ff->args;
+    struct fuse_io_args *t1 = d2.ia;
+    struct fuse_io_args *t2 = d2.ia2;
+    if (ffa && t1 && t2) {}
+    fuse_consume_data_ia(&d2);
+  }
+  if (pred()) {}
+}
+void fuse_retrieve(struct fuse_chan *fch) {
+  struct fuse_io_args *ia = kzalloc_noprof(sizeof(*ia), 0);
+  if (!ia) return;
+  if (&ia->n != (void *)0) {}
+  ia->tail = (void *)(ia + 1);
+  ia->args.end = fuse_read_end;
+  if (fuse_simple_notify_reply(fch, &ia->args) != 0)
+    fuse_read_end(&ia->args, -107);
+}
+)";
+
+constexpr std::string_view kNotDerived = "not derived";
+
+struct WrongCase {
+  std::string_view was;
+  std::string_view is;
+  std::string_view where;
+  std::string_view reason;
+};
+
+constexpr std::string_view kIomapCaller = R"(
+# 1 "fs/iomap/buffered-io.c"
+int ask(void);
+void *ext_void(void);
+struct folio { int idx; };
+struct folio *readahead_folio(void);
+struct iomap_read_folio_ctx;
+struct iomap_read_ops {
+  unsigned :0;
+  void (*read_folio_range)(struct iomap_read_folio_ctx *ctx);
+  void (*submit_read)(struct iomap_read_folio_ctx *ctx);
+  int flags;
+};
+struct iomap_read_folio_ctx {
+  const struct iomap_read_ops *ops;
+  void *read_ctx;
+  struct folio *cur_folio;
+};
+static void iomap_noop(int x, struct folio *f) { (void)x; (void)f; }
+static void iomap_read_iter(struct iomap_read_folio_ctx *ctx) {
+  iomap_noop(1, ctx->cur_folio);
+  const struct iomap_read_ops *ops;
+  ops = ctx->ops;
+  struct iomap_read_folio_ctx *same;
+  same = ctx;
+  void *saved;
+  saved = same->read_ctx;
+  void *v = ext_void();
+  same->read_ctx = saved;
+  same->cur_folio = (struct folio *)v;
+  same->cur_folio = readahead_folio();
+  struct folio local_f = {};
+  same->cur_folio = &local_f;
+  ops->read_folio_range(same);
+  if (ops->flags) same->cur_folio = (void *)0;
+}
+void iomap_readahead(struct iomap_read_folio_ctx *ctx) {
+  struct folio fcopy = {};
+  struct folio fcopy2 = fcopy;
+  (void)fcopy2;
+  void (*local_cb)(void) = (void *)0;
+  if (local_cb) local_cb();
+  int status = 0;
+  while (ask()) {
+    iomap_read_iter(ctx);
+    status = ask();
+    if (status) ctx->cur_folio = (void *)0;
+  }
+  if (ctx->ops->submit_read) ctx->ops->submit_read(ctx);
+  struct iomap_read_folio_ctx *done = ctx;
+  (void)done;
+}
+void iomap_readahead_ops(const struct iomap_read_ops *ops,
+                         struct iomap_read_folio_ctx *ctx) {
+  ops->read_folio_range(ctx);
+}
+void write_cache_pages(void (*cb)(void *), void *data, int flags) {
+  if (flags) cb(data);
+}
+void write_cache_pages2(void (*cb)(void *), void *data, struct fuse_args *a) {
+  (void)a;
+  if (cb) cb(data);
+}
+)";
+
+std::vector<std::string> RowsOf(
+    std::string_view body, std::span<const std::string> prior_rows = {}) {
+  std::string code = absl::StrCat(kHeader, body);
+  absl::StatusOr<std::unique_ptr<clang::ASTUnit>> unit =
+      ParseUnit(code, {"-std=gnu11"}, "fs/fuse/dev.c");
+  if (!unit.ok()) {
+    ADD_FAILURE() << unit.status();
+    return {};
+  }
+  absl::StatusOr<std::unique_ptr<clang::ASTUnit>> caller =
+      ParseUnit(kIomapCaller, {"-std=gnu11"}, "fs/iomap/buffered-io.c");
+  if (!caller.ok()) {
+    ADD_FAILURE() << caller.status();
+    return {};
+  }
+  std::vector<clang::ASTContext *> contexts = {&(*unit)->getASTContext()};
+  std::vector<clang::ASTContext *> callers = {&(*caller)->getASTContext()};
+  return EndOnceRows("k", contexts, "", prior_rows, callers);
+}
+
+std::vector<std::string> RowsWithCounted(std::string_view body) {
+  std::vector<std::string> prior = {
+      "k locks fs/fuse/file.c:fuse_read | holds nothing",
+      "k locks fs/fuse/file.c:fuse_read | count=ignored",
+      "k counted fs/fuse/file.c:fuse_file_put | count=fuse_file.count "
+      "| held in=-"};
+  return RowsOf(body, prior);
+}
+
+std::string With(
+    const std::vector<std::pair<std::string_view, std::string_view>> &changes) {
+  std::string code(kDev);
+  for (const auto &[was, is] : changes) {
+    EXPECT_THAT(code, HasSubstr(was));
+    code = absl::StrReplaceAll(code, {{was, is}});
+  }
+  return code;
+}
+
+void ExpectRefused(const WrongCase &c) {
+  EXPECT_THAT(RowsWithCounted(With({{c.was, c.is}})),
+              Contains(HasSubstr(absl::StrCat("k ", c.where,
+                                              " not derived: request `end`: ",
+                                              c.reason))))
+      << c.was << " -> " << c.is;
+}
+
+// Direct funnels (6.14-7.1.13) and thin req.c wrappers above dev.c's
+// fuse_chan_send* (7.2+) derive every expected end row with no refusals.
+TEST(EndOnceTest, DerivesEndRowsForDirectAndWrappedFunnels) {
+  EXPECT_THAT(
+      RowsWithCounted(kDev),
+      UnorderedElementsAre(
+          "k end fs/fuse/dev.c:fuse_request_end | at most once, by atomic "
+          "FR_FINISHED",
+          "k end fs/fuse/dev.c:__fuse_simple_request | at most once; may run "
+          "when it returns an error",
+          "k end fs/fuse/dev.c:fuse_simple_background | at most once; never "
+          "when it fails",
+          "k end fs/fuse/dev.c:fuse_simple_notify_reply | at most once; never "
+          "when it fails"));
+  EXPECT_THAT(
+      RowsWithCounted(With(
+          {{"(1U << ___GFP_NOFAIL_BIT));", "0); if (!req) return -12;"}})),
+      Not(Contains(HasSubstr(kNotDerived))));
+  // Direct req->args = args attachment inside a send funnel (Linux 6.14 style),
+  // plus kzalloc_obj for struct fuse_req (Linux 7.0 style) and positive if.
+  EXPECT_THAT(
+      RowsWithCounted(With({
+          {"  struct fuse_req *req = kmem_cache_alloc_noprof(\n"
+           "      fch->cache, flags | +(1U << ___GFP_ZERO_BIT));",
+           "  struct fuse_req *req = kzalloc_obj(struct fuse_req, flags);"},
+          {"  if (!fuse_request_queue_background(req)) {\n"
+           "    fuse_put_request(req);\n"
+           "    return -107;\n"
+           "  }\n"
+           "  return 0;",
+           "  if (fuse_request_queue_background(req)) return 0;\n"
+           "  fuse_put_request(req);\n"
+           "  return -107;"},
+          {"  fuse_args_to_req(req, args);\n"
+           "  fuse_send_one(&fch->iq, req);",
+           "  req->args = args;\n"
+           "  if (args->end) __set_bit(FR_ASYNC, &req->flags);\n"
+           "  (&fch->iq)->ops->send_req(&fch->iq, req);"},
+      })),
+      Not(Contains(HasSubstr(kNotDerived))));
+  std::string code = absl::StrCat(
+      With({{"long __fuse_simple_request(", "long fuse_chan_send("},
+            {"return __fuse_simple_request(", "return fuse_chan_send("},
+            {"int fuse_simple_background(", "int fuse_chan_send_bg("},
+            {"int fuse_simple_notify_reply(",
+             "int fuse_chan_send_notify_reply("},
+            {"fuse_simple_background(ff->fch, args, 0)",
+             "fuse_chan_send_bg(ff->fch, args, 0)"},
+            {"fuse_simple_background(fch, &ia->args, 0)",
+             "fuse_chan_send_bg(fch, &ia->args, 0)"},
+            {"fuse_simple_background(fch, &wpa->ia.args, 0)",
+             "fuse_chan_send_bg(fch, &wpa->ia.args, 0)"},
+            {"fuse_simple_notify_reply(fch, &ia->args)",
+             "fuse_chan_send_notify_reply(fch, &ia->args)"},
+            {"req->args = args;",
+             "if (ask()) req->args = (void *)0; req->args = args;"}}),
+      R"(
+# 1 "fs/fuse/req.c"
+static int fuse_req_check(void) { return ask(); }
+int fuse_simple_background(struct fuse_chan *fch, struct fuse_args *args,
+                           unsigned gfp) {
+  if (fuse_req_check()) return -75;
+  return fuse_chan_send_bg(fch, args, gfp);
+}
+int fuse_simple_notify_reply(struct fuse_chan *fch, struct fuse_args *args) {
+  if (ask()) return -75;
+  int err = fuse_chan_send_notify_reply(fch, args);
+  int x = 0;
+  x = 1;
+  (void)x;
+  return err;
+}
+long __fuse_simple_request(struct fuse_chan *fch, struct fuse_args *args) {
+  if (ask()) return -75;
+  return fuse_chan_send(fch, args);
+}
+)");
+  EXPECT_THAT(
+      RowsWithCounted(code),
+      IsSupersetOf({
+          std::string("k end fs/fuse/dev.c:fuse_request_end | at most once, "
+                      "by atomic FR_FINISHED"),
+          std::string("k end fs/fuse/dev.c:fuse_chan_send_bg | at most once; "
+                      "never when it fails"),
+          std::string("k end fs/fuse/req.c:fuse_simple_background | at most "
+                      "once; never when it fails"),
+          std::string("k end fs/fuse/req.c:fuse_simple_notify_reply | at most "
+                      "once; never when it fails"),
+          std::string("k end fs/fuse/req.c:__fuse_simple_request | at most "
+                      "once; may run when it returns an error"),
+      }));
+  EXPECT_THAT(RowsWithCounted(code), Not(Contains(HasSubstr(kNotDerived))));
+  // A req.c wrapper that returns an error after fuse_chan_send_bg succeeded
+  // is classified as may run when it returns an error.
+  std::string bad_wrapper = absl::StrReplaceAll(
+      code, {{"return fuse_chan_send_bg(fch, args, gfp);",
+              "int err = fuse_chan_send_bg(fch, args, gfp);"
+              " return err ? err : (ask() ? -5 : 0);"}});
+  EXPECT_THAT(
+      RowsWithCounted(bad_wrapper),
+      Contains(HasSubstr("k end fs/fuse/req.c:fuse_simple_background | "
+                         "at most once; may run when it returns an error")));
+  // A req.c wrapper calling an unverified primary funnel is refused.
+  std::string broken_owner = absl::StrReplaceAll(
+      code, {{"fuse_args_to_req(req, args);\n"
+              "  if (!fuse_request_queue_background(req)) {",
+              "fuse_args_to_req(req, args);\n"
+              "  fuse_request_queue_background(req);\n"
+              "  if (!fuse_request_queue_background(req)) {"}});
+  EXPECT_THAT(
+      RowsWithCounted(broken_owner),
+      Contains(HasSubstr("k fs/fuse/req.c:fuse_simple_background not derived: "
+                         "request `end`: wraps an unverified send funnel")));
+  // A req.c wrapper calling the primary funnel twice is refused.
+  std::string double_wrapper = absl::StrReplaceAll(
+      code, {{"return fuse_chan_send_bg(fch, args, gfp);",
+              "fuse_chan_send_bg(fch, args, gfp);"
+              " return fuse_chan_send_bg(fch, args, gfp);"}});
+  EXPECT_THAT(
+      RowsWithCounted(double_wrapper),
+      Contains(HasSubstr("k fs/fuse/req.c:fuse_simple_background not derived: "
+                         "request `end`: may send more than once")));
+}
+
+// Wrong fixtures where `end` may run twice: every one must be refused at the
+// right place and for the right reason.
+TEST(EndOnceTest, RefusesWhenEndMayRunTwice) {
+  for (const WrongCase &c : std::vector<WrongCase>{
+           // Two calls to end in fuse_request_end.
+           {.was = "req->args->end(req->args, req->out.error);",
+            .is = "req->args->end(req->args, req->out.error);"
+                  " req->args->end(req->args, req->out.error);",
+            .where = "fs/fuse/dev.c:fuse_request_end",
+            .reason = "may call end more than once"},
+           // A loop calling end in fuse_request_end.
+           {.was = "req->args->end(req->args, req->out.error);",
+            .is = "while (ask()) req->args->end(req->args, req->out.error);",
+            .where = "fs/fuse/dev.c:fuse_request_end",
+            .reason = "may call end more than once"},
+           // Missing FR_FINISHED guard leaves FR_FINISHED unused.
+           {.was = "if (test_and_set_bit(FR_FINISHED, &req->flags))\n"
+                   "    goto put_request;",
+            .is = "",
+            .where = "fs/fuse",
+            .reason = "FR_FINISHED is not used"},
+           // Non-atomic __test_and_set_bit instead of atomic test_and_set_bit.
+           {.was = "test_and_set_bit(FR_FINISHED, &req->flags)",
+            .is = "__test_and_set_bit(FR_FINISHED, &req->flags)",
+            .where = "fs/fuse/dev.c:fuse_request_end",
+            .reason = "calls end without atomic FR_FINISHED gate"},
+           // Non-atomic test_bit + set_bit (TOCTOU race across CPUs).
+           {.was = "if (test_and_set_bit(FR_FINISHED, &req->flags))\n"
+                   "    goto put_request;",
+            .is = "if (test_bit(FR_FINISHED, &req->flags)) goto put_request;"
+                  " set_bit(FR_FINISHED, &req->flags);",
+            .where = "fs/fuse/dev.c:fuse_request_end",
+            .reason = "calls end without atomic FR_FINISHED gate"},
+           // Ignores the return value of test_and_set_bit.
+           {.was = "if (test_and_set_bit(FR_FINISHED, &req->flags))\n"
+                   "    goto put_request;",
+            .is = "test_and_set_bit(FR_FINISHED, &req->flags);",
+            .where = "fs/fuse/dev.c:fuse_request_end",
+            .reason = "calls end without atomic FR_FINISHED gate"},
+           // Another function clears FR_FINISHED.
+           {.was = "clear_bit(FR_PENDING, &req->flags);",
+            .is = "clear_bit(FR_PENDING, &req->flags);"
+                  " clear_bit(FR_FINISHED, &req->flags);",
+            .where = "fs/fuse/dev.c:fuse_dev_queue_req",
+            .reason = "it clears FR_FINISHED"},
+           // Another enum constant with FR_FINISHED's bit number is cleared
+           // (in a function read before FR_FINISHED itself is seen).
+           {.was = "if (test_bit(FR_WAITING, &req->flags)) "
+                   "__clear_bit(FR_WAITING, &req->flags);",
+            .is = "enum { FR_DONE_ALIAS = FR_FINISHED };"
+                  " if (test_bit(FR_WAITING, &req->flags))"
+                  " __clear_bit(FR_WAITING, &req->flags);"
+                  " clear_bit(FR_DONE_ALIAS, &req->flags);",
+            .where = "fs/fuse/dev.c:fuse_put_request",
+            .reason = "it clears FR_FINISHED"},
+           // Another function wipes struct fuse_req with memset.
+           {.was = "clear_bit(FR_PENDING, &req->flags);",
+            .is = "memset(req, 0, sizeof(*req));",
+            .where = "fs/fuse/dev.c:fuse_dev_queue_req",
+            .reason = "disallowed memset on tracked object"},
+           // Another function frees req before calling end.
+           {.was = "if (test_bit(FR_ASYNC, &req->flags))\n"
+                   "    req->args->end(req->args, req->out.error);\n"
+                   "put_request:\n"
+                   "  fuse_put_request(req);",
+            .is = "fuse_put_request(req);\n"
+                  "  if (test_bit(FR_ASYNC, &req->flags))\n"
+                  "    req->args->end(req->args, req->out.error);\n"
+                  "put_request:\n"
+                  "  return;",
+            .where = "fs/fuse/dev.c:fuse_request_end",
+            .reason = "calls end after freeing fuse_req"},
+           // Another function calls args->end directly without FR_FINISHED.
+           {.was = "fuse_request_end(req);",
+            .is = "if (req->args->end) req->args->end(req->args, -107);",
+            .where = "fs/fuse/dev.c:fuse_dev_queue_req",
+            .reason = "calls end without atomic FR_FINISHED gate"},
+           // Sending allocates and queues two fuse_reqs for one fuse_args.
+           {.was = "if (!fuse_request_queue_background(req)) {",
+            .is = "struct fuse_req *req2 = fuse_get_req(fch, 1);"
+                  " if (!IS_ERR(req2)) { fuse_args_to_req(req2, args);"
+                  " fuse_request_queue_background(req2); }"
+                  " if (!fuse_request_queue_background(req)) {",
+            .where = "fs/fuse/dev.c:fuse_simple_background",
+            .reason = "may send more than once"},
+           // Sending attaches req->args (rather than the followed args) to a
+           // second fuse_req and queues both.
+           {.was = "if (!fuse_request_queue_background(req)) {",
+            .is = "struct fuse_req *req2 = fuse_get_req(fch, 1);"
+                  " if (!IS_ERR(req2)) { fuse_args_to_req(req2, req->args);"
+                  " fuse_request_queue_background(req2); }"
+                  " if (!fuse_request_queue_background(req)) {",
+            .where = "fs/fuse/dev.c:fuse_simple_background",
+            .reason = "attaches args to non-fresh req or wrong args"},
+           // Sending attaches an unknown non-null fuse_args pointer to a
+           // request (which may alias the followed args).
+           {.was = "if (!fuse_request_queue_background(req)) {",
+            .is = "static struct fuse_args *other_args;"
+                  " struct fuse_req *req2 = fuse_get_req(fch, 1);"
+                  " if (!IS_ERR(req2)) { fuse_args_to_req(req2, other_args);"
+                  " fuse_request_queue_background(req2); }"
+                  " if (!fuse_request_queue_background(req)) {",
+            .where = "fs/fuse/dev.c:fuse_simple_background",
+            .reason = "attaches args to non-fresh req or wrong args"},
+           // Sending stores the followed args in a non-local place.
+           {.was = "fuse_args_to_req(req, args);\n"
+                   "  if (!fuse_request_queue_background(req)) {",
+            .is = "static struct fuse_args *saved_args; saved_args = args;\n"
+                  "  fuse_args_to_req(req, args);\n"
+                  "  if (!fuse_request_queue_background(req)) {",
+            .where = "fs/fuse/dev.c:fuse_simple_background",
+            .reason = "args escapes via non-local store"},
+           // Sending gives the followed args to an unfollowed function.
+           {.was = "fuse_args_to_req(req, args);\n"
+                   "  if (!fuse_request_queue_background(req)) {",
+            .is = "look(args);\n"
+                  "  fuse_args_to_req(req, args);\n"
+                  "  if (!fuse_request_queue_background(req)) {",
+            .where = "fs/fuse/dev.c:fuse_simple_background",
+            .reason = "args escapes to call"},
+           // Sending queues req AND calls args->end directly.
+           {.was = "  return 0;\n}\nint fuse_simple_notify_reply",
+            .is = "  if (args->end) args->end(args, 0);\n"
+                  "  return 0;\n}\nint fuse_simple_notify_reply",
+            .where = "fs/fuse/dev.c:fuse_simple_background",
+            .reason = "funnel calls end directly"},
+           // Calling end on a different offset of the same request base.
+           {.was = "    req->args->end(req->args, req->out.error);",
+            .is = "    (req + 1)->args->end((req + 1)->args, req->out.error);",
+            .where = "fs/fuse/dev.c:fuse_request_end",
+            .reason = "indirect call on tracked object"},
+           // Attaching a non-zero offset of args (args + 1).
+           {.was = "req->args = args;",
+            .is = "req->args = args + 1;",
+            .where = "fs/fuse/dev.c:fuse_args_to_req",
+            .reason = "disallowed binary operator on tracked object"},
+           // Reusing a non-fresh fuse_req from shared memory.
+           {.was = "req = fuse_get_req(fch, 1);",
+            .is = "req = (struct fuse_req *)fch->bg_queue.next;",
+            .where = "fs/fuse/dev.c:fuse_simple_background",
+            .reason = "attaches args to non-fresh req or wrong args"},
+           // Attaching arguments to a request after it escaped.
+           {.was = "  fuse_args_to_req(req, args);\n"
+                   "  if (!fuse_request_queue_background(req)) {",
+            .is = "  list_add_tail(&req->list, &fch->bg_queue);\n"
+                  "  fuse_args_to_req(req, args);\n"
+                  "  if (!fuse_request_queue_background(req)) {",
+            .where = "fs/fuse/dev.c:fuse_simple_background",
+            .reason = "attaches args to non-fresh req or wrong args"},
+           // Gating two different offsets of the same request base.
+           {.was = "  if (test_and_set_bit(FR_FINISHED, &req->flags))\n"
+                   "    goto put_request;",
+            .is = "  if (test_and_set_bit(FR_FINISHED, &req->flags))\n"
+                  "    goto put_request;\n"
+                  "  if (test_and_set_bit(FR_FINISHED, &(req + 1)->flags))\n"
+                  "    goto put_request;",
+            .where = "fs/fuse/dev.c:fuse_request_end",
+            .reason = "direct access to fuse_req.flags"},
+           // Calling end on arguments not loaded from a request.
+           {.was = "    req->args->end(req->args, req->out.error);",
+            .is = "    { struct fuse_args a = {}; a.end(&a, 0); }",
+            .where = "fs/fuse/dev.c:fuse_request_end",
+            .reason = "calls end without a known fuse_req"},
+           // Freeing req with kfree before calling end.
+           {.was = "  if (test_bit(FR_ASYNC, &req->flags))\n"
+                   "    req->args->end(req->args, req->out.error);",
+            .is = "  kfree(req);\n"
+                  "  if (test_bit(FR_ASYNC, &req->flags))\n"
+                  "    req->args->end(req->args, req->out.error);",
+            .where = "fs/fuse/dev.c:fuse_request_end",
+            .reason = "calls end after freeing fuse_req"},
+           // Inline assembly receiving followed args in a send funnel.
+           {.was = "  fuse_args_to_req(req, args);\n"
+                   "  if (!fuse_request_queue_background(req)) {",
+            .is = "  __asm__ volatile(\"\" : : \"r\"(args));\n"
+                  "  fuse_args_to_req(req, args);\n"
+                  "  if (!fuse_request_queue_background(req)) {",
+            .where = "fs/fuse/dev.c:fuse_simple_background",
+            .reason = "inline assembly on tracked object"},
+           // Recursive fuse_request_end is refused with its function name.
+           {.was = "put_request:\n  fuse_put_request(req);",
+            .is = "put_request:\n  if (ask()) fuse_request_end(req);\n"
+                  "  fuse_put_request(req);",
+            .where = "fs/fuse/dev.c:fuse_request_end",
+            .reason = "calls another end caller or recurses"},
+           // Negating GFP_ZERO in kmem_cache_alloc does not zero-allocate req.
+           {.was = "fch->cache, flags | +(1U << ___GFP_ZERO_BIT));",
+            .is = "fch->cache, ~(1U << ___GFP_ZERO_BIT));",
+            .where = "fs/fuse/dev.c:fuse_simple_background",
+            .reason = "attaches args to non-fresh req or wrong args"},
+           // Masking GFP_ZERO with & in kmem_cache_alloc does not zero-alloc.
+           {.was = "fch->cache, flags | +(1U << ___GFP_ZERO_BIT));",
+            .is = "fch->cache, flags & (1U << ___GFP_ZERO_BIT));",
+            .where = "fs/fuse/dev.c:fuse_simple_background",
+            .reason = "attaches args to non-fresh req or wrong args"},
+           // Calling end via a helper from fuse_request_end.
+           {.was = "void fuse_request_end(struct fuse_req *req) {\n"
+                   "  if (test_and_set_bit(FR_FINISHED, &req->flags))\n"
+                   "    goto put_request;",
+            .is = "static void call_end_helper(struct fuse_req *req) {\n"
+                  "  req->args->end(req->args, req->out.error);\n"
+                  "}\n"
+                  "void fuse_request_end(struct fuse_req *req) {\n"
+                  "  if (ask()) call_end_helper(req);\n"
+                  "  if (test_and_set_bit(FR_FINISHED, &req->flags))\n"
+                  "    goto put_request;",
+            .where = "fs/fuse/dev.c:call_end_helper",
+            .reason = "calls end without atomic FR_FINISHED gate"},
+           // Attaching args to (req + 1)->args (wrong byte offset).
+           {.was = "req->args = args;",
+            .is = "struct fuse_req *r1 = req + 1; r1->args = args;",
+            .where = "fs/fuse/dev.c:fuse_args_to_req",
+            .reason = "disallowed binary operator on tracked object"},
+           // Calling end on an external non-request fuse_args pointer.
+           {.was = "    req->args->end(req->args, req->out.error);",
+            .is = "    { struct fuse_args *ext_a(void);"
+                  " struct fuse_args *p = ext_a(); p->end(p, 0); }",
+            .where = "fs/fuse/dev.c:fuse_request_end",
+            .reason = "unverified external call ext_a on tracked object"},
+           // Storing followed args into a local array at an unknown index.
+           {.was = "  fuse_args_to_req(req, args);\n"
+                   "  if (!fuse_request_queue_background(req)) {",
+            .is = "  struct fuse_args *arr[2]; int i = ask() & 1;\n"
+                  "  arr[i] = args;\n"
+                  "  fuse_args_to_req(req, args);\n"
+                  "  if (!fuse_request_queue_background(req)) {",
+            .where = "fs/fuse/dev.c:fuse_simple_background",
+            .reason = "unsupported C form ArraySubscriptExpr on tracked object"},
+       }) {
+    ExpectRefused(c);
+  }
+}
+
+// Wrong fixtures where `end` may run after a failed send: every one must be
+// refused at the right place and for the right reason.
+TEST(EndOnceTest, RefusesWhenEndMayRunAfterFailedSend) {
+  for (const WrongCase &c : std::vector<WrongCase>{
+           // Background send calls fuse_request_end before returning -ENOTCONN.
+           {.was = "  if (!fuse_request_queue_background(req)) {\n"
+                   "    fuse_put_request(req);\n"
+                   "    return -107;\n"
+                   "  }",
+            .is = "  if (!fuse_request_queue_background(req)) {\n"
+                  "    fuse_request_end(req);\n"
+                  "    return -107;\n"
+                  "  }",
+            .where = "fs/fuse/file.c:fuse_read",
+            .reason = "may pass armed or unknown end to "
+                      "fs/fuse/dev.c:fuse_simple_background"},
+           // Queues req into bg_queue before checking connected, returns 0.
+           {.was = "  if (fch->connected) {\n"
+                   "    list_add_tail(&req->list, &fch->bg_queue);\n"
+                   "    queued = 1;\n"
+                   "  }",
+            .is = "  list_add_tail(&req->list, &fch->bg_queue);\n"
+                  "  if (fch->connected) queued = 1;",
+            .where = "fs/fuse/file.c:fuse_read",
+            .reason = "may pass armed or unknown end to "
+                      "fs/fuse/dev.c:fuse_simple_background"},
+           // io_uring queues req before checking queue->stopped, returns 0.
+           {.was = "  if (queue->stopped) return 0;\n"
+                   "  set_bit(FR_URING, &req->flags);\n"
+                   "  req->ring_queue = queue;\n"
+                   "  list_add_tail(&req->list, &queue->fuse_req_bg_queue);",
+            .is = "  list_add_tail(&req->list, &queue->fuse_req_bg_queue);\n"
+                  "  if (queue->stopped) return 0;\n"
+                  "  set_bit(FR_URING, &req->flags);\n"
+                  "  req->ring_queue = queue;",
+            .where = "fs/fuse/file.c:fuse_read",
+            .reason = "may pass armed or unknown end to "
+                      "fs/fuse/dev.c:fuse_simple_background"},
+           // Notify reply sends req and then returns an error.
+           {.was = "  fuse_send_one(&fch->iq, req);\n"
+                   "  return 0;",
+            .is = "  fuse_send_one(&fch->iq, req);\n"
+                  "  return ask() ? -5 : 0;",
+            .where = "fs/fuse/file.c:fuse_retrieve",
+            .reason = "may pass armed or unknown end to "
+                      "fs/fuse/dev.c:fuse_simple_notify_reply"},
+           // Caller sets args->end and calls synchronous fuse_simple_request.
+           {.was = "  if (async) {\n"
+                   "    ia->args.end = fuse_read_end;\n"
+                   "    err = fuse_simple_background(fch, &ia->args, 0);\n"
+                   "    if (!err) return;\n"
+                   "  } else {\n"
+                   "    err = (int)fuse_simple_request(fch, &ia->args);\n"
+                   "  }",
+            .is = "  ia->args.end = fuse_read_end;\n"
+                  "  err = (int)fuse_simple_request(fch, &ia->args);",
+            .where = "fs/fuse/file.c:fuse_read",
+            .reason = "may pass armed or unknown end to "
+                      "fs/fuse/dev.c:fuse_simple_request"},
+           // Writepage args (with end set) sent via fuse_simple_request.
+           {.was = "int err = fuse_simple_background(fch, &wpa->ia.args, 0);",
+            .is = "int err = (int)fuse_simple_request(fch, &wpa->ia.args);",
+            .where = "fs/fuse/file.c:fuse_writepage_locked",
+            .reason = "externally visible function passes param to unsafe "
+                      "funnel"},
+           // Designated initialiser sets end before fuse_simple_request.
+           {.was = "  if (async) {\n"
+                   "    ia->args.end = fuse_read_end;\n"
+                   "    err = fuse_simple_background(fch, &ia->args, 0);\n"
+                   "    if (!err) return;\n"
+                   "  } else {\n"
+                   "    err = (int)fuse_simple_request(fch, &ia->args);\n"
+                   "  }",
+            .is = "  struct fuse_args a = { .end = fuse_read_end };\n"
+                  "  err = (int)fuse_simple_request(fch, &a);",
+            .where = "fs/fuse/file.c:fuse_read",
+            .reason = "fuse_args initialised with non-null end"},
+           // Unfollowed call on a local with end set before
+           // fuse_simple_request.
+           {.was = "    ia->args.end = fuse_read_end;\n"
+                   "    err = fuse_simple_background(fch, &ia->args, 0);",
+            .is = "    struct fuse_args a = {};\n"
+                  "    a.end = fuse_read_end;\n"
+                  "    look(&a);\n"
+                  "    err = (int)fuse_simple_request(fch, &a);",
+            .where = "fs/fuse/file.c:fuse_read",
+            .reason = "unverified external call look on tracked object"},
+           // Unfollowed call on a zeroed local leaves end unknown before
+           // fuse_simple_request.
+           {.was = "    err = (int)fuse_simple_request(fch, &ia->args);",
+            .is = "    struct fuse_args a = {};\n"
+                  "    look(&a);\n"
+                  "    err = (int)fuse_simple_request(fch, &a);",
+            .where = "fs/fuse/file.c:fuse_read",
+            .reason = "unverified external call look on tracked object"},
+           // Setting end at an unknown array index before fuse_simple_request.
+           {.was = "    ia->args.end = fuse_read_end;\n"
+                   "    err = fuse_simple_background(fch, &ia->args, 0);",
+            .is = "    struct fuse_args a[2] = {}; int i = ask() & 1;\n"
+                  "    a[i].end = fuse_read_end;\n"
+                  "    err = (int)fuse_simple_request(fch, &a[i]);",
+            .where = "fs/fuse/file.c:fuse_read",
+            .reason = "non-constant or null RHS stored to fuse_args.end"},
+           // Setting end through a helper parameter and sending in the caller.
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "static void arm(struct fuse_args *a) { a->end = "
+                  "fuse_read_end; }\n"
+                  "long send_armed(struct fuse_chan *fch) {\n"
+                  "  struct fuse_args a = {}; arm(&a);\n"
+                  "  return fuse_simple_request(fch, &a);\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:send_armed",
+            .reason = "may pass armed or unknown end to "
+                      "fs/fuse/dev.c:fuse_simple_request"},
+           // Another function sets end on ff->args without freeing ff,
+           // tainting fuse_file.args for fuse_file_put's synchronous branch.
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void poison_file(struct fuse_file *ff) {\n"
+                  "  ff->args->release_args.args.end = fuse_read_end;\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:fuse_file_put",
+            .reason = "may pass armed or unknown end to "
+                      "fs/fuse/dev.c:fuse_simple_request"},
+           // Setting end on ff->args through a helper parameter taints
+           // fuse_file.args for fuse_file_put's synchronous branch.
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "static void arm_release(struct fuse_args *a) {\n"
+                  "  a->end = fuse_read_end;\n"
+                  "}\n"
+                  "void poison_via_param(struct fuse_file *ff) {\n"
+                  "  arm_release(&ff->args->release_args.args);\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:fuse_file_put",
+            .reason = "may pass armed or unknown end to "
+                      "fs/fuse/dev.c:fuse_simple_request"},
+           // Copying struct fuse_file whole aliases ff->args across two
+           // owners.
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void dup_file(struct fuse_file *dst, "
+                  "struct fuse_file *src) {\n"
+                  "  *dst = *src;\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:dup_file",
+            .reason = "record assignment on tracked type"},
+           // Sharing ff->args between two fuse_file owners breaks uniqueness.
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void share_file_args(struct fuse_file *dst, "
+                  "struct fuse_file *src) {\n"
+                  "  dst->args = src->args;\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:fuse_file_put",
+            .reason = "may pass armed or unknown end to "
+                      "fs/fuse/dev.c:fuse_simple_request"},
+           // Leaking ff->args to a global and setting end through that global.
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "static struct fuse_args *g_leaked;\n"
+                  "void leak_ff_args(struct fuse_file *ff) {\n"
+                  "  g_leaked = &ff->args->release_args.args;\n"
+                  "}\n"
+                  "void arm_leaked(void) { g_leaked->end = fuse_read_end; }\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:g_leaked",
+            .reason = "global variable of tracked type"},
+           // Forgetting data->ia = NULL after fuse_send_readpages leaves an
+           // armed ia in data.ia for the next iomap_readahead iteration.
+           {.was = "    fuse_send_readpages(ia, data->fch, ask());\n"
+                   "    data->ia = (void *)0;",
+            .is = "    fuse_send_readpages(ia, data->fch, ask());",
+            .where = "fs/fuse/file.c:fuse_readahead",
+            .reason = "external caller may call submit_read more than once"},
+           // Passing a local ops table whose callback reaches an unsafe send
+           // to an unfollowed external function must be refused.
+           {.was = "  iomap_readahead(&ctx);",
+            .is = "  unfollowed_iomap(&ctx);",
+            .where = "fs/fuse/file.c:fuse_readahead",
+            .reason = "callback-bearing context escapes or passed to "
+                      "unfollowed call"},
+           // Storing one freshly allocated fuse_file_args into two fuse_files
+           // breaks unique ownership.
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void alias_alloc(struct fuse_file *a, struct fuse_file *b) "
+                  "{\n"
+                  "  union fuse_file_args *p = kzalloc_noprof(sizeof(*p), 0);\n"
+                  "  a->args = p; b->args = p;\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:fuse_file_put",
+            .reason = "may pass armed or unknown end to "
+                      "fs/fuse/dev.c:fuse_simple_request"},
+           // Passing ff->args to an unfollowed external function leaks it.
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void external_ff(struct fuse_file *ff) {\n"
+                  "  look(&ff->args->release_args.args);\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:external_ff",
+            .reason = "unverified external call look on tracked object"},
+           // Passing ff->args to inline assembly leaks it.
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void asm_ff(struct fuse_file *ff) {\n"
+                  "  __asm__ volatile(\"\" : : \"r\"(ff->args));\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:asm_ff",
+            .reason = "inline assembly on tracked object"},
+           // External (non-static) function setting end on a fuse_args param.
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void ext_arm_args(struct fuse_args *a) {\n"
+                  "  a->end = fuse_read_end;\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:ext_arm_args",
+            .reason = "externally visible function arms end on param"},
+           // Returning a void * pointing to an armed fuse_args is refused.
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void *make_void_armed(void) {\n"
+                  "  struct fuse_io_args *p = kzalloc_noprof(sizeof(*p), 0);\n"
+                  "  if (p) p->args.end = fuse_read_end;\n"
+                  "  return p;\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:make_void_armed",
+            .reason = "disallowed cast of tracked type to void *"},
+           // Non-zero-offset or integer store into ff->args.
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void bad_ff_offset(struct fuse_file *ff) {\n"
+                  "  union fuse_file_args *p = kzalloc_noprof(sizeof(*p), 0);\n"
+                  "  if (p) ff->args = p + 1;\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:bad_ff_offset",
+            .reason = "disallowed binary operator on tracked object"},
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void bad_ff_int(struct fuse_file *ff) {\n"
+                  "  ff->args = (union fuse_file_args *)1;\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:bad_ff_int",
+            .reason = "disallowed cast kind on tracked type"},
+           // Passing a sync helper callback loaded from a local ops table or
+           // an end setter function pointer to an unfollowed function is
+           // refused.
+           {.was = "  if (ask()) {\n    iomap_readahead(&ctx);",
+            .is = "  if (ask()) {\n"
+                  "    void (*cb)(struct iomap_read_folio_ctx *) = "
+                  "ctx.ops->read_folio_range;\n"
+                  "    look(cb);\n"
+                  "    iomap_readahead(&ctx);",
+            .where = "fs/fuse/file.c:fuse_readahead",
+            .reason = "extracts callback from local context"},
+           {.was = "  if (ask()) fuse_simple_request(fch, &z);",
+            .is = "  look(&fuse_file_put);\n"
+                  "  if (ask()) fuse_simple_request(fch, &z);",
+            .where = "fs/fuse/file.c:fuse_read",
+            .reason = "address of sensitive function fuse_file_put taken"},
+           // Taking the address of a local ops-table callback disqualifies it.
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void take_cb(void) { look(&fuse_iomap_read_submit); }\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:take_cb",
+            .reason = "address of sensitive function "
+                      "fuse_iomap_read_submit taken"},
+           // External function setting end on an unnamed struct parameter.
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "typedef struct { struct fuse_args a; } ext_anon_t;\n"
+                  "void ext_arm_anon(ext_anon_t *p) {\n"
+                  "  p->a.end = fuse_read_end;\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:ext_arm_anon",
+            .reason = "externally visible function arms end on param"},
+           // File-scope struct fuse_file initialiser taints fuse_file.args.
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "static union fuse_file_args g_fa;\n"
+                  "static struct fuse_file g_ff = { .args = &g_fa };\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:g_ff",
+            .reason = "global variable of tracked type"},
+           // Casting struct fuse_file * to char * aliases ff->args.
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void cast_ff(struct fuse_file *ff) {\n"
+                  "  char *p = (char *)ff; look(p);\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:cast_ff",
+            .reason = "disallowed pointer cast on tracked type"},
+           // Placing struct fuse_file in a union aliases ff->args.
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void union_ff(void) {\n"
+                  "  union { struct fuse_file f; char raw[64]; } u = "
+                  "{ .raw = {0} };\n"
+                  "  look(&u);\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse",
+            .reason = "union  holds a tracked req or owner"},
+           // Externally visible setter returning an armed struct is refused.
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "typedef struct { struct fuse_args a; } anon_args_t;\n"
+                  "anon_args_t *make_anon(void) {\n"
+                  "  anon_args_t *p = kzalloc_noprof(sizeof(*p), 0);\n"
+                  "  if (p) p->a.end = fuse_read_end;\n"
+                  "  return p;\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:make_anon",
+            .reason = "externally visible function returns armed fuse_args"},
+           // Non-const or externally visible ops table is refused.
+           {.was = "static const struct iomap_read_ops fuse_iomap_read_ops = {",
+            .is = "static struct iomap_read_ops fuse_iomap_read_ops = {",
+            .where = "fs/fuse/file.c:fuse_iomap_read_ops",
+            .reason = "non-const callback table"},
+           {.was = "static const struct iomap_read_ops fuse_iomap_read_ops = {",
+            .is = "const struct iomap_read_ops fuse_iomap_read_ops = {",
+            .where = "fs/fuse/file.c:fuse_iomap_read_ops",
+            .reason = "context-dependent callback table must be static const"},
+           // Arming ff->args in fuse_file_put without unconditionally freeing
+           // ff taints fuse_file.args.
+           {.was = "    kfree(ff);\n  }\n}",
+            .is = "    if (ask()) kfree(ff);\n  }\n}",
+            .where = "fs/fuse/file.c:fuse_file_put",
+            .reason = "may pass armed or unknown end to "
+                      "fs/fuse/dev.c:fuse_simple_request"},
+           // Setting end through an external getter's fuse_args pointer.
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "struct fuse_args *ext_get_args(void);\n"
+                  "void arm_ext_ptr(void) {\n"
+                  "  ext_get_args()->end = fuse_read_end;\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:arm_ext_ptr",
+            .reason = "non-constant or null RHS stored to fuse_args.end"},
+           // Storing a local ctx holding a callback table into shared memory.
+           {.was = "  iomap_readahead(&ctx);",
+            .is = "  static void *g_ctx; g_ctx = &ctx;\n"
+                  "  iomap_readahead(&ctx);",
+            .where = "fs/fuse/file.c:fuse_readahead",
+            .reason = "callback-bearing context escapes or passed to "
+                      "unfollowed call"},
+           // Calling an unknown function pointer with a callback-bearing ctx.
+           {.was = "  iomap_readahead(&ctx);",
+            .is = "  void (*fn)(struct iomap_read_folio_ctx *) = "
+                  "(void (*)(struct iomap_read_folio_ctx *))fch->cache;\n"
+                  "  fn(&ctx);\n"
+                  "  iomap_readahead(&ctx);",
+            .where = "fs/fuse/file.c:fuse_readahead",
+            .reason = "callback-bearing context escapes or passed to "
+                      "unfollowed call"},
+           // Publishing fuse_iomap_read_ops in a global or non-local field.
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "static const void *g_ops = &fuse_iomap_read_ops;\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:g_ops",
+            .reason = "callback table aliased in another global"},
+           {.was = "  iomap_readahead(&ctx);",
+            .is = "  fch->cache = (void *)&fuse_iomap_read_ops;\n"
+                  "  iomap_readahead(&ctx);",
+            .where = "fs/fuse/file.c:fuse_readahead",
+            .reason = "context-dependent callback table escapes"},
+       }) {
+    ExpectRefused(c);
+  }
+  // Without a `counted` proof for fuse_file.count, fuse_file_put's synchronous
+  // branch cannot assume exclusive ownership of ff->args.
+  EXPECT_THAT(
+      RowsOf(kDev),
+      Contains(HasSubstr(
+          "k fs/fuse/file.c:fuse_file_put not derived: request `end`: "
+          "may pass armed or unknown end to "
+          "fs/fuse/dev.c:fuse_simple_request")));
+}
+
+// Unfollowed C constructs that could hide an `end` call or a flag change must
+// be refused at the right place and for the right reason.
+TEST(EndOnceTest, RefusesUnfollowedUsesOfEndAndFlags) {
+  for (const WrongCase &c : std::vector<WrongCase>{
+           // Loading args->end into a local function pointer variable.
+           {.was = "req->args->end(req->args, req->out.error);",
+            .is = "{ void (*fn)(struct fuse_args *, int) = req->args->end;"
+                  " fn(req->args, req->out.error); }",
+            .where = "fs/fuse/dev.c:fuse_request_end",
+            .reason = "disallowed use of fuse_args.end"},
+           // Copying struct fuse_args with memcpy.
+           {.was = "if (args->end) __set_bit(FR_ASYNC, &req->flags);",
+            .is = "struct fuse_args copy; memcpy(&copy, args, sizeof(copy));"
+                  " if (args->end) __set_bit(FR_ASYNC, &req->flags);",
+            .where = "fs/fuse/dev.c:fuse_args_to_req",
+            .reason = "byte copy memcpy on tracked object"},
+           // Unfollowed direct write to req->flags.
+           {.was = "clear_bit(FR_PENDING, &req->flags);",
+            .is = "req->flags = 0;",
+            .where = "fs/fuse/dev.c:fuse_dev_queue_req",
+            .reason = "direct access to fuse_req.flags"},
+           // Unfollowed change_bit on req->flags.
+           {.was = "clear_bit(FR_PENDING, &req->flags);",
+            .is = "change_bit(FR_FINISHED, &req->flags);",
+            .where = "fs/fuse/dev.c:fuse_dev_queue_req",
+            .reason = "unverified external call change_bit on tracked object"},
+           // Variable bit index on req->flags (both call and local var).
+           {.was = "clear_bit(FR_PENDING, &req->flags);",
+            .is = "int b = ask(); clear_bit(b, &req->flags);",
+            .where = "fs/fuse/dev.c:fuse_dev_queue_req",
+            .reason = "direct access to fuse_req.flags"},
+           {.was = "clear_bit(FR_PENDING, &req->flags);",
+            .is = "clear_bit(ask(), &req->flags);",
+            .where = "fs/fuse/dev.c:fuse_dev_queue_req",
+            .reason = "direct access to fuse_req.flags"},
+           // Void cast of ia + 0 or ia + dynamic offset is refused.
+           {.was = "  ia->tail = (void *)(ia + 1);",
+            .is = "  ia->tail = (void *)(ia + 0);",
+            .where = "fs/fuse/file.c:fuse_retrieve",
+            .reason = "disallowed cast of tracked type to void *"},
+           {.was = "  ia->tail = (void *)(ia + 1);",
+            .is = "  ia->tail = (void *)(ia + ask());",
+            .where = "fs/fuse/file.c:fuse_retrieve",
+            .reason = "disallowed cast of tracked type to void *"},
+           {.was = "  ia->tail = (void *)(ia + 1);",
+            .is = "  ia->tail = (void *)(1 + ia);",
+            .where = "fs/fuse/file.c:fuse_retrieve",
+            .reason = "disallowed cast of tracked type to void *"},
+           {.was = "  ia->tail = (void *)(ia + 1);",
+            .is = "  ia->tail = (void *)(ia - 1);",
+            .where = "fs/fuse/file.c:fuse_retrieve",
+            .reason = "disallowed cast of tracked type to void *"},
+           // Non-container_of statement expressions casting fuse_args to void *.
+           {.was = "  ia->tail = (void *)(ia + 1);",
+            .is = "  struct fuse_io_args *x = ({ (struct fuse_io_args *)"
+                  "((void *)ia + 0); });\n"
+                  "  ia->tail = (void *)(x + 1);",
+            .where = "fs/fuse/file.c:fuse_retrieve",
+            .reason = "disallowed statement expression on tracked type"},
+           {.was = "  ia->tail = (void *)(ia + 1);",
+            .is = "  struct fuse_io_args *x = ({ (struct fuse_io_args *)"
+                  "((void *)ia - ask()); });\n"
+                  "  ia->tail = (void *)(x + 1);",
+            .where = "fs/fuse/file.c:fuse_retrieve",
+            .reason = "disallowed statement expression on tracked type"},
+           {.was = "  ia->tail = (void *)(ia + 1);",
+            .is = "  struct fuse_io_args *x = ({ void *p; p = (void *)ia;\n"
+                  "    (struct fuse_io_args *)(p - 0); });\n"
+                  "  ia->tail = (void *)(x + 1);",
+            .where = "fs/fuse/file.c:fuse_retrieve",
+            .reason = "disallowed statement expression on tracked type"},
+           // Copying struct fuse_args by assignment (rvalue and lvalue).
+           {.was = "if (args->end) __set_bit(FR_ASYNC, &req->flags);",
+            .is = "struct fuse_args make_a(void); struct fuse_args copy;"
+                  " copy = make_a();"
+                  " if (args->end) __set_bit(FR_ASYNC, &req->flags);",
+            .where = "fs/fuse/dev.c:fuse_args_to_req",
+            .reason = "record assignment on tracked type"},
+           {.was = "if (args->end) __set_bit(FR_ASYNC, &req->flags);",
+            .is = "struct fuse_args copy = *args; (void)copy;"
+                  " if (args->end) __set_bit(FR_ASYNC, &req->flags);",
+            .where = "fs/fuse/dev.c:fuse_args_to_req",
+            .reason = "whole-record copy of tracked type"},
+           // No call to args->end anywhere in fs/fuse.
+           {.was = "  if (test_bit(FR_ASYNC, &req->flags))\n"
+                   "    req->args->end(req->args, req->out.error);",
+            .is = "",
+            .where = "fs/fuse",
+            .reason = "no function calls fuse_args.end"},
+           // Writing fuse_args.end via a char * cast and offsetof.
+           {.was = "    ia->args.end = fuse_read_end;\n"
+                   "    err = fuse_simple_background(fch, &ia->args, 0);",
+            .is = "    *(void **)((char *)&ia->args +\n"
+                  "               __builtin_offsetof(struct fuse_args, end)) "
+                  "=\n"
+                  "        (void *)fuse_read_end;\n"
+                  "    err = (int)fuse_simple_request(fch, &ia->args);",
+            .where = "fs/fuse/file.c:fuse_read",
+            .reason = "disallowed pointer cast on tracked type"},
+           // Taking offsetof(struct fuse_args, end) via a void * pointer.
+           {.was = "    ia->args.end = fuse_read_end;\n"
+                   "    err = fuse_simple_background(fch, &ia->args, 0);",
+            .is = "    size_t off = __builtin_offsetof(struct fuse_args, end);\n"
+                  "    *(void **)((void *)&ia->args + off) = "
+                  "(void *)fuse_read_end;\n"
+                  "    err = (int)fuse_simple_request(fch, &ia->args);",
+            .where = "fs/fuse/file.c:fuse_read",
+            .reason = "unsupported C form OffsetOfExpr on tracked object"},
+           // Taking offsetof(struct fuse_req, flags).
+           {.was = "clear_bit(FR_PENDING, &req->flags);",
+            .is = "size_t o = __builtin_offsetof(struct fuse_req, flags);"
+                  " (void)o; clear_bit(FR_PENDING, &req->flags);",
+            .where = "fs/fuse/dev.c:fuse_dev_queue_req",
+            .reason = "unsupported C form OffsetOfExpr on tracked object"},
+           // Casting struct fuse_req * to char *.
+           {.was = "clear_bit(FR_PENDING, &req->flags);",
+            .is = "char *p = (char *)req; look(p);"
+                  " clear_bit(FR_PENDING, &req->flags);",
+            .where = "fs/fuse/dev.c:fuse_dev_queue_req",
+            .reason = "disallowed pointer cast on tracked type"},
+           // Adding a byte offset to a void * cast of struct fuse_io_args.
+           {.was = "  ia->tail = (void *)(ia + 1);",
+            .is = "  ia->tail = ((void *)(ia + 1)) + 8;",
+            .where = "fs/fuse/file.c:fuse_retrieve",
+            .reason = "disallowed cast of tracked type to void *"},
+           // Taking the address of fuse_req.args.
+           {.was = "req->args = args;",
+            .is = "struct fuse_args **ap = &req->args; *ap = args;",
+            .where = "fs/fuse/dev.c:fuse_args_to_req",
+            .reason = "takes address of fuse_req.args"},
+           // Assigning fuse_req.args on a call result rather than a variable.
+           {.was = "  fuse_args_to_req(req, args);\n"
+                   "  fuse_send_one(&fch->iq, req);",
+            .is = "  fuse_get_req(fch, 0)->args = args;\n"
+                  "  fuse_args_to_req(req, args);\n"
+                  "  fuse_send_one(&fch->iq, req);",
+            .where = "fs/fuse/dev.c:fuse_simple_notify_reply",
+            .reason = "attaches args to non-fresh req or wrong args"},
+           // No function attaches arguments to a request.
+           {.was = "req->args = args;",
+            .is = "",
+            .where = "fs/fuse",
+            .reason = "no function attaches arguments to a request"},
+           // Helper that attaches args is not only called by name.
+           {.was = "  fuse_args_to_req(req, args);\n"
+                   "  fuse_send_one(&fch->iq, req);",
+            .is = "  look(&fuse_args_to_req);\n"
+                  "  fuse_args_to_req(req, args);\n"
+                  "  fuse_send_one(&fch->iq, req);",
+            .where = "fs/fuse/dev.c:fuse_simple_notify_reply",
+            .reason = "address of sensitive function fuse_args_to_req taken"},
+           // Passing a non-variable request to fuse_args_to_req.
+           {.was = "  fuse_args_to_req(req, args);\n"
+                   "  fuse_send_one(&fch->iq, req);",
+            .is = "  fuse_args_to_req(fuse_get_req(fch, 0), args);\n"
+                  "  fuse_send_one(&fch->iq, req);",
+            .where = "fs/fuse/dev.c:fuse_simple_notify_reply",
+            .reason = "attaches args to non-fresh req or wrong args"},
+           // Casting struct fuse_args * to an integer.
+           {.was = "    err = (int)fuse_simple_request(fch, &ia->args);",
+            .is = "    unsigned long addr = (unsigned long)&ia->args;\n"
+                  "    (void)addr;\n"
+                  "    err = (int)fuse_simple_request(fch, &ia->args);",
+            .where = "fs/fuse/file.c:fuse_read",
+            .reason = "disallowed cast kind on tracked type"},
+           // Union holding struct fuse_req.
+           {.was = "clear_bit(FR_PENDING, &req->flags);",
+            .is = "union { struct fuse_req r; char raw[8]; } u = "
+                  "{ .raw = {0} };"
+                  " look(&u); clear_bit(FR_PENDING, &req->flags);",
+            .where = "fs/fuse",
+            .reason = "union  holds a tracked req or owner"},
+           // Union with two struct fuse_args members.
+           {.was = "    err = (int)fuse_simple_request(fch, &ia->args);",
+            .is = "    union { struct fuse_args a; struct fuse_args b; } u = "
+                  "{ .a = {} };\n"
+                  "    err = (int)fuse_simple_request(fch, &u.a);",
+            .where = "fs/fuse",
+            .reason = "union  has multiple fuse_args members"},
+           // Non-zero memset over struct fuse_args.
+           {.was = "  memset(&z, 0, sizeof(z));",
+            .is = "  memset(&z, 1, sizeof(z));",
+            .where = "fs/fuse/file.c:fuse_read",
+            .reason = "disallowed memset on tracked object"},
+           // Union overlapping struct fuse_args.end written before a
+           // synchronous send.
+           {.was = "    err = (int)fuse_simple_request(fch, &ia->args);",
+            .is = "    union fuse_args_raw { struct fuse_args a; "
+                  "void *raw[3]; };\n"
+                  "    union fuse_args_raw *u = kzalloc_noprof(sizeof(*u), "
+                  "0);\n"
+                  "    if (u) {\n"
+                  "      u->raw[1] = (void *)fuse_read_end;\n"
+                  "      err = (int)fuse_simple_request(fch, &u->a);\n"
+                  "    }",
+            .where = "fs/fuse",
+            .reason = "union fuse_args_raw has a sibling overlapping "
+                      "fuse_args.end"},
+           // Casting struct fuse_args * to void * then char * + arithmetic.
+           {.was = "    err = (int)fuse_simple_request(fch, &ia->args);",
+            .is = "    void *v = &ia->args;\n"
+                  "    *(void **)((char *)v + 8) = (void *)fuse_read_end;\n"
+                  "    err = (int)fuse_simple_request(fch, &ia->args);",
+            .where = "fs/fuse/file.c:fuse_read",
+            .reason = "disallowed cast of tracked type to void *"},
+           // A global struct fuse_args with a non-null end callback.
+           {.was = "static void fuse_release_end(struct fuse_args *args, int "
+                   "err) { kfree(args); }",
+            .is = "static void fuse_release_end(struct fuse_args *args, int "
+                  "err) { kfree(args); }\n"
+                  "static struct fuse_args g_args = { .end = fuse_read_end };",
+            .where = "fs/fuse/file.c:g_args",
+            .reason = "global variable of tracked type"},
+           // Pass or return tracked record by value (R0.2).
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "struct fuse_args ret_by_val(void) {\n"
+                  "  struct fuse_args a = {}; return a;\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:ret_by_val",
+            .reason = "returns tracked record by value"},
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void take_by_val(struct fuse_args a) { (void)a.opcode; }\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:take_by_val",
+            .reason = "takes tracked record by value"},
+           // Volatile tracked local variable, member, deref, and cast (R0.4).
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void vol_var(void) {\n"
+                  "  volatile struct fuse_args a = {}; (void)a.opcode;\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:vol_var",
+            .reason = "volatile tracked variable"},
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void vol_member(volatile struct fuse_args *a) {\n"
+                  "  (void)a->opcode;\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:vol_member",
+            .reason = "volatile member access on tracked object"},
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "volatile struct fuse_args *vol_cast(struct fuse_args *a) {\n"
+                  "  return (volatile struct fuse_args *)a;\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:vol_cast",
+            .reason = "volatile cast on tracked type"},
+           // Inline assembly output operand on a tracked variable (R0.4).
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void asm_out(struct fuse_args *a) {\n"
+                  "  __asm__ volatile(\"\" : \"=r\"(a));\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:asm_out",
+            .reason = "inline assembly on tracked object"},
+           // Local callback table holding fuse_iqueue_ops (R0.9).
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void local_fiq_ops(void) {\n"
+                  "  struct fuse_iqueue_ops ops = {};\n"
+                  "  (void)ops.send_req;\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:local_fiq_ops",
+            .reason = "local callback table ops"},
+           // Non-const TRACE_EVENT helper taking struct fuse_req *.
+           {.was = "TRACE_EVENT(fuse_request_send, (const struct fuse_req *req, int err))",
+            .is = "TRACE_EVENT(fuse_request_send, (const struct fuse_req *req, int err))\n"
+                  "TRACE_EVENT(fuse_request_mut, (struct fuse_req *req))",
+            .where = "fs/fuse/dev.c:trace_fuse_request_mut",
+            .reason = "TRACE_EVENT helper takes non-const tracked param"},
+           // Opaque slot file->private_data read as two different types.
+           {.was = "static int fuse_file_open_cb(struct file *file) {\n"
+                   "  struct fuse_file *ff = file->private_data;\n"
+                   "  return ff ? 0 : -12;\n"
+                   "}",
+            .is = "static int fuse_file_open_cb(struct file *file) {\n"
+                  "  struct fuse_file *ff = file->private_data;\n"
+                  "  struct fuse_io_args *ia = file->private_data;\n"
+                  "  return (ff && ia) ? 0 : -12;\n"
+                  "}",
+            .where = "fs/fuse",
+            .reason = "opaque slot file.private_data read as multiple types"},
+           // Non-constant function pointer stored to fuse_args.end.
+           {.was = "    ia->args.end = fuse_read_end;\n"
+                   "    err = fuse_simple_background(fch, &ia->args, 0);",
+            .is = "    void (*fn)(struct fuse_args *, int) = fuse_read_end;\n"
+                  "    ia->args.end = fn;\n"
+                  "    err = fuse_simple_background(fch, &ia->args, 0);",
+            .where = "fs/fuse/file.c:fuse_read",
+            .reason = "non-constant or null RHS stored to fuse_args.end"},
+           // Storing NULL to fuse_args.end is refused.
+           {.was = "  if (ask()) fuse_simple_request(fch, &z);",
+            .is = "  z.end = (void *)0;\n"
+                  "  if (ask()) fuse_simple_request(fch, &z);",
+            .where = "fs/fuse/file.c:fuse_read",
+            .reason = "non-constant or null RHS stored to fuse_args.end"},
+           // Non-null T_args_owner initializer is refused.
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void bad_owner_init(union fuse_file_args *p) {\n"
+                  "  struct fuse_file ff = { .args = p }; (void)ff;\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:bad_owner_init",
+            .reason = "args owner initialised with non-null args"},
+           // By-value embedded T_args_owner member access is refused.
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "struct owner_box { struct fuse_file ff; };\n"
+                  "void bad_embed_owner(struct owner_box *b) {\n"
+                  "  if (b->ff.args) {}\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:bad_embed_owner",
+            .reason = "by-value embedded args owner owner_box.ff"},
+           // Non-lvalue memset, 1-arg memset, volatile end, non-lvalue payload,
+           // list_move_tail publish, aliased free-only & unknown-second-arg.
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void bad_memset_call(struct fuse_io_args *ia) {\n"
+                  "  memset(id_args(&ia->args), 0, sizeof(struct fuse_args));\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:bad_memset_call",
+            .reason = "disallowed memset on tracked object"},
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void my_memset(void *p);\n"
+                  "void bad_memset_arity(struct fuse_args *a) {\n"
+                  "  my_memset(a);\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:bad_memset_arity",
+            .reason = "disallowed memset on tracked object"},
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void bad_vol_end(volatile struct fuse_args *a) {\n"
+                  "  a->end = fuse_read_end;\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:bad_vol_end",
+            .reason = "non-constant or null RHS stored to fuse_args.end"},
+           {.was = "  ia->tail = (void *)(ia + 1);",
+            .is = "  ia->tail = (void *)(id_ia(ia) + 1);",
+            .where = "fs/fuse/file.c:fuse_retrieve",
+            .reason = "disallowed cast of tracked type to void *"},
+           {.was = "  if (fch->connected) {\n"
+                   "    list_add_tail(&req->list, &fch->bg_queue);\n"
+                   "    queued = 1;\n"
+                   "  }",
+            .is = "  list_move_tail(&req->list, &fch->bg_queue);\n"
+                  "  if (fch->connected) queued = 1;",
+            .where = "fs/fuse/file.c:fuse_read",
+            .reason = "may pass armed or unknown end to "
+                      "fs/fuse/dev.c:fuse_simple_background"},
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "static void free_two(struct fuse_io_args *a,\n"
+                  "                     struct fuse_io_args *b) {\n"
+                  "  if (a) {} kfree(b);\n"
+                  "}\n"
+                  "void bad_alias_free(struct fuse_io_args *ia) {\n"
+                  "  free_two(ia, ia);\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:bad_alias_free",
+            .reason = "may pass the same tracked object as two arguments"},
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void bad_alias_unk2(struct fuse_io_args *ia,\n"
+                  "                    struct fuse_chan *fch) {\n"
+                  "  fuse_ro_and_send(ia, id_ia(ia), fch);\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:bad_alias_unk2",
+            .reason = "may pass the same tracked object as two arguments"},
+           // Mutating a callback table at runtime.
+           {.was = "static void fuse_install_fiq_ops(struct fuse_iqueue *fiq) {",
+            .is = "static void mutate_cb(struct fuse_iqueue_ops *ops) {\n"
+                  "  ops->send_req = fuse_dev_queue_req;\n"
+                  "}\n"
+                  "static void fuse_install_fiq_ops(struct fuse_iqueue *fiq) {",
+            .where = "fs/fuse/dev.c:mutate_cb",
+            .reason = "mutation of callback table field"},
+           // Returning a callback table pointer from a function.
+           {.was = "static void fuse_install_fiq_ops(struct fuse_iqueue *fiq) {",
+            .is = "static const struct fuse_iqueue_ops *leak_ops("
+                  "struct fuse_iqueue *fiq) { return fiq->ops; }\n"
+                  "static void fuse_install_fiq_ops(struct fuse_iqueue *fiq) {",
+            .where = "fs/fuse/dev.c:leak_ops",
+            .reason = "returns callback table pointer"},
+           // Taking address of tracked pointer field or variable.
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void addr_field(struct fuse_file *ff) {\n"
+                  "  union fuse_file_args **p = &ff->args; (void)p;\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:addr_field",
+            .reason = "takes address of tracked pointer field fuse_file.args"},
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void addr_var(struct fuse_args *a) {\n"
+                  "  struct fuse_args **p = &a; (void)p;\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:addr_var",
+            .reason = "takes address of tracked pointer variable"},
+           // Pointer arithmetic on non-tracked member of tracked struct.
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void member_arith(struct fuse_io_args *ia) {\n"
+                  "  int *p = &ia->n + 1; (void)p;\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:member_arith",
+            .reason = "pointer arithmetic on member fuse_io_args.n"},
+           // Disallowed unary and binary operators on tracked pointer.
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void inc_ptr(struct fuse_args *a) { ++a; (void)a; }\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:inc_ptr",
+            .reason = "disallowed unary operator on tracked object"},
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "long sub_ptr(struct fuse_args *a, struct fuse_args *b) {\n"
+                  "  return a - b;\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:sub_ptr",
+            .reason = "disallowed binary operator on tracked object"},
+           // Disallowed comma expression on tracked pointer.
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void bad_comma(struct fuse_args *a) {\n"
+                  "  struct fuse_args *b = (a, a); (void)b;\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:bad_comma",
+            .reason = "disallowed binary operator on tracked object"},
+           // Disallowed address-of on dereferenced tracked pointer.
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void bad_addr_deref(struct fuse_args *a) {\n"
+                  "  struct fuse_args *b = &(*a); (void)b;\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:bad_addr_deref",
+            .reason = "disallowed address-of on tracked object"},
+           // Disallowed WRITE_ONCE on non-const callback table pointer.
+           {.was = "static void fuse_install_fiq_ops(struct fuse_iqueue *fiq) {",
+            .is = "struct mut_fiq { struct fuse_iqueue_ops *ops; };\n"
+                  "static void bad_wo(struct mut_fiq *f,\n"
+                  "                   struct fuse_iqueue_ops *o) {\n"
+                  "  WRITE_ONCE(f->ops, o);\n"
+                  "}\n"
+                  "static void fuse_install_fiq_ops(struct fuse_iqueue *fiq) {",
+            .where = "fs/fuse/dev.c:bad_wo",
+            .reason = "volatile cast on tracked type"},
+           // Non-zeroing kmem_cache_alloc (no GFP_ZERO bit) and impure LHS.
+           {.was = "fch->cache, flags | +(1U << ___GFP_ZERO_BIT));",
+            .is = "fch->cache, flags | (1U << ___GFP_IO_BIT));",
+            .where = "fs/fuse/dev.c:fuse_simple_background",
+            .reason = "attaches args to non-fresh req or wrong args"},
+           {.was = "fch->cache, flags | +(1U << ___GFP_ZERO_BIT));",
+            .is = "fch->cache, ask() | (1U << ___GFP_ZERO_BIT));",
+            .where = "fs/fuse/dev.c:fuse_simple_background",
+            .reason = "attaches args to non-fresh req or wrong args"},
+           // Non-fresh req allocator that leaks req via non-local store.
+           {.was = "  fuse_request_init(fch, req);\n  return req;",
+            .is = "  fuse_request_init(fch, req);\n"
+                  "  list_add_tail(&req->list, &fch->bg_queue);\n"
+                  "  return req;",
+            .where = "fs/fuse/dev.c:fuse_simple_background",
+            .reason = "attaches args to non-fresh req or wrong args"},
+           // Unfollowed external call on req inside publisher and funnel.
+           {.was = "    list_add_tail(&req->list, &fch->bg_queue);",
+            .is = "    look(req); list_add_tail(&req->list, &fch->bg_queue);",
+            .where = "fs/fuse/dev.c:fuse_request_queue_background",
+            .reason = "unverified external call look on tracked object"},
+           {.was = "  set_bit(FR_URING, &req->flags);",
+            .is = "  look(req); set_bit(FR_URING, &req->flags);",
+            .where = "fs/fuse/dev.c:fuse_uring_queue_bq_req",
+            .reason = "unverified external call look on tracked object"},
+           {.was = "  fuse_args_to_req(req, args);\n"
+                   "  fuse_send_one(&fch->iq, req);",
+            .is = "  fuse_args_to_req(req, args);\n"
+                  "  look(req);\n"
+                  "  fuse_send_one(&fch->iq, req);",
+            .where = "fs/fuse/dev.c:fuse_simple_notify_reply",
+            .reason = "unverified external call look on tracked object"},
+           // Non-fresh req allocator that leaks req via non-local field store.
+           {.was = "  fuse_request_init(fch, req);\n  return req;",
+            .is = "  struct fuse_ring_ent *e = (void *)0; e->fuse_req = req;\n"
+                  "  fuse_request_init(fch, req);\n  return req;",
+            .where = "fs/fuse/dev.c:fuse_simple_background",
+            .reason = "attaches args to non-fresh req or wrong args"},
+           // Passing NULL to fuse_send_readpages (needs_clean) is refused.
+           {.was = "  fuse_send_readpages(ia, fch, ask());",
+            .is = "  if (ask()) fuse_send_readpages(ia, fch, ask());\n"
+                  "  else fuse_send_readpages((void *)0, fch, 0);",
+            .where = "fs/fuse/file.c:fuse_send_readpages_wrap",
+            .reason = "may pass armed or unknown end to "
+                      "fs/fuse/file.c:fuse_send_readpages"},
+           // Funnel storing req into a non-local field twice.
+           {.was = "  fuse_args_to_req(req, args);\n"
+                   "  fuse_send_one(&fch->iq, req);",
+            .is = "  struct fuse_ring_ent *e = (void *)0;\n"
+                  "  fuse_args_to_req(req, args);\n"
+                  "  e->fuse_req = req; e->fuse_req = req;",
+            .where = "fs/fuse/dev.c:fuse_simple_notify_reply",
+            .reason = "publishes req twice"},
+           // Bad statement expressions (non-pointer, incomplete outer, fake
+           // list_first_entry_or_null, fake kzalloc_obj, bad ternary, bad WO).
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void bad_se_int(struct fuse_io_args *ia) {\n"
+                  "  int x = ({ (void)ia; 0; }); (void)x;\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:bad_se_int",
+            .reason = "disallowed cast kind on tracked type"},
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void bad_se_incomp(struct fuse_io_args *ia) {\n"
+                  "  struct opaque_ext *o = ({\n"
+                  "    (struct opaque_ext *)((void *)ia - 0); }); (void)o;\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:bad_se_incomp",
+            .reason = "disallowed cast of tracked type to void *"},
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void bad_se_lfe1(struct fuse_io_args *ia) {\n"
+                  "  struct fuse_io_args *p = ({ ask() ? ia : (void *)0; });\n"
+                  "  (void)p;\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:bad_se_lfe1",
+            .reason = "disallowed statement expression on tracked type"},
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void bad_se_lfe2(struct list_head *h) {\n"
+                  "  struct fuse_req *r = ({ if (ask()) {};\n"
+                  "    ask() ? list_entry(h, struct fuse_req, list) : (void *)0; });\n"
+                  "  (void)r;\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:bad_se_lfe2",
+            .reason = "disallowed statement expression on tracked type"},
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void bad_se_lfe3(struct list_head *h) {\n"
+                  "  struct fuse_req *r = ({ int x = 0; (void)x;\n"
+                  "    ask() ? list_entry(h, struct fuse_req, list) : (void *)0; });\n"
+                  "  (void)r;\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:bad_se_lfe3",
+            .reason = "disallowed statement expression on tracked type"},
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void bad_se_lfe4(struct list_head *h) {\n"
+                  "  struct fuse_req *r = ({ typedef int T; T *ip = (void *)0;\n"
+                  "    ip ? list_entry(h, struct fuse_req, list) : (void *)0; });\n"
+                  "  (void)r;\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:bad_se_lfe4",
+            .reason = "disallowed statement expression on tracked type"},
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void bad_se_mptr_outer(struct fuse_io_args *ia) {\n"
+                  "  void *p = (void *)ia;\n"
+                  "  struct fuse_io_args *x = ({\n"
+                  "    (struct fuse_io_args *)(p - 0); }); (void)x;\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:bad_se_mptr_outer",
+            .reason = "disallowed cast of tracked type to void *"},
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void bad_void_indirect(struct fuse_args *a,\n"
+                  "                       void (*fn)(void *)) {\n"
+                  "  fn((void *)a);\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:bad_void_indirect",
+            .reason = "indirect call on tracked object"},
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void bad_void_init(struct fuse_args *a) {\n"
+                  "  struct { void *p; } s = { .p = (void *)a }; (void)s;\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:bad_void_init",
+            .reason = "disallowed cast of tracked type to void *"},
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void bad_tail_targets(struct fuse_io_args *ia) {\n"
+                  "  if (ask()) look((void *)(ia + 1));\n"
+                  "  else ia->next = (void *)(ia + 1);\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:bad_tail_targets",
+            .reason = "unverified external call look on tracked object"},
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void bad_tail_char(struct fuse_io_args *ia) {\n"
+                  "  char *c = (char *)(ia + 1); (void)c;\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:bad_tail_char",
+            .reason = "disallowed pointer cast on tracked type"},
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void bad_ternary_cond(struct fuse_io_args *ia) {\n"
+                  "  struct fuse_args *p = ask() ? &ia->args : (void *)0;\n"
+                  "  (void)p;\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:bad_ternary_cond",
+            .reason = "disallowed ternary on tracked type"},
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void bad_comma_ops(struct fuse_io_args *ia) {\n"
+                  "  struct fuse_io_args *p = (ia = ia, ia); (void)p;\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:bad_comma_ops",
+            .reason = "disallowed binary operator on tracked object"},
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void bad_vol_ptr(void) {\n"
+                  "  volatile struct fuse_args *p = (void *)0; (void)p;\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:bad_vol_ptr",
+            .reason = "volatile tracked variable"},
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void bad_se_lfe5(struct list_head *h) {\n"
+                  "  struct fuse_req *r = ({ int *ip = (void *)0;\n"
+                  "    ip ? list_entry(h, struct fuse_req, list) : (void *)0; });\n"
+                  "  (void)r;\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:bad_se_lfe5",
+            .reason = "disallowed statement expression on tracked type"},
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void bad_se_lfe_nonnull(struct fuse_io_args *ia) {\n"
+                  "  struct fuse_io_args *p = ({ ask() ? ia : ia; }); (void)p;\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:bad_se_lfe_nonnull",
+            .reason = "disallowed statement expression on tracked type"},
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void bad_tail_assign_tracked(struct fuse_io_args *ia) {\n"
+                  "  ia->next = (void *)(ia + 1);\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:bad_tail_assign_tracked",
+            .reason = "unverified void * cast to tracked type"},
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void bad_tail_non_assign(struct fuse_io_args *ia) {\n"
+                  "  void *p = (void *)(ia + 1);\n"
+                  "  if ((void *)(ia + 1) == p) {}\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:bad_tail_non_assign",
+            .reason = "disallowed cast of tracked type to void *"},
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void bad_tail_noop_cast(struct fuse_io_args *ia) {\n"
+                  "  struct fuse_io_args *p = (struct fuse_io_args *)(ia + 1);\n"
+                  "  (void)p;\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:bad_tail_noop_cast",
+            .reason = "disallowed binary operator on tracked object"},
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void bad_void_assign_direct(struct fuse_io_args *ia) {\n"
+                  "  ia->tail = (void *)ia;\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:bad_void_assign_direct",
+            .reason = "disallowed cast of tracked type to void *"},
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void bad_void_array_init(struct fuse_args *a) {\n"
+                  "  void *arr[1] = { (void *)a }; (void)arr;\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:bad_void_array_init",
+            .reason = "disallowed cast of tracked type to void *"},
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void bad_void_to_cb(void *v) {\n"
+                  "  const struct fuse_iqueue_ops *o = v; (void)o;\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:bad_void_to_cb",
+            .reason = "disallowed pointer cast on tracked type"},
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void bad_pdu_wrong_type(struct io_uring_cmd *cmd) {\n"
+                  "  struct fuse_args *a = (struct fuse_args *)&cmd->pdu;\n"
+                  "  (void)a;\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:bad_pdu_wrong_type",
+            .reason = "disallowed pointer cast on tracked type"},
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void bad_end_cmp_and_rhs(struct fuse_args *a) {\n"
+                  "  void (*fn)(struct fuse_args *, int);\n"
+                  "  if (a->end == (void *)0) fn = a->end;\n"
+                  "  (void)fn;\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:bad_end_cmp_and_rhs",
+            .reason = "disallowed use of fuse_args.end"},
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void bad_end_rhs_assign(struct fuse_args *a) {\n"
+                  "  void (*fn)(struct fuse_args *, int);\n"
+                  "  fn = a->end; (void)fn;\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:bad_end_rhs_assign",
+            .reason = "disallowed use of fuse_args.end"},
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void bad_vol_void_cast(struct fuse_args *a) {\n"
+                  "  volatile void *p = (volatile void *)a; (void)p;\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:bad_vol_void_cast",
+            .reason = "disallowed cast of tracked type to void *"},
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "struct noncb_holder { void (*fn)(struct fuse_io_args *); };\n"
+                  "void bad_noncb_indirect(struct noncb_holder *cb,\n"
+                  "                        struct fuse_io_args *ia) {\n"
+                  "  cb->fn(ia);\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:bad_noncb_indirect",
+            .reason = "indirect call on tracked object"},
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void bad_memset_dyn(struct fuse_args *a) {\n"
+                  "  memset(a, 0, (size_t)ask());\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:bad_memset_dyn",
+            .reason = "disallowed memset on tracked object"},
+           {.was = "static void fuse_install_fiq_ops(struct fuse_iqueue *fiq) {",
+            .is = "static void bad_wo_local(struct fuse_iqueue *fiq) {\n"
+                  "  const struct fuse_iqueue_ops lo = {};\n"
+                  "  WRITE_ONCE(fiq->ops, &lo);\n"
+                  "}\n"
+                  "static void fuse_install_fiq_ops(struct fuse_iqueue *fiq) {",
+            .where = "fs/fuse/dev.c:bad_wo_local",
+            .reason = "local callback table lo"},
+           {.was = "    req->args->end(req->args, req->out.error);",
+            .is = "    { struct { struct fuse_args a; } h = {};\n"
+                  "      h.a.end(&h.a, 0); }",
+            .where = "fs/fuse/dev.c:fuse_request_end",
+            .reason = "calls end without a known fuse_req"},
+           {.was = "static int fuse_dev_open(struct file *file) {\n"
+                   "  struct fuse_dev *fud = kzalloc_noprof(sizeof(*fud), 0);\n"
+                   "  return fuse_dev_open_helper(file, fud);\n"
+                   "}",
+            .is = "static int fuse_dev_open(struct file *file) {\n"
+                  "  struct fuse_dev *fud = kzalloc_noprof(sizeof(*fud), 0);\n"
+                  "  if (ask()) file->private_data = (void *)0;\n"
+                  "  return fuse_dev_open_helper(file, fud);\n"
+                  "}\n"
+                  "int ext_fud_store(struct file *file, struct fuse_dev *fud) {\n"
+                  "  return fuse_dev_open_helper(file, fud);\n"
+                  "}",
+            .where = "fs/fuse/dev.c:fuse_dev_open_helper",
+            .reason = "incompatible store into opaque slot file.private_data"},
+           {.was = "    req->args->end(req->args, req->out.error);",
+            .is = "    { struct fuse_req *r2 = (void *)0; req = r2;\n"
+                  "      req->args->end(req->args, req->out.error); }",
+            .where = "fs/fuse/dev.c:fuse_request_end",
+            .reason = "calls end without atomic FR_FINISHED gate"},
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void bad_sync_null(struct fuse_chan *fch) {\n"
+                  "  __fuse_simple_request(fch, (void *)0);\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:bad_sync_null",
+            .reason = "may pass armed or unknown end to "
+                      "fs/fuse/dev.c:__fuse_simple_request"},
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void bad_se_uninit_mptr(void) {\n"
+                  "  struct fuse_io_args *x = ({\n"
+                  "    void *p; (struct fuse_io_args *)(p - 0); });\n"
+                  "  if (x) {}\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:bad_se_uninit_mptr",
+            .reason = "disallowed statement expression on tracked type"},
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void bad_opaque_dblptr(struct file *file) {\n"
+                  "  struct fuse_file **pp = file->private_data;\n"
+                  "  if (pp) {}\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:bad_opaque_dblptr",
+            .reason = "unverified void * cast to tracked type"},
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void bad_opaque_int_store(struct file *file, int *ip) {\n"
+                  "  file->private_data = ip;\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:bad_opaque_int_store",
+            .reason = "incompatible store into opaque slot "
+                      "file.private_data"},
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "int ret_nz_unpub(struct fuse_req *req,\n"
+                  "                 struct fuse_chan *fch) {\n"
+                  "  if (ask()) return -1;\n"
+                  "  list_add_tail(&req->list, &fch->bg_queue);\n"
+                  "  return 1;\n"
+                  "}\n"
+                  "void bad_return_null_or_ext(struct fuse_chan *fch) {\n"
+                  "  struct fuse_args *ext_a(void);\n"
+                  "  struct fuse_args *p = ext_a(); (void)p;\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:bad_return_null_or_ext",
+            .reason = "unverified external call ext_a on tracked object"},
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void bad_local_attach(struct fuse_req *req) {\n"
+                  "  struct fuse_args a = {}; req->args = &a;\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:bad_local_attach",
+            .reason = "attaches args to non-fresh req or wrong args"},
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void bad_se_alloc1(void (*fn)(void)) {\n"
+                  "  struct fuse_args *a = ({ fn(); kzalloc_noprof(sizeof(*a), 0); });\n"
+                  "  (void)a;\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:bad_se_alloc1",
+            .reason = "unverified void * cast to tracked type"},
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void *ext_ptr_fn(void);\n"
+                  "void bad_se_alloc2(struct fuse_args *in) {\n"
+                  "  struct fuse_args *a = ({ look(in); ext_ptr_fn();\n"
+                  "    kzalloc_noprof(sizeof(*a), 0); }); (void)a;\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:bad_se_alloc2",
+            .reason = "unverified void * cast to tracked type"},
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void bad_se_alloc3(void) {\n"
+                  "  void *ext_ptr_fn(void);\n"
+                  "  struct fuse_args *a = ({ ext_ptr_fn();\n"
+                  "    kzalloc_noprof(sizeof(*a), 0); }); (void)a;\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:bad_se_alloc3",
+            .reason = "unverified void * cast to tracked type"},
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void bad_ternary(struct fuse_io_args *ia) {\n"
+                  "  struct fuse_io_args *p = ia ? ia : (void *)0; (void)p;\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:bad_ternary",
+            .reason = "disallowed ternary on tracked type"},
+           {.was = "static void fuse_install_fiq_ops(struct fuse_iqueue *fiq) {",
+            .is = "static void bad_wo_null(struct fuse_iqueue *fiq) {\n"
+                  "  WRITE_ONCE(fiq->ops, (const struct fuse_iqueue_ops *)0);\n"
+                  "}\n"
+                  "static void fuse_install_fiq_ops(struct fuse_iqueue *fiq) {",
+            .where = "fs/fuse/dev.c:bad_wo_null",
+            .reason = "volatile cast on tracked type"},
+           {.was = "static void fuse_install_fiq_ops(struct fuse_iqueue *fiq) {",
+            .is = "static void bad_wo_nonconst(struct fuse_iqueue *fiq,\n"
+                  "                            struct fuse_iqueue_ops *ops) {\n"
+                  "  WRITE_ONCE(fiq->ops, ops);\n"
+                  "}\n"
+                  "static void fuse_install_fiq_ops(struct fuse_iqueue *fiq) {",
+            .where = "fs/fuse/dev.c:bad_wo_nonconst",
+            .reason = "volatile cast on tracked type"},
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void bad_merge_uninit(struct fuse_chan *fch) {\n"
+                  "  struct fuse_io_args *ia;\n"
+                  "  if (ask()) ia = fuse_io_alloc();\n"
+                  "  fuse_simple_request(fch, &ia->args);\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:bad_merge_uninit",
+            .reason = "may pass armed or unknown end to"},
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void bad_container_nonptr(void) {\n"
+                  "  struct fuse_io_args *x = ({\n"
+                  "    long m = 0;\n"
+                  "    (struct fuse_io_args *)((char *)m - 0); });\n"
+                  "  (void)x;\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:bad_container_nonptr",
+            .reason = "disallowed statement expression on tracked type"},
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "struct cb_void_ops {\n"
+                  "  void (*send_req)(struct fuse_req *req);\n"
+                  "  void (*aux)(void *p);\n"
+                  "};\n"
+                  "void bad_cb_void_arg(const struct cb_void_ops *ops,\n"
+                  "                     struct fuse_args *a) {\n"
+                  "  ops->aux((void *)a);\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:bad_cb_void_arg",
+            .reason = "disallowed cast of tracked type to void *"},
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void bad_kfree_tail(struct fuse_io_args *ia) {\n"
+                  "  kfree((void *)(ia + 1));\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:bad_kfree_tail",
+            .reason = "disallowed binary operator on tracked object"},
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void bad_ternary_nonvar(struct fuse_io_args *ia) {\n"
+                  "  struct fuse_args *p = ia ? &id_ia(ia)->args : (void *)0;\n"
+                  "  (void)p;\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:bad_ternary_nonvar",
+            .reason = "disallowed ternary on tracked type"},
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void bad_comma_stmt(struct fuse_io_args *ia) {\n"
+                  "  struct fuse_io_args *p = (({ ; ia; }), ia); (void)p;\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:bad_comma_stmt",
+            .reason = "disallowed binary operator on tracked object"},
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void bad_comma_cmp(struct fuse_io_args *ia) {\n"
+                  "  struct fuse_io_args *p = (ia == ia, ia); (void)p;\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:bad_comma_cmp",
+            .reason = "disallowed binary operator on tracked object"},
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "const struct iomap_read_ops *bad_ret_iomap_ops(void) {\n"
+                  "  return &fuse_iomap_read_ops;\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:bad_ret_iomap_ops",
+            .reason = "returns callback table pointer"},
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "int bad_not_sens_fn(void) { return !fuse_request_end; }\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:bad_not_sens_fn",
+            .reason = "address of sensitive function fuse_request_end taken"},
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void bad_ind_sens_fn(\n"
+                  "    void (*fp)(void (*)(struct fuse_req *))) {\n"
+                  "  fp(fuse_request_end);\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:bad_ind_sens_fn",
+            .reason = "address of sensitive function fuse_request_end taken"},
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "int bad_cmp_sens_fn(void) {\n"
+                  "  return fuse_request_end == fuse_request_end;\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:bad_cmp_sens_fn",
+            .reason = "address of sensitive function fuse_request_end taken"},
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void bad_void_ind_ret(void *(*fp)(void)) {\n"
+                  "  struct fuse_args *p = fp(); (void)p;\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:bad_void_ind_ret",
+            .reason = "unverified void * cast to tracked type"},
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void *ext_void_fn(void);\n"
+                  "void bad_void_direct_ret(void) {\n"
+                  "  struct fuse_args *p = ext_void_fn();\n"
+                  "  if (p) {}\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:bad_void_direct_ret",
+            .reason = "unverified void * cast to tracked type"},
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void bad_extern_void_param(void *p) {\n"
+                  "  struct fuse_args *a = p; (void)a;\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:bad_extern_void_param",
+            .reason = "unverified void * cast to tracked type"},
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void bad_opaque_ulong_store(struct file *file) {\n"
+                  "  file->private_data = (void *)1UL;\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:bad_opaque_ulong_store",
+            .reason = "incompatible store into opaque slot "
+                      "file.private_data"},
+           {.was = "  if (!fuse_request_queue_background(req)) {\n"
+                   "    fuse_put_request(req);\n"
+                   "    return -107;\n"
+                   "  }",
+            .is = "  int flag = 0; int *fp = &flag;\n"
+                  "  fuse_request_queue_background(req);\n"
+                  "  if (*fp) { fuse_put_request(req); return -107; }",
+            .where = "fs/fuse/file.c:fuse_file_put",
+            .reason = "may pass armed or unknown end to "
+                      "fs/fuse/dev.c:fuse_simple_background"},
+           {.was = "  struct fuse_req *req = kmem_cache_alloc_noprof(\n"
+                   "      fch->cache, flags | +(1U << ___GFP_ZERO_BIT));",
+            .is = "  struct fuse_req *req = ({ (void)0;\n"
+                  "    kmalloc_noprof(sizeof(*req), flags); });",
+            .where = "fs/fuse/dev.c:__fuse_simple_request",
+            .reason = "attaches args to non-fresh req or wrong args"},
+           {.was = "  fuse_request_init(fch, req);\n  return req;",
+            .is = "  fuse_request_init(fch, req);\n"
+                  "  if (ask()) fch->iq.ops->send_req(&fch->iq, req);\n"
+                  "  return req;",
+            .where = "fs/fuse/dev.c:__fuse_simple_request",
+            .reason = "attaches args to non-fresh req or wrong args"},
+           {.was = "static struct fuse_req *fuse_request_alloc(struct fuse_chan *fch,\n"
+                   "                                           unsigned flags) {\n"
+                   "  struct fuse_req *req = kmem_cache_alloc_noprof(\n"
+                   "      fch->cache, flags | +(1U << ___GFP_ZERO_BIT));\n"
+                   "  if (!req) return (void *)0;\n"
+                   "  fuse_request_init(fch, req);\n"
+                   "  return req;\n"
+                   "}",
+            .is = "static void fuse_dev_queue_req(struct fuse_iqueue *fiq,\n"
+                  "                               struct fuse_req *req);\n"
+                  "static struct fuse_req *fuse_request_alloc(struct fuse_chan *fch,\n"
+                  "                                           unsigned flags) {\n"
+                  "  struct fuse_req *req = kmem_cache_alloc_noprof(\n"
+                  "      fch->cache, flags | +(1U << ___GFP_ZERO_BIT));\n"
+                  "  if (!req) return (void *)0;\n"
+                  "  fuse_request_init(fch, req);\n"
+                  "  if (ask()) fuse_dev_queue_req(&fch->iq, req);\n"
+                  "  return req;\n"
+                  "}",
+            .where = "fs/fuse/dev.c:__fuse_simple_request",
+            .reason = "attaches args to non-fresh req or wrong args"},
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "struct cb_mk_ops {\n"
+                  "  void (*send_req)(struct fuse_req *req);\n"
+                  "  struct fuse_req *(*mk)(void);\n"
+                  "};\n"
+                  "static struct fuse_req *bad_mk_req(\n"
+                  "    const struct cb_mk_ops *ops) {\n"
+                  "  if (ask()) { struct fuse_req *r = ops->mk();\n"
+                  "    return r; }\n"
+                  "  return ops->mk();\n"
+                  "}\n"
+                  "int bad_mk_funnel(const struct cb_mk_ops *ops,\n"
+                  "                  struct fuse_args *args) {\n"
+                  "  struct fuse_req *r = bad_mk_req(ops);\n"
+                  "  r->args = args;\n"
+                  "  return 0;\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:bad_mk_funnel",
+            .reason = "attaches args to non-fresh req or wrong args"},
+           {.was = "int fuse_simple_notify_reply(struct fuse_chan *fch, struct fuse_args *args) {\n"
+                   "  struct fuse_req *req = fuse_get_req(fch, 0);",
+            .is = "static struct fuse_req *nonfresh_req(struct fuse_chan *fch) {\n"
+                  "  return list_first_entry_or_null(&fch->bg_queue,\n"
+                  "                                  struct fuse_req, list);\n"
+                  "}\n"
+                  "int fuse_simple_notify_reply(struct fuse_chan *fch, struct fuse_args *args) {\n"
+                  "  struct fuse_req *req = nonfresh_req(fch);",
+            .where = "fs/fuse/dev.c:fuse_simple_notify_reply",
+            .reason = "attaches args to non-fresh req or wrong args"},
+           {.was = "  fuse_args_to_req(req, args);\n"
+                   "  fuse_send_one(&fch->iq, req);",
+            .is = "  struct fuse_args other = {};\n"
+                  "  req->args = &other;\n"
+                  "  fuse_send_one(&fch->iq, req);",
+            .where = "fs/fuse/dev.c:fuse_simple_notify_reply",
+            .reason = "attaches args to non-fresh req or wrong args"},
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void bad_kmalloc_se(struct fuse_chan *fch) {\n"
+                  "  struct fuse_io_args *ia = ({ (void)0;\n"
+                  "    kmalloc_noprof(sizeof(*ia), 0); });\n"
+                  "  if (ia) fuse_simple_request(fch, &ia->args);\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:bad_kmalloc_se",
+            .reason = "may pass armed or unknown end to"},
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void bad_resend_maybe_async(struct fuse_chan *fch) {\n"
+                  "  struct fuse_io_args *ia = fuse_io_alloc();\n"
+                  "  if (!ia) return;\n"
+                  "  fuse_send_readpages(ia, fch, ask());\n"
+                  "  __fuse_simple_request(fch, &ia->args);\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:bad_resend_maybe_async",
+            .reason = "sends object synchronously after async send"},
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void bad_double_arm_wrap(struct fuse_chan *fch) {\n"
+                  "  struct fuse_io_args ia = {};\n"
+                  "  ia.args.end = fuse_read_end;\n"
+                  "  struct { struct fuse_args *p; } b = { .p = &ia.args };\n"
+                  "  b.p->end = fuse_read_end;\n"
+                  "  fuse_simple_request(fch, &ia.args);\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:bad_double_arm_wrap",
+            .reason = "may pass armed or unknown end to"},
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void bad_arm_id_ff(struct fuse_file *ff) {\n"
+                  "  id_ff(ff)->args->release_args.args.end = fuse_release_end;\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:fuse_file_put",
+            .reason = "may pass armed or unknown end to"},
+       }) {
+    ExpectRefused(c);
+  }
+}
+
+std::vector<std::string> RowsWithCustomCaller(std::string_view body,
+                                              std::string_view caller_code) {
+  std::string code = absl::StrCat(kHeader, body);
+  absl::StatusOr<std::unique_ptr<clang::ASTUnit>> unit =
+      ParseUnit(code, {"-std=gnu11"}, "fs/fuse/dev.c");
+  if (!unit.ok()) {
+    ADD_FAILURE() << unit.status();
+    return {};
+  }
+  absl::StatusOr<std::unique_ptr<clang::ASTUnit>> caller =
+      ParseUnit(caller_code, {"-std=gnu11"}, "fs/iomap/buffered-io.c");
+  if (!caller.ok()) {
+    ADD_FAILURE() << caller.status();
+    return {};
+  }
+  std::vector<clang::ASTContext *> contexts = {&(*unit)->getASTContext()};
+  std::vector<clang::ASTContext *> callers = {&(*caller)->getASTContext()};
+  std::vector<std::string> prior = {
+      "k locks fs/fuse/file.c:fuse_read | holds nothing",
+      "k locks fs/fuse/file.c:fuse_read | count=ignored",
+      "k counted fs/fuse/file.c:fuse_file_put | count=fuse_file.count "
+      "| held in=-"};
+  return EndOnceRows("k", contexts, "", prior, callers);
+}
+
+struct AttackFixture {
+  std::string_view name;
+  std::string_view was;
+  std::string_view is;
+  std::string_view caller_was = {};
+  std::string_view caller_is = {};
+};
+
+TEST(EndOnceTest, RefusesReview201AndRefuseByDefaultCases) {
+  std::vector<AttackFixture> fixtures = {
+      // 1. Owner reached through wrapper holding fuse_args *, armed by static
+      //    helper before synchronous send.
+      {.name = "arm_via_wrapper_struct",
+       .was = "void fuse_retrieve(struct fuse_chan *fch) {",
+       .is = "struct args_box { struct fuse_args *p; };\n"
+             "static void arm_box(struct args_box *b) {\n"
+             "  b->p->end = fuse_read_end;\n"
+             "}\n"
+             "void send_armed_box(struct fuse_chan *fch) {\n"
+             "  struct fuse_args a = {};\n"
+             "  struct args_box b = { .p = &a };\n"
+             "  arm_box(&b);\n"
+             "  fuse_simple_request(fch, &a);\n"
+             "}\n"
+             "void fuse_retrieve(struct fuse_chan *fch) {"},
+
+      // 2. Owner reached through fuse_fill_read_data in callback-table helper.
+      {.name = "arm_data_helper_in_iomap_cb",
+       .was = "static void fuse_iomap_read_folio_range("
+              "struct iomap_read_folio_ctx *ctx) {\n"
+              "  struct fuse_fill_read_data *data = ctx->read_ctx;\n"
+              "  fuse_handle_readahead(data);\n"
+              "}",
+       .is = "static void arm_read_data(struct fuse_fill_read_data *d) {\n"
+             "  if (d->ia) d->ia->args.end = fuse_read_end;\n"
+             "}\n"
+             "static void fuse_iomap_read_folio_range("
+             "struct iomap_read_folio_ctx *ctx) {\n"
+             "  struct fuse_fill_read_data *data = ctx->read_ctx;\n"
+             "  fuse_handle_readahead(data);\n"
+             "  arm_read_data(data);\n"
+             "}"},
+
+      // 3. Reader leaking ff->args through a wrapper struct to static helper.
+      {.name = "reader_leak_ff_via_wrapper_struct",
+       .was = "void fuse_retrieve(struct fuse_chan *fch) {",
+       .is = "struct args_box { struct fuse_args *p; };\n"
+             "static void leak_box(struct args_box *b) { look(b->p); }\n"
+             "void leak_ff_box(struct fuse_file *ff) {\n"
+             "  struct args_box b = { .p = &ff->args->release_args.args };\n"
+             "  leak_box(&b);\n"
+             "}\n"
+             "void fuse_retrieve(struct fuse_chan *fch) {"},
+
+      // 4. Owner reached through an intrusive list without refcount gate.
+      {.name = "owner_via_list_head",
+       .was = "void fuse_retrieve(struct fuse_chan *fch) {",
+       .is = "struct ff_node { struct list_head lh; struct fuse_file *ff; };\n"
+             "void arm_from_list(struct list_head *head) {\n"
+             "  struct ff_node *n = container_of(head->next, struct ff_node, "
+             "lh);\n"
+             "  n->ff->args->release_args.args.end = fuse_read_end;\n"
+             "}\n"
+             "void fuse_retrieve(struct fuse_chan *fch) {"},
+
+      // 5. Alloc helper that caches a global alias before returning to ff->args.
+      {.name = "realloc_helper_saves_alias",
+       .was = "void fuse_retrieve(struct fuse_chan *fch) {",
+       .is = "static union fuse_file_args *g_cached_fa;\n"
+             "static union fuse_file_args *alloc_and_cache(void) {\n"
+             "  union fuse_file_args *p = kzalloc_noprof(sizeof(*p), 0);\n"
+             "  g_cached_fa = p;\n"
+             "  return p;\n"
+             "}\n"
+             "void write_cached_fa(struct fuse_file *ff) {\n"
+             "  ff->args = alloc_and_cache();\n"
+             "}\n"
+             "void fuse_retrieve(struct fuse_chan *fch) {"},
+
+      // 6. Two different fields sharing one fresh allocation.
+      {.name = "two_fields_share_one_alloc",
+       .was = "void fuse_retrieve(struct fuse_chan *fch) {",
+       .is = "struct other_owner { union fuse_file_args *fa; };\n"
+             "void share_two_fields(struct fuse_file *ff,\n"
+             "                      struct other_owner *o) {\n"
+             "  union fuse_file_args *p = kzalloc_noprof(sizeof(*p), 0);\n"
+             "  if (!p) return;\n"
+             "  ff->args = p;\n"
+             "  o->fa = p;\n"
+             "}\n"
+             "void arm_other_field(struct other_owner *o) {\n"
+             "  o->fa->release_args.args.end = fuse_read_end;\n"
+             "}\n"
+             "void fuse_retrieve(struct fuse_chan *fch) {"},
+
+      // 7. Arm two fuse_files, free only the first.
+      {.name = "arm_two_owners_free_one",
+       .was = "void fuse_retrieve(struct fuse_chan *fch) {",
+       .is = "void arm_two_free_one(struct fuse_file *ff1,\n"
+             "                      struct fuse_file *ff2) {\n"
+             "  if (refcount_dec_and_test(&ff1->count) &&\n"
+             "      refcount_dec_and_test(&ff2->count)) {\n"
+             "    ff1->args->release_args.args.end = fuse_release_end;\n"
+             "    ff2->args->release_args.args.end = fuse_release_end;\n"
+             "    kfree(ff1);\n"
+             "  }\n"
+             "}\n"
+             "void fuse_retrieve(struct fuse_chan *fch) {"},
+
+      // 8. Arm two fuse_files, clear only ff1->args = NULL.
+      {.name = "arm_two_owners_null_one",
+       .was = "void fuse_retrieve(struct fuse_chan *fch) {",
+       .is = "void arm_two_null_one(struct fuse_file *ff1,\n"
+             "                      struct fuse_file *ff2) {\n"
+             "  if (refcount_dec_and_test(&ff1->count) &&\n"
+             "      refcount_dec_and_test(&ff2->count)) {\n"
+             "    ff1->args->release_args.args.end = fuse_release_end;\n"
+             "    ff2->args->release_args.args.end = fuse_release_end;\n"
+             "    ff1->args = (void *)0;\n"
+             "  }\n"
+             "}\n"
+             "void fuse_retrieve(struct fuse_chan *fch) {"},
+
+      // 9. kfree(ff + 1) must not count as freeing ff.
+      {.name = "kfree_wrong_offset_drops_taint",
+       .was = "    kfree(ff);\n  }\n}",
+       .is = "    kfree(ff + 1);\n  }\n}"},
+
+      // 10. Setter in a static const callback table passed to unfollowed ext.
+      {.name = "setter_in_local_const_table_passed_to_ext",
+       .was = "void fuse_retrieve(struct fuse_chan *fch) {",
+       .is = "struct arm_ops { void (*arm)(struct fuse_args *a); };\n"
+             "static void cb_arm(struct fuse_args *a) {\n"
+             "  a->end = fuse_read_end;\n"
+             "}\n"
+             "static const struct arm_ops g_arm_ops = { .arm = cb_arm };\n"
+             "void ext_register_arm(const struct arm_ops *ops);\n"
+             "void register_arm(void) { ext_register_arm(&g_arm_ops); }\n"
+             "void fuse_retrieve(struct fuse_chan *fch) {"},
+
+      // 11. Returning a local-only callback table from an exported function.
+      {.name = "return_local_const_ops_table",
+       .was = "void fuse_retrieve(struct fuse_chan *fch) {",
+       .is = "const struct iomap_read_ops *export_read_ops(void) {\n"
+             "  return &fuse_iomap_read_ops;\n"
+             "}\n"
+             "void fuse_retrieve(struct fuse_chan *fch) {"},
+
+      // 12. Ops table filled at runtime (local struct on stack).
+      {.name = "runtime_filled_local_ops_table",
+       .was = "  struct iomap_read_folio_ctx ctx = {\n"
+              "    .ops = &fuse_iomap_read_ops,\n"
+              "    .read_ctx = &data,\n"
+              "  };",
+       .is = "  struct iomap_read_ops rt_ops = {};\n"
+             "  rt_ops.read_folio_range = fuse_iomap_read_folio_range;\n"
+             "  rt_ops.submit_read = fuse_iomap_read_submit;\n"
+             "  struct iomap_read_folio_ctx ctx = {\n"
+             "    .ops = &rt_ops,\n"
+             "    .read_ctx = &data,\n"
+             "  };"},
+
+      // 13. Non-const static ops table filled at runtime.
+      {.name = "runtime_filled_static_ops_table",
+       .was = "static const struct iomap_read_ops fuse_iomap_read_ops = {\n"
+              "  .read_folio_range = fuse_iomap_read_folio_range,\n"
+              "  .submit_read = fuse_iomap_read_submit,\n"
+              "  .flags = 1,\n"
+              "};",
+       .is = "static struct iomap_read_ops fuse_iomap_read_ops;\n"
+             "void init_ops(void) {\n"
+             "  fuse_iomap_read_ops.read_folio_range = "
+             "fuse_iomap_read_folio_range;\n"
+             "  fuse_iomap_read_ops.submit_read = fuse_iomap_read_submit;\n"
+             "}"},
+
+      // 14. Loop that arms on its second pass before synchronous send.
+      {.name = "loop_arms_on_second_pass",
+       .was = "    err = (int)fuse_simple_request(fch, &ia->args);",
+       .is = "    int pass = 0;\n"
+             "    while (ask()) {\n"
+             "      if (pass) ia->args.end = fuse_read_end;\n"
+             "      err = (int)fuse_simple_request(fch, &ia->args);\n"
+             "      pass = 1;\n"
+             "    }"},
+
+      // 15. Conditional zeroing via ternary GFP_ZERO in kmalloc.
+      {.name = "conditional_gfp_zero_kmalloc",
+       .was = "  struct fuse_io_args *ia = kzalloc_noprof(sizeof(*ia), 0);",
+       .is = "  void *kmalloc_noprof(size_t n, unsigned gfp);\n"
+             "  struct fuse_io_args *ia = kmalloc_noprof(\n"
+             "      sizeof(*ia), ask() ? (1U << ___GFP_ZERO_BIT) : 0);"},
+
+      // 16. Conditional zeroing via ternary GFP_ZERO in fuse_request_alloc.
+      {.name = "conditional_gfp_zero_req_alloc",
+       .was = "fch->cache, flags | +(1U << ___GFP_ZERO_BIT));",
+       .is = "fch->cache, flags | (ask() ? (1U << ___GFP_ZERO_BIT) : 0));"},
+
+      // 17. Conditional memset on uninitialized fuse_args before sync send.
+      {.name = "conditional_zero_memset",
+       .was = "    err = (int)fuse_simple_request(fch, &ia->args);",
+       .is = "    struct fuse_args u;\n"
+             "    if (ask()) memset(&u, 0, sizeof(u));\n"
+             "    err = (int)fuse_simple_request(fch, &u);"},
+
+      // 18. memset of too few bytes (leaving `end` armed).
+      {.name = "memset_too_few_bytes_armed",
+       .was = "    err = (int)fuse_simple_request(fch, &ia->args);",
+       .is = "    struct fuse_args u = {};\n"
+             "    u.end = fuse_read_end;\n"
+             "    memset(&u, 0, 4);\n"
+             "    err = (int)fuse_simple_request(fch, &u);"},
+
+      // 19. memset of 0 bytes on uninitialized struct fuse_args.
+      {.name = "memset_zero_bytes_uninit",
+       .was = "    err = (int)fuse_simple_request(fch, &ia->args);",
+       .is = "    struct fuse_args u;\n"
+             "    memset(&u, 0, 0);\n"
+             "    err = (int)fuse_simple_request(fch, &u);"},
+
+      // 20. container_of back from args to its owner, arming then sync send.
+      {.name = "container_of_back_to_owner",
+       .was = "    err = (int)fuse_simple_request(fch, &ia->args);",
+       .is = "    struct fuse_args *ap = &ia->args;\n"
+             "    struct fuse_io_args *back = "
+             "container_of(ap, struct fuse_io_args, args);\n"
+             "    back->args.end = fuse_read_end;\n"
+             "    err = (int)fuse_simple_request(fch, ap);"},
+
+      // 21. Negative-offset container_of-shaped StmtExpr overwriting end.
+      {.name = "negative_offset_container_of_overwrite",
+       .was = "void fuse_retrieve(struct fuse_chan *fch) {",
+       .is = "void poison_neg_container(struct fuse_file *ff) {\n"
+             "  struct fuse_args *shifted = ({\n"
+             "    void *__mptr = (void *)&ff->args->release_args.args;\n"
+             "    (struct fuse_args *)(__mptr - (-8));\n"
+             "  });\n"
+             "  *(void **)&shifted->opcode = (void *)fuse_read_end;\n"
+             "}\n"
+             "void fuse_retrieve(struct fuse_chan *fch) {"},
+
+      // 22. Indirect call taking wrapper struct pointing to heap ia.
+      {.name = "indirect_call_box_heap_ia",
+       .was = "    err = (int)fuse_simple_request(fch, &ia->args);",
+       .is = "    struct { struct fuse_args *p; } box = { .p = &ia->args };\n"
+             "    void (*cb)(void *) = (void (*)(void *))fch->cache;\n"
+             "    cb(&box);\n"
+             "    err = (int)fuse_simple_request(fch, &ia->args);"},
+
+      // 23. Direct external call passing &p (pointer to heap ia).
+      {.name = "external_call_ptr_to_heap_ia",
+       .was = "    err = (int)fuse_simple_request(fch, &ia->args);",
+       .is = "    struct fuse_io_args *p = ia;\n"
+             "    look(&p);\n"
+             "    err = (int)fuse_simple_request(fch, &ia->args);"},
+
+      // 24. Calling unsafe funnel __fuse_simple_request via function pointer.
+      {.name = "indirect_call_to_unsafe_funnel",
+       .was = "void fuse_retrieve(struct fuse_chan *fch) {",
+       .is = "void send_indirect_uninit(struct fuse_chan *fch) {\n"
+             "  long (*fn)(struct fuse_chan *, struct fuse_args *) = "
+             "__fuse_simple_request;\n"
+             "  struct fuse_args uninit_a;\n"
+             "  fn(fch, &uninit_a);\n"
+             "}\n"
+             "void fuse_retrieve(struct fuse_chan *fch) {"},
+
+      // 25. WRITE_ONCE on args->end before synchronous send.
+      {.name = "write_once_args_end",
+       .was = "    err = (int)fuse_simple_request(fch, &ia->args);",
+       .is = "    *(void (*volatile *)(struct fuse_args *, int))&ia->args.end "
+             "= fuse_read_end;\n"
+             "    err = (int)fuse_simple_request(fch, &ia->args);"},
+
+      // 26. WRITE_ONCE on ff->args aliasing one allocation across two owners.
+      {.name = "write_once_ff_args_alias",
+       .was = "void fuse_retrieve(struct fuse_chan *fch) {",
+       .is = "void write_once_alias(struct fuse_file *a, struct fuse_file *b) "
+             "{\n"
+             "  union fuse_file_args *p = kzalloc_noprof(sizeof(*p), 0);\n"
+             "  *(union fuse_file_args *volatile *)&a->args = p;\n"
+             "  *(union fuse_file_args *volatile *)&b->args = p;\n"
+             "}\n"
+             "void fuse_retrieve(struct fuse_chan *fch) {"},
+
+      // 27. xchg/look on &ff->args (address of tracked owner field).
+      {.name = "xchg_or_look_addr_of_ff_args",
+       .was = "void fuse_retrieve(struct fuse_chan *fch) {",
+       .is = "void xchg_ff_args(struct fuse_file *ff) {\n"
+             "  look(&ff->args);\n"
+             "}\n"
+             "void fuse_retrieve(struct fuse_chan *fch) {"},
+
+      // 28. Standard ternary choosing between clean and armed args.
+      {.name = "ternary_clean_or_armed",
+       .was = "    err = (int)fuse_simple_request(fch, &ia->args);",
+       .is = "    struct fuse_args armed = {};\n"
+             "    armed.end = fuse_read_end;\n"
+             "    err = (int)fuse_simple_request(fch, ask() ? &ia->args : "
+             "&armed);"},
+
+      // 29. Comma expression setting end before synchronous send.
+      {.name = "comma_expr_arm_end",
+       .was = "    err = (int)fuse_simple_request(fch, &ia->args);",
+       .is = "    ia->args.end = (ask(), fuse_read_end);\n"
+             "    err = (int)fuse_simple_request(fch, &ia->args);"},
+
+      // 30. GNU binary conditional `req ?: NULL` hiding escape on error.
+      {.name = "binary_cond_hides_req_escape_on_error",
+       .was = "  if (!fuse_request_queue_background(req)) {\n"
+              "    fuse_put_request(req);\n"
+              "    return -107;\n"
+              "  }",
+       .is = "  if (!fuse_request_queue_background(req ?: (void *)0)) {\n"
+             "    fuse_put_request(req);\n"
+             "    return -107;\n"
+             "  }\n"
+             "  return -107;"},
+
+      // 31. Compound literal hiding req escape on error return in bg funnel.
+      {.name = "compound_literal_hides_req_escape",
+       .was = "  if (!fuse_request_queue_background(req)) {\n"
+              "    fuse_put_request(req);\n"
+              "    return -107;\n"
+              "  }",
+       .is = "  look(&(struct { struct fuse_req *r; }){ .r = req });\n"
+             "  if (ask()) return -5;\n"
+             "  if (!fuse_request_queue_background(req)) {\n"
+             "    fuse_put_request(req);\n"
+             "    return -107;\n"
+             "  }"},
+
+      // 32. GNU binary conditional `ff->args ?: NULL` leaking ff->args.
+      {.name = "binary_cond_hides_ff_args_leak",
+       .was = "void fuse_retrieve(struct fuse_chan *fch) {",
+       .is = "void leak_ff_elvis(struct fuse_file *ff) {\n"
+             "  look(ff->args ?: (void *)0);\n"
+             "}\n"
+             "void fuse_retrieve(struct fuse_chan *fch) {"},
+
+      // 33. goto jumping into armed path (bypassing FR_FINISHED).
+      {.name = "goto_bypass_fr_finished",
+       .was = "  if (test_and_set_bit(FR_FINISHED, &req->flags))\n"
+              "    goto put_request;",
+       .is = "  if (ask()) goto do_end;\n"
+             "  if (test_and_set_bit(FR_FINISHED, &req->flags))\n"
+             "    goto put_request;\n"
+             "do_end:"},
+
+      // 34. goto jumping from async armed path into sync fuse_simple_request.
+      {.name = "goto_from_armed_to_sync",
+       .was = "  if (async) {\n"
+              "    ia->args.end = fuse_read_end;\n"
+              "    err = fuse_simple_background(fch, &ia->args, 0);\n"
+              "    if (!err) return;\n"
+              "  } else {\n"
+              "    err = (int)fuse_simple_request(fch, &ia->args);\n"
+              "  }",
+       .is = "  if (async) {\n"
+             "    ia->args.end = fuse_read_end;\n"
+             "    if (ask()) goto do_sync;\n"
+             "    err = fuse_simple_background(fch, &ia->args, 0);\n"
+             "    if (!err) return;\n"
+             "  } else {\n"
+             "do_sync:\n"
+             "    err = (int)fuse_simple_request(fch, &ia->args);\n"
+             "  }"},
+
+      // 35. Overlay struct cast poisoning ff->args.
+      {.name = "overlay_struct_cast_poisons_ff_args",
+       .was = "void fuse_retrieve(struct fuse_chan *fch) {",
+       .is = "struct args_overlay {\n"
+             "  unsigned pad;\n"
+             "  void *fake_end;\n"
+             "  struct fuse_args dummy;\n"
+             "};\n"
+             "void poison_overlay(struct fuse_file *ff) {\n"
+             "  struct args_overlay *ov = (struct args_overlay *)"
+             "&ff->args->release_args.args;\n"
+             "  ov->fake_end = (void *)fuse_read_end;\n"
+             "}\n"
+             "void fuse_retrieve(struct fuse_chan *fch) {"},
+
+      // 36. Overlay struct cast clearing req->flags.
+      {.name = "overlay_struct_cast_clears_req_flags",
+       .was = "void fuse_retrieve(struct fuse_chan *fch) {",
+       .is = "struct req_overlay {\n"
+             "  struct list_head l1;\n"
+             "  struct list_head l2;\n"
+             "  refcount_t c;\n"
+             "  unsigned long fake_flags;\n"
+             "  struct fuse_req dummy;\n"
+             "};\n"
+             "void clear_req_overlay(struct fuse_req *req) {\n"
+             "  struct req_overlay *ro = (struct req_overlay *)req;\n"
+             "  ro->fake_flags = 0;\n"
+             "}\n"
+             "void fuse_retrieve(struct fuse_chan *fch) {"},
+
+      // 37. Laundering struct fuse_args * to void * via identity helper call.
+      {.name = "launder_args_via_void_id_helper",
+       .was = "void fuse_retrieve(struct fuse_chan *fch) {",
+       .is = "static void *id_void(void *p) { return p; }\n"
+             "void send_laundered(struct fuse_chan *fch) {\n"
+             "  struct fuse_args a = {};\n"
+             "  void *v = id_void(&a);\n"
+             "  *(void **)((char *)v + 8) = (void *)fuse_read_end;\n"
+             "  fuse_simple_request(fch, &a);\n"
+             "}\n"
+             "void fuse_retrieve(struct fuse_chan *fch) {"},
+
+      // 38. memcpy of struct fuse_file via void * locals.
+      {.name = "memcpy_fuse_file_via_void_ptrs",
+       .was = "void fuse_retrieve(struct fuse_chan *fch) {",
+       .is = "void memcpy_ff_void(struct fuse_file *dst,\n"
+             "                    struct fuse_file *src) {\n"
+             "  void *d = dst;\n"
+             "  void *s = src;\n"
+             "  memcpy(d, s, sizeof(*dst));\n"
+             "}\n"
+             "void fuse_retrieve(struct fuse_chan *fch) {"},
+
+      // 39. Union over struct holding TWO fuse_args overlapping first.end.
+      {.name = "union_two_fuse_args_overlaps_first_end",
+       .was = "void fuse_retrieve(struct fuse_chan *fch) {",
+       .is = "struct two_args { struct fuse_args first; "
+             "struct fuse_args second; };\n"
+             "union two_u { struct two_args t; void *raw[2]; };\n"
+             "static void set_two_u_raw(union two_u *u) {\n"
+             "  u->raw[1] = (void *)fuse_read_end;\n"
+             "}\n"
+             "void send_two_u(struct fuse_chan *fch) {\n"
+             "  union two_u *u = kzalloc_noprof(sizeof(*u), 0);\n"
+             "  if (!u) return;\n"
+             "  set_two_u_raw(u);\n"
+             "  fuse_simple_request(fch, &u->t.first);\n"
+             "}\n"
+             "void fuse_retrieve(struct fuse_chan *fch) {"},
+
+      // 40. Indexed store ff->args[i].release_args.args.end = fuse_read_end.
+      {.name = "indexed_store_end_on_ff_args",
+       .was = "void fuse_retrieve(struct fuse_chan *fch) {",
+       .is = "void poison_indexed_ff(struct fuse_file *ff) {\n"
+             "  int i = ask() & 1;\n"
+             "  ff->args[i].release_args.args.end = fuse_read_end;\n"
+             "}\n"
+             "void fuse_retrieve(struct fuse_chan *fch) {"},
+
+      // 41. Loading ff->args twice, arming ra1 and sending ra2 synchronously.
+      {.name = "double_load_ff_args_arm_one_send_other",
+       .was = "    struct fuse_release_args *ra = &ff->args->release_args;\n"
+              "    struct fuse_args *args = ra ? &ra->args : (void *)0;\n"
+              "    if (!args) {\n"
+              "    } else if (sync) {\n"
+              "      fuse_simple_request(ff->fch, args);\n"
+              "      fuse_release_end(args, 0);\n"
+              "    } else {\n"
+              "      args->end = fuse_release_end;\n"
+              "      if (fuse_simple_background(ff->fch, args, 0))\n"
+              "        fuse_release_end(args, -107);\n"
+              "    }",
+       .is = "    struct fuse_release_args *ra1 = &ff->args->release_args;\n"
+             "    struct fuse_release_args *ra2 = &ff->args->release_args;\n"
+             "    if (sync) {\n"
+             "      ra1->args.end = fuse_release_end;\n"
+             "      fuse_simple_request(ff->fch, &ra2->args);\n"
+             "    }"},
+
+      // 42. Loading clean field ff.args from local populated by unfollowed ext.
+      {.name = "external_populated_local_fuse_file_clean_load",
+       .was = "void fuse_retrieve(struct fuse_chan *fch) {",
+       .is = "void send_ext_local_ff(struct fuse_chan *fch) {\n"
+             "  struct fuse_file ff = {};\n"
+             "  look(&ff);\n"
+             "  fuse_simple_request(fch, &ff.args->release_args.args);\n"
+             "}\n"
+             "void fuse_retrieve(struct fuse_chan *fch) {"},
+
+      // 43. External caller copies ctx by value and calls armed submit_read.
+      {.name = "external_caller_struct_copy_loses_cb",
+       .was = "static void fuse_iomap_read_submit("
+              "struct iomap_read_folio_ctx *ctx) {\n"
+              "  struct fuse_fill_read_data *data = ctx->read_ctx;\n"
+              "  if (data->ia) fuse_send_readpages(data->ia, data->fch, "
+              "ask());\n"
+              "}",
+       .is = "static void fuse_iomap_read_submit("
+             "struct iomap_read_folio_ctx *ctx) {\n"
+             "  struct fuse_fill_read_data *data = ctx->read_ctx;\n"
+             "  if (data->ia) {\n"
+             "    data->ia->args.end = fuse_read_end;\n"
+             "    fuse_simple_request(data->fch, &data->ia->args);\n"
+             "  }\n"
+             "}",
+       .caller_was = "  if (ctx->ops->submit_read) ctx->ops->submit_read(ctx);",
+       .caller_is = "  struct iomap_read_folio_ctx copy = *ctx;\n"
+                    "  if (copy.ops->submit_read) copy.ops->submit_read(&copy);"},
+
+      // 44. Taking address of &args.opcode and char * pointer arithmetic.
+      {.name = "field_ptr_arith_overwrites_end",
+       .was = "void fuse_retrieve(struct fuse_chan *fch) {",
+       .is = "void overwrite_end_from_opcode(struct fuse_file *ff) {\n"
+             "  char *p = (char *)&ff->args->release_args.args.opcode;\n"
+             "  *(void **)(p + 8) = (void *)fuse_read_end;\n"
+             "}\n"
+             "void fuse_retrieve(struct fuse_chan *fch) {"},
+
+      // 45. refcount_dec_and_test on one embedded fuse_file arms sibling.
+      {.name = "refcount_counted_per_base_not_offset",
+       .was = "void fuse_retrieve(struct fuse_chan *fch) {",
+       .is = "struct ff_pair { struct fuse_file a; struct fuse_file b; };\n"
+             "void arm_sibling_ff(struct ff_pair *p) {\n"
+             "  if (refcount_dec_and_test(&p->a.count)) {\n"
+             "    p->b.args->release_args.args.end = fuse_release_end;\n"
+             "    kfree(&p->a);\n"
+             "  }\n"
+             "}\n"
+             "void fuse_retrieve(struct fuse_chan *fch) {"},
+
+      // 46. External caller uses local int pass counter calling armed submit.
+      {.name = "external_caller_dropped_int_counter",
+       .was = "static void fuse_iomap_read_submit("
+              "struct iomap_read_folio_ctx *ctx) {\n"
+              "  struct fuse_fill_read_data *data = ctx->read_ctx;\n"
+              "  if (data->ia) fuse_send_readpages(data->ia, data->fch, "
+              "ask());\n"
+              "}",
+       .is = "static void fuse_iomap_read_submit("
+             "struct iomap_read_folio_ctx *ctx) {\n"
+             "  struct fuse_fill_read_data *data = ctx->read_ctx;\n"
+             "  if (data->ia) {\n"
+             "    data->ia->args.end = fuse_read_end;\n"
+             "    fuse_simple_request(data->fch, &data->ia->args);\n"
+             "  }\n"
+             "}",
+       .caller_was = "  if (ctx->ops->submit_read) ctx->ops->submit_read(ctx);",
+       .caller_is = "  int armed_pass = 0;\n"
+                    "  while (ask()) {\n"
+                    "    if (armed_pass && ctx->ops->submit_read)\n"
+                    "      ctx->ops->submit_read(ctx);\n"
+                    "    armed_pass = 1;\n"
+                    "  }"},
+
+      // Point 1a: Two aliased parameters f(&x, &x), arms first, sends second.
+      {.name = "point1_aliased_params_same_var",
+       .was = "void fuse_retrieve(struct fuse_chan *fch) {",
+       .is = "static void arm_and_send(struct fuse_chan *fch,\n"
+             "                         struct fuse_args *p,\n"
+             "                         struct fuse_args *q) {\n"
+             "  p->end = fuse_read_end;\n"
+             "  fuse_simple_request(fch, q);\n"
+             "}\n"
+             "void call_aliased(struct fuse_chan *fch) {\n"
+             "  struct fuse_args a = {};\n"
+             "  arm_and_send(fch, &a, &a);\n"
+             "}\n"
+             "void fuse_retrieve(struct fuse_chan *fch) {"},
+
+      // Point 1b: Two aliased parameters g(ia, &ia->args).
+      {.name = "point1_aliased_params_holder_and_sub",
+       .was = "void fuse_retrieve(struct fuse_chan *fch) {",
+       .is = "static void arm_holder_send_args(struct fuse_chan *fch,\n"
+             "                                 struct fuse_io_args *h,\n"
+             "                                 struct fuse_args *a) {\n"
+             "  h->args.end = fuse_read_end;\n"
+             "  fuse_simple_request(fch, a);\n"
+             "}\n"
+             "void call_aliased_sub(struct fuse_chan *fch) {\n"
+             "  struct fuse_io_args ia = {};\n"
+             "  arm_holder_send_args(fch, &ia, &ia.args);\n"
+             "}\n"
+             "void fuse_retrieve(struct fuse_chan *fch) {"},
+
+      // Point 1c: Two aliased parameters h(data, data->ia) (owner + child).
+      {.name = "point1_aliased_params_owner_linked",
+       .was = "void fuse_retrieve(struct fuse_chan *fch) {",
+       .is = "static void arm_owner_send_child(struct fuse_chan *fch,\n"
+             "                                 struct fuse_fill_read_data *d,\n"
+             "                                 struct fuse_io_args *ia) {\n"
+             "  if (d->ia) d->ia->args.end = fuse_read_end;\n"
+             "  fuse_simple_request(fch, &ia->args);\n"
+             "}\n"
+             "void call_owner_child(struct fuse_chan *fch) {\n"
+             "  struct fuse_fill_read_data d = {};\n"
+             "  d.ia = fuse_io_alloc();\n"
+             "  if (d.ia) arm_owner_send_child(fch, &d, d.ia);\n"
+             "}\n"
+             "void fuse_retrieve(struct fuse_chan *fch) {"},
+
+      // Point 2a: Double load from opaque slot ctx->read_ctx.
+      {.name = "point2_double_load_read_ctx",
+       .was = "static void fuse_iomap_read_submit("
+              "struct iomap_read_folio_ctx *ctx) {\n"
+              "  struct fuse_fill_read_data *data = ctx->read_ctx;\n"
+              "  if (data->ia) fuse_send_readpages(data->ia, data->fch, "
+              "ask());\n"
+              "}",
+       .is = "static void fuse_iomap_read_submit("
+             "struct iomap_read_folio_ctx *ctx) {\n"
+             "  struct fuse_fill_read_data *d1 = ctx->read_ctx;\n"
+             "  struct fuse_fill_read_data *d2 = ctx->read_ctx;\n"
+             "  if (d1->ia) {\n"
+             "    d1->ia->args.end = fuse_read_end;\n"
+             "    fuse_simple_request(d2->fch, &d2->ia->args);\n"
+             "  }\n"
+             "}"},
+
+      // Point 2b: Double load from file->private_data and from list without del.
+      {.name = "point2_double_load_file_private_data",
+       .was = "static int fuse_file_open_cb(struct file *file) {\n"
+              "  struct fuse_file *ff = file->private_data;\n"
+              "  return ff ? 0 : -12;\n"
+              "}",
+       .is = "static int fuse_file_open_cb(struct file *file) {\n"
+             "  struct fuse_file *ff1 = file->private_data;\n"
+             "  struct fuse_file *ff2 = file->private_data;\n"
+             "  if (ff1 && ff2) {\n"
+             "    ff1->args->release_args.args.end = fuse_release_end;\n"
+             "    fuse_simple_request(ff2->fch, "
+             "&ff2->args->release_args.args);\n"
+             "  }\n"
+             "  return 0;\n"
+             "}"},
+
+      {.name = "point2_double_load_list_without_del",
+       .was = "void fuse_retrieve(struct fuse_chan *fch) {",
+       .is = "void double_send_from_list(struct fuse_chan *fch) {\n"
+             "  struct fuse_writepage_args *w1 = list_first_entry_or_null(\n"
+             "      &fch->bg_queue, struct fuse_writepage_args, list);\n"
+             "  struct fuse_writepage_args *w2 = list_first_entry_or_null(\n"
+             "      &fch->bg_queue, struct fuse_writepage_args, list);\n"
+             "  if (w1 && w2) {\n"
+             "    fuse_simple_background(fch, &w1->ia.args, 0);\n"
+             "    fuse_simple_background(fch, &w2->ia.args, 0);\n"
+             "  }\n"
+             "}\n"
+             "void fuse_retrieve(struct fuse_chan *fch) {"},
+
+      // Point 3: Opaque slot type consistency (read_ctx, private_data,
+      // ring_entry, io_uring_cmd.pdu, unverified callback void * param).
+      {.name = "point3_opaque_slot_type_mismatch",
+       .was = "void fuse_retrieve(struct fuse_chan *fch) {",
+       .is = "void poison_read_ctx(struct iomap_read_folio_ctx *ctx,\n"
+             "                     struct fuse_io_args *ia) {\n"
+             "  ctx->read_ctx = ia;\n"
+             "}\n"
+             "void fuse_retrieve(struct fuse_chan *fch) {"},
+
+      {.name = "point3_wrong_store_file_private_data",
+       .was = "static int fuse_file_open_cb(struct file *file) {\n"
+              "  struct fuse_file *ff = file->private_data;\n"
+              "  return ff ? 0 : -12;\n"
+              "}",
+       .is = "static int fuse_file_open_cb(struct file *file) {\n"
+             "  struct fuse_file *ff = file->private_data;\n"
+             "  struct fuse_io_args *ia = kzalloc_noprof(sizeof(*ia), 0);\n"
+             "  if (ia) file->private_data = ia;\n"
+             "  return ff ? 0 : -12;\n"
+             "}"},
+
+      {.name = "point3_wrong_store_ring_entry",
+       .was = "  req->ring_entry = ent;",
+       .is = "  req->ring_entry = req;"},
+
+      {.name = "point3_pdu_two_cast_types",
+       .was = "  struct fuse_uring_pdu *pdu = io_uring_cmd_to_pdu(cmd, struct "
+              "fuse_uring_pdu);\n"
+              "  struct fuse_ring_ent *e = req->ring_entry;",
+       .is = "  struct fuse_uring_pdu *pdu = io_uring_cmd_to_pdu(cmd, struct "
+             "fuse_uring_pdu);\n"
+             "  struct fuse_ring_ent *bad_pdu = io_uring_cmd_to_pdu(cmd, "
+             "struct fuse_ring_ent);\n"
+             "  struct fuse_ring_ent *e = bad_pdu ? bad_pdu : "
+             "req->ring_entry;"},
+
+      {.name = "point3_unverified_cb_void_param",
+       .was = "void fuse_retrieve(struct fuse_chan *fch) {",
+       .is = "static void bad_void_cb(void *p) {\n"
+             "  struct fuse_fill_read_data *d = p;\n"
+             "  if (d && d->ia) fuse_send_readpages(d->ia, d->fch, 0);\n"
+             "}\n"
+             "void call_bad_void_cb(void *raw) { bad_void_cb(raw); }\n"
+             "void fuse_retrieve(struct fuse_chan *fch) {"},
+
+      // Point 4a: Double asynchronous send of the same fuse_args.
+      {.name = "point4_double_async_send",
+       .was = "  if (fuse_simple_notify_reply(fch, &ia->args) != 0)\n"
+              "    fuse_read_end(&ia->args, -107);",
+       .is = "  int err = fuse_simple_notify_reply(fch, &ia->args);\n"
+             "  if (!err) fuse_simple_background(fch, &ia->args, 0);\n"
+             "  if (err) fuse_read_end(&ia->args, err);"},
+
+      // Point 4b: Reuse/modify fuse_args after async send succeeded.
+      {.name = "point4_reuse_after_async_send",
+       .was = "  if (fuse_simple_notify_reply(fch, &ia->args) != 0)\n"
+              "    fuse_read_end(&ia->args, -107);",
+       .is = "  int err = fuse_simple_notify_reply(fch, &ia->args);\n"
+             "  ia->args.opcode = 7;\n"
+             "  if (err) fuse_read_end(&ia->args, err);"},
+
+      // Point 5: Unlisted expression form (__builtin_choose_expr).
+      {.name = "point5_unlisted_expr_default_refusal",
+       .was = "    err = (int)fuse_simple_request(fch, &ia->args);",
+       .is = "    err = (int)fuse_simple_request(\n"
+             "        fch, __builtin_choose_expr(1, &ia->args, &ia->args));"},
+
+      // External caller: recursion, calling read_folio_range after submit_read,
+      // and passing ctx to an unknown external function.
+      {.name = "ext_caller_recursive",
+       .was = "  if (ask()) {\n    iomap_readahead(&ctx);",
+       .is = "  if (ask()) {\n    iomap_readahead(&ctx);",
+       .caller_was = "  if (ctx->ops->submit_read) ctx->ops->submit_read(ctx);",
+       .caller_is = "  if (ask()) iomap_readahead(ctx);\n"
+                    "  if (ctx->ops->submit_read) ctx->ops->submit_read(ctx);"},
+      {.name = "ext_caller_read_after_consume",
+       .was = "  if (ask()) {\n    iomap_readahead(&ctx);",
+       .is = "  if (ask()) {\n    iomap_readahead(&ctx);",
+       .caller_was = "  if (ctx->ops->submit_read) ctx->ops->submit_read(ctx);",
+       .caller_is = "  if (ctx->ops->submit_read) ctx->ops->submit_read(ctx);\n"
+                    "  ctx->ops->read_folio_range(ctx);"},
+      {.name = "ext_caller_unknown_helper",
+       .was = "  if (ask()) {\n    iomap_readahead(&ctx);",
+       .is = "  if (ask()) {\n    iomap_readahead(&ctx);",
+       .caller_was = "  if (ctx->ops->submit_read) ctx->ops->submit_read(ctx);",
+       .caller_is = "  void ext_unknown(struct iomap_read_folio_ctx *);\n"
+                    "  ext_unknown(ctx);\n"
+                    "  if (ctx->ops->submit_read) ctx->ops->submit_read(ctx);"},
+      {.name = "ctx_table_disallowed_non_addr_use",
+       .was = "  if (ask()) {\n    iomap_readahead(&ctx);",
+       .is = "  (void)(__extension__ fuse_iomap_read_ops).flags;\n"
+             "  if (ask()) {\n    iomap_readahead(&ctx);"},
+      {.name = "ctx_table_disallowed_member_use",
+       .was = "  if (ask()) {\n    iomap_readahead(&ctx);",
+       .is = "  (void)fuse_iomap_read_ops.flags;\n"
+             "  if (ask()) {\n    iomap_readahead(&ctx);"},
+      {.name = "ctx_var_disallowed_copy_use",
+       .was = "  if (ask()) {\n    iomap_readahead(&ctx);",
+       .is = "  (void)(__extension__ ctx).cur_folio;\n"
+             "  struct iomap_read_folio_ctx c2 = ctx; (void)c2;\n"
+             "  if (ask()) {\n    iomap_readahead(&ctx);"},
+      // Using data.ia after iomap_readahead already consumed it.
+      {.name = "use_data_ia_after_iomap_consume",
+       .was = "  if (ask()) {\n    iomap_readahead(&ctx);",
+       .is = "  data.ia = fuse_io_alloc();\n"
+             "  if (ask()) {\n    iomap_readahead(&ctx);\n"
+             "    if (data.ia) fuse_simple_request(fch, &data.ia->args);"},
+      // Point 1: child first, owner second + unknown owner pair.
+      {.name = "point1_child_before_owner_and_unknown_owner",
+       .was = "void fuse_retrieve(struct fuse_chan *fch) {",
+       .is = "static void child_then_owner(struct fuse_chan *fch,\n"
+             "                             struct fuse_io_args *ia,\n"
+             "                             struct fuse_fill_read_data *d) {\n"
+             "  if (d->ia) d->ia->args.end = fuse_read_end;\n"
+             "  fuse_simple_request(fch, &ia->args);\n"
+             "}\n"
+             "static void two_owners(struct fuse_chan *fch,\n"
+             "                       struct fuse_fill_read_data *a,\n"
+             "                       struct fuse_fill_read_data *b) {\n"
+             "  if (a->ia) a->ia->args.end = fuse_read_end;\n"
+             "  if (b->ia) fuse_simple_request(fch, &b->ia->args);\n"
+             "}\n"
+             "void call_child_owner(struct fuse_chan *fch) {\n"
+             "  struct fuse_fill_read_data d = {}, *u;\n"
+             "  d.ia = fuse_io_alloc();\n"
+             "  if (d.ia) child_then_owner(fch, d.ia, &d);\n"
+             "  two_owners(fch, u, &d);\n"
+             "}\n"
+             "void fuse_retrieve(struct fuse_chan *fch) {"},
+      // Point 1: passing unknown tracked pointer alongside another tracked arg.
+      {.name = "point1_unknown_tracked_arg_pair",
+       .was = "void fuse_retrieve(struct fuse_chan *fch) {",
+       .is = "static void arm_and_send_u(struct fuse_chan *fch,\n"
+             "                           struct fuse_args *p,\n"
+             "                           struct fuse_args *q) {\n"
+             "  p->end = fuse_read_end;\n"
+             "  fuse_simple_request(fch, q);\n"
+             "}\n"
+             "void call_unknown_pair(struct fuse_chan *fch) {\n"
+             "  struct fuse_args a = {}, *u;\n"
+             "  arm_and_send_u(fch, u, &a);\n"
+             "}\n"
+             "void fuse_retrieve(struct fuse_chan *fch) {"},
+      // Leaking ff->args by returning it (R3.3 U3).
+      {.name = "return_leaks_clean_owner_field",
+       .was = "void fuse_retrieve(struct fuse_chan *fch) {",
+       .is = "static struct fuse_args *leak_ff_args(struct fuse_file *ff) {\n"
+             "  return &ff->args->release_args.args;\n"
+             "}\n"
+             "void use_leaked_ff(struct fuse_file *ff) {\n"
+             "  struct fuse_args *a = leak_ff_args(ff);\n"
+             "  a->end = fuse_release_end;\n"
+             "}\n"
+             "void fuse_retrieve(struct fuse_chan *fch) {"},
+      // Returning p after storing p into ff->args (R3.3 U2).
+      {.name = "return_leaks_stored_clean_field",
+       .was = "void fuse_retrieve(struct fuse_chan *fch) {",
+       .is = "static union fuse_file_args *leak_stored(struct fuse_file *ff) {\n"
+             "  union fuse_file_args *p = kzalloc_noprof(sizeof(*p), 0);\n"
+             "  if (!p) return (void *)0;\n"
+             "  ff->args = p;\n"
+             "  return p;\n"
+             "}\n"
+             "void use_leaked_stored(struct fuse_file *ff) {\n"
+             "  union fuse_file_args *u = leak_stored(ff);\n"
+             "  if (u) u->release_args.args.end = fuse_release_end;\n"
+             "}\n"
+             "void fuse_retrieve(struct fuse_chan *fch) {"},
+  };
+
+  for (const AttackFixture &f : fixtures) {
+    std::string body = With({{f.was, f.is}});
+    std::vector<std::string> rows;
+    if (f.caller_was.empty()) {
+      rows = RowsWithCounted(body);
+    } else {
+      std::string caller(kIomapCaller);
+      ASSERT_THAT(caller, HasSubstr(f.caller_was)) << f.name;
+      caller = absl::StrReplaceAll(caller, {{f.caller_was, f.caller_is}});
+      rows = RowsWithCustomCaller(body, caller);
+    }
+    EXPECT_THAT(rows, Contains(HasSubstr(kNotDerived)))
+        << "UNSOUND ACCEPT for fixture: " << f.name;
+  }
+}
+
+}  // namespace
+}  // namespace dcfs

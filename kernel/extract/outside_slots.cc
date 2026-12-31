@@ -742,12 +742,96 @@ class OutsideSlots {
   ParentMap parent_;
 };
 
+// The slots that `f` fills with what a caller gives it as a void *.
+void AddSlotsFilledBy(const FunctionDecl *absl_nonnull f,
+                      SyntaxGateConfig &cfg) {
+  Statements body;
+  body.TraverseStmt(f->getBody());
+  for (const Stmt *s : body.all) {
+    const auto *list = llvm::dyn_cast<InitListExpr>(s);
+    if (list == nullptr || !list->isSemanticForm() ||
+        !list->getType()->isRecordType()) {
+      continue;
+    }
+    for (const auto &[field, value] : FieldsOf(list)) {
+      const auto *param =
+          llvm::dyn_cast_or_null<clang::ParmVarDecl>(NamedVariable(value));
+      if (param != nullptr && IsVoidPtrType(param->getType())) {
+        cfg.slots_filled_by[absl::StrCat(NameOf(f), " ",
+                                         param->getFunctionScopeIndex())] =
+            absl::StrCat(RecordKey(list->getType()->getAsRecordDecl()), ".",
+                         field);
+      }
+    }
+  }
+}
+
+void AddCallerOpaqueSlots(const FunctionDecl *absl_nonnull f,
+                          SyntaxGateConfig &cfg) {
+  for (const clang::ParmVarDecl *p : f->parameters()) {
+    const clang::RecordDecl *r = RecordOf(p->getType());
+    if (r == nullptr || r->getDefinition() == nullptr) {
+      continue;
+    }
+    for (const clang::FieldDecl *fd : r->getDefinition()->fields()) {
+      if (IsVoidPtrType(fd->getType())) {
+        cfg.opaque_slots.insert(NameOfField(fd));
+      }
+    }
+  }
+}
+
+absl::flat_hash_set<std::string_view> DirectCalleesOf(const FuseProgram &prog) {
+  absl::flat_hash_set<std::string_view> names;
+  for (const auto &fp : prog.functions()) {
+    for (const Stmt *s : fp->stmts) {
+      if (const FunctionDecl *cf = CalleeOf(s); cf != nullptr) {
+        names.insert(NameOf(cf));
+      }
+    }
+  }
+  return names;
+}
+
+// The `void *` slots that `gate` saw an object stored in, or a file.
+absl::flat_hash_set<std::string> FilledSlots(const SyntaxGateResult &gate,
+                                             const TrackedTypes &types) {
+  absl::flat_hash_set<std::string> filled;
+  for (const OpaqueStoreRecord &store : gate.opaque_stores) {
+    if (!store.is_null && types.IsTracked(store.rhs_type)) {
+      filled.insert(store.slot);
+    }
+  }
+  return filled;
+}
+
 }  // namespace
 
 absl::btree_set<std::string> OutsideSlotRefusals(
     const FuseProgram &ours, const FuseProgram &outside,
     const absl::flat_hash_set<std::string> &filled) {
   return OutsideSlots(outside, filled).Refusals(ours);
+}
+
+SyntaxGateResult RunGateWithOutside(const FuseProgram &ours,
+                                    const FuseProgram &outside,
+                                    const TrackedTypes &types,
+                                    SyntaxGateConfig config) {
+  absl::flat_hash_set<std::string_view> called = DirectCalleesOf(ours);
+  for (const auto &f : outside.functions()) {
+    if (!f->where.starts_with("fs/iomap/")) {
+      continue;
+    }
+    config.caller_defs.insert(std::string(NameOf(f->decl)));
+    if (f->decl->isExternallyVisible() && called.contains(NameOf(f->decl))) {
+      AddCallerOpaqueSlots(f->decl, config);
+      AddSlotsFilledBy(f->decl, config);
+    }
+  }
+  SyntaxGateResult gate = RunSyntaxGate(ours, types, config);
+  gate.refusals.merge(
+      OutsideSlotRefusals(ours, outside, FilledSlots(gate, types)));
+  return gate;
 }
 
 }  // namespace dcfs
