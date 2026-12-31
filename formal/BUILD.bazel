@@ -304,3 +304,120 @@ ONE = DEVICE | {
         ("wake nobody", {}, UNSEEN),
     ]
 ]
+
+# The end of a connection while the kernel copies to and from a ring. "V6_18" is
+# what that release does otherwise, with a server that commits only what the
+# ring gave it. EndedOnce does not hold there: see "6 18 ended twice".
+AFTER_RETURN = "Invariant NoCopyAfterReturn is violated"
+
+ENDED_TWICE = "Invariant EndedOnce is violated"
+
+V6_18 = {
+    "AnyCommit = TRUE": "AnyCommit = FALSE",
+    "FoundEarly = FALSE": "FoundEarly = TRUE",
+    "LooksUnlocked = FALSE": "LooksUnlocked = TRUE",
+    "SendsCancelled = FALSE": "SendsCancelled = TRUE",
+}
+
+tlc_test(
+    name = "uring_end_test",
+    size = "medium",
+    timeout = "moderate",
+    config = "uring_end.cfg",
+    resources = "default",
+    spec = "uring_end.tla",
+)
+
+changed_model(
+    name = "uring_end_6_18_test",
+    size = "medium",
+    timeout = "moderate",
+    change = V6_18 | {"NoCopyAfterReturn EndedOnce": "NoCopyAfterReturn"},
+    config = "uring_end.cfg",
+    resources = "default",
+    spec = "uring_end.tla",
+)
+
+# v6.18 with one of the two fixes. With 1efd3d474fc0 alone the server commits
+# what it likes, and nothing is copied after its program has gone on.
+changed_model(
+    name = "uring_end_6_18_with_1efd3d474fc0_test",
+    size = "medium",
+    timeout = "moderate",
+    change = V6_18 | {
+        "AnyCommit = TRUE": "AnyCommit = TRUE",
+        "FoundEarly = FALSE": "FoundEarly = FALSE",
+        "NoCopyAfterReturn EndedOnce": "NoCopyAfterReturn",
+    },
+    config = "uring_end.cfg",
+    resources = "default",
+    spec = "uring_end.tla",
+)
+
+# With b70a3aca1693 alone a server that commits what it was given ends each
+# request once.
+changed_model(
+    name = "uring_end_6_18_with_b70a3aca1693_test",
+    size = "medium",
+    timeout = "moderate",
+    change = V6_18 | {"LooksUnlocked = FALSE": "LooksUnlocked = FALSE"},
+    config = "uring_end.cfg",
+    resources = "default",
+    spec = "uring_end.tla",
+)
+
+# What v6.18 gets wrong, what the abort needs of the server, and mistakes that
+# this model has to find.
+[
+    broken_model(
+        name = "uring_end_%s_test" % case.replace(" ", "_"),
+        size = "medium",
+        timeout = "moderate",
+        change = change,
+        config = "uring_end.cfg",
+        resources = "small",
+        spec = "uring_end.tla",
+        violation = violation,
+    )
+    for case, change, violation in [
+        # EndedOnce is left out here, since it fails too: the next case.
+        (
+            "6 18 any commit",
+            V6_18 | {
+                "AnyCommit = TRUE": "AnyCommit = TRUE",
+                "NoCopyAfterReturn EndedOnce": "NoCopyAfterReturn",
+            },
+            AFTER_RETURN,
+        ),
+        (
+            "6 18 any commit ended twice",
+            V6_18 | {
+                "AnyCommit = TRUE": "AnyCommit = TRUE",
+                "NoCopyAfterReturn EndedOnce": "EndedOnce",
+            },
+            ENDED_TWICE,
+        ),
+        (
+            "6 18 ended twice",
+            V6_18 | {"NoCopyAfterReturn EndedOnce": "EndedOnce"},
+            ENDED_TWICE,
+        ),
+        (
+            "server stays away",
+            {"SPECIFICATION Spec": "SPECIFICATION SpecWithoutServer"},
+            TEMPORAL,
+        ),
+    ] + [
+        (
+            mistake,
+            {'Mistake = "none"': 'Mistake = "%s"' % mistake},
+            violation,
+        )
+        for mistake, violation in [
+            ("give up what is copied", AFTER_RETURN),
+            ("queue after the stop", TEMPORAL),
+            ("tear down once", TEMPORAL),
+            ("tear down what is copied", AFTER_RETURN),
+        ]
+    ]
+]
