@@ -346,10 +346,14 @@
 # of such an object unfilled are here still, with `opcode=`; each ends in ` |
 # unsent=NAME`, and is an error where that is not derived. Taken for granted, of
 # every kernel: memory is freed once and not used after; the VFS calls `release`
-# once for a file whose `open` or finish_open returned 0, and for no other; the
-# address of one field is not used to get at another, but by container_of;
-# neither the object nor a file is copied by its bytes through a void *; and
-# kzalloc and refcount_t's functions do as they say.
+# once for a file whose `open` or finish_open returned 0, and for no other;
+# kzalloc and refcount_t's functions do as they say; and a pointer to a member
+# that container_of is given, as a list's, is of an object of the type it names.
+# That fs/fuse gets at no field by the address of another, and copies neither the
+# object nor a file by its bytes through a void *, is asked of its code
+# (syntax_gate.h), but still taken for granted of: a field in a struct or an
+# array in the object; an address of a field that is stored in a void *; what a
+# global is initialised with; and fs/iomap, where it is given such an object.
 #   RELEASES op VALUE NAME | derived=D
 # one row for each enumerator of `enum fuse_opcode` in that kernel's own
 # include/uapi/linux/fuse.h (read from the AST, not from dcfs's header), in the

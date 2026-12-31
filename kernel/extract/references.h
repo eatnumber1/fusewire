@@ -22,10 +22,17 @@
 //   finish_open did, and for no other. An O_DIRECT open of a file with no
 //   direct_IO fails after that and is released still, so a file with none is
 //   refused.
-//   the address of one field is not used to get at another, but by
-//   container_of, whose struct is there; and neither the object nor a file is
-//   copied by its bytes through a void *, which private_data is.
 //   kzalloc gives zeroed memory, and refcount_t's functions do as they say.
+//   a pointer to a member that container_of is given by a list, or by who calls,
+//   is of an object of the type that container_of names.
+// syntax_gate.h asks of fs/fuse's code that the address of one field is not used
+// to get at another, and that neither the object nor a file is copied by its
+// bytes through a void *, which private_data is. It does not yet ask that, and
+// it is taken for granted, of
+//   a field in a struct or an array in the object;
+//   an address of a field that is stored in a void *, but by a declaration;
+//   what a global is initialised with, for the void * that an object is kept in;
+//   functions outside fs/fuse that are given a void * with the object behind it.
 #ifndef KERNEL_EXTRACT_REFERENCES_H_
 #define KERNEL_EXTRACT_REFERENCES_H_
 
