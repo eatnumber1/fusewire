@@ -870,6 +870,30 @@ References Follower::Follow() {
           .refused = {refused_.begin(), refused_.end()}};
 }
 
+// The slots that `f` fills with what a caller gives it as a void *.
+void AddSlotsFilledBy(const FunctionDecl *absl_nonnull f,
+                      SyntaxGateConfig &cfg) {
+  Statements body;
+  body.TraverseStmt(f->getBody());
+  for (const Stmt *s : body.all) {
+    const auto *list = llvm::dyn_cast<clang::InitListExpr>(s);
+    if (list == nullptr || !list->isSemanticForm() ||
+        !list->getType()->isRecordType()) {
+      continue;
+    }
+    for (const auto &[field, value] : FieldsOf(list)) {
+      const auto *param =
+          llvm::dyn_cast_or_null<clang::ParmVarDecl>(NamedVariable(value));
+      if (param != nullptr && IsVoidPtrType(param->getType())) {
+        cfg.slots_filled_by[absl::StrCat(NameOf(f), " ",
+                                         param->getFunctionScopeIndex())] =
+            absl::StrCat(RecordKey(list->getType()->getAsRecordDecl()), ".",
+                         field);
+      }
+    }
+  }
+}
+
 void AddCallerOpaqueSlots(const FunctionDecl *absl_nonnull f,
                           SyntaxGateConfig &cfg) {
   for (const clang::ParmVarDecl *p : f->parameters()) {
@@ -922,10 +946,15 @@ absl::btree_set<std::string> GateRefusals(
           prog.FileOf(f).starts_with("fs/iomap/") &&
           called.contains(NameOf(f))) {
         AddCallerOpaqueSlots(f, cfg);
+        AddSlotsFilledBy(f, cfg);
       }
     }
   }
   cfg.opaque_slots.insert("file.private_data");
+  cfg.slot_types_of_others = {"file.private_data fuse_dev"};
+  cfg.structs_that_tell = {"fs_parameter"};
+  cfg.sized_slots = {"fuse_arg.value", "fuse_in_arg.value"};
+  cfg.cleanups = {"__free_fput file"};
   cfg.allow_cb_void_params = true;
   cfg.allow_typed_external_roots = uint32_t{1} << 1;
   cfg.allow_printk_roots = uint32_t{1} << 1;

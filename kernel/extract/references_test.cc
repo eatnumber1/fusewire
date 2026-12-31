@@ -839,6 +839,12 @@ TEST(ReferencesTest, FieldAddressesAndVoidCopiesAreRefused) {
             "  *(struct fuse_file **)((char *)&ia->args + 16) = ff;"
             "}",
             {"fs/fuse/file.c:more: disallowed pointer cast on tracked type:166"}},
+           // 210-4a: a nested field's address reaches the pointer to the file.
+           {"void more(struct fuse_io_args *ia) {"
+            "  *(void **)((char *)&ia->args.opcode + 16) = 0;"
+            "}",
+            {"fs/fuse/file.c:more: casts address of member fuse_io_args.args:166 "
+             "ia->args.opcode"}},
            // Bogus container_of offset (not the field's real offset).
            {"void more(struct fuse_args *args) {"
             "  struct fuse_io_args *ia = (void *)((char *)args - 8);"
@@ -961,6 +967,33 @@ INSTANTIATE_TEST_SUITE_P(
         void hand_off(void *p);
         void iomap_readahead(struct iomap_read_folio_ctx *ctx) {
           hand_off(ctx->read_ctx);
+        }
+      )"},
+        // iomap_file_buffered_write fills iomap_iter.private with the file it
+        // is given, which fuse_iomap_read_folio_range reads.
+        ReferencesNear{"FileThroughIomapIter",
+                       R"(
+        struct inode_like { int n; };
+        struct iomap_iter { struct inode_like *inode; void *private; int n; };
+        long iomap_write(struct inode_like *inode, void *private, int n);
+        int near_read_range(const struct iomap_iter *iter) {
+          struct file *file = iter->private;
+          return file != 0;
+        }
+        long near_write(struct inode_like *inode, struct file *file) {
+          return iomap_write(inode, file, 0);
+        }
+      )",
+                       R"(
+        struct inode_like { int n; };
+        struct iomap_iter { struct inode_like *inode; void *private; int n; };
+        int next(struct iomap_iter *iter, int *steps);
+        long iomap_write(struct inode_like *inode, void *private, int n) {
+          int steps[2] = { 1, 2 };
+          struct iomap_iter iter = { .inode = inode, .private = private,
+                                     .n = 1 };
+          while (next(&iter, steps)) n++;
+          return n;
         }
       )"},
         // Near 210-4a: reading a nested untracked field of fuse_io_args

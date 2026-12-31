@@ -121,7 +121,6 @@ class TrackedTypes {
     return (InfoOfType(t).mask() & (uint32_t{1} << bit)) != 0;
   }
   bool IsDirectRoot(clang::QualType t, unsigned bit) const;
-  uint32_t ptr_root_mask() const { return ptr_root_mask_; }
 
   const std::vector<RootTypeSpec> &roots() const { return roots_; }
   const absl::flat_hash_map<std::string, TrackedTypeInfo> &records() const {
@@ -133,7 +132,6 @@ class TrackedTypes {
 
  private:
   std::vector<RootTypeSpec> roots_;
-  uint32_t ptr_root_mask_ = 0;
   absl::flat_hash_map<std::string, TrackedTypeInfo> records_;
   std::vector<const clang::RecordDecl *> all_records_;
 };
@@ -149,6 +147,8 @@ bool HasFieldAtOffset(const clang::RecordDecl *absl_nonnull outer,
 
 struct ContainerOfInfo {
   const clang::Expr *absl_nonnull src_ptr;
+  // `src_ptr`, or the local that has its value, as the offset is taken from it.
+  const clang::Expr *absl_nonnull base;
   const clang::RecordDecl *absl_nonnull outer;
   int64_t offset;
   // The cast from `void *` that gives the object; null when it is from another
@@ -204,7 +204,8 @@ bool IsSafeListComma(const clang::BinaryOperator *absl_nonnull bin,
 
 struct OpaqueStoreRecord {
   std::string where;
-  const FuseFunction *absl_nonnull fn;
+  // Null for what a global is initialised with.
+  const FuseFunction *absl_nullable fn;
   std::string slot;
   clang::QualType rhs_type;
   bool is_null = false;
@@ -223,8 +224,25 @@ struct SyntaxGateConfig {
   // this list (and verified for single-type consistency and absence of raw
   // `void *` reads, with disjoint `file_operations` for `file.private_data`).
   absl::flat_hash_set<std::string> opaque_slots = {};
+  // `RECORD.FIELD TYPE`: a slot whose objects of other owners are read as TYPE.
+  // That such an object is none that is tracked is taken for granted.
+  absl::flat_hash_set<std::string> slot_types_of_others = {};
+  // `RECORD.FIELD` slots for a `const void *` of which no more is copied than the
+  // `size` beside it says. The address of a part of a tracked object may be
+  // stored there with a size that the part has.
+  absl::flat_hash_set<std::string> sized_slots = {};
+  // `FUNCTION TYPE`: what the cleanup attribute may call with a variable of
+  // that tracked type, none of fs/fuse's own.
+  absl::flat_hash_set<std::string> cleanups = {};
   // Allow verified `cb_param:<where>` static-callback `void *` parameters.
   bool allow_cb_void_params = false;
+
+  // Which `RECORD.FIELD` slot a function of others fills with its argument of a
+  // number, from 0: `FUNCTION NUMBER`.
+  absl::flat_hash_map<std::string, std::string> slots_filled_by = {};
+  // Structs of others with a union of which another field tells what it has.
+  // That such a field is asked first is taken for granted.
+  absl::flat_hash_set<std::string> structs_that_tell = {};
 
   // Bitmask of roots whose typed pointers `struct T *` (never `void *` and
   // never byte-copy calls) may be passed to external kernel declarations.
