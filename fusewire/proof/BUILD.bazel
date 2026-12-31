@@ -2,9 +2,10 @@
 # Tests of the decoder that are proofs as well: gtest runs a body on a grid of
 # values, which counts for the coverage of fusewire/, and crux-llvm for every
 # value. A package apart, because all that the proofs build is testonly.
-load("@bedrock//bedrock/proof:proved_test.bzl", "planted", "proof")
+load("@bedrock//bedrock/proof:proved_test.bzl", "planted", "proof", "proof_of_variant")
+load("@bedrock//bedrock/proof:rests_on.bzl", "stand_in")
 load("@bedrock//tools:style_checks.bzl", "style_findings_here")
-load("@rules_cc//cc:defs.bzl", "cc_test")
+load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
 
 package(default_testonly = True)
 
@@ -124,6 +125,330 @@ proof(
         "//fusewire:fuse_wire",
         "//fusewire:linux_uapi_fuse",
         "@absl//absl/status:statusor",
+        "@googletest//:gtest",
+    ],
+)
+
+cc_library(
+    name = "shared_slots",
+    hdrs = ["shared_slots.h"],
+    deps = ["//fusewire:shared_list_header"],
+)
+
+cc_test(
+    name = "shared_list_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["shared_list_test.cc"],
+    deps = [
+        ":shared_list_named",
+        ":shared_slots",
+        "//fusewire:shared_list",
+        "//fusewire:shared_list_header",
+        "@bedrock//bedrock/proof:proved_test",
+        "@bedrock//bedrock/proof:proved_test_native",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
+proof(
+    name = "shared_list",
+    plants = [
+        planted(
+            name = "forget_the_last_of_those_appended",
+            src = "//fusewire:shared_list.cc",
+            check = "first.Take() == &nodes[2 + i]",
+            library = "//fusewire:shared_list",
+            new = "",
+            old = "last_ = others.last_;",
+        ),
+    ],
+    sometimes = [
+        "in_first == 0 && in_second == 2",
+        "in_first == 2 && in_second == 0",
+        "in_first == 2 && in_second == 2",
+    ],
+    source = "shared_list_test.cc",
+    test = "SharedListProof.KeepsTheOrder",
+    deps = [
+        ":shared_slots",
+        "//fusewire:shared_list",
+        "//fusewire:shared_list_header",
+        "@googletest//:gtest",
+    ],
+)
+
+# SharedList as a number, for the proofs of what CpuShare decides. It keeps the
+# promise of the real one.
+cc_library(
+    name = "shared_list_stand_in",
+    srcs = ["proof_only/shared_list_stand_in.cc"],
+    deps = [
+        ":shared_slots",
+        "//fusewire:shared_list_header",
+        "@absl//absl/base:nullability",
+    ],
+)
+
+proof_of_variant(
+    name = "shared_list_stand_in_kept",
+    source = "shared_list_test.cc",
+    test = "SharedListProof.KeepsTheOrder",
+    deps = [
+        ":shared_list_stand_in",
+        ":shared_slots",
+        "//fusewire:shared_list_header",
+        "@googletest//:gtest",
+    ],
+)
+
+_LIST = [
+    "_ZN8fusewire10SharedList3AddERNS_10SharedSlotE",
+    "_ZN8fusewire10SharedList4TakeEv",
+    "_ZN8fusewire10SharedList6AppendERS0_",
+]
+
+_LIST_STAND_IN = [stand_in(
+    library = ":shared_list_stand_in",
+    proved_by = ":shared_list_proof_test",
+)]
+
+# What the ring threads of a CPU share. The mistakes of Give, End and Others
+# are those of formal/cpu_ring.tla.
+cc_test(
+    name = "cpu_share_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["cpu_share_test.cc"],
+    deps = [
+        ":cpu_share_end_named",
+        ":cpu_share_give_named",
+        ":cpu_share_moves_named",
+        ":cpu_share_others_named",
+        ":cpu_share_walk_named",
+        ":shared_slots",
+        "//fusewire:cpu_share",
+        "//fusewire:shared_list_header",
+        "@absl//absl/functional:function_ref",
+        "@bedrock//bedrock/proof:proved_test",
+        "@bedrock//bedrock/proof:proved_test_native",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
+proof(
+    name = "cpu_share_walk",
+    plants = [
+        planted(
+            name = "walk_past_the_first",
+            src = "//fusewire:cpu_share.cc",
+            check = "seen.hits == count",
+            library = "//fusewire:cpu_share",
+            new = "slot != nullptr && slot->next != nullptr;",
+            old = "slot != nullptr;",
+        ),
+    ],
+    sometimes = ["count == 2"],
+    source = "cpu_share_test.cc",
+    test = "CpuShareProof.Walk",
+    deps = [
+        ":shared_slots",
+        "//fusewire:cpu_share",
+        "//fusewire:shared_list_header",
+        "@absl//absl/functional:function_ref",
+        "@googletest//:gtest",
+    ],
+)
+
+proof(
+    name = "cpu_share_give",
+    plants = [
+        planted(
+            name = "do_not_fill",
+            src = "//fusewire:cpu_share.cc",
+            check = "out.call == !decided.pool",
+            library = "//fusewire:cpu_share",
+            new = "",
+            old = "mine.has_free_slot || ",
+        ),
+        planted(
+            name = "forget_what_is_on_the_list",
+            src = "//fusewire:cpu_share.cc",
+            check = "out.wake.has_value() == decided.wakes",
+            library = "//fusewire:cpu_share",
+            new = "none_of_mine && others && !reading",
+            old = "none_of_mine && others && !left && !reading",
+        ),
+        planted(
+            name = "wake_nobody",
+            src = "//fusewire:cpu_share.cc",
+            check = "w.GivenIsSeen()",
+            library = "//fusewire:cpu_share",
+            new = "",
+            old = "state_[*sleeper] = State::kRuns;",
+        ),
+        planted(
+            name = "take_a_message_for_a_slot",
+            src = "//fusewire:cpu_share.cc",
+            check = "out.call == !decided.pool",
+            library = "//fusewire:cpu_share",
+            new = "!arrived_.empty() || !answered_.empty() || mine.woken_to_read;",
+            old = "!arrived_.empty() || !answered_.empty();",
+        ),
+        planted(
+            name = "keep_a_message_to_itself",
+            src = "//fusewire:cpu_share.cc",
+            check = "Peer::Unread(share) == want.unread",
+            library = "//fusewire:cpu_share",
+            new = "",
+            old = "unread_ = unread_ || mine.woken_to_read;",
+        ),
+        planted(
+            name = "answer_no_no_op",
+            src = "//fusewire:cpu_share.cc",
+            check = "out.call == !decided.pool",
+            library = "//fusewire:cpu_share",
+            new = "none_of_mine && (others || true) && !left",
+            old = "none_of_mine && others && !left",
+        ),
+    ],
+    replaced = _LIST,
+    sometimes = [
+        "decided.pool",
+        "decided.silent",
+        "decided.gives && !decided.wakes",
+        "decided.wakes",
+        "decided.lends",
+    ],
+    source = "cpu_share_test.cc",
+    stand_ins = _LIST_STAND_IN,
+    test = "CpuShareProof.Give",
+    deps = [
+        ":shared_slots",
+        "//fusewire:cpu_share",
+        "//fusewire:shared_list_header",
+        "@absl//absl/functional:function_ref",
+        "@googletest//:gtest",
+    ],
+)
+
+proof(
+    name = "cpu_share_end",
+    plants = [
+        planted(
+            name = "wait_without_a_look_at_the_list",
+            src = "//fusewire:cpu_share.cc",
+            check = "out.has_value() == !request",
+            library = "//fusewire:cpu_share",
+            new = "",
+            old = "if (!arrived_.empty()) return std::nullopt;",
+        ),
+        planted(
+            name = "leave_replies_to_nobody",
+            src = "//fusewire:cpu_share.cc",
+            check = "out->send == !left",
+            library = "//fusewire:cpu_share",
+            new = "replies && (OthersOf(t).run || true)",
+            old = "replies && OthersOf(t).run",
+        ),
+        planted(
+            name = "leave_replies_again_and_again",
+            src = "//fusewire:cpu_share.cc",
+            check = "out->send == !left",
+            library = "//fusewire:cpu_share",
+            new = "&& (!passed_ || true);",
+            old = "&& !passed_;",
+        ),
+    ],
+    replaced = _LIST,
+    sometimes = [
+        "request",
+        "!request && left",
+        "!request && !left && replies",
+        "!request && b.unread",
+    ],
+    source = "cpu_share_test.cc",
+    stand_ins = _LIST_STAND_IN,
+    test = "CpuShareProof.End",
+    deps = [
+        ":shared_slots",
+        "//fusewire:cpu_share",
+        "//fusewire:shared_list_header",
+        "@absl//absl/functional:function_ref",
+        "@googletest//:gtest",
+    ],
+)
+
+proof(
+    name = "cpu_share_moves",
+    plants = [
+        planted(
+            name = "claim_no_slot",
+            src = "//fusewire:cpu_share.cc",
+            check = "Peer::Open(share, o) == want.threads[o].open",
+            library = "//fusewire:cpu_share",
+            new = "if (claimed != nullptr) open_[t] = false;",
+            old = "if (claimed != nullptr) open_[t] = true;",
+        ),
+        planted(
+            name = "leave_the_held_no_op",
+            src = "//fusewire:cpu_share.cc",
+            check = "more == !needs ? CpuShare::More::kNo : " +
+                    "noop ? CpuShare::More::kHeld : CpuShare::More::kNew",
+            library = "//fusewire:cpu_share",
+            new = "if (noop == nullptr || started != 0) return More::kNew;",
+            old = "if (noop == nullptr) return More::kNew;",
+        ),
+    ],
+    replaced = _LIST,
+    sometimes = [
+        "some",
+        "!some",
+        "!needs",
+        "needs && noop",
+        "needs && !noop",
+    ],
+    source = "cpu_share_test.cc",
+    stand_ins = _LIST_STAND_IN,
+    test = "CpuShareProof.Moves",
+    deps = [
+        ":shared_slots",
+        "//fusewire:cpu_share",
+        "//fusewire:shared_list_header",
+        "@absl//absl/functional:function_ref",
+        "@googletest//:gtest",
+    ],
+)
+
+proof(
+    name = "cpu_share_others",
+    plants = [
+        planted(
+            name = "stop_though_woken",
+            src = "//fusewire:cpu_share.cc",
+            check = "w.share.Stop(t) == !woken",
+            library = "//fusewire:cpu_share",
+            new = "",
+            old = "if (state_[t] == State::kRuns) return false;",
+        ),
+    ],
+    replaced = _LIST,
+    sometimes = [
+        "woken",
+        "!woken",
+        "may",
+        "!may",
+    ],
+    source = "cpu_share_test.cc",
+    stand_ins = _LIST_STAND_IN,
+    test = "CpuShareProof.Others",
+    deps = [
+        ":shared_slots",
+        "//fusewire:cpu_share",
+        "//fusewire:shared_list_header",
+        "@absl//absl/functional:function_ref",
         "@googletest//:gtest",
     ],
 )

@@ -3,3 +3,5 @@
 # with it refuses that.
 # shrink-only: no
 fusewire/ lines 96.13 branches 92.29
+# What no test measures: only the proofs run it.
+unmeasured fusewire/proof/proof_only/
