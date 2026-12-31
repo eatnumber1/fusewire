@@ -46,6 +46,11 @@ bool IsNullExpr(const clang::Expr *absl_nonnull e,
 // Whether `t` is canonically `void *` (ignoring pointee qualifiers).
 bool IsVoidPtrType(clang::QualType t);
 
+// Whether `p`, the parent of `e`, only asks whether the pointer `e` is null or
+// is another.
+bool IsPtrComparisonParent(const clang::Stmt *absl_nonnull p,
+                           const clang::Expr *absl_nonnull e);
+
 // Whether `name` ends with `memcpy` or `memmove` / `memset`.
 bool IsByteCopyName(std::string_view name);
 bool IsMemsetName(std::string_view name);

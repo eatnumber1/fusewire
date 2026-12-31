@@ -29,6 +29,7 @@
 #include "kernel/extract/counted_code.h"
 #include "kernel/extract/kernel_functions.h"
 #include "kernel/extract/kinds.h"
+#include "kernel/extract/outside_slots.h"
 #include "kernel/extract/path_body.h"
 #include "kernel/extract/path_runner.h"
 #include "kernel/extract/path_state.h"
@@ -929,8 +930,21 @@ absl::flat_hash_set<std::string_view> DirectCalleesOf(const FuseProgram &prog) {
   return names;
 }
 
+// The `void *` slots that `gate` saw an object stored in, or a file.
+absl::flat_hash_set<std::string> FilledSlots(const SyntaxGateResult &gate,
+                                             const TrackedTypes &types) {
+  absl::flat_hash_set<std::string> filled;
+  for (const OpaqueStoreRecord &store : gate.opaque_stores) {
+    if (!store.is_null && types.IsTracked(store.rhs_type)) {
+      filled.insert(store.slot);
+    }
+  }
+  return filled;
+}
+
 absl::btree_set<std::string> GateRefusals(
-    const FuseProgram &prog, const clang::FieldDecl *absl_nonnull count,
+    const FuseProgram &prog, const FuseProgram &outside,
+    const clang::FieldDecl *absl_nonnull count,
     std::span<clang::ASTContext *const> units,
     std::span<clang::ASTContext *const> callers) {
   std::array<RootTypeSpec, 2> roots = {{
@@ -971,7 +985,10 @@ absl::btree_set<std::string> GateRefusals(
   cfg.allow_same_type_ternary = true;
   cfg.allow_checked_stmt_expr = true;
   cfg.allowed_external_calls = {"__builtin_expect"};
-  return RunSyntaxGate(prog, types, cfg).refusals;
+  SyntaxGateResult gate = RunSyntaxGate(prog, types, cfg);
+  gate.refusals.merge(
+      OutsideSlotRefusals(prog, outside, FilledSlots(gate, types)));
+  return std::move(gate.refusals);
 }
 
 }  // namespace
@@ -993,7 +1010,8 @@ References FollowReferences(const clang::FieldDecl *absl_nonnull count,
        out.refused[0] == "it has two objects to send");
   if (!no_sent_shape) {
     absl::btree_set<std::string> gate =
-        GateRefusals(prog, count, units, callers);
+        GateRefusals(prog, FuseProgram(callers, root, kIomapFiles, known),
+                     count, units, callers);
     all.insert(gate.begin(), gate.end());
   }
   out.refused.assign(all.begin(), all.end());

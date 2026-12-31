@@ -544,25 +544,6 @@ std::optional<VolatileAccess> MatchReadOnceMember(
   return access;
 }
 
-// Whether `p`, the parent of `e`, only compares its value.
-bool IsPtrComparisonParent(const Stmt *absl_nonnull p,
-                           const Expr *absl_nonnull e) {
-  if (const auto *u = llvm::dyn_cast<UnaryOperator>(p)) {
-    return u->getOpcode() == clang::UO_LNot;
-  }
-  if (const auto *b = llvm::dyn_cast<BinaryOperator>(p)) {
-    return b->getOpcode() == clang::BO_EQ || b->getOpcode() == clang::BO_NE ||
-           b->getOpcode() == clang::BO_LAnd || b->getOpcode() == clang::BO_LOr;
-  }
-  if (const auto *c = llvm::dyn_cast<CastExpr>(p)) {
-    return c->getCastKind() == clang::CK_PointerToBoolean;
-  }
-  if (const auto *c = llvm::dyn_cast<ConditionalOperator>(p)) {
-    return c->getCond()->IgnoreParenImpCasts() == e->IgnoreParenImpCasts();
-  }
-  return llvm::isa<clang::IfStmt, clang::WhileStmt>(p);
-}
-
 bool IsSameExpr(const Expr *absl_nonnull a, const Expr *absl_nonnull b,
                 const ASTContext &ctx) {
   llvm::FoldingSetNodeID ia;
@@ -1242,7 +1223,8 @@ class GateRunner {
         RecordOpaqueStore(where, f, it->second,
                           call->getArg(i)->IgnoreParenCasts()->getType(),
                           IsNullExpr(call->getArg(i), ctx));
-      } else if (prog_.FileOf(callee) == kIomapHeader &&
+      } else if ((prog_.FileOf(callee) == kIomapHeader ||
+                  config_.caller_defs.contains(NameOf(callee))) &&
                  IsVoidPtrType(call->getArg(i)->getType()) &&
                  !IsNullExpr(call->getArg(i), ctx)) {
         Refuse(where, absl::StrCat("gives ", NameOf(callee),
@@ -3171,6 +3153,24 @@ bool IsNullExpr(const Expr *absl_nonnull e, const ASTContext &ctx) {
     return true;
   }
   return ConstantOf(e->IgnoreParenCasts(), ctx) == 0;
+}
+
+bool IsPtrComparisonParent(const Stmt *absl_nonnull p,
+                           const Expr *absl_nonnull e) {
+  if (const auto *u = llvm::dyn_cast<UnaryOperator>(p)) {
+    return u->getOpcode() == clang::UO_LNot;
+  }
+  if (const auto *b = llvm::dyn_cast<BinaryOperator>(p)) {
+    return b->getOpcode() == clang::BO_EQ || b->getOpcode() == clang::BO_NE ||
+           b->getOpcode() == clang::BO_LAnd || b->getOpcode() == clang::BO_LOr;
+  }
+  if (const auto *c = llvm::dyn_cast<CastExpr>(p)) {
+    return c->getCastKind() == clang::CK_PointerToBoolean;
+  }
+  if (const auto *c = llvm::dyn_cast<ConditionalOperator>(p)) {
+    return c->getCond()->IgnoreParenImpCasts() == e->IgnoreParenImpCasts();
+  }
+  return llvm::isa<clang::IfStmt, clang::WhileStmt>(p);
 }
 
 bool IsVoidPtrType(QualType t) {

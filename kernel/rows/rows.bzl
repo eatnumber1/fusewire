@@ -33,7 +33,8 @@ WANTED = [
 # (//kernel/extract:caller_locks.h): those of system calls, but for page faults
 # and mounts. And those that call it back in a round of write-back, which has a
 # reference to a file (//kernel/extract:references.h): fs/iomap/buffered-io.c
-# does. Without it that is not derived, and the row says who is missing.
+# does, with what is in iter.c, bio.c and ioend.c. Without it that is not
+# derived, and the row says who is missing.
 _CALLERS = [
     "fs/attr.c",
     "fs/exportfs/expfs.c",
@@ -63,7 +64,13 @@ _CALLERS = [
     "mm/util.c",
     "fs/file_attr.c",
     "fs/iomap/ioend.c",
+    "fs/iomap/iter.c",
 ]
+
+def _callers(release):
+    """_CALLERS, and what `release`, as 7.4.1, has of fs/iomap beside them."""
+    since = [int(part) for part in release.split(".")[:2]]
+    return _CALLERS + (["fs/iomap/bio.c"] if since >= [6, 19] else [])
 
 def kernel_bundle(name, release, arch = "x86_64"):
     """What the analysis reads of a kernel (//kernel/extract:gather.h).
@@ -86,7 +93,7 @@ def kernel_bundle(name, release, arch = "x86_64"):
             "{work}/compile.log",
         ] + WANTED,
         compile_files = ["fs/fuse/"] +
-                        [c.removesuffix(".c") + ".o" for c in _CALLERS],
+                        [c.removesuffix(".c") + ".o" for c in _callers(release)],
         config = source.config,
         release_patch = source.patch,
         tarball = source.tarball,
@@ -99,7 +106,7 @@ def _kernel_rows_impl(ctx):
     args = ctx.actions.args()
     args.add(ctx.attr.kernel, format = "--kernel=%s")
     args.add_joined(
-        _CALLERS,
+        _callers(ctx.attr.kernel),
         join_with = ",",
         format_joined = "--callers=%s",
     )

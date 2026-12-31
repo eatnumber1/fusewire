@@ -33,6 +33,7 @@
 namespace dcfs {
 namespace {
 
+using ::testing::AllOf;
 using ::testing::Contains;
 using ::testing::ElementsAre;
 using ::testing::ElementsAreArray;
@@ -934,6 +935,116 @@ TEST(ReferencesTest, FieldAddressesAndVoidCopiesAreRefused) {
                  "void other_call(void) {}\n"))
           .refused,
       IsEmpty());
+}
+
+// fs/iomap may not do more with what it is given in a void * than give it back.
+TEST(ReferencesTest, FsIomapOnlyGivesBack) {
+  // 210-2a: it hands on an object that it was to give back.
+  EXPECT_THAT(
+      Follow(absl::StrCat(kFile, R"(
+        struct iomap_read_folio_ctx { void *read_ctx; };
+        void iomap_readahead(struct iomap_read_folio_ctx *ctx);
+        void leak_via_read_ctx(struct iomap_read_folio_ctx *ctx,
+                               struct fuse_file *ff) {
+          ctx->read_ctx = ff;
+          iomap_readahead(ctx);
+        }
+      )"),
+             absl::StrCat(kIomap, R"(
+        struct iomap_read_folio_ctx { void *read_ctx; };
+        void hand_off(void *p);
+        void iomap_readahead(struct iomap_read_folio_ctx *ctx) {
+          hand_off(ctx->read_ctx);
+        }
+      )"))
+          .refused,
+      Contains(HasSubstr("iomap_readahead: does more with "
+                         "iomap_read_folio_ctx.read_ctx than give it back")));
+  // 210-2b: it copies one object over another, which is put twice then.
+  constexpr std::string_view kBoxes = R"(
+        struct fuse_r_data { struct fuse_file *ff; };
+        struct outer_box { struct fuse_r_data *d; };
+        struct iomap_read_folio_ctx {
+          const struct fuse_r_ops *ops;
+          void *read_ctx;
+          void *scratch;
+        };
+        struct fuse_r_ops { void (*submit)(struct iomap_read_folio_ctx *); };
+        void iomap_readahead(struct iomap_read_folio_ctx *ctx);
+  )";
+  EXPECT_THAT(
+      Follow(absl::StrCat(kFile, kBoxes, R"(
+        static void fuse_r_submit(struct iomap_read_folio_ctx *ctx) {
+          struct outer_box *o = ctx->read_ctx;
+          if (o->d && o->d->ff) fuse_file_put(o->d->ff);
+          kfree(o->d);
+          kfree(o);
+        }
+        static const struct fuse_r_ops fuse_r_ops = { .submit = fuse_r_submit };
+        void read_via_readahead(struct file *file) {
+          struct fuse_file *ff = file->private_data;
+          struct fuse_r_data *d1 = kzalloc_noprof(sizeof(*d1), 0);
+          struct fuse_r_data *d2 = kzalloc_noprof(sizeof(*d2), 0);
+          struct outer_box *o1 = kzalloc_noprof(sizeof(*o1), 0);
+          struct outer_box *o2 = kzalloc_noprof(sizeof(*o2), 0);
+          if (!d1 || !d2 || !o1 || !o2) return;
+          d1->ff = fuse_file_get(ff);
+          o1->d = d1;
+          o2->d = d2;
+          struct iomap_read_folio_ctx ctx = {
+            .ops = &fuse_r_ops, .read_ctx = o1, .scratch = o2
+          };
+          iomap_readahead(&ctx);
+        }
+      )"),
+             absl::StrCat(kIomap, kBoxes, R"(
+        void iomap_readahead(struct iomap_read_folio_ctx *ctx) {
+          struct outer_box *o1 = ctx->read_ctx;
+          struct outer_box *o2 = ctx->scratch;
+          *o2->d = *o1->d;
+          ctx->ops->submit(ctx);
+          ctx->ops->submit(ctx);
+        }
+      )"))
+          .refused,
+      AllOf(Contains(HasSubstr("iomap_readahead: does more with "
+                               "iomap_read_folio_ctx.read_ctx than")),
+            Contains(HasSubstr("iomap_readahead: does more with "
+                               "iomap_read_folio_ctx.scratch than"))));
+}
+
+// What fs/fuse gives a function of fs/iomap that it calls itself is only known
+// to come back where that says so in a list, wherever it is declared.
+TEST(ReferencesTest, FsIomapMayNotGiveTheOneForTheOther) {
+  constexpr std::string_view kSwaps = R"(
+        void put(struct pair *t, void *p, void *q) { t->a = q; t->b = p; }
+  )";
+  constexpr std::string_view kGives = R"(
+        void give(struct pair *t, struct fuse_file *ff, struct file *file) {
+          t->a = ff;
+          t->b = file;
+          put(t, ff, file);
+        }
+  )";
+  auto refused = [&](std::string_view header) {
+    std::string declared = absl::StrCat(
+        "\n# 1 \"/src/", header, "\"\n",
+        "struct pair { void *a; void *b; };\n"
+        "void put(struct pair *t, void *p, void *q);\n");
+    return Follow(absl::StrCat(kFile, declared,
+                               "# 1 \"/src/fs/fuse/file.c\"\n", kGives),
+                  absl::StrCat(kIomap, declared,
+                               "# 1 \"/src/fs/iomap/buffered-io.c\"\n",
+                               kSwaps),
+                  kTypes)
+        .refused;
+  };
+  EXPECT_THAT(refused("include/linux/iomap.h"),
+              ElementsAre("fs/fuse/file.c:give: gives put a void * that is "
+                          "not followed:175"));
+  EXPECT_THAT(refused("include/linux/other.h"),
+              ElementsAre("fs/fuse/file.c:give: gives put a void * that is "
+                          "not followed:175"));
 }
 
 struct ReferencesNear {

@@ -44,8 +44,11 @@
 //   of the function that stores the address alone: where another one makes it
 //   larger, more than the part is copied, and that is not refused;
 //   the functions that TRACE_EVENT writes are called as the types they have;
-//   nobody outside fs/fuse stores in a void * that fs/fuse keeps the object in,
-//   and fs/iomap fills iomap_iter.private with what fs/fuse gave it for that;
+//   nobody outside fs/fuse and fs/iomap stores in a void * that fs/fuse keeps
+//   the object in; fs/iomap only gives back what it is given in one, which
+//   outside_slots.h asks of it: a function that it calls through a pointer is
+//   taken for one of fs/fuse or one that fs/iomap names, and one to which it
+//   gives the address of a struct that is beside a void * reaches no other;
 //   the union of a struct fs_parameter is read as what its `type` says;
 //   the number of an fl_owner_t is made a pointer in no other function;
 //   a struct that has a pointer to a file, or an address in the object, is not
