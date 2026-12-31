@@ -1048,6 +1048,31 @@ TEST(ReferencesTest, Fixture210_2b_IomapReadaheadNeitherGatedNorEntered) {
       << listed;
 }
 
+// 210-4a: nested field address clobbers fuse file through opcode.
+// Node: MemberExpr opcode in clobber_via_nested.
+// Provisional: the reason words; file, function and node stay.
+TEST(ReferencesTest, Fixture210_4a_NestedOpcodeAddressClobbersFuseFile) {
+  ExpectWholeFollowRefusalsName(
+      Follow(absl::StrCat(kFile, R"(
+        void clobber_via_nested(struct fuse_io_args *ia) {
+          *(void **)((char *)&ia->args.opcode + 16) = 0;
+        }
+      )")),
+      "fs/fuse/file.c", "clobber_via_nested", "opcode");
+}
+
+// Near 210-4a: reading a nested untracked field of fuse_io_args stays
+// accepted.
+TEST(ReferencesTest, Near210_4a_NestedOpcodeReadStaysAccepted) {
+  References shown = Follow(absl::StrCat(kFile, R"(
+        int near_4a_nested_opcode_read(struct fuse_io_args *ia) {
+          return ia->args.opcode;
+        }
+      )"));
+  EXPECT_THAT(shown.held_in, ElementsAre("fuse_io_args.ff"));
+  EXPECT_THAT(shown.refused, IsEmpty());
+}
+
 // Near 210-2b: the kernel's iomap_writepages callback path stays accepted.
 TEST(ReferencesTest, Near210_2b_KernelIomapWritepagesStaysAccepted) {
   References shown = Follow(kFile, kIomap);
