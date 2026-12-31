@@ -193,19 +193,6 @@ std::vector<const clang::FieldDecl *> StoredBy(const Stmt *absl_nonnull s) {
   return fields;
 }
 
-// Whether `f` stores another field of the same record as `field`.
-bool Companion(const clang::FieldDecl *absl_nonnull field,
-               const FuseFunction &f) {
-  for (const Stmt *s : f.stmts) {
-    for (const clang::FieldDecl *stored : StoredBy(s)) {
-      if (stored != field && stored->getParent() == field->getParent()) {
-        return true;
-      }
-    }
-  }
-  return false;
-}
-
 std::string NameOfField(const clang::FieldDecl *absl_nonnull field) {
   return absl::StrCat(OwnerOf(field), ".", std::string_view(field->getName()));
 }
@@ -542,13 +529,12 @@ bool Said::Keep(const Stmt *absl_nonnull s, const FuseFunction &f) {
     }
     bool says = assign != nullptr && MayCarry(field->getType()) &&
                 Look(assign->getRHS(), f, /*for_flow=*/true);
-    // A flag stored with a value the daemon wrote, as inode.c's
-    // rootmode_present with rootmode: the other side of the check refuses,
-    // and the flag still says that the option was given.
+    // A flag stored past a check of what the daemon wrote, as inode.c's
+    // rootmode_present and dev_uring.c's io_uring: the other side of the check
+    // refuses, and the flag still says that the check passed.
     bool ran = own && SaysItRan(s, *field, context) &&
                !IsOfOneRequest(field->getParent());
-    if (says || (ran && (IsUnder(s, f) ||
-                         (Companion(field, f) && UnderAll(s, f))))) {
+    if (says || (ran && (IsUnder(s, f) || UnderAll(s, f)))) {
       kept_.insert(std::move(name));
       grew = true;
     }
