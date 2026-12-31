@@ -22,10 +22,37 @@
 //   finish_open did, and for no other. An O_DIRECT open of a file with no
 //   direct_IO fails after that and is released still, so a file with none is
 //   refused.
-//   the address of one field is not used to get at another, but by
-//   container_of, whose struct is there; and neither the object nor a file is
-//   copied by its bytes through a void *, which private_data is.
 //   kzalloc gives zeroed memory, and refcount_t's functions do as they say.
+//   a file whose private_data is read as a fuse_dev is one of /dev/fuse, for
+//   whose operations fs/fuse asks first.
+//   an array is not indexed beyond its end.
+//   a pointer to a member that container_of is given by a list, or by who calls,
+//   is of an object of the type that container_of names.
+// fs/fuse gets at no field by the address of another, and copies neither the
+// object nor a file by its bytes. syntax_gate.h asks that of its code: what is
+// derived from the object, from an address in it or from private_data is
+// refused in each use that the gate does not know. It cannot see, so this is
+// taken for granted too:
+//   a function outside fs/fuse is known by its name, and does with what it is
+//   given only what the kernel's function of that name does: of linux/err.h,
+//   list.h, rbtree.h, refcount.h, slab.h and wait.h, the tracepoints, each that
+//   a unit of fs/iomap has, its headers' included, and any that has a parameter
+//   of the type for a struct file * or for the address of a field;
+//   it gets at no other part of the object from the address of one, and copies
+//   no bytes over the object: a copy_from_user to a fuse_file is not refused;
+//   a list, a tree or a wait queue keeps the address of a part that list_add,
+//   rb_link_node or the like is given, and what is read back from it is not
+//   followed: through that another part may be reached, and is not refused;
+//   the size beside the address of a part in a fuse_arg or fuse_in_arg is asked
+//   of the function that stores the address alone: where another one makes it
+//   larger, more than the part is copied, and that is not refused;
+//   the functions that TRACE_EVENT writes are called as the types they have;
+//   nobody outside fs/fuse stores in a void * that fs/fuse keeps the object in,
+//   and fs/iomap fills iomap_iter.private with what fs/fuse gave it for that;
+//   the union of a struct fs_parameter is read as what its `type` says;
+//   the number of an fl_owner_t is made a pointer in no other function;
+//   a struct that has a pointer to a file, or an address in the object, is not
+//   copied by its bytes and then read as something else.
 #ifndef KERNEL_EXTRACT_REFERENCES_H_
 #define KERNEL_EXTRACT_REFERENCES_H_
 
