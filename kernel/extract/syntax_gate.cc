@@ -290,6 +290,12 @@ bool IsConstCbTableAssign(const BinaryOperator *absl_nonnull assign) {
 // The rules that an idiom excuses one of its nodes from. The node still meets
 // every other rule, and its children all of them.
 enum class ExcuseRule {
+  // The cast to `void *` that container_of makes of the pointer it is given, or
+  // one of an address past an object (kAddressPast).
+  kTrackedToVoid,
+  // `p + N` of a tracked object, for the memory after it that was allocated
+  // with it: a store of its address in a field for something else.
+  kAddressPast,
   // The outer cast of container_of, from `void *` to the object around the
   // member: CanonicalContainerOf has checked that the object fits.
   kVoidToTracked,
@@ -900,6 +906,22 @@ struct RawOpaqueRead {
   std::string reason;
 };
 
+// The `p + N` that `cast` makes a `void *` of, to store it in a field for no
+// tracked object; null where it does not.
+const BinaryOperator *absl_nullable AddressPast(const CastExpr *absl_nonnull cast,
+                                                const ParentMap &parent,
+                                                const ASTContext &ctx) {
+  const auto *past =
+      llvm::dyn_cast<BinaryOperator>(cast->getSubExpr()->IgnoreParens());
+  const auto *store = llvm::dyn_cast<BinaryOperator>(ParentPast(cast, parent));
+  return IsVoidPtrType(cast->getType()) && past != nullptr &&
+                 past->getOpcode() == clang::BO_Add && store != nullptr &&
+                 store->getOpcode() == clang::BO_Assign &&
+                 ConstantOf(past->getRHS(), ctx).value_or(0) >= 1
+             ? past
+             : nullptr;
+}
+
 class GateRunner {
  public:
   GateRunner(const FuseProgram &prog, const TrackedTypes &types,
@@ -1012,9 +1034,16 @@ class GateRunner {
     }
   }
 
+  // Whether what is declared at `at` is of one of `macros_that_read`.
+  bool OnlyReads(clang::SourceLocation at, const ASTContext &ctx) const {
+    return !config_.macros_that_read.empty() &&
+           config_.macros_that_read.contains(MacroAround(at, ctx));
+  }
+
   void CheckGlobals() {
     for (const VarDecl *v : prog_.variables()) {
-      if (IsDiscardedGlobal(v)) {
+      if (IsDiscardedGlobal(v) ||
+          OnlyReads(v->getLocation(), v->getASTContext())) {
         continue;
       }
       std::string where =
@@ -1105,12 +1134,18 @@ class GateRunner {
     }
   }
 
-  void ExcuseContainerOf(const ContainerOfInfo &co) {
+  void ExcuseContainerOf(const ContainerOfInfo &co, const ParentMap &parent) {
     if (co.cast != nullptr) {
       excuses_.insert({co.cast, ExcuseRule::kVoidToTracked});
     }
     excuses_.insert({co.src_ptr, ExcuseRule::kPartAddress});
     excuses_.insert({co.base, ExcuseRule::kPartAddress});
+    for (auto up = parent.find(co.src_ptr);
+         up != parent.end() &&
+         llvm::isa<clang::ParenExpr, CastExpr>(up->second);
+         up = parent.find(up->second)) {
+      excuses_.insert({up->second, ExcuseRule::kTrackedToVoid});
+    }
   }
 
   void ExcuseReadOnce(const StmtExpr *absl_nonnull se,
@@ -1136,7 +1171,7 @@ class GateRunner {
     if (std::optional<ContainerOfInfo> co = CanonicalContainerOf(se, ctx);
         co.has_value()) {
       excuses_.insert({se, ExcuseRule::kStatementExpr});
-      ExcuseContainerOf(*co);
+      ExcuseContainerOf(*co, parent);
       return;
     }
     // The container_of and the READ_ONCE inside either are idioms themselves.
@@ -1193,7 +1228,10 @@ class GateRunner {
         if (std::optional<ContainerOfInfo> co =
                 CanonicalDirectContainerOf(cast, ctx);
             co.has_value()) {
-          ExcuseContainerOf(*co);
+          ExcuseContainerOf(*co, parent);
+        } else if (const BinaryOperator *past = AddressPast(cast, parent, ctx)) {
+          excuses_.insert({cast, ExcuseRule::kTrackedToVoid});
+          excuses_.insert({past, ExcuseRule::kAddressPast});
         }
       } else if (const auto *bin = llvm::dyn_cast<BinaryOperator>(s)) {
         if (const UnaryOperator *addr = MatchRbNodeSelfOp(bin, ctx, parent);
@@ -1535,7 +1573,8 @@ class GateRunner {
       return HeldBy(PartPointedTo(it->second), llvm::cast<Expr>(s));
     }
     const Expr *named = NamedByAddress(s);
-    if (named == nullptr || types_.IsTracked(named->getType())) {
+    if (named == nullptr || types_.IsTracked(named->getType()) ||
+        config_.fields_checked.contains(NameOfLvalue(named))) {
       return {};
     }
     PartAddress part = PartNamed(named);
@@ -1563,6 +1602,28 @@ class GateRunner {
            prog_.FileOf(field).starts_with("fs/fuse/");
   }
 
+  // Whether `use` gives the address `e` of a part to one of `sized_parameters`,
+  // with a size that the part has.
+  bool IsGivenWithItsSize(const ValueUse &use,
+                          const Expr *absl_nonnull e) const {
+    const auto *call = llvm::dyn_cast<CallExpr>(use.at);
+    const FunctionDecl *callee = call == nullptr ? nullptr : CalleeOf(call);
+    if (callee == nullptr || !e->getType()->isPointerType()) {
+      return false;
+    }
+    auto sized = config_.sized_parameters.find(NameOf(callee));
+    if (sized == config_.sized_parameters.end() ||
+        call->getNumArgs() <= std::max(sized->second.at, sized->second.size) ||
+        call->getArg(sized->second.at) != use.value) {
+      return false;
+    }
+    const ASTContext &ctx = callee->getASTContext();
+    std::optional<int64_t> size =
+        ConstantOf(call->getArg(sized->second.size), ctx);
+    return size.has_value() &&
+           *size <= SizeOf(e->getType()->getPointeeType(), ctx);
+  }
+
   // Whether what `s` makes or reads adds to what a variable or a field may
   // hold.
   bool FollowPart(const Stmt *absl_nonnull s, const ParentMap &parent) {
@@ -1572,6 +1633,9 @@ class GateRunner {
     }
     bool grew = false;
     ValueUse use = UseOf(llvm::cast<Expr>(s), parent);
+    if (IsGivenWithItsSize(use, llvm::cast<Expr>(s))) {
+      return false;
+    }
     if (const FieldDecl *field = FieldGiven(use);
         field != nullptr && IsFollowed(field)) {
       grew |= Hold(part_fields_[NameOfField(field)], part);
@@ -1818,6 +1882,14 @@ class GateRunner {
     return ArgIsPart(a);
   }
 
+  // Whether the argument `a` of `call` is an address that it is given with its
+  // size, by IsGivenWithItsSize.
+  bool IsPartWithItsSize(const Expr *absl_nonnull a,
+                         const CallExpr *absl_nonnull call) const {
+    return !types_.IsTracked(a->IgnoreParenCasts()->getType()) &&
+           IsGivenWithItsSize({.at = call, .value = a}, a->IgnoreParenCasts());
+  }
+
   // Whether the argument `a` is an address of a part of a tracked object.
   bool ArgIsPart(const Expr *absl_nonnull a) const {
     Statements st;
@@ -1879,7 +1951,8 @@ class GateRunner {
     if (const auto *call = llvm::dyn_cast<CallExpr>(expr)) {
       return absl::c_any_of(call->arguments(),
                             [&](const Expr *absl_nonnull a) {
-                              return ArgTouchesTracked(a);
+                              return ArgTouchesTracked(a) &&
+                                     !IsPartWithItsSize(a, call);
                             });
     }
     if (const auto *bin = llvm::dyn_cast<BinaryOperator>(expr)) {
@@ -2042,7 +2115,7 @@ class GateRunner {
   // Whether another member of the union `rec` may read what a tracked one has
   // as something else.
   bool MixesTracked(const RecordDecl *absl_nonnull rec) const {
-    if (!rec->isUnion() ||
+    if (!rec->isUnion() || config_.unions_checked.contains(RecordKey(rec)) ||
         (rec->isAnonymousStructOrUnion() &&
          config_.structs_that_tell.contains(
              RecordKey(llvm::cast<RecordDecl>(rec->getParent()))))) {
@@ -2290,12 +2363,20 @@ class GateRunner {
       return CheckVoidToTrackedCast(cast, sub, cctx);
     }
     if (types_.IsNonCbTracked(src) && IsVoidPtrType(dst)) {
-      if (IsAllowedVoidTarget(cast, parent)) {
+      if (IsAllowedVoidTarget(cast, parent) ||
+          Excused(cast, ExcuseRule::kTrackedToVoid)) {
         return true;
       }
       Refuse(cctx.where, absl::StrCat("disallowed cast of tracked type to void *",
                                       LocationText(cast, cctx.ctx)));
       return false;
+    }
+    const Expr *bytes = AddressedBy(sub);
+    const RecordDecl *as = dst->getPointeeType()->getAsRecordDecl();
+    if (bytes != nullptr && as != nullptr &&
+        config_.bytes_used_as.contains(
+            absl::StrCat(NameOfLvalue(bytes), " ", RecordKey(as)))) {
+      return true;
     }
     Refuse(cctx.where, absl::StrCat("disallowed pointer cast on tracked type",
                                     LocationText(cast, cctx.ctx)));
@@ -2397,7 +2478,8 @@ class GateRunner {
     }
     if (bin->getOpcode() == clang::BO_EQ || bin->getOpcode() == clang::BO_NE ||
         bin->getOpcode() == clang::BO_LAnd ||
-        bin->getOpcode() == clang::BO_LOr) {
+        bin->getOpcode() == clang::BO_LOr ||
+        Excused(bin, ExcuseRule::kAddressPast)) {
       return true;
     }
     if (bin->getOpcode() == clang::BO_Assign) {
@@ -2490,7 +2572,7 @@ class GateRunner {
       bool ok = call->getNumArgs() >= kMemsetMinArgs &&
                 ConstantOf(call->getArg(1), cctx.ctx) == 0 &&
                 (types_.InfoOfType(call->getArg(0)->IgnoreParenCasts()->getType())
-                     .val_mask &
+                     .mask() &
                  config_.allow_zero_memset_roots) != 0;
       if (!ok) {
         Refuse(cctx.where, absl::StrCat("disallowed memset on tracked object",
@@ -2733,7 +2815,8 @@ class GateRunner {
   }
 
   void CheckFunction(const FuseFunction &f) {
-    if (RefuseSignature(f)) {
+    if (OnlyReads(f.decl->getBody()->getBeginLoc(), f.decl->getASTContext()) ||
+        RefuseSignature(f)) {
       return;
     }
     const ParentMap &parents = parents_.at(&f);

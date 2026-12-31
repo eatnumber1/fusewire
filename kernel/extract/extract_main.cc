@@ -41,6 +41,7 @@
 #include "kernel/extract/copies.h"
 #include "kernel/extract/copy_whole.h"
 #include "kernel/extract/counts.h"
+#include "kernel/extract/end_once.h"
 #include "kernel/extract/enosys.h"
 #include "kernel/extract/gather.h"
 #include "kernel/extract/header_fields.h"
@@ -332,6 +333,8 @@ absl::StatusOr<std::vector<std::string>> Run(const Flags &flags) {
   std::vector<std::string> called =
       dcfs::CallerLockRows(flags.kernel, contexts, callers.contexts, kRoot);
   locks.insert(locks.end(), called.begin(), called.end());
+  std::vector<std::string> end_once =
+      dcfs::EndOnceRows(flags.kernel, contexts, kRoot, rows, callers.contexts);
   std::vector<std::string> headers =
       dcfs::HeaderRows(flags.kernel, contexts, kRoot);
   headers.insert(headers.end(), copies.begin(), copies.end());
@@ -342,7 +345,7 @@ absl::StatusOr<std::vector<std::string>> Run(const Flags &flags) {
         dcfs::ReadRequestRows(flags.kernel, contexts, kRoot),
         std::move(by_hand), std::move(headers), std::move(replies),
         std::move(lookups), std::move(opens), std::move(enosys),
-        std::move(init), std::move(locks)}) {
+        std::move(init), std::move(locks), std::move(end_once)}) {
     rows.insert(rows.end(), more.begin(), more.end());
   }
   rows = dcfs::WithAnswers(flags.kernel, contexts, kRoot, std::move(rows));

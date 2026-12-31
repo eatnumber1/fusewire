@@ -1,0 +1,99 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+//
+// What end_runner.h knows at one place of one path: which object each local
+// has, and of each object whether `end` may run on it. No two states are
+// joined, so nothing here says "one of these": what a path does not know is
+// kUnknown, and end_runner.cc refuses to send, arm or free that.
+#ifndef KERNEL_EXTRACT_END_STATE_H_
+#define KERNEL_EXTRACT_END_STATE_H_
+
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "absl/base/nullability.h"
+#include "absl/container/btree_map.h"
+#include "clang/AST/Decl.h"
+#include "clang/AST/Expr.h"
+
+namespace dcfs {
+
+// The value of an expression.
+struct EndValue {
+  enum class Kind {
+    kUnknown,
+    kNull,      // of a pointer
+    kError,     // of a pointer: an error, or null; no object
+    kZero,      // of a number
+    kNonZero,
+    kObject,    // `object` of the state's heap, or an address in it
+    kTable,     // the address of the global `decl`
+    kFunction,  // of `decl`
+    kEnd,       // what `end` of the arguments `object` is
+  };
+  Kind kind = Kind::kUnknown;
+  int object = -1;
+  const clang::Decl *absl_nullable decl = nullptr;
+
+  bool operator==(const EndValue &) const = default;
+  bool Is(Kind other) const { return kind == other; }
+  bool HasObject() const { return object >= 0; }
+};
+
+// Where the arguments of a request are, from the best to the worst.
+enum class Flight {
+  kHome,    // nobody has sent them
+  kOut,     // sent, with no `end` to run
+  kMaybe,   // `end` may run on them, once, later or before
+  kFlight,  // sent on this path: `end` will run on them
+};
+
+// A struct, with the structs that are in it by value.
+struct EndObject {
+  // Its outermost type that is known; empty for none.
+  std::string record = {};
+  // The pointers in it that are known, by `RECORD.FIELD`.
+  absl::btree_map<std::string, EndValue> fields = {};
+  // Of the fuse_args in it.
+  bool end_set = true;  // `end` may be other than null
+  Flight flight = Flight::kMaybe;
+  bool attached = false;  // to a request that this path alone has
+  // Who has it.
+  bool fresh = false;   // it was made on this path, so no other name has it
+  bool others = true;   // other threads, or code that is not read, may have it
+  bool listed = false;  // it was found in a list, and is still there
+  bool last_reference = false;
+  bool stale = false;  // another name of it may have had the last reference
+  bool zeroed = false;  // what is not in `fields` is null
+  bool maybe_null = false;
+  bool freed = false;
+  // Of a fuse_req.
+  bool finished = false;  // this path set FR_FINISHED
+  bool ended = false;     // and ran `end`
+};
+
+struct EndState {
+  absl::btree_map<const clang::VarDecl *, EndValue> variables = {};
+  // The values of the expressions that are operands of what comes next.
+  absl::btree_map<const clang::Expr *, EndValue> operands = {};
+  std::vector<EndObject> heap = {};
+
+  EndObject &At(const EndValue &value) {
+    return heap[static_cast<size_t>(value.object)];
+  }
+  EndValue Add(EndObject object);
+};
+
+// `value` and `heap`, as text that is the same for the same. For that,
+// WithoutGarbage numbers the objects.
+std::string KeyOf(const EndValue &value);
+std::string KeyOf(const std::vector<EndObject> &heap);
+std::string KeyOf(const EndState &state);
+
+// Drops the objects that nothing names but the first `kept`, and numbers the
+// others in the order they are found.
+void WithoutGarbage(EndState &state, size_t kept);
+
+}  // namespace dcfs
+
+#endif  // KERNEL_EXTRACT_END_STATE_H_

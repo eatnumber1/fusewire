@@ -248,6 +248,25 @@ struct SyntaxGateConfig {
   // Structs of others with a union of which another field tells what it has.
   // That such a field is asked first is taken for granted.
   absl::flat_hash_set<std::string> structs_that_tell = {};
+  // Unions, by RecordKey, whose members the caller has compared itself.
+  absl::flat_hash_set<std::string> unions_checked = {};
+  // `RECORD.FIELD` of which the caller has checked each use itself, that of its
+  // address too.
+  absl::flat_hash_set<std::string> fields_checked = {};
+  // `RECORD.FIELD TYPE`: bytes of a struct of others that are used as a TYPE.
+  // That whoever stores there stores a TYPE is taken for granted.
+  absl::flat_hash_set<std::string> bytes_used_as = {};
+  // Functions that copy, to or from the address that their parameter `at` is,
+  // no more than their parameter `size` says, both from 0. That they do not is
+  // taken for granted.
+  struct SizedParameter {
+    unsigned at = 0;
+    unsigned size = 0;
+  };
+  absl::flat_hash_map<std::string, SizedParameter> sized_parameters = {};
+  // Macros, of whose functions and variables nothing is asked: that they only
+  // read what they are given is taken for granted.
+  absl::flat_hash_set<std::string> macros_that_read = {};
 
   // Bitmask of roots whose typed pointers `struct T *` (never `void *` and
   // never byte-copy calls) may be passed to external kernel declarations.
@@ -256,7 +275,8 @@ struct SyntaxGateConfig {
   // addresses without escaping.
   absl::flat_hash_set<std::string> allowed_external_calls = {};
 
-  // Bitmask of roots allowed in `memset(p, 0, sizeof(*p))`.
+  // Bitmask of roots: a struct that holds one, or a pointer to one, is allowed
+  // in `memset(p, 0, SIZE)`.
   uint32_t allow_zero_memset_roots = 0;
   // Allow `cond ? a : b` where both arms have the same tracked pointer type.
   bool allow_same_type_ternary = false;

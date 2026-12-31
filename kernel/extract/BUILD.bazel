@@ -667,6 +667,97 @@ cc_test(
     ],
 )
 
+# What a request's `end` rests on in all of fs/fuse (end_gate.h).
+cc_library(
+    name = "end_gate_lib",
+    srcs = ["end_gate.cc"],
+    hdrs = ["end_gate.h"],
+    tags = ["clang_libraries"],
+    visibility = ["//visibility:private"],
+    deps = [
+        ":bit_ops_lib",
+        ":outside_slots_lib",
+        ":path_runner_lib",
+        ":program_lib",
+        ":syntax_gate_lib",
+        "//third_party/clang:analysis",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/base:nullability",
+        "@absl//absl/container:btree",
+        "@absl//absl/container:flat_hash_map",
+        "@absl//absl/container:flat_hash_set",
+        "@absl//absl/strings",
+    ],
+)
+
+# Each path that may run a request's `end` (end_runner.h).
+cc_library(
+    name = "end_runner_lib",
+    srcs = [
+        "end_runner.cc",
+        "end_state.cc",
+    ],
+    hdrs = [
+        "end_runner.h",
+        "end_state.h",
+    ],
+    tags = ["clang_libraries"],
+    visibility = ["//visibility:private"],
+    deps = [
+        ":bit_ops_lib",
+        ":end_gate_lib",
+        ":kernel_functions_lib",
+        ":kinds_lib",
+        ":path_runner_lib",
+        ":program_lib",
+        ":syntax_gate_lib",
+        "//third_party/clang:analysis",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/base:nullability",
+        "@absl//absl/container:btree",
+        "@absl//absl/container:flat_hash_map",
+        "@absl//absl/container:flat_hash_set",
+        "@absl//absl/strings",
+    ],
+)
+
+# Whether a request's `end` runs at most once, and never when sending failed.
+cc_library(
+    name = "end_once_lib",
+    srcs = ["end_once.cc"],
+    hdrs = ["end_once.h"],
+    tags = ["clang_libraries"],
+    visibility = ["//visibility:private"],
+    deps = [
+        ":end_gate_lib",
+        ":end_runner_lib",
+        ":outside_slots_lib",
+        ":program_lib",
+        ":syntax_gate_lib",
+        "//third_party/clang:analysis",
+        "@absl//absl/container:btree",
+        "@absl//absl/strings",
+    ],
+)
+
+cc_test(
+    name = "end_once_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["end_once_test.cc"],
+    tags = ["clang_libraries"],
+    deps = [
+        ":analysis_lib",
+        ":end_once_lib",
+        "//third_party/clang:analysis",
+        "//third_party/clang:tooling",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
 # What fs/iomap does with what fs/fuse gives it in a void * (outside_slots.h).
 cc_library(
     name = "outside_slots_lib",
@@ -1595,6 +1686,7 @@ cc_binary(
         ":copies_lib",
         ":copy_whole_lib",
         ":counts_lib",
+        ":end_once_lib",
         ":gather_lib",
         ":replies_lib",
         ":header_fields_lib",

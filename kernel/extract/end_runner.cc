@@ -1,0 +1,1980 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+#include "kernel/extract/end_runner.h"
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <deque>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "absl/algorithm/container.h"
+#include "absl/base/nullability.h"
+#include "absl/container/btree_map.h"
+#include "absl/container/btree_set.h"
+#include "absl/container/flat_hash_map.h"
+#include "absl/container/flat_hash_set.h"
+#include "absl/strings/str_cat.h"
+#include "clang/AST/ASTContext.h"
+#include "clang/AST/Decl.h"
+#include "clang/AST/Expr.h"
+#include "clang/AST/OperationKinds.h"
+#include "clang/AST/Stmt.h"
+#include "clang/AST/Type.h"
+#include "clang/Analysis/CFG.h"
+#include "kernel/extract/bit_ops.h"
+#include "kernel/extract/end_gate.h"
+#include "kernel/extract/end_state.h"
+#include "kernel/extract/kernel_functions.h"
+#include "kernel/extract/kinds.h"
+#include "kernel/extract/path_body.h"
+#include "kernel/extract/program.h"
+#include "kernel/extract/syntax_gate.h"
+#include "llvm/Support/Casting.h"
+
+namespace dcfs {
+namespace {
+
+using clang::ASTContext;
+using clang::BinaryOperator;
+using clang::CallExpr;
+using clang::CastExpr;
+using clang::CFGBlock;
+using clang::DeclRefExpr;
+using clang::Expr;
+using clang::FunctionDecl;
+using clang::MemberExpr;
+using clang::QualType;
+using clang::Stmt;
+using clang::UnaryOperator;
+using clang::VarDecl;
+using Kind = EndValue::Kind;
+
+constexpr std::string_view kEnd = "fuse_args.end";
+constexpr std::string_view kArgsOfRequest = "fuse_req.args";
+// The states of one function, for one state it is called in.
+constexpr size_t kMostStates = 20000;
+
+using ParentMap = absl::flat_hash_map<const Stmt *, const Stmt *>;
+
+EndValue Number(bool is_nonzero) {
+  return {.kind = is_nonzero ? Kind::kNonZero : Kind::kZero};
+}
+
+// Whether `value`, of a number or a pointer, is other than 0.
+std::optional<bool> TruthOf(const EndValue &value, const EndState &state) {
+  switch (value.kind) {
+    case Kind::kNull:
+    case Kind::kZero:
+      return false;
+    case Kind::kError:
+    case Kind::kNonZero:
+    case Kind::kTable:
+    case Kind::kFunction:
+      return true;
+    case Kind::kObject:
+      if (state.heap[static_cast<size_t>(value.object)].maybe_null) {
+        return std::nullopt;
+      }
+      return true;
+    case Kind::kEnd:
+      // Of arguments that this path alone has, `end` was only set to a
+      // function.
+      if (const EndObject &args = state.heap[static_cast<size_t>(value.object)];
+          !args.end_set) {
+        return false;
+      }
+      return std::nullopt;
+    case Kind::kUnknown:
+      return std::nullopt;
+  }
+}
+
+EndValue FromTruth(std::optional<bool> truth) {
+  return truth.has_value() ? Number(*truth) : EndValue{};
+}
+
+// What is known of a function's body, whatever state it is run in.
+struct EndBody {
+  const FuseFunction *absl_nonnull f;
+  std::unique_ptr<PathBody> path;
+  ParentMap parent = {};
+  absl::flat_hash_set<const VarDecl *> addressed = {};  // scalars, by `&x`
+};
+
+// A function, and the state it is called in: what it is given, and the objects
+// that this leads to.
+struct EndCall {
+  const FuseFunction *absl_nonnull f;
+  std::vector<EndValue> args = {};
+  std::vector<EndObject> heap = {};
+};
+
+struct EndOutcome {
+  EndValue result = {};
+  // The objects of the call, as they are now, and then new ones.
+  std::vector<EndObject> heap = {};
+};
+
+struct EndRun {
+  EndCall call;
+  absl::btree_map<std::string, EndOutcome> outcomes = {};
+  absl::btree_set<size_t> callers = {};
+  bool queued = false;
+  // The first function that calls it so, and those that led there.
+  std::string called_by = {};
+};
+
+// Where an lvalue is.
+struct EndPlace {
+  enum class Kind { kUnknown, kVariable, kField, kWhole };
+  Kind kind = Kind::kUnknown;
+  const VarDecl *absl_nullable variable = nullptr;
+  EndValue base = {};  // the struct
+  const clang::FieldDecl *absl_nullable field = nullptr;
+
+  std::string FieldName() const {
+    const clang::FieldDecl *known = field;
+    return known == nullptr ? "" : NameOfField(known);
+  }
+};
+
+// Whether TRACE_EVENT writes `f`: it only reads (end_gate.h).
+bool IsOfTrace(const FuseFunction &f) {
+  return MacroAround(*f.decl->getBody(), f.decl->getASTContext()) ==
+         "TRACE_EVENT";
+}
+
+bool IsFuseArgsPointer(QualType type) {
+  return type->isPointerType() && IsRecord(type->getPointeeType(), "fuse_args");
+}
+
+// The name of the struct that `type` is, or points to; empty for none.
+std::string RecordNameOf(QualType type) {
+  const clang::RecordDecl *record = RecordOf(type);
+  return record == nullptr ? "" : RecordKey(record);
+}
+
+bool IsStruct(QualType type) {
+  return type.getCanonicalType()->isRecordType();
+}
+
+bool IsScalarNumber(QualType type) {
+  return type->isIntegralOrEnumerationType();
+}
+
+class Runner {
+ public:
+  Runner(const FuseProgram &ours, const FuseProgram &outside,
+         const TrackedTypes &types, const absl::btree_set<std::string> &counted,
+         int64_t finished)
+      : ours_(ours),
+        outside_(outside),
+        types_(types),
+        counted_(counted),
+        finished_(finished) {
+    for (const clang::RecordDecl *record : types.all_records()) {
+      std::string name = RecordKey(record);
+      if (!absl::c_any_of(counted, [&](const std::string &count) {
+            return count.substr(0, count.find('.')) == name;
+          })) {
+        continue;
+      }
+      for (const clang::FieldDecl *field : record->fields()) {
+        if (field->getType()->isPointerType() &&
+            types.HasValBit(field->getType(), kEndArgsBit)) {
+          kept_clean_.insert(NameOfField(field));
+        }
+      }
+    }
+  }
+
+  EndRuns Run();
+
+  // The run of `call`, which is new or not. `caller` waits for what it gives.
+  const EndRun &RunOf(EndCall call, std::optional<size_t> caller);
+  const EndBody &BodyOf(const FuseFunction &f);
+  // The function with a body that `decl` is, of fs/fuse or fs/iomap.
+  const FuseFunction *absl_nullable Find(
+      const FunctionDecl *absl_nonnull decl) const {
+    const FuseFunction *found = ours_.Ours(decl);
+    return found != nullptr ? found : outside_.Ours(decl);
+  }
+  bool Touches(const FuseFunction &f);
+  void AddRoot(const clang::Decl *absl_nullable decl);
+  void AddEnd(const FunctionDecl *absl_nonnull decl) {
+    ends_.insert(Find(decl));
+    AddRoot(decl);
+  }
+  bool IsEnd(const FuseFunction &f) const { return ends_.contains(&f); }
+  // With how the state came about, but for what is refused already.
+  void Refuse(const std::string &where, const std::string &why,
+              std::string_view called_by) {
+    if (seen_.insert(absl::StrCat(where, ": ", why)).second) {
+      result_.refusals.insert({where, absl::StrCat(why, called_by)});
+    }
+  }
+  EndValue ConstantValue(const Expr *absl_nonnull e, const ASTContext &context);
+
+  const FuseProgram &ours() const { return ours_; }
+  const TrackedTypes &types() const { return types_; }
+  int64_t finished() const { return finished_; }
+  bool IsCount(const std::string &field) const {
+    return counted_.contains(field);
+  }
+  // Whether others only see arguments without `end` in `field`.
+  bool IsKeptClean(const std::string &field) const {
+    return kept_clean_.contains(field);
+  }
+  bool HoldsArgs(const std::string &record) const {
+    auto it = types_.records().find(record);
+    return it != types_.records().end() &&
+           (it->second.val_mask & (1U << kEndArgsBit)) != 0;
+  }
+
+ private:
+  void Drain();
+  void AddAddressesIn(const FuseFunction &f);
+  void FindRoots();
+  void RunSenders();
+  bool SendsItself(const FuseFunction &f) const;
+
+  const FuseProgram &ours_;
+  const FuseProgram &outside_;
+  const TrackedTypes &types_;
+  const absl::btree_set<std::string> &counted_;
+  int64_t finished_;
+  absl::btree_set<std::string> kept_clean_ = {};
+  std::deque<EndRun> runs_ = {};
+  absl::flat_hash_map<std::string, size_t> run_of_ = {};
+  std::vector<size_t> work_ = {};
+  absl::flat_hash_map<const FuseFunction *, std::unique_ptr<EndBody>> bodies_ =
+      {};
+  absl::flat_hash_map<const FuseFunction *, bool> touches_ = {};
+  absl::flat_hash_set<std::string> seen_ = {};
+  absl::flat_hash_set<const FuseFunction *> ran_ = {};
+  absl::flat_hash_set<const FuseFunction *> ends_ = {};
+  absl::flat_hash_set<const clang::Decl *> roots_ = {};
+  absl::flat_hash_map<const Expr *, EndValue> constants_ = {};
+  EndRuns result_ = {};
+};
+
+// One function, in one state it is called in.
+class Walk {
+ public:
+  Walk(Runner &runner, size_t id, const EndRun &run)
+      : runner_(runner),
+        id_(id),
+        call_(run.call),
+        called_by_(run.called_by),
+        body_(runner.BodyOf(*run.call.f)),
+        context_(run.call.f->decl->getASTContext()) {}
+
+  absl::btree_map<std::string, EndOutcome> Outcomes();
+
+ private:
+  using States = std::vector<EndState>;
+
+  void Refuse(const Stmt *absl_nonnull s, std::string_view why) {
+    runner_.Refuse(call_.f->where, absl::StrCat(why, LocationText(s, context_)),
+                   called_by_);
+  }
+
+  EndState Entry() const;
+  void Visit(const CFGBlock *absl_nullable block, EndState state);
+  void RunBlock(const CFGBlock &block, EndState state);
+  void Leave(const CFGBlock &block, EndState state);
+  void Finish(EndState state, const EndValue &result);
+
+  // The states after `s`, none where no path goes on.
+  void Step(const Stmt *absl_nonnull s, EndState state, States &after);
+  void Keep(const Stmt *absl_nonnull s, EndState state, const EndValue &value,
+            States &after) const;
+  void Declare(const clang::DeclStmt &declared, EndState &state);
+  void DeclareStruct(const VarDecl &variable, EndState &state);
+  void InitFields(const clang::InitListExpr &list, const EndValue &object,
+                  EndState &state);
+
+  EndValue ValueOf(const Expr *absl_nonnull e, const EndState &state) const;
+  // What `e`, no call, comes to; nothing where the path ends.
+  std::optional<EndValue> Compute(const Expr *absl_nonnull e, EndState &state);
+  std::optional<EndValue> ComputeCast(const CastExpr &cast, EndState &state);
+  std::optional<EndValue> ComputeUnary(const UnaryOperator &u, EndState &state);
+  std::optional<EndValue> ComputeBinary(const BinaryOperator &b,
+                                        EndState &state);
+  EndValue ComputeBlock(const clang::StmtExpr &e, EndState &state);
+  static EndValue Compare(const BinaryOperator &b, const EndValue &left,
+                          const EndValue &right, const EndState &state);
+  EndValue Moved(const BinaryOperator &b, const EndValue &pointer) const;
+
+  EndPlace PlaceOf(const Expr *absl_nonnull e, const EndState &state) const;
+  EndValue AddressOf(const Expr *absl_nonnull e, const EndState &state) const;
+  std::optional<EndValue> Load(const EndPlace &place, QualType type,
+                               EndState &state);
+  EndValue LoadField(const EndPlace &place, QualType type, EndState &state);
+  EndValue LoadOfTable(const EndPlace &place) const;
+  // Whether the path goes on.
+  bool Store(const Expr *absl_nonnull at, const EndPlace &place,
+             const EndValue &value, EndState &state);
+  void StoreField(const Expr *absl_nonnull at, const EndPlace &place,
+                  const EndValue &value, EndState &state);
+  EndValue Found(QualType pointee, EndState &state) const;
+  EndValue Named(const EndValue &value, QualType pointer,
+                 EndState &state) const;
+
+  // `end` is set to `value` in what `place` is in.
+  void Arm(const Expr *absl_nonnull at, const EndValue &args,
+           const EndValue &value, EndState &state);
+  void Attach(const Expr *absl_nonnull at, const EndValue &request,
+              const EndValue &args, EndState &state);
+  void Depart(const Stmt *absl_nonnull at, const EndValue &args,
+              EndState &state);
+  // Others may have `value` from now on.
+  void Escape(const Stmt *absl_nonnull at, const EndValue &value,
+              EndState &state);
+  // Of what others have, any may be `args`, which are not clean any more.
+  static void Suspect(const EndValue &args, EndState &state);
+
+  void Call(const CallExpr &call, EndState state, States &after);
+  void CallOurs(const CallExpr &call, const FuseFunction &callee,
+                const std::vector<EndValue> &args, EndState state,
+                States &after);
+  void AfterCall(const CallExpr &call, const EndRun &run,
+                 const EndOutcome &outcome, const std::vector<int> &given,
+                 const std::vector<EndValue> &args, EndState state,
+                 States &after);
+  bool IsForwarded(const EndValue &args) const;
+  void CallEnd(const CallExpr &call, EndState state, States &after);
+  void CallOther(const CallExpr &call, const FunctionDecl &callee,
+                 const std::vector<EndValue> &args, EndState state,
+                 States &after);
+  bool CallSplits(const CallExpr &call, const FunctionDecl &callee,
+                  const std::vector<EndValue> &args, const EndState &state,
+                  States &after);
+  bool CallOfErrors(const CallExpr &call, std::string_view name,
+                    const std::vector<EndValue> &args, const EndState &state,
+                    States &after);
+  bool CallOnObject(const CallExpr &call, std::string_view name,
+                    const std::vector<EndValue> &args, EndState &state);
+  void Free(const CallExpr &call, const EndValue &value, EndState &state);
+  void Fill(const CallExpr &call, const EndValue &value, EndState &state);
+  void AddToList(const CallExpr &call, const EndValue &value, EndState &state);
+  static void TakeFromList(const EndValue &value, EndState &state);
+
+  // `state` where `condition` came to `taken`; whether it can.
+  bool Narrow(const Expr *absl_nonnull condition, bool taken,
+              EndState &state) const;
+  bool NarrowPlace(const EndPlace &place, bool taken, EndState &state) const;
+  static bool NarrowValue(EndValue value, bool taken, EndState &state);
+
+  Runner &runner_;
+  size_t id_;
+  const EndCall &call_;
+  std::string_view called_by_;
+  const EndBody &body_;
+  const ASTContext &context_;
+  std::vector<std::pair<const CFGBlock *, EndState>> work_ = {};
+  absl::flat_hash_set<std::string> seen_ = {};
+  absl::btree_map<std::string, EndOutcome> outcomes_ = {};
+  bool too_many_ = false;
+};
+
+// ---- The paths of a function ----
+
+EndState Walk::Entry() const {
+  EndState state{.heap = call_.heap};
+  for (unsigned i = 0; i < call_.f->decl->getNumParams(); ++i) {
+    const clang::ParmVarDecl *param = call_.f->decl->getParamDecl(i);
+    EndValue value = i < call_.args.size() ? call_.args[i] : EndValue{};
+    if (IsStruct(param->getType())) {
+      value = state.Add({.record = RecordNameOf(param->getType())});
+    }
+    state.variables[param] = Named(value, param->getType(), state);
+  }
+  return state;
+}
+
+absl::btree_map<std::string, EndOutcome> Walk::Outcomes() {
+  if (body_.path->cfg == nullptr) {
+    runner_.Refuse(call_.f->where, "Clang makes no graph of it", called_by_);
+    return {};
+  }
+  Visit(&body_.path->cfg->getEntry(), Entry());
+  while (!work_.empty() && !too_many_) {
+    auto [block, state] = std::move(work_.back());
+    work_.pop_back();
+    RunBlock(*block, std::move(state));
+  }
+  return std::move(outcomes_);
+}
+
+void Walk::Visit(const CFGBlock *absl_nullable block, EndState state) {
+  if (block == nullptr) {
+    return;
+  }
+  auto live = body_.path->live.find(block);
+  for (auto it = state.variables.begin(); it != state.variables.end();) {
+    bool is_used = !it->second.Is(Kind::kUnknown) &&
+                   (IsStruct(it->first->getType()) ||
+                    (live != body_.path->live.end() &&
+                     live->second.contains(it->first)));
+    it = is_used ? std::next(it) : state.variables.erase(it);
+  }
+  WithoutGarbage(state, call_.heap.size());
+  if (!seen_.insert(absl::StrCat(block->getBlockID(), " ", KeyOf(state)))
+           .second) {
+    return;
+  }
+  if (seen_.size() > kMostStates) {
+    runner_.Refuse(call_.f->where, "it has too many states to follow",
+                   called_by_);
+    too_many_ = true;
+    return;
+  }
+  work_.emplace_back(block, std::move(state));
+}
+
+void Walk::RunBlock(const CFGBlock &block, EndState state) {
+  States now = {std::move(state)};
+  for (const clang::CFGElement &element : block) {
+    std::optional<clang::CFGStmt> s = element.getAs<clang::CFGStmt>();
+    if (!s.has_value()) {
+      continue;
+    }
+    if (const auto *ret = llvm::dyn_cast<clang::ReturnStmt>(s->getStmt())) {
+      for (EndState &each : now) {
+        EndValue result = ret->getRetValue() == nullptr
+                              ? EndValue{}
+                              : ValueOf(ret->getRetValue(), each);
+        Finish(std::move(each), result);
+      }
+      return;
+    }
+    States next;
+    for (EndState &each : now) {
+      Step(s->getStmt(), std::move(each), next);
+    }
+    now = std::move(next);
+  }
+  for (EndState &each : now) {
+    if (&block == &body_.path->cfg->getExit()) {
+      Finish(std::move(each), {});
+    } else {
+      Leave(block, std::move(each));
+    }
+  }
+}
+
+void Walk::Leave(const CFGBlock &block, EndState state) {
+  const Stmt *terminator = block.getTerminatorStmt();
+  const auto *condition =
+      llvm::dyn_cast_or_null<Expr>(block.getLastCondition());
+  if (condition == nullptr || terminator == nullptr || block.succ_size() != 2 ||
+      llvm::isa<clang::SwitchStmt>(terminator)) {
+    for (const CFGBlock::AdjacentBlock &next : block.succs()) {
+      Visit(next.getReachableBlock(), state);
+    }
+    return;
+  }
+  condition = condition->IgnoreParens();
+  bool taken = true;
+  for (const CFGBlock::AdjacentBlock &next : block.succs()) {
+    EndState edge = state;
+    if (Narrow(condition, taken, edge)) {
+      // The value is kept for a `&&`, a `||` or a `?:` that it is in.
+      if (body_.parent.contains(condition) &&
+          llvm::isa<Expr>(ParentPast(condition, body_.parent))) {
+        edge.operands[condition] = Number(taken);
+      } else {
+        edge.operands.erase(condition);
+      }
+      Visit(next.getReachableBlock(), std::move(edge));
+    }
+    taken = false;
+  }
+}
+
+void Walk::Finish(EndState state, const EndValue &result) {
+  state.variables.clear();
+  state.operands.clear();
+  // The result is the only name that is left.
+  state.variables[nullptr] = result;
+  WithoutGarbage(state, call_.heap.size());
+  EndOutcome outcome{.result = state.variables[nullptr],
+                     .heap = std::move(state.heap)};
+  std::string key = absl::StrCat(KeyOf(outcome.result), KeyOf(outcome.heap));
+  outcomes_.emplace(std::move(key), std::move(outcome));
+}
+
+// ---- Conditions ----
+
+bool Walk::NarrowValue(EndValue value, bool taken, EndState &state) {
+  std::optional<bool> truth = TruthOf(value, state);
+  if (truth.has_value()) {
+    return *truth == taken;
+  }
+  if (!value.Is(Kind::kObject)) {
+    return true;
+  }
+  if (taken) {
+    state.At(value).maybe_null = false;
+    return true;
+  }
+  auto forget = [&](EndValue &each) {
+    if (each == value) {
+      each = {.kind = Kind::kNull};
+    }
+  };
+  for (auto &[variable, each] : state.variables) {
+    forget(each);
+  }
+  for (auto &[operand, each] : state.operands) {
+    forget(each);
+  }
+  for (EndObject &object : state.heap) {
+    for (auto &[name, each] : object.fields) {
+      forget(each);
+    }
+  }
+  return true;
+}
+
+bool Walk::NarrowPlace(const EndPlace &place, bool taken,
+                       EndState &state) const {
+  if (place.kind == EndPlace::Kind::kVariable) {
+    auto it = state.variables.find(place.variable);
+    if (it != state.variables.end() && !it->second.Is(Kind::kUnknown)) {
+      return NarrowValue(it->second, taken, state);
+    }
+    if (place.variable->hasLocalStorage() &&
+        !body_.addressed.contains(place.variable)) {
+      if (IsScalarNumber(place.variable->getType())) {
+        state.variables[place.variable] = Number(taken);
+      } else if (place.variable->getType()->isPointerType() && !taken) {
+        state.variables[place.variable] = {.kind = Kind::kNull};
+      }
+    }
+    return true;
+  }
+  if (place.kind == EndPlace::Kind::kField && place.base.Is(Kind::kObject)) {
+    const EndObject &object = state.At(place.base);
+    auto it = object.fields.find(place.FieldName());
+    if (it != object.fields.end()) {
+      return NarrowValue(it->second, taken, state);
+    }
+  }
+  return true;
+}
+
+bool Walk::Narrow(const Expr *absl_nonnull condition, bool taken,
+                  EndState &state) const {
+  condition = condition->IgnoreParens();
+  std::optional<bool> known = TruthOf(ValueOf(condition, state), state);
+  if (known.has_value() && *known != taken) {
+    return false;
+  }
+  if (const auto *u = llvm::dyn_cast<UnaryOperator>(condition);
+      u != nullptr && u->getOpcode() == clang::UO_LNot) {
+    return Narrow(u->getSubExpr(), !taken, state);
+  }
+  if (const auto *b = llvm::dyn_cast<BinaryOperator>(condition);
+      b != nullptr && b->isEqualityOp()) {
+    const ASTContext &context = context_;
+    bool is_zero = b->getOpcode() == clang::BO_EQ ? taken : !taken;
+    if (IsNullExpr(b->getRHS(), context)) {
+      return Narrow(b->getLHS(), !is_zero, state);
+    }
+    return !IsNullExpr(b->getLHS(), context) ||
+           Narrow(b->getRHS(), !is_zero, state);
+  }
+  if (const auto *call = llvm::dyn_cast<CallExpr>(condition)) {
+    const FunctionDecl *callee = call->getDirectCallee();
+    return callee == nullptr || NameOf(callee) != "__builtin_expect" ||
+           Narrow(call->getArg(0), taken, state);
+  }
+  const auto *cast = llvm::dyn_cast<CastExpr>(condition);
+  if (cast == nullptr) {
+    return true;
+  }
+  if (cast->getCastKind() == clang::CK_LValueToRValue) {
+    return NarrowPlace(PlaceOf(cast->getSubExpr(), state), taken, state);
+  }
+  bool keeps_truth =
+      cast->getCastKind() == clang::CK_IntegralToBoolean ||
+      cast->getCastKind() == clang::CK_PointerToBoolean ||
+      cast->getCastKind() == clang::CK_NoOp ||
+      cast->getCastKind() == clang::CK_BitCast ||
+      (cast->getCastKind() == clang::CK_IntegralCast &&
+       (cast->getType()->isBooleanType() ||
+        SizeOf(cast->getType(), context_) >=
+            SizeOf(cast->getSubExpr()->getType(), context_)));
+  return !keeps_truth || Narrow(cast->getSubExpr(), taken, state);
+}
+
+// ---- Statements ----
+
+// Whether `e` has a place and no value of its own.
+bool IsPlace(const Expr *absl_nonnull e) { return e->isGLValue(); }
+
+void Walk::Keep(const Stmt *absl_nonnull s, EndState state,
+                const EndValue &value, States &after) const {
+  // The operands of `s` are used now.
+  for (auto it = state.operands.begin(); it != state.operands.end();) {
+    const Stmt *up = it->first;
+    while (up != nullptr && up != s) {
+      auto parent = body_.parent.find(up);
+      up = parent == body_.parent.end() ? nullptr : parent->second;
+    }
+    it = up == s ? state.operands.erase(it) : std::next(it);
+  }
+  const auto *e = llvm::dyn_cast<Expr>(s);
+  if (e != nullptr && !value.Is(Kind::kUnknown) &&
+      body_.path->used.contains(e)) {
+    state.operands[e] = value;
+  }
+  after.push_back(std::move(state));
+}
+
+void Walk::Step(const Stmt *absl_nonnull s, EndState state, States &after) {
+  if (const auto *call = llvm::dyn_cast<CallExpr>(s)) {
+    Call(*call, std::move(state), after);
+    return;
+  }
+  if (const auto *declared = llvm::dyn_cast<clang::DeclStmt>(s)) {
+    Declare(*declared, state);
+    Keep(s, std::move(state), {}, after);
+    return;
+  }
+  if (llvm::isa<clang::AsmStmt>(s)) {
+    for (const Stmt *child : s->children()) {
+      if (const auto *e = llvm::dyn_cast_or_null<Expr>(child)) {
+        Escape(s, IsPlace(e) ? AddressOf(e, state) : ValueOf(e, state), state);
+        if (EndPlace place = PlaceOf(e, state);
+            place.kind == EndPlace::Kind::kVariable) {
+          state.variables.erase(place.variable);
+        }
+      }
+    }
+    Keep(s, std::move(state), {}, after);
+    return;
+  }
+  const auto *e = llvm::dyn_cast<Expr>(s);
+  if (e == nullptr) {
+    Keep(s, std::move(state), {}, after);
+    return;
+  }
+  if (IsPlace(e)) {
+    // Its operands are still those of who loads it, or stores in it.
+    after.push_back(std::move(state));
+    return;
+  }
+  if (std::optional<EndValue> value = Compute(e, state)) {
+    Keep(s, std::move(state), *value, after);
+  }
+}
+
+void Walk::Declare(const clang::DeclStmt &declared, EndState &state) {
+  for (const clang::Decl *d : declared.decls()) {
+    const auto *variable = llvm::dyn_cast<VarDecl>(d);
+    if (variable == nullptr) {
+      continue;
+    }
+    const Expr *init = variable->getInit();
+    if (IsStruct(variable->getType())) {
+      DeclareStruct(*variable, state);
+      continue;
+    }
+    if (init == nullptr || !variable->hasLocalStorage()) {
+      state.variables.erase(variable);
+      continue;
+    }
+    Store(init, {.kind = EndPlace::Kind::kVariable, .variable = variable},
+          ValueOf(init, state), state);
+  }
+}
+
+void Walk::DeclareStruct(const VarDecl &variable, EndState &state) {
+  if (!variable.hasLocalStorage()) {
+    return;
+  }
+  const auto *list =
+      variable.getInit() == nullptr
+          ? nullptr
+          : llvm::dyn_cast<clang::InitListExpr>(
+                variable.getInit()->IgnoreParenImpCasts());
+  EndValue object = state.Add(
+      {.record = RecordNameOf(variable.getType()),
+       .end_set = list == nullptr,
+       .flight = Flight::kHome,
+       .fresh = true,
+       .others = false,
+       .zeroed = list != nullptr});
+  state.variables[&variable] = object;
+  if (list != nullptr) {
+    InitFields(*list, object, state);
+  }
+}
+
+void Walk::InitFields(const clang::InitListExpr &list, const EndValue &object,
+                      EndState &state) {
+  if (!list.isSemanticForm() && list.getSemanticForm() != nullptr) {
+    InitFields(*list.getSemanticForm(), object, state);
+    return;
+  }
+  const clang::RecordDecl *record = RecordOf(list.getType());
+  if (!IsStruct(list.getType()) || record == nullptr) {
+    // An array: which element has what is not known.
+    for (const Expr *each : list.inits()) {
+      Escape(each, ValueOf(each, state), state);
+    }
+    return;
+  }
+  for (const auto &[name, value] : FieldsOf(&list)) {
+    const Expr *e = value->IgnoreParens();
+    if (const auto *inner = llvm::dyn_cast<clang::InitListExpr>(e)) {
+      InitFields(*inner, object, state);
+      continue;
+    }
+    const clang::FieldDecl *field = FieldNamed(record, name);
+    if (field != nullptr && !llvm::isa<clang::ImplicitValueInitExpr>(e)) {
+      StoreField(e,
+                 {.kind = EndPlace::Kind::kField, .base = object,
+                  .field = field},
+                 ValueOf(e, state), state);
+    }
+  }
+}
+
+// ---- Expressions ----
+
+EndValue Walk::ValueOf(const Expr *absl_nonnull e,
+                       const EndState &state) const {
+  e = e->IgnoreParens();
+  auto it = state.operands.find(e);
+  return it != state.operands.end() ? it->second
+                                    : runner_.ConstantValue(e, context_);
+}
+
+std::optional<EndValue> Walk::Compute(const Expr *absl_nonnull e,
+                                      EndState &state) {
+  if (EndValue constant = runner_.ConstantValue(e, context_);
+      !constant.Is(Kind::kUnknown)) {
+    return constant;
+  }
+  if (const auto *cast = llvm::dyn_cast<CastExpr>(e)) {
+    return ComputeCast(*cast, state);
+  }
+  if (const auto *u = llvm::dyn_cast<UnaryOperator>(e)) {
+    return ComputeUnary(*u, state);
+  }
+  if (const auto *b = llvm::dyn_cast<BinaryOperator>(e)) {
+    return ComputeBinary(*b, state);
+  }
+  if (const auto *either = llvm::dyn_cast<clang::ConditionalOperator>(e)) {
+    std::optional<bool> truth = TruthOf(ValueOf(either->getCond(), state), state);
+    if (!truth.has_value()) {
+      Escape(e, ValueOf(either->getTrueExpr(), state), state);
+      Escape(e, ValueOf(either->getFalseExpr(), state), state);
+      return EndValue{};
+    }
+    return ValueOf(*truth ? either->getTrueExpr() : either->getFalseExpr(),
+                   state);
+  }
+  if (const auto *block = llvm::dyn_cast<clang::StmtExpr>(e)) {
+    return ComputeBlock(*block, state);
+  }
+  if (llvm::isa<clang::UnaryExprOrTypeTraitExpr, clang::InitListExpr,
+                clang::DesignatedInitExpr, clang::ImplicitValueInitExpr>(e)) {
+    return EndValue{};  // the first runs nothing; Declare reads the others
+  }
+  for (const Stmt *child : e->children()) {
+    if (const auto *operand = llvm::dyn_cast_or_null<Expr>(child)) {
+      Escape(e, ValueOf(operand, state), state);
+    }
+  }
+  return EndValue{};
+}
+
+// A struct that `value`, unknown, points to by its type.
+EndValue Walk::Found(QualType pointee, EndState &state) const {
+  std::string record = RecordNameOf(pointee);
+  bool stale = absl::c_any_of(state.heap, [&](const EndObject &o) {
+    return o.last_reference && o.record == record;
+  });
+  return state.Add(
+      {.record = std::move(record), .stale = stale, .maybe_null = true});
+}
+
+// `value` as one of the type `pointer`.
+EndValue Walk::Named(const EndValue &value, QualType pointer,
+                     EndState &state) const {
+  if (!pointer->isPointerType() ||
+      !runner_.types().IsNonCbTracked(pointer->getPointeeType()) ||
+      pointer->getPointeeType()->isPointerType()) {
+    return value;
+  }
+  if (value.Is(Kind::kUnknown)) {
+    return Found(pointer->getPointeeType(), state);
+  }
+  if (value.Is(Kind::kObject) && state.At(value).record.empty()) {
+    state.At(value).record = RecordNameOf(pointer->getPointeeType());
+  }
+  return value;
+}
+
+std::optional<EndValue> Walk::ComputeCast(const CastExpr &cast,
+                                          EndState &state) {
+  const Expr *sub = cast.getSubExpr();
+  switch (cast.getCastKind()) {
+    case clang::CK_LValueToRValue: {
+      EndPlace place = PlaceOf(sub, state);
+      if (IsStruct(cast.getType())) {
+        Escape(&cast, AddressOf(sub, state), state);  // a copy
+        return EndValue{};
+      }
+      return Load(place, cast.getType(), state);
+    }
+    case clang::CK_ArrayToPointerDecay:
+    case clang::CK_FunctionToPointerDecay:
+      return AddressOf(sub, state);
+    case clang::CK_NullToPointer:
+      return EndValue{.kind = Kind::kNull};
+    case clang::CK_BitCast:
+    case clang::CK_NoOp:
+      return Named(ValueOf(sub, state), cast.getType(), state);
+    case clang::CK_IntegralToBoolean:
+    case clang::CK_PointerToBoolean:
+      return FromTruth(TruthOf(ValueOf(sub, state), state));
+    case clang::CK_IntegralCast: {
+      EndValue value = ValueOf(sub, state);
+      bool may_lose = !cast.getType()->isBooleanType() &&
+                      SizeOf(cast.getType(), context_) <
+                          SizeOf(sub->getType(), context_);
+      return value.Is(Kind::kNonZero) && may_lose ? EndValue{} : value;
+    }
+    case clang::CK_ToVoid:
+      return EndValue{};
+    default:
+      Escape(&cast, ValueOf(sub, state), state);
+      return Named({}, cast.getType(), state);
+  }
+}
+
+std::optional<EndValue> Walk::ComputeUnary(const UnaryOperator &u,
+                                           EndState &state) {
+  EndValue value = ValueOf(u.getSubExpr(), state);
+  switch (u.getOpcode()) {
+    case clang::UO_AddrOf:
+      return AddressOf(u.getSubExpr(), state);
+    case clang::UO_LNot: {
+      std::optional<bool> truth = TruthOf(value, state);
+      return truth.has_value() ? Number(!*truth) : EndValue{};
+    }
+    case clang::UO_Extension:
+    case clang::UO_Plus:
+    case clang::UO_Minus:
+      return value;
+    case clang::UO_PreInc:
+    case clang::UO_PreDec:
+    case clang::UO_PostInc:
+    case clang::UO_PostDec: {
+      EndPlace place = PlaceOf(u.getSubExpr(), state);
+      std::optional<EndValue> before =
+          Load(place, u.getSubExpr()->getType(), state);
+      if (!before.has_value() || !Store(&u, place, {}, state)) {
+        return std::nullopt;
+      }
+      Escape(&u, *before, state);
+      return Named({}, u.getType(), state);
+    }
+    default:
+      return EndValue{};
+  }
+}
+
+EndValue Walk::Compare(const BinaryOperator &b, const EndValue &left,
+                       const EndValue &right, const EndState &state) {
+  std::optional<bool> one = TruthOf(left, state);
+  std::optional<bool> other = TruthOf(right, state);
+  if (!b.isEqualityOp() || !one.has_value() || !other.has_value() ||
+      (*one && *other)) {
+    return {};
+  }
+  return Number((b.getOpcode() == clang::BO_EQ) == (*one == *other));
+}
+
+// `pointer` with something added or taken away: the object again where that is
+// a container_of, else nothing that is known.
+EndValue Walk::Moved(const BinaryOperator &b, const EndValue &pointer) const {
+  for (const Stmt *up = &b;;) {
+    auto parent = body_.parent.find(up);
+    if (parent == body_.parent.end() ||
+        !llvm::isa<CastExpr, clang::ParenExpr>(parent->second)) {
+      return {};
+    }
+    up = parent->second;
+    if (const auto *cast = llvm::dyn_cast<CastExpr>(up);
+        cast != nullptr &&
+        CanonicalDirectContainerOf(cast, context_).has_value()) {
+      return pointer;
+    }
+  }
+}
+
+std::optional<EndValue> Walk::ComputeBinary(const BinaryOperator &b,
+                                            EndState &state) {
+  EndValue right = ValueOf(b.getRHS(), state);
+  if (b.getOpcode() == clang::BO_Assign) {
+    if (!Store(&b, PlaceOf(b.getLHS(), state), right, state)) {
+      return std::nullopt;
+    }
+    return right;
+  }
+  if (b.isCompoundAssignmentOp()) {
+    if (!Store(&b, PlaceOf(b.getLHS(), state), {}, state)) {
+      return std::nullopt;
+    }
+    return EndValue{};
+  }
+  if (b.getOpcode() == clang::BO_Comma) {
+    return right;
+  }
+  EndValue left = ValueOf(b.getLHS(), state);
+  if (b.isLogicalOp()) {
+    std::optional<bool> one = TruthOf(left, state);
+    std::optional<bool> other = TruthOf(right, state);
+    bool decides = b.getOpcode() == clang::BO_LOr;
+    if (one == decides) {
+      return Number(decides);
+    }
+    return one.has_value() ? FromTruth(other) : EndValue{};
+  }
+  if (b.isComparisonOp()) {
+    return Compare(b, left, right, state);
+  }
+  if (b.getType()->isPointerType()) {
+    return Moved(b, left.Is(Kind::kObject) ? left : right);
+  }
+  if (b.getOpcode() == clang::BO_Or &&
+      (left.Is(Kind::kNonZero) || right.Is(Kind::kNonZero))) {
+    return Number(true);
+  }
+  return EndValue{};
+}
+
+EndValue Walk::ComputeBlock(const clang::StmtExpr &e, EndState &state) {
+  std::optional<ContainerOfInfo> container = CanonicalContainerOf(&e, context_);
+  if (!container.has_value()) {
+    const Expr *last = LastOf(&e);
+    return last == nullptr ? EndValue{} : ValueOf(last, state);
+  }
+  const VarDecl *source = NamedVariable(container->base);
+  EndValue value = source != nullptr && state.variables.contains(source)
+                       ? state.variables[source]
+                       : ValueOf(container->src_ptr, state);
+  if (!value.Is(Kind::kUnknown)) {
+    return Named(value, e.getType(), state);
+  }
+  EndValue found = Named({}, e.getType(), state);
+  QualType link = container->src_ptr->getType()->getPointeeType();
+  if (found.Is(Kind::kObject) &&
+      (IsRecord(link, "list_head") || IsRecord(link, "rb_node"))) {
+    // Whoever puts arguments in a list has not sent them (AddToList).
+    state.At(found).listed = true;
+    state.At(found).flight = Flight::kHome;
+    state.At(found).maybe_null = false;
+  }
+  return found;
+}
+
+// ---- Places ----
+
+EndPlace Walk::PlaceOf(const Expr *absl_nonnull e,
+                       const EndState &state) const {
+  e = e->IgnoreParens();
+  if (const auto *ref = llvm::dyn_cast<DeclRefExpr>(e)) {
+    const auto *variable = llvm::dyn_cast<VarDecl>(ref->getDecl());
+    if (variable == nullptr) {
+      return {};
+    }
+    if (!IsStruct(variable->getType())) {
+      return {.kind = EndPlace::Kind::kVariable, .variable = variable};
+    }
+    auto it = state.variables.find(variable);
+    EndValue base = it == state.variables.end()
+                        ? EndValue{.kind = variable->hasGlobalStorage()
+                                               ? Kind::kTable
+                                               : Kind::kUnknown,
+                                   .decl = variable}
+                        : it->second;
+    return {.kind = EndPlace::Kind::kWhole, .base = base};
+  }
+  if (const auto *member = llvm::dyn_cast<MemberExpr>(e)) {
+    EndValue base = member->isArrow()
+                        ? ValueOf(member->getBase(), state)
+                        : PlaceOf(member->getBase(), state).base;
+    return {.kind = EndPlace::Kind::kField,
+            .base = base,
+            .field = FieldOf(member)};
+  }
+  if (const auto *u = llvm::dyn_cast<UnaryOperator>(e);
+      u != nullptr && u->getOpcode() == clang::UO_Deref) {
+    return {.kind = EndPlace::Kind::kWhole,
+            .base = ValueOf(u->getSubExpr(), state)};
+  }
+  if (const auto *element = llvm::dyn_cast<clang::ArraySubscriptExpr>(e)) {
+    // Of the object, but which part is not known.
+    return {.base = ValueOf(element->getBase(), state)};
+  }
+  return {};
+}
+
+EndValue Walk::AddressOf(const Expr *absl_nonnull e,
+                         const EndState &state) const {
+  e = e->IgnoreParens();
+  if (const auto *ref = llvm::dyn_cast<DeclRefExpr>(e)) {
+    if (llvm::isa<FunctionDecl>(ref->getDecl())) {
+      return {.kind = Kind::kFunction, .decl = ref->getDecl()};
+    }
+    if (const auto *variable = llvm::dyn_cast<VarDecl>(ref->getDecl());
+        variable != nullptr && variable->hasGlobalStorage()) {
+      return {.kind = Kind::kTable, .decl = variable->getCanonicalDecl()};
+    }
+  }
+  EndValue base = PlaceOf(e, state).base;
+  if (base.Is(Kind::kTable)) {
+    runner_.AddRoot(base.decl);  // a part of it goes somewhere
+    return {};
+  }
+  return base;
+}
+
+EndValue Walk::LoadOfTable(const EndPlace &place) const {
+  const auto *table = llvm::cast<VarDecl>(place.base.decl);
+  const Expr *init = table->getAnyInitializer();
+  const auto *list = init == nullptr
+                         ? nullptr
+                         : llvm::dyn_cast<clang::InitListExpr>(
+                               init->IgnoreParenImpCasts());
+  if (list == nullptr || !table->getType().isConstQualified()) {
+    runner_.AddRoot(table);
+    return {};
+  }
+  auto fields = FieldsOf(list);
+  auto it = fields.find(place.field->getNameAsString());
+  if (it == fields.end()) {
+    runner_.AddRoot(table);
+    return {};
+  }
+  const Expr *value = it->second->IgnoreParenCasts();
+  if (const Expr *addressed = AddressedBy(value)) {
+    value = addressed->IgnoreParens();
+  }
+  if (const auto *ref = llvm::dyn_cast<DeclRefExpr>(value);
+      ref != nullptr && llvm::isa<FunctionDecl>(ref->getDecl())) {
+    return {.kind = Kind::kFunction, .decl = ref->getDecl()};
+  }
+  if (llvm::isa<clang::ImplicitValueInitExpr>(value) ||
+      IsNullExpr(it->second, table->getASTContext())) {
+    return {.kind = Kind::kNull};
+  }
+  runner_.AddRoot(table);
+  return {};
+}
+
+EndValue Walk::LoadField(const EndPlace &place, QualType type,
+                         EndState &state) {
+  std::string name = place.FieldName();
+  if (name == kEnd) {
+    return {.kind = Kind::kEnd, .object = place.base.object};
+  }
+  auto known = state.At(place.base).fields.find(name);
+  if (known != state.At(place.base).fields.end()) {
+    return known->second;
+  }
+  EndObject object = state.At(place.base);
+  if (object.zeroed) {
+    return {.kind = Kind::kNull};
+  }
+  EndValue found;
+  if (IsVoidPtrType(type)) {
+    found = state.Add({.maybe_null = true});
+  } else {
+    found = Named({}, type, state);
+  }
+  if (!found.Is(Kind::kObject)) {
+    return found;
+  }
+  if (runner_.IsKeptClean(name) && !object.stale &&
+      (object.others || object.last_reference)) {
+    state.At(found).end_set = false;
+    state.At(found).flight = Flight::kHome;
+    state.At(found).others = object.others;
+  }
+  // Another thread may change what others have, but the arguments of a request.
+  if (!object.others || name == kArgsOfRequest) {
+    state.At(place.base).fields[name] = found;
+  }
+  return found;
+}
+
+std::optional<EndValue> Walk::Load(const EndPlace &place, QualType type,
+                                   EndState &state) {
+  if (place.base.Is(Kind::kNull) || place.base.Is(Kind::kError)) {
+    return std::nullopt;
+  }
+  if (place.kind == EndPlace::Kind::kVariable) {
+    auto it = state.variables.find(place.variable);
+    return it == state.variables.end() ? Named({}, type, state) : it->second;
+  }
+  if (!type->isPointerType()) {
+    return EndValue{};
+  }
+  if (place.kind == EndPlace::Kind::kField) {
+    if (place.base.Is(Kind::kObject)) {
+      return LoadField(place, type, state);
+    }
+    if (place.base.Is(Kind::kTable)) {
+      return Named(LoadOfTable(place), type, state);
+    }
+  }
+  return Named({}, type, state);
+}
+
+bool Walk::Store(const Expr *absl_nonnull at, const EndPlace &place,
+                 const EndValue &value, EndState &state) {
+  if (place.base.Is(Kind::kNull) || place.base.Is(Kind::kError)) {
+    return false;
+  }
+  if (place.kind == EndPlace::Kind::kField) {
+    StoreField(at, place, value, state);
+    return true;
+  }
+  if (place.kind == EndPlace::Kind::kVariable &&
+      place.variable->hasLocalStorage() &&
+      !body_.addressed.contains(place.variable)) {
+    state.variables[place.variable] = value;
+    return true;
+  }
+  Escape(at, value, state);
+  if (place.base.Is(Kind::kObject)) {
+    // Which part of it was written is not known.
+    Escape(at, place.base, state);
+  }
+  return true;
+}
+
+void Walk::StoreField(const Expr *absl_nonnull at, const EndPlace &place,
+                      const EndValue &value, EndState &state) {
+  std::string name = place.FieldName();
+  if (name == kEnd) {
+    Arm(at, place.base, value, state);
+    return;
+  }
+  if (name == kArgsOfRequest) {
+    Attach(at, place.base, value, state);
+    return;
+  }
+  if (!place.base.Is(Kind::kObject)) {
+    Escape(at, value, state);
+    return;
+  }
+  if (state.At(place.base).flight == Flight::kFlight) {
+    Refuse(at, "modifies object after async send");
+  }
+  if (!place.field->getType()->isPointerType()) {
+    return;
+  }
+  EndObject &object = state.At(place.base);
+  if (!object.others) {
+    object.fields[name] = value;
+    return;
+  }
+  object.fields.erase(name);
+  if (!runner_.IsKeptClean(name) || !value.Is(Kind::kObject)) {
+    Escape(at, value, state);
+    return;
+  }
+  EndObject &args = state.At(value);
+  if (args.end_set || args.flight >= Flight::kMaybe) {
+    Refuse(at, absl::StrCat("keeps arguments with an end in ", name));
+  }
+  args.others = true;
+  args.fresh = false;
+}
+
+// ---- What is done to arguments ----
+
+void Walk::Suspect(const EndValue &args, EndState &state) {
+  for (size_t i = 0; i < state.heap.size(); ++i) {
+    EndObject &other = state.heap[i];
+    if (static_cast<int>(i) != args.object && other.others) {
+      other.end_set = true;
+      other.flight = std::max(other.flight, Flight::kMaybe);
+    }
+  }
+}
+
+void Walk::Arm(const Expr *absl_nonnull at, const EndValue &args,
+               const EndValue &value, EndState &state) {
+  if (!value.Is(Kind::kFunction)) {
+    Refuse(at, "sets end to what is no function");
+    return;
+  }
+  runner_.AddEnd(llvm::cast<FunctionDecl>(value.decl));
+  if (!args.Is(Kind::kObject)) {
+    Refuse(at, "sets end of unknown arguments");
+    return;
+  }
+  EndObject &object = state.At(args);
+  if (object.freed || object.flight != Flight::kHome) {
+    Refuse(at, "sets end on object after async send");
+  } else if (object.others) {
+    Refuse(at, "sets end of arguments that others may have");
+  }
+  object.end_set = true;
+  if (!object.fresh) {
+    Suspect(args, state);
+  }
+}
+
+void Walk::Attach(const Expr *absl_nonnull at, const EndValue &request,
+                  const EndValue &args, EndState &state) {
+  if (args.Is(Kind::kNull)) {
+    return;
+  }
+  if (!request.Is(Kind::kObject) || !args.Is(Kind::kObject)) {
+    Refuse(at, "attaches args to non-fresh req or wrong args");
+    return;
+  }
+  EndObject &object = state.At(args);
+  if (object.freed || object.attached || object.flight >= Flight::kMaybe) {
+    Refuse(at, "may send more than once");
+  } else if (object.others && object.end_set) {
+    Refuse(at, "sends arguments that others may have");
+  }
+  if (state.At(request).others) {
+    Depart(at, args, state);
+    return;
+  }
+  EndValue &attached = state.At(request).fields[std::string(kArgsOfRequest)];
+  if (attached.Is(Kind::kObject)) {
+    state.At(attached).attached = false;
+  }
+  attached = args;
+  object.attached = true;
+}
+
+void Walk::Depart(const Stmt *absl_nonnull at, const EndValue &args,
+                  EndState &state) {
+  EndObject &object = state.At(args);
+  object.attached = false;
+  if (!object.end_set) {
+    object.flight = std::max(object.flight, Flight::kOut);
+    return;
+  }
+  if (object.flight >= Flight::kMaybe) {
+    Refuse(at, "may send more than once");
+  }
+  object.flight = Flight::kFlight;
+  if (!object.fresh) {
+    Suspect(args, state);
+  }
+}
+
+void Walk::Escape(const Stmt *absl_nonnull at, const EndValue &value,
+                  EndState &state) {
+  std::vector<EndValue> work = {value};
+  absl::flat_hash_set<int> seen;
+  while (!work.empty()) {
+    EndValue each = work.back();
+    work.pop_back();
+    if (each.Is(Kind::kTable) || each.Is(Kind::kFunction)) {
+      runner_.AddRoot(each.decl);
+    }
+    if (!each.Is(Kind::kObject) || !seen.insert(each.object).second) {
+      continue;
+    }
+    absl::btree_map<std::string, EndValue> fields =
+        std::move(state.At(each).fields);
+    state.At(each).fields.clear();
+    for (const auto &[name, field] : fields) {
+      if (name == kArgsOfRequest && field.Is(Kind::kObject) &&
+          state.At(field).attached) {
+        Depart(at, field, state);
+      } else if (runner_.IsKeptClean(name) && field.Is(Kind::kObject)) {
+        EndObject &args = state.At(field);
+        if (args.end_set || args.flight >= Flight::kMaybe) {
+          Refuse(at, absl::StrCat("gives others arguments with an end in ",
+                                  name));
+        }
+        args.others = true;
+        args.fresh = false;
+      } else if (name != kArgsOfRequest) {
+        work.push_back(field);
+      }
+    }
+    EndObject &object = state.At(each);
+    object.others = true;
+    object.fresh = false;
+    object.zeroed = false;
+    object.end_set = true;
+    object.flight = std::max(object.flight, Flight::kMaybe);
+  }
+}
+
+// ---- Calls ----
+
+void Walk::Call(const CallExpr &call, EndState state, States &after) {
+  if (NameOfLvalue(call.getCallee()->IgnoreParenImpCasts()) == kEnd) {
+    CallEnd(call, std::move(state), after);
+    return;
+  }
+  std::vector<EndValue> args;
+  for (const Expr *arg : call.arguments()) {
+    args.push_back(ValueOf(arg, state));
+  }
+  const FunctionDecl *callee = call.getDirectCallee();
+  if (EndValue value = ValueOf(call.getCallee(), state);
+      callee == nullptr && value.Is(Kind::kFunction)) {
+    callee = llvm::cast<FunctionDecl>(value.decl);
+  }
+  if (callee != nullptr) {
+    if (const FuseFunction *f = runner_.Find(callee)) {
+      CallOurs(call, *f, args, std::move(state), after);
+      return;
+    }
+    if (!CallSplits(call, *callee, args, state, after)) {
+      CallOther(call, *callee, args, std::move(state), after);
+    }
+    return;
+  }
+  for (const EndValue &arg : args) {
+    Escape(&call, arg, state);
+  }
+  EndValue result = Named({}, call.getType(), state);
+  Keep(&call, std::move(state), result, after);
+}
+
+void Walk::CallEnd(const CallExpr &call, EndState state, States &after) {
+  EndValue end = ValueOf(call.getCallee()->IgnoreParenImpCasts(), state);
+  EndObject *request = nullptr;
+  for (EndObject &object : state.heap) {
+    auto it = object.fields.find(kArgsOfRequest);
+    if (end.Is(Kind::kEnd) && it != object.fields.end() &&
+        it->second.object == end.object) {
+      request = &object;
+    }
+  }
+  if (request == nullptr) {
+    Refuse(&call, "calls end without a known fuse_req");
+  } else if (request->freed) {
+    Refuse(&call, "calls end after freeing fuse_req");
+  } else if (!request->finished) {
+    Refuse(&call, "calls end without atomic FR_FINISHED gate");
+  } else if (request->ended) {
+    Refuse(&call, "may call end more than once");
+  } else {
+    request->ended = true;
+  }
+  for (const Expr *arg : call.arguments()) {
+    Escape(&call, ValueOf(arg, state), state);
+  }
+  Keep(&call, std::move(state), {}, after);
+}
+
+// Whether `args` came to this function as a fuse_args, and so are no more its
+// than those of who calls it.
+bool Walk::IsForwarded(const EndValue &args) const {
+  for (unsigned i = 0; i < call_.f->decl->getNumParams(); ++i) {
+    if (i < call_.args.size() && call_.args[i] == args &&
+        IsFuseArgsPointer(call_.f->decl->getParamDecl(i)->getType())) {
+      return true;
+    }
+  }
+  return false;
+}
+
+void Walk::CallOurs(const CallExpr &call, const FuseFunction &callee,
+                    const std::vector<EndValue> &args, EndState state,
+                    States &after) {
+  bool is_given = absl::c_any_of(args, [](const EndValue &v) {
+    return v.Is(Kind::kObject) || v.Is(Kind::kTable) || v.Is(Kind::kFunction);
+  });
+  if (IsOfTrace(callee) || (!is_given && !runner_.Touches(callee))) {
+    EndValue result = Named({}, call.getType(), state);
+    Keep(&call, std::move(state), result, after);
+    return;
+  }
+  EndCall next{.f = &callee, .args = args};
+  EndState reached{.heap = state.heap};
+  // The objects it can get at, in the order they are found.
+  std::vector<int> given;
+  auto find = [&](EndValue &value) {
+    if (!value.Is(Kind::kObject)) {
+      return;
+    }
+    auto it = absl::c_find(given, value.object);
+    if (it == given.end()) {
+      given.push_back(value.object);
+      it = std::prev(given.end());
+    }
+    value.object = static_cast<int>(it - given.begin());
+  };
+  for (EndValue &arg : next.args) {
+    find(arg);
+  }
+  for (size_t i = 0; i < given.size(); ++i) {
+    EndObject object = state.heap[static_cast<size_t>(given[i])];
+    for (auto &[name, value] : object.fields) {
+      find(value);
+    }
+    next.heap.push_back(std::move(object));
+  }
+  const EndRun &run = runner_.RunOf(std::move(next), id_);
+  for (const auto &[key, outcome] : run.outcomes) {
+    AfterCall(call, run, outcome, given, args, state, after);
+  }
+}
+
+// Whether a caller cannot tell one result from the other.
+bool MayBeSame(const EndValue &one, const EndValue &other) {
+  return one == other || one.Is(Kind::kUnknown) || other.Is(Kind::kUnknown);
+}
+
+void Walk::AfterCall(const CallExpr &call, const EndRun &run,
+                     const EndOutcome &outcome, const std::vector<int> &given,
+                     const std::vector<EndValue> &args, EndState state,
+                     States &after) {
+  std::vector<int> numbers = given;
+  for (size_t i = given.size(); i < outcome.heap.size(); ++i) {
+    numbers.push_back(state.Add({}).object);
+  }
+  auto back = [&](EndValue value) {
+    if (value.Is(Kind::kObject)) {
+      value.object = numbers[static_cast<size_t>(value.object)];
+    }
+    return value;
+  };
+  std::vector<EndObject> before = state.heap;
+  for (size_t i = 0; i < outcome.heap.size(); ++i) {
+    EndObject object = outcome.heap[i];
+    for (auto &[name, value] : object.fields) {
+      value = back(value);
+    }
+    if (i < given.size() && object.flight == Flight::kFlight &&
+        absl::c_any_of(run.outcomes, [&](const auto &other) {
+          return other.second.heap[i].flight != Flight::kFlight &&
+                 MayBeSame(other.second.result, outcome.result);
+        })) {
+      object.flight = Flight::kMaybe;
+    }
+    state.heap[static_cast<size_t>(numbers[i])] = std::move(object);
+  }
+  for (size_t i = 0; i < given.size(); ++i) {
+    const EndObject &was = before[static_cast<size_t>(given[i])];
+    const EndObject &is = outcome.heap[i];
+    if (!was.fresh && ((is.end_set && !was.end_set) || is.flight > was.flight)) {
+      Suspect({.kind = Kind::kObject, .object = given[i]}, state);
+    }
+  }
+  const FunctionDecl *callee = run.call.f->decl;
+  for (unsigned i = 0; i < args.size() && i < callee->getNumParams(); ++i) {
+    if (!args[i].Is(Kind::kObject)) {
+      continue;
+    }
+    const EndObject &was = before[static_cast<size_t>(args[i].object)];
+    const EndObject &is =
+        outcome.heap[static_cast<size_t>(run.call.args[i].object)];
+    if (was.flight == Flight::kFlight && runner_.IsEnd(*run.call.f)) {
+      Refuse(&call, absl::StrCat("runs ", run.call.f->where,
+                                 " on arguments that it may run on"));
+    }
+    if (IsFuseArgsPointer(callee->getParamDecl(i)->getType()) &&
+        was.flight < Flight::kMaybe && is.flight == Flight::kFlight &&
+        !callee->getReturnType()->isVoidType() &&
+        !outcome.result.Is(Kind::kZero) && !IsForwarded(args[i])) {
+      Refuse(&call, absl::StrCat("may pass armed or unknown end to ",
+                                 run.call.f->where));
+    }
+  }
+  EndValue result = Named(back(outcome.result), call.getType(), state);
+  Keep(&call, std::move(state), result, after);
+}
+
+bool Walk::CallOfErrors(const CallExpr &call, std::string_view name,
+                        const std::vector<EndValue> &args,
+                        const EndState &state, States &after) {
+  if (name == "ERR_PTR") {
+    std::optional<bool> is_error = TruthOf(args[0], state);
+    if (is_error.value_or(true)) {
+      Keep(&call, state, {.kind = Kind::kError}, after);
+    }
+    if (!is_error.value_or(false)) {
+      Keep(&call, state, {.kind = Kind::kNull}, after);
+    }
+    return true;
+  }
+  if (name == "IS_ERR" || name == "PTR_ERR" || name == "PTR_ERR_OR_ZERO") {
+    EndValue result;
+    if (args[0].Is(Kind::kError)) {
+      result = Number(true);
+    } else if (name != "PTR_ERR" &&
+               (args[0].Is(Kind::kNull) || args[0].Is(Kind::kObject))) {
+      result = Number(false);
+    }
+    Keep(&call, state, result, after);
+    return true;
+  }
+  return false;
+}
+
+// The calls that a path may leave in more than one state.
+bool Walk::CallSplits(const CallExpr &call, const FunctionDecl &callee,
+                      const std::vector<EndValue> &args, const EndState &state,
+                      States &after) {
+  if (std::optional<bool> zeroed =
+          AllocCallZeroed(&call, &callee, runner_.ours(), context_)) {
+    EndState made = state;
+    EndValue object = made.Add({.end_set = !*zeroed,
+                                .flight = Flight::kHome,
+                                .fresh = true,
+                                .others = false,
+                                .zeroed = *zeroed});
+    EndValue named = Named(object, call.getType(), made);
+    Keep(&call, std::move(made), named, after);
+    Keep(&call, state, {.kind = Kind::kNull}, after);
+    return true;
+  }
+  if (args.empty() || CallOfErrors(call, NameOf(&callee), args, state, after)) {
+    return !args.empty();
+  }
+  std::optional<BitOp> op = BitOpOf(NameOf(&callee));
+  if (op.has_value() && args.size() > 1 && args[1].Is(Kind::kObject)) {
+    std::optional<int64_t> number = ConstantOf(call.getArg(0), context_);
+    if (op->asks && op->to == true && op->atomic &&
+        number == runner_.finished() &&
+        NameOfLvalue(call.getArg(1)->IgnoreParenCasts()).empty()) {
+      const Expr *flags = AddressedBy(call.getArg(1)->IgnoreParenCasts());
+      if (flags != nullptr && NameOfLvalue(flags) == "fuse_req.flags") {
+        EndState first = state;
+        first.At(args[1]).finished = true;
+        Keep(&call, std::move(first), Number(false), after);
+        Keep(&call, state, Number(true), after);
+        return true;
+      }
+    }
+    Keep(&call, state, {}, after);
+    return true;
+  }
+  if (NameOf(&callee) == "refcount_dec_and_test" &&
+      args[0].Is(Kind::kObject)) {
+    const Expr *count = AddressedBy(call.getArg(0)->IgnoreParenCasts());
+    if (count == nullptr || !runner_.IsCount(NameOfLvalue(count))) {
+      Keep(&call, state, {}, after);
+      return true;
+    }
+    EndState last = state;
+    EndObject &object = last.At(args[0]);
+    for (EndObject &other : last.heap) {
+      other.stale |= other.others && other.record == object.record &&
+                     &other != &object;
+    }
+    object.last_reference = true;
+    object.others = false;
+    object.fields.clear();
+    Keep(&call, std::move(last), Number(true), after);
+    Keep(&call, state, Number(false), after);
+    return true;
+  }
+  return false;
+}
+
+void Walk::Free(const CallExpr &call, const EndValue &value, EndState &state) {
+  EndObject &object = state.At(value);
+  if (object.flight == Flight::kFlight) {
+    Refuse(&call, "frees object after async send");
+  }
+  if (auto it = object.fields.find(kArgsOfRequest);
+      it != object.fields.end() && it->second.Is(Kind::kObject)) {
+    state.At(it->second).attached = false;
+  }
+  object.freed = true;
+}
+
+void Walk::Fill(const CallExpr &call, const EndValue &value, EndState &state) {
+  EndObject &object = state.At(value);
+  if (object.flight >= Flight::kMaybe &&
+      runner_.HoldsArgs(object.record)) {
+    Refuse(&call, "memsets object after async send");
+  }
+  const Expr *to = call.getArg(0)->IgnoreParenCasts();
+  bool is_whole =
+      to->getType()->isPointerType() &&
+      ConstantOf(call.getArg(1), context_) == 0 &&
+      ConstantOf(call.getArg(2), context_).value_or(0) >=
+          SizeOf(to->getType()->getPointeeType(), context_) &&
+      runner_.types().IsNonCbTracked(to->getType()->getPointeeType());
+  if (!is_whole) {
+    Escape(&call, value, state);
+    return;
+  }
+  object.fields.clear();
+  if (runner_.types().HasValBit(to->getType()->getPointeeType(),
+                                kEndArgsBit)) {
+    object.end_set = false;
+  }
+}
+
+void Walk::AddToList(const CallExpr &call, const EndValue &value,
+                     EndState &state) {
+  EndObject &object = state.At(value);
+  if (!runner_.HoldsArgs(object.record)) {
+    Escape(&call, value, state);
+    return;
+  }
+  if (object.flight != Flight::kHome || object.others || object.attached) {
+    Refuse(&call, "puts arguments in a list that may be sent already");
+  }
+  // Whoever takes them out may send them.
+  object.others = true;
+  object.fresh = false;
+  object.end_set = true;
+  object.zeroed = false;
+  object.fields.clear();
+}
+
+void Walk::TakeFromList(const EndValue &value, EndState &state) {
+  if (!state.At(value).listed) {
+    return;
+  }
+  for (EndObject &other : state.heap) {
+    // Another one that was found in a list may be the same.
+    if (other.listed && other.record == state.At(value).record &&
+        &other != &state.At(value)) {
+      other.listed = false;
+    }
+  }
+  state.At(value).listed = false;
+  state.At(value).others = false;
+}
+
+// What the kernel's functions do to an object, those of which that is not said
+// by their row alone. False for any other.
+bool Walk::CallOnObject(const CallExpr &call, std::string_view name,
+                        const std::vector<EndValue> &args, EndState &state) {
+  constexpr std::array<std::string_view, 9> kStartsPart = {
+      "INIT_LIST_HEAD", "init_waitqueue_head", "__init_waitqueue_head",
+      "RB_CLEAR_NODE",  "refcount_set",        "refcount_inc",
+      "list_empty",     "list_is_head",        "wake_up"};
+  if (args.empty() || !args[0].Is(Kind::kObject)) {
+    return (name == "kfree" || name == "__builtin_expect") && !args.empty();
+  }
+  if (absl::c_linear_search(kStartsPart, name)) {
+    return true;
+  }
+  if (name.starts_with("list_del") || name == "rb_erase") {
+    TakeFromList(args[0], state);
+    return true;
+  }
+  if (name.starts_with("list_add") || name.starts_with("list_move")) {
+    AddToList(call, args[0], state);
+    return true;
+  }
+  if (name == "kfree") {
+    Free(call, args[0], state);
+    return true;
+  }
+  if (IsMemsetName(name)) {
+    Fill(call, args[0], state);
+    return true;
+  }
+  return false;
+}
+
+void Walk::CallOther(const CallExpr &call, const FunctionDecl &callee,
+                     const std::vector<EndValue> &args, EndState state,
+                     States &after) {
+  std::string_view name = NameOf(&callee);
+  if (name == "kmem_cache_free" && args[1].Is(Kind::kObject)) {
+    Free(call, args[1], state);
+  } else if (!CallOnObject(call, name, args, state)) {
+    const KernelFunction *row = runner_.ours().RowOf(callee);
+    bool only_reads =
+        row != nullptr &&
+        (row->does == Handling::kReads || row->does == Handling::kGivesOn);
+    for (const EndValue &arg : args) {
+      if (!only_reads) {
+        Escape(&call, arg, state);
+      }
+    }
+  }
+  EndValue result = name == "__builtin_expect"
+                        ? args[0]
+                        : Named({}, call.getType(), state);
+  Keep(&call, std::move(state), result, after);
+}
+
+// ---- All functions ----
+
+const EndBody &Runner::BodyOf(const FuseFunction &f) {
+  std::unique_ptr<EndBody> &body = bodies_[&f];
+  if (body == nullptr) {
+    body = std::make_unique<EndBody>(
+        EndBody{.f = &f, .path = PathBodyOf(f.decl)});
+    ParentCollector parents;
+    parents.TraverseStmt(f.decl->getBody());
+    body->parent = std::move(parents.parent);
+    for (const Stmt *s : f.stmts) {
+      const auto *e = llvm::dyn_cast<Expr>(s);
+      const Expr *addressed = e == nullptr ? nullptr : AddressedBy(e);
+      if (addressed != nullptr) {
+        body->addressed.insert(NamedVariable(addressed));
+      }
+    }
+  }
+  return *body;
+}
+
+EndValue Runner::ConstantValue(const Expr *absl_nonnull e,
+                               const ASTContext &context) {
+  auto [it, is_new] = constants_.try_emplace(e);
+  if (is_new && !e->isGLValue()) {
+    if (IsScalarNumber(e->getType())) {
+      if (std::optional<int64_t> constant = ConstantOf(e, context)) {
+        it->second = Number(*constant != 0);
+      }
+    } else if (e->getType()->isPointerType() && IsNullExpr(e, context)) {
+      it->second = {.kind = Kind::kNull};
+    }
+  }
+  return it->second;
+}
+
+bool Runner::Touches(const FuseFunction &f) {
+  auto known = touches_.find(&f);
+  if (known != touches_.end()) {
+    return known->second;
+  }
+  bool touches = absl::c_any_of(f.stmts, [&](const Stmt *absl_nonnull s) {
+    const auto *e = llvm::dyn_cast<Expr>(s);
+    return e != nullptr && types_.IsNonCbTracked(e->getType());
+  });
+  const FuseProgram &home = ours_.Ours(f.decl) == nullptr ? outside_ : ours_;
+  touches = touches ||
+            absl::c_any_of(home.LedToBy(f), [&](const FuseFunction *absl_nonnull
+                                                    led) {
+              return led != &f && absl::c_any_of(led->stmts, [&](
+                                      const Stmt *absl_nonnull s) {
+                const auto *e = llvm::dyn_cast<Expr>(s);
+                return e != nullptr && types_.IsNonCbTracked(e->getType());
+              });
+            });
+  touches_[&f] = touches;
+  return touches;
+}
+
+const EndRun &Runner::RunOf(EndCall call, std::optional<size_t> caller) {
+  std::string key =
+      absl::StrCat(absl::Hex(reinterpret_cast<uintptr_t>(call.f)), " ",
+                   KeyOf(call.heap));
+  for (const EndValue &arg : call.args) {
+    absl::StrAppend(&key, " ", KeyOf(arg));
+  }
+  auto [it, is_new] = run_of_.try_emplace(std::move(key), runs_.size());
+  size_t id = it->second;
+  if (is_new) {
+    ran_.insert(call.f);
+    runs_.push_back({.call = std::move(call), .queued = true});
+    if (caller.has_value()) {
+      runs_[id].called_by =
+          absl::StrCat(", called by ", NameOf(runs_[*caller].call.f->decl),
+                       runs_[*caller].called_by);
+    }
+    work_.push_back(id);
+  }
+  if (caller.has_value()) {
+    runs_[id].callers.insert(*caller);
+  }
+  return runs_[id];
+}
+
+void Runner::Drain() {
+  while (!work_.empty()) {
+    size_t id = work_.back();
+    work_.pop_back();
+    runs_[id].queued = false;
+    absl::btree_map<std::string, EndOutcome> outcomes =
+        Walk(*this, id, runs_[id]).Outcomes();
+    size_t before = runs_[id].outcomes.size();
+    runs_[id].outcomes.merge(outcomes);
+    if (runs_[id].outcomes.size() == before) {
+      continue;
+    }
+    for (size_t caller : runs_[id].callers) {
+      if (!runs_[caller].queued) {
+        runs_[caller].queued = true;
+        work_.push_back(caller);
+      }
+    }
+  }
+}
+
+// `decl`, a function or a table of them, may be called by who is not read.
+void Runner::AddRoot(const clang::Decl *absl_nullable decl) {
+  if (decl == nullptr || !roots_.insert(decl).second) {
+    return;
+  }
+  if (const auto *f = llvm::dyn_cast<FunctionDecl>(decl)) {
+    if (const FuseFunction *found = ours_.Ours(f);
+        found != nullptr && !IsOfTrace(*found) && Touches(*found)) {
+      RunOf({.f = found}, std::nullopt);
+    }
+    return;
+  }
+  const auto *table = llvm::dyn_cast<VarDecl>(decl);
+  if (table == nullptr || table->getAnyInitializer() == nullptr) {
+    return;
+  }
+  Statements init;
+  init.TraverseStmt(table->getAnyInitializer());
+  for (const Stmt *s : init.all) {
+    if (const auto *ref = llvm::dyn_cast<DeclRefExpr>(s)) {
+      AddRoot(ref->getDecl()->getCanonicalDecl());
+    }
+  }
+}
+
+// Whether `f` itself attaches the fuse_args it is given to a request.
+bool Runner::SendsItself(const FuseFunction &f) const {
+  return absl::c_any_of(f.stmts, [&](const Stmt *absl_nonnull s) {
+    if (const auto *assign = llvm::dyn_cast<BinaryOperator>(s)) {
+      return assign->getOpcode() == clang::BO_Assign &&
+             NameOfLvalue(assign->getLHS()) == kArgsOfRequest;
+    }
+    const FuseFunction *callee = ours_.Ours(CalleeOf(s));
+    return callee != nullptr &&
+           absl::c_any_of(callee->decl->parameters(),
+                          [](const clang::ParmVarDecl *absl_nonnull p) {
+                            return p->getType()->isPointerType() &&
+                                   IsRecord(p->getType()->getPointeeType(),
+                                            "fuse_req");
+                          }) &&
+           absl::c_any_of(callee->decl->parameters(),
+                          [](const clang::ParmVarDecl *absl_nonnull p) {
+                            return IsFuseArgsPointer(p->getType());
+                          });
+  });
+}
+
+// Gives each function that sends the fuse_args it is given some with an `end`.
+void Runner::RunSenders() {
+  for (const auto &f : ours_.functions()) {
+    EndCall call{.f = f.get()};
+    call.args.resize(f->decl->getNumParams());
+    bool has_args = false;
+    bool has_request = false;
+    for (unsigned i = 0; i < f->decl->getNumParams(); ++i) {
+      QualType type = f->decl->getParamDecl(i)->getType();
+      if (IsFuseArgsPointer(type)) {
+        has_args = true;
+        call.args[i] = {.kind = Kind::kObject, .object = 0};
+      }
+      has_request |= type->isPointerType() &&
+                     IsRecord(type->getPointeeType(), "fuse_req");
+    }
+    if (!has_args || has_request || f->decl->isInlined() ||
+        (!f->decl->isExternallyVisible() && !SendsItself(*f))) {
+      continue;
+    }
+    call.heap = {{.record = "fuse_args",
+                  .end_set = true,
+                  .flight = Flight::kHome,
+                  .fresh = true,
+                  .others = false}};
+    const EndRun &run = RunOf(std::move(call), std::nullopt);
+    Drain();
+    for (const auto &[key, outcome] : run.outcomes) {
+      if (outcome.heap[0].flight == Flight::kFlight) {
+        result_.senders[f->where] |= !outcome.result.Is(Kind::kZero);
+      }
+    }
+  }
+}
+
+// Adds what `s`, a statement of a function that was not run, gives the address
+// of to who may call it.
+void Runner::AddAddressesIn(const FuseFunction &f) {
+  absl::flat_hash_set<const Stmt *> callees;
+  for (const Stmt *s : f.stmts) {
+    if (const auto *call = llvm::dyn_cast<CallExpr>(s)) {
+      callees.insert(call->getCallee()->IgnoreParenImpCasts());
+    }
+  }
+  for (const Stmt *s : f.stmts) {
+    if (const auto *ref = llvm::dyn_cast<DeclRefExpr>(s);
+        ref != nullptr && !callees.contains(ref)) {
+      AddRoot(ref->getDecl()->getCanonicalDecl());
+    }
+  }
+}
+
+// Each function whose address goes where it may be called from is a root; and
+// so is, last, each that nothing here calls.
+void Runner::FindRoots() {
+  for (const VarDecl *variable : ours_.variables()) {
+    // One that is const is only called through where it is named.
+    if (!variable->getType().isConstQualified() ||
+        variable->isExternallyVisible()) {
+      AddRoot(variable);
+    }
+  }
+  absl::flat_hash_set<const FuseFunction *> called;
+  for (const auto &f : ours_.functions()) {
+    for (const Stmt *s : f->stmts) {
+      if (const FuseFunction *callee = ours_.Ours(CalleeOf(s))) {
+        called.insert(callee);
+      }
+    }
+    if (IsOfTrace(*f)) {
+      ran_.insert(f.get());
+    }
+  }
+  Drain();
+  for (bool only_uncalled : {true, false}) {
+    for (const auto &f : ours_.functions()) {
+      if (ran_.contains(f.get()) ||
+          (only_uncalled && called.contains(f.get()))) {
+        continue;
+      }
+      if (Touches(*f)) {
+        RunOf({.f = f.get()}, std::nullopt);
+      } else {
+        AddAddressesIn(*f);
+        ran_.insert(f.get());
+      }
+      Drain();
+    }
+  }
+}
+
+EndRuns Runner::Run() {
+  RunSenders();
+  FindRoots();
+  return std::move(result_);
+}
+
+}  // namespace
+
+EndRuns RunEnds(const FuseProgram &ours, const FuseProgram &outside,
+                const TrackedTypes &types,
+                const absl::btree_set<std::string> &counted, int64_t finished) {
+  return Runner(ours, outside, types, counted, finished).Run();
+}
+
+}  // namespace dcfs
