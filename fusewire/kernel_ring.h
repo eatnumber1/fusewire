@@ -18,12 +18,14 @@ inline constexpr std::string_view kKernelRingSwitch =
 // What `uname -r` prints.
 inline constexpr std::string_view kKernelRelease = "/proc/sys/kernel/osrelease";
 
-// OK if this kernel is Linux 6.18 or later, the oldest that fusewire supports,
-// and has FUSE over io_uring turned on. Otherwise FAILED_PRECONDITION, with
-// what the administrator can do in words. fusewire never turns the switch on
-// itself: it is the whole machine's, and off may be on purpose. The kernel
-// offers the ring to a mount only if the switch is on when it sends INIT, so
-// this comes before the mount.
+// OK if this kernel is Linux 6.18 or later and has FUSE over io_uring turned
+// on. Otherwise FAILED_PRECONDITION, with what the administrator can do in
+// words. fusewire never turns the switch on itself: it is the whole machine's.
+// This comes before the mount, for the kernel reads the switch at INIT.
+//
+// A release whose ring can use freed memory (formal/README.md) is not refused,
+// for that would refuse distribution kernels that have the fix. A call that
+// returns OK on one logs one warning.
 absl::Status RequireKernelRing(
     std::string_view path = kKernelRingSwitch,
     std::string_view release_path = kKernelRelease);

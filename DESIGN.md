@@ -157,6 +157,9 @@ the rest, so the server reads both.
    because it is the whole machine's (russ, 2026-12-27: "no, don't override this
    if it's off"). The error says what the administrator can do. This comes
    before the mount, because the kernel reads the switch when it sends INIT.
+   On 6.18 to 6.18.38 and 6.19 to 7.1.3, whose ring has faults
+   ([formal/README.md](/formal/README.md)), it only logs a warning, because a
+   refusal would refuse distribution kernels that have the fix.
 2. The caller opens `/dev/fuse` and mounts it, best where no other program sees
    the mount yet.
 3. `Connection::Start` finds the connection's number, opens its `abort` file,
