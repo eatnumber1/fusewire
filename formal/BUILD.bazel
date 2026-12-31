@@ -211,6 +211,50 @@ changed_model(
     spec = "cpu_ring.tla",
 )
 
+DEVICE = {
+    "Device = FALSE": "Device = TRUE",
+    "Threads = {t1, t2, t3}": "Threads = {t1, t2}",
+}
+
+# No request blocks: with calls, two programs and interrupts together TLC does
+# not finish.
+SIGNALS = DEVICE | {
+    "Blockers = {p1}": "Blockers = {}",
+    "Waiters = {}": "Waiters = {p2}",
+}
+
+END = {
+    "MayEnd = FALSE": "MayEnd = TRUE",
+    "Threads = {t1, t2, t3}": "Threads = {t1, t2}",
+}
+
+# One program, whose requests may block and may wait for a signal.
+ONE = DEVICE | {
+    "Programs = {p1, p2}": "Programs = {p1}",
+    "Waiters = {}": "Waiters = {p1}",
+}
+
+# The same with messages of /dev/fuse, with interrupts, and with an end.
+[
+    changed_model(
+        name = "cpu_ring_%s_test" % case,
+        size = "large",
+        timeout = "long",
+        change = change,
+        config = "cpu_ring.cfg",
+        resources = "largest",
+        spec = "cpu_ring.tla",
+    )
+    for case, change in {
+        "device": DEVICE,
+        "end": END,
+        "signals": SIGNALS,
+        "signals_and_end": SIGNALS | END,
+        "signals_of_one": ONE,
+        "signals_of_one_and_end": ONE | END,
+    }.items()
+]
+
 # Mistakes that this model has to find.
 [
     broken_model(
@@ -242,7 +286,20 @@ changed_model(
             },
             UNSEEN,
         ),
+        ("interrupt only what has started", SIGNALS, TEMPORAL),
+        ("keep a message to itself", DEVICE, TEMPORAL),
+        ("leave replies again and again", DEVICE, TEMPORAL),
         ("leave replies to nobody", {}, UNSEEN),
+        ("poll during a call", DEVICE, TEMPORAL),
+        ("read on before the replies", DEVICE, TEMPORAL),
+        ("stop though woken", END, UNSEEN),
+        ("take a message for a slot", DEVICE, TEMPORAL),
+        ("tell no thread of an interrupt", SIGNALS, TEMPORAL),
+        (
+            "tell no thread of the end",
+            SIGNALS | END,
+            TEMPORAL,
+        ),
         ("wait without a look at the list", {}, UNSEEN),
         ("wake nobody", {}, UNSEEN),
     ]
