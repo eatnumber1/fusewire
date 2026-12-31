@@ -201,7 +201,7 @@ TEST(SyntaxGateTest, CanonicalIdiomsAcceptValidFormsAndRefuseBogusOffsets) {
           return (struct file *)(f.word & ~3UL);
         }
         static void use_owner(fl_owner_t id, void *d, const void *s) {
-          void *v = (void *)id;
+          unsigned long v = (unsigned long)id;
           (void)v;
           __builtin_memcpy(d, s, 4);
         }
@@ -213,12 +213,10 @@ TEST(SyntaxGateTest, CanonicalIdiomsAcceptValidFormsAndRefuseBogusOffsets) {
           ext_take_int(&f->flags);
         }
         static struct target *from_err_ptr(void) { return ERR_PTR(-12); }
-        static void anon_unions(struct target *t, struct mid *m) {
-          struct { union { struct target val; int other; }; } u1 = {};
-          u1.val.id = 0;
-          struct { union { struct target *a; struct mid *b; }; } u2 = {};
-          u2.a = t;
-          u2.b = m;
+        static void one_kind(struct target *t) {
+          struct { union { struct target *a; struct target *b; }; } u = {};
+          u.a = t;
+          u.b = u.a;
         }
         static void free_cache(void *c, struct target *t) {
           kmem_cache_free(c, t);
@@ -446,7 +444,7 @@ TEST(SyntaxGateTest, DisallowsGlobalsAliasesCastsVolatileAndAsm) {
            {"struct h { int *p; }; void f(struct h *h, struct target *t) { h->p = (void *)t; }",
             "disallowed cast of tracked type to void *"},
            {"void f(struct file *f) { struct { void *v; } s; s.v = &f->private_data; if (s.v) {} }",
-            "takes address of opaque slot file.private_data"},
+            "stores address of member file.private_data"},
            {"void f(int x) { struct file *f1 = (struct file *)(x + 1); (void)f1; }",
             "disallowed cast kind on tracked type"},
            {"void f(int x) { struct file *f2 = (struct file *)(x & 1); (void)f2; }",
@@ -485,6 +483,8 @@ TEST(SyntaxGateTest, DisallowsGlobalsAliasesCastsVolatileAndAsm) {
            {"void f(struct wpc *w) { struct target *t = w->priv; if (t) {} void *raw = w->priv; (void)raw; }",
             "raw void * use of opaque slot wpc.priv"},
            {"void f(struct wpc *w) { struct target *t = w->priv; if (t) {} void **pp = &w->priv; (void)pp; }",
+            "takes address of opaque slot wpc.priv"},
+           {"void f(struct wpc *w) { struct target *t = w->priv; if (t) {} struct { void *v; } s; s.v = &w->priv; if (s.v) {} }",
             "takes address of opaque slot wpc.priv"},
            {"void f(struct file *f) { struct target *t = f->private_data; if (t) {} void *q = 0; q = f->private_data; (void)q; }",
             "raw void * use of opaque slot file.private_data"},
@@ -764,8 +764,8 @@ TEST(SyntaxGateTest, CoversOptionsHooksOpaqueAndIdioms) {
           return 0;
         }
         static void use_owner_ok(fl_owner_t id) {
-          void *p = (void *)id;
-          (void)p;
+          unsigned long v = (unsigned long)id;
+          (void)v;
         }
         static const struct file_operations dev_ops = {
           .open = dev_open, .release = dev_rel
@@ -793,8 +793,6 @@ TEST(SyntaxGateTest, CoversOptionsHooksOpaqueAndIdioms) {
           struct target *c1 = a ? c0 : c0b;
           struct target *c2 = ({ c1->id = 1; c1; });
           c2->id = 2;
-          struct { void *p; } w0 = { .p = &a->id };
-          if (w0.p) {}
           c->fudptr = &f->private_data;
           if (c->fudptr && *c->fudptr) {
             if (*c->fudptr == (void *)1) *c->fudptr = d;
@@ -858,21 +856,31 @@ TEST(SyntaxGateTest, CoversNegativeOptionsAndDomainHooks) {
   }};
   for (const auto &[code, why] :
        std::vector<std::pair<std::string, std::string>>{
+           {"void stored(struct fsc_ctx *c, struct file *f, void ***to) {"
+            "  c->fudptr = &f->private_data;"
+            "  *to = c->fudptr;"
+            "}",
+            "unsafe use of opaque slot pointer fsc_ctx.fudptr"},
+           {"void addressed(struct fsc_ctx *c, struct file *f, void ****to) {"
+            "  c->fudptr = &f->private_data;"
+            "  *to = &c->fudptr;"
+            "}",
+            "unsafe use of opaque slot pointer fsc_ctx.fudptr"},
            {"static void bad_owner(fl_owner_t id) {"
             "  struct target *t = (struct target *)id; t->id = 0;"
             "}"
             "void pass(struct file *f) { bad_owner((fl_owner_t)f); }",
-            "fl_owner_t cast to pointer"},
+            "bad_owner: fl_owner_t goes to another type"},
            {"static void bad_owner2(fl_owner_t id, void *d) {"
             "  __builtin_memcpy(d, id, 8);"
             "}"
             "void pass(struct file *f) { bad_owner2((fl_owner_t)f, 0); }",
-            "fl_owner_t passed to __builtin_memcpy"},
+            "bad_owner2: fl_owner_t goes to another type"},
            {"static void bad_owner3(fl_owner_t id) {"
             "  __builtin_memset(id, 0, 8);"
             "}"
             "void pass(struct file *f) { bad_owner3((fl_owner_t)f); }",
-            "fl_owner_t passed to __builtin_memset"},
+            "bad_owner3: fl_owner_t goes to another type"},
            {"void pass(struct file *f) { ext_owner((fl_owner_t)f); }",
             "unverified external call ext_owner"},
            {"static void use_o(fl_owner_t id) { (void)id; }"
@@ -960,14 +968,18 @@ TEST(SyntaxGateTest, CoversNegativeOptionsAndDomainHooks) {
       }
       void ok_addr_plain(void) { const struct plain_ops *p = &ro_plain; if (p) {} }
       void bad_addr_ext(void) { struct target *p = &ext_t; if (p) {} }
-      void bad_pass_sens_other(void) { ext_take_void(sens_cb); }
-      void bad_pass_sens_ind(void (*fp)(void *)) { fp(sens_cb); }
+      void ext_set(void (*fn)(void *));
+      void bad_pass_sens_other(void) { ext_set(sens_cb); }
+      void bad_pass_sens_ind(void (*fp)(void (*)(void *))) { fp(sens_cb); }
       void take_field_addr(struct target *t) {
         int *p = &t->id;
         (void)p;
       }
       void call_sens(struct target *t) { sens(t); ext_int = 1; }
-      void ok_non_sens(void) { void *p = non_sens; (void)p; }
+      void ok_non_sens(void) {
+        void (*p)(struct target *) = non_sens;
+        (void)p;
+      }
       void ok_ops_arg(void) { ext_take_ops(&tbl); }
       void pass_sens_ok(void) { ext_caller(sens_cb, 0); }
       void escape_sens(void) { void *fp = sens; (void)fp; }
@@ -1360,12 +1372,12 @@ TEST(SyntaxGateTest, RefusesReview210FindingsAndAcceptsKernelMacros) {
            // Finding 5: Global initializer receives full gate checks.
            {"extern struct target ext_t;"
             "static void *anchor = &ext_t.id;",
-            "fs/fuse/test.c:anchor:"},
+            "fs/fuse/test.c:anchor: takes address of member target.id"},
            {"extern struct target ext_t;"
             "static int *anchor_i = &ext_t.id;",
             "fs/fuse/test.c:anchor_i: takes address of member target.id"},
            {"static void *anchor_null = &((struct target *)0)->id;",
-            "fs/fuse/test.c:anchor_null:"},
+            "fs/fuse/test.c:anchor_null: takes address of member target.id"},
            // Pure idiom array subscript: `(&t->link)[i]` and tracked `t[i]`
            // are refused.
            {"struct target *f(struct target *t, int i) {"
@@ -2239,6 +2251,8 @@ struct GateDefect {
   bool wpc_slot = false;
   bool tracked_alloc_tag = false;
   bool track_cb = false;
+  // Functions of others call back, and the list_ helpers are trusted.
+  bool callers = false;
 };
 
 void PrintTo(const GateDefect &d, std::ostream *absl_nonnull os) {
@@ -2247,11 +2261,26 @@ void PrintTo(const GateDefect &d, std::ostream *absl_nonnull os) {
 
 SyntaxGateConfig GateCfg(bool file_roots, bool wpc_slot) {
   SyntaxGateConfig cfg;
+  cfg.sized_slots = {"arg.value"};
+  cfg.structs_that_tell = {"told"};
+  cfg.cleanups = {"__free_fput file"};
+  cfg.slots_filled_by = {{"ext_fill 1", "wpc_like.priv"}};
+  cfg.slot_types_of_others = {"file.private_data dev_of_others"};
   if (file_roots) {
     cfg.allow_typed_external_roots = 2U;
   }
   if (wpc_slot) {
     cfg.opaque_slots.insert("wpc.priv");
+  }
+  return cfg;
+}
+
+SyntaxGateConfig DefectCfg(const GateDefect &d) {
+  SyntaxGateConfig cfg = GateCfg(d.file_roots, d.wpc_slot);
+  if (d.callers) {
+    cfg.allow_cb_void_params = true;
+    cfg.caller_defs = {"ext_caller"};
+    cfg.allowed_external_prefixes = {"list_"};
   }
   return cfg;
 }
@@ -2264,8 +2293,7 @@ TEST_P(GateDefectTest, NamesFileFunctionAndNode) {
   std::string preamble =
       d.tracked_alloc_tag ? TrackedAllocTagPreamble() : std::string(kBaseTypes);
   ExpectWholeRefusalsName(
-      RunGateOn(d.code, GateCfg(d.file_roots, d.wpc_slot),
-                d.track_cb, preamble),
+      RunGateOn(d.code, DefectCfg(d), d.track_cb, preamble),
       d.file, d.func, d.node);
 }
 
@@ -2564,7 +2592,7 @@ INSTANTIATE_TEST_SUITE_P(
         }
       )",
                    "fs/fuse/test.c", "stores_address",
-                   "takes address of opaque slot file.private_data:65"},
+                   "stores address of member file.private_data:65"},
         // Assembly beside the store.
         GateDefect{"WriteOnceAssembly",
                    R"(
@@ -2635,6 +2663,10 @@ INSTANTIATE_TEST_SUITE_P(
         // A second address of the slot, in the same READ_ONCE.
         GateDefect{"ReadOnceKeepsSlotAddress",
                    R"(
+        int fills_it(struct file *f, struct target *t) {
+          f->private_data = t;
+          return 0;
+        }
         int keeps_address(struct file *f) {
           struct target *t = ({
             void **leak = &f->private_data;
@@ -2644,10 +2676,14 @@ INSTANTIATE_TEST_SUITE_P(
         }
       )",
                    "fs/fuse/test.c", "keeps_address",
-                   "takes address of opaque slot file.private_data:65"},
+                   "takes address of opaque slot file.private_data:69"},
         // Only a name that is not evaluated is excused, not a value.
         GateDefect{"ReadOnceRawValueBeside",
                    R"(
+        int fills_it(struct file *f, struct target *t) {
+          f->private_data = t;
+          return 0;
+        }
         int raw_beside(struct file *f) {
           struct target *t = ({
             char *leak = (char *)f->private_data;
@@ -2657,7 +2693,7 @@ INSTANTIATE_TEST_SUITE_P(
         }
       )",
                    "fs/fuse/test.c", "raw_beside",
-                   "raw void * use of opaque slot file.private_data:65"},
+                   "raw void * use of opaque slot file.private_data:69"},
         // One field, two objects: that is a link, not RB_CLEAR_NODE.
         GateDefect{"RbNodeOfAnother",
                    R"(
@@ -2714,6 +2750,1200 @@ INSTANTIATE_TEST_SUITE_P(
       return std::string(param.param.name);
     });
 
+// 210-4: a field is followed however it is named and wherever its address goes.
+// NOLINTNEXTLINE(modernize-type-traits): gtest macro expansion.
+INSTANTIATE_TEST_SUITE_P(
+    PathOfAField, GateDefectTest,
+    ::testing::Values(
+        // 210-4a: nested field address in a global initializer.
+        // Node: MemberExpr s.x.
+        GateDefect{"Fixture210_4a_NestedFieldAddressInGlobalInit",
+                   R"(
+        struct sub_i { int x; };
+        struct has_sub_arr { struct target t; struct sub_i s; int arr[4]; };
+        static int *g_nested = &((struct has_sub_arr *)0)->s.x;
+      )",
+                   "fs/fuse/test.c", "g_nested", "s.x"},
+        // 210-4b: global opaque-slot initializer skips slot checks.
+        // Node: InitListExpr `.priv = &g_x`.
+        GateDefect{"Fixture210_4b_GlobalOpaqueSlotInitSkipped",
+                   R"(
+        static int g_x;
+        static struct wpc g_wpc = { .priv = &g_x };
+        int read_wpc(struct wpc *w) {
+          struct target *t = w->priv;
+          return t ? t->id : 0;
+        }
+      )",
+                   "fs/fuse/test.c", "g_wpc", "priv", /*file_roots=*/false,
+                   /*wpc_slot=*/true},
+        // 210-4c: `&x->f` assigned into a void *.
+        // Node: assignment `p = &ff->id`.
+        GateDefect{"Fixture210_4c_FieldAddressAssignedToVoidPointer",
+                   R"(
+        void byte_copy_assign(struct target *ff, void *dst) {
+          void *p = 0;
+          p = &ff->id;
+          __builtin_memcpy(dst, p, sizeof(*ff));
+        }
+      )",
+                   "fs/fuse/test.c", "byte_copy_assign", "id"},
+        // 210-4a: array decay in a global initializer.
+        // Node: MemberExpr arr.
+        GateDefect{"Fixture210_4a_ArrayDecayInGlobalInit",
+                   R"(
+        struct sub_i { int x; };
+        struct has_sub_arr { struct target t; struct sub_i s; int arr[4]; };
+        static int *g_decay = ((struct has_sub_arr *)0)->arr;
+      )",
+                   "fs/fuse/test.c", "g_decay", "arr"},
+        // 210-4a: array element address in a global initializer.
+        // Node: MemberExpr arr.
+        GateDefect{"Fixture210_4a_ArrayElementAddressInGlobalInit",
+                   R"(
+        struct sub_i { int x; };
+        struct has_sub_arr { struct target t; struct sub_i s; int arr[4]; };
+        static int *g_elem = &((struct has_sub_arr *)0)->arr[2];
+      )",
+                   "fs/fuse/test.c", "g_elem", "arr"},
+        // 210-4a: nested field address in a global array initializer.
+        // Node: MemberExpr s.x.
+        GateDefect{"Fixture210_4a_NestedFieldAddressInGlobalArrayInit",
+                   R"(
+        struct sub_i { int x; };
+        struct has_sub_arr { struct target t; struct sub_i s; int arr[4]; };
+        static int *g_in_arr[2] = { 0, &((struct has_sub_arr *)0)->s.x };
+      )",
+                   "fs/fuse/test.c", "g_in_arr", "s.x"},
+        // 210-4a: array element address in a nested global initializer.
+        // Node: MemberExpr arr.
+        GateDefect{"Fixture210_4a_ArrayElementAddressInNestedGlobalInit",
+                   R"(
+        struct sub_i { int x; };
+        struct has_sub_arr { struct target t; struct sub_i s; int arr[4]; };
+        static struct { int *p; } g_in_nest = { .p = &((struct has_sub_arr *)0)->arr[1] };
+      )",
+                   "fs/fuse/test.c", "g_in_nest", "arr"},
+        // 210-4b: global opaque-slot array initializer skips slot checks.
+        // Node: InitListExpr `.priv = &g_x`.
+        GateDefect{"Fixture210_4b_GlobalOpaqueSlotArrayInitSkipped",
+                   R"(
+        static int g_x;
+        static struct wpc g_wpc_arr[1] = { { .priv = &g_x } };
+        int read_wpc(struct wpc *w) {
+          struct target *t = w->priv;
+          return t ? t->id : 0;
+        }
+      )",
+                   "fs/fuse/test.c", "g_wpc_arr", "priv", /*file_roots=*/false,
+                   /*wpc_slot=*/true},
+        // 210-4b: global opaque-slot nested initializer skips slot checks.
+        // Node: InitListExpr `.priv = &g_x`.
+        GateDefect{"Fixture210_4b_GlobalOpaqueSlotNestedInitSkipped",
+                   R"(
+        static int g_x;
+        static struct { struct wpc w; } g_wpc_nest = { .w = { .priv = &g_x } };
+        int read_wpc(struct wpc *w) {
+          struct target *t = w->priv;
+          return t ? t->id : 0;
+        }
+      )",
+                   "fs/fuse/test.c", "g_wpc_nest", "priv", /*file_roots=*/false,
+                   /*wpc_slot=*/true},
+        // 210-4c: `&x->f` in a void pointer array initializer.
+        // Node: InitListExpr `&ff->id`.
+        GateDefect{"Fixture210_4c_FieldAddressInVoidPointerArrayInit",
+                   R"(
+        void byte_copy_arr_init(struct target *ff, void *dst) {
+          void *arr[1] = { &ff->id };
+          __builtin_memcpy(dst, arr[0], sizeof(*ff));
+        }
+      )",
+                   "fs/fuse/test.c", "byte_copy_arr_init", "id"},
+        // A typed local keeps the address of a field.
+        GateDefect{"LocalThenArithmetic",
+                   R"(
+        void local_then_add(struct target *ff) {
+          int *p = &ff->id;
+          *(p + 2) = 0;
+        }
+      )",
+                   "fs/fuse/test.c", "local_then_add", "pointer arithmetic on member target.id"},
+        // An index is an addition too.
+        GateDefect{"LocalThenSubscript",
+                   R"(
+        void local_then_index(struct target *ff) {
+          int *p;
+          p = &ff->id;
+          p[2] = 0;
+        }
+      )",
+                   "fs/fuse/test.c", "local_then_index", "subscript on member target.id"},
+        // And so is a step.
+        GateDefect{"LocalStepped",
+                   R"(
+        void local_stepped(struct target *ff) {
+          int *p = &ff->id;
+          p++;
+          *p = 0;
+        }
+      )",
+                   "fs/fuse/test.c", "local_stepped", "pointer arithmetic on member target.id"},
+        GateDefect{"LocalAddedTo",
+                   R"(
+        void local_added_to(struct target *ff) {
+          int *p = &ff->id;
+          p += 2;
+          *p = 0;
+        }
+      )",
+                   "fs/fuse/test.c", "local_added_to", "pointer arithmetic on member target.id"},
+        // A copy of the local is the address still.
+        GateDefect{"CopyOfLocalCast",
+                   R"(
+        void copy_cast(struct target *ff) {
+          int *p = &ff->id;
+          int *q = p;
+          *(void **)((char *)q + 8) = 0;
+        }
+      )",
+                   "fs/fuse/test.c", "copy_cast", "casts address of member target.id:66 q"},
+        // A function of fs/fuse takes it on.
+        GateDefect{"ThroughParameter",
+                   R"(
+        static void add_two(int *p) { *(p + 2) = 0; }
+        void through_parameter(struct target *ff) { add_two(&ff->id); }
+      )",
+                   "fs/fuse/test.c", "add_two", "pointer arithmetic on member target.id"},
+        GateDefect{"ThroughConditional",
+                   R"(
+        void through_conditional(struct target *ff, int *q, int n) {
+          *((n ? &ff->id : q) + 2) = 0;
+        }
+      )",
+                   "fs/fuse/test.c", "through_conditional", "pointer arithmetic on member target.id"},
+        // Who calls it does not see what it is of.
+        GateDefect{"ReturnedAddress",
+                   R"(
+        static int *id_of(struct target *ff) { return &ff->id; }
+        void use_returned(struct target *ff) { *(id_of(ff) + 2) = 0; }
+      )",
+                   "fs/fuse/test.c", "id_of", "returns address of member target.id"},
+        // Who reads it from another object goes on from there.
+        GateDefect{"ThroughField",
+                   R"(
+        struct holder { int *p; };
+        void stored(struct holder *h, struct target *ff) { h->p = &ff->id; }
+        void through_field(struct holder *h) { *(h->p + 2) = 0; }
+      )",
+                   "fs/fuse/test.c", "through_field", "pointer arithmetic on member target.id"},
+        GateDefect{"ThroughFieldOfAnInitializer",
+                   R"(
+        struct holder { int n; int *p; };
+        void through_initializer(struct target *ff) {
+          struct holder h = { .p = &ff->id };
+          h.p[2] = 0;
+        }
+      )",
+                   "fs/fuse/test.c", "through_initializer", "subscript on member target.id"},
+        // A copy of more than the part, of none that is known, and of one that
+        // grows.
+        GateDefect{"SizedSlotTooLarge",
+                   R"(
+        struct arg { unsigned size; const void *value; };
+        void too_large(struct arg *a, struct target *ff) {
+          a[0].size = sizeof(ff->id) + 1;
+          a[0].value = &ff->id;
+        }
+      )",
+                   "fs/fuse/test.c", "too_large", "target.id"},
+        GateDefect{"SizedSlotOfAnother",
+                   R"(
+        struct arg { unsigned size; const void *value; };
+        void of_another(struct arg *a, struct target *ff) {
+          a[1].size = sizeof(ff->id);
+          a[0].value = &ff->id;
+        }
+      )",
+                   "fs/fuse/test.c", "of_another", "target.id"},
+        GateDefect{"SizedSlotThatGrows",
+                   R"(
+        struct arg { unsigned size; const void *value; };
+        void grows(struct arg *a, struct target *ff) {
+          a->size = sizeof(ff->id);
+          a->size += 4;
+          a->value = &ff->id;
+        }
+      )",
+                   "fs/fuse/test.c", "grows", "target.id"},
+        GateDefect{"AddressOfLocal",
+                   R"(
+        void address_of_local(struct target *ff) {
+          int *p = &ff->id;
+          int **pp = &p;
+          *(*pp + 2) = 0;
+        }
+      )",
+                   "fs/fuse/test.c", "address_of_local",
+                   "takes address of a pointer to member target.id"},
+        GateDefect{"ArrayDecayThenAdd",
+                   R"(
+        struct many { struct target t; int arr[4]; void *next; };
+        void decay_then_add(struct many *m) { *(m->arr + 6) = 0; }
+      )",
+                   "fs/fuse/test.c", "decay_then_add", "pointer arithmetic on member many.arr"},
+        GateDefect{"NestedFieldCast",
+                   R"(
+        struct sub { int x, y; };
+        struct has_sub { struct target t; struct sub s; void *next; };
+        void nested_cast(struct has_sub *h) {
+          *(void **)((char *)&h->s.y + 4) = 0;
+        }
+      )",
+                   "fs/fuse/test.c", "nested_cast",
+                   "casts address of member has_sub.s:66 h->s.y"},
+        GateDefect{"ElementCast",
+                   R"(
+        struct sub { int x, y; };
+        struct has_subs { struct target t; struct sub s[2]; void *next; };
+        void element_cast(struct has_subs *h) {
+          *(void **)((char *)&h->s[1].y + 4) = 0;
+        }
+      )",
+                   "fs/fuse/test.c", "element_cast",
+                   "casts address of member has_subs.s:66 h->s[1].y"},
+        GateDefect{"SizedSlotUnknown",
+                   R"(
+        struct arg { unsigned size; const void *value; };
+        void unknown_size(struct arg *a, struct target *ff, unsigned n) {
+          a->size = n;
+          a->value = &ff->id;
+        }
+      )",
+                   "fs/fuse/test.c", "unknown_size",
+                   "stores address of member target.id"},
+        GateDefect{"SlotOfLocal",
+                   R"(
+        struct arg { unsigned size; const void *value; };
+        struct plain { void *kept; };
+        void slot_of_local(struct plain *a, struct target *ff) {
+          int *p = &ff->id;
+          a->kept = p;
+        }
+      )",
+                   "fs/fuse/test.c", "slot_of_local",
+                   "stores address of member target.id:67 p"},
+        // A comma and a statement expression give their last value on.
+        GateDefect{"ThroughStatements",
+                   R"(
+        void through_statements(struct target *ff, int n) {
+          int m = 0, *p = (n++, ({ int *q = &ff->id; q; }));
+          *(p + 2) = m;
+        }
+      )",
+                   "fs/fuse/test.c", "through_statements",
+                   "pointer arithmetic on member target.id:65 p"},
+        // va_arg has it, and no parameter.
+        GateDefect{"ThroughVariadic",
+                   R"(
+        static int take_any(int n, ...) { return n; }
+        void through_variadic(struct target *ff) { take_any(1, &ff->id); }
+      )",
+                   "fs/fuse/test.c", "through_variadic",
+                   "gives no parameter the address of member target.id"},
+        GateDefect{"ThroughIndirectCall",
+                   R"(
+        void through_pointer(void (*fn)(int *), struct target *ff) {
+          fn(&ff->id);
+        }
+      )",
+                   "fs/fuse/test.c", "through_pointer",
+                   "indirect call the address of member target.id",
+                   /*file_roots=*/true},
+        GateDefect{"ThroughStatic",
+                   R"(
+        void through_static(struct target *ff) {
+          static int *kept;
+          kept = &ff->id;
+        }
+      )",
+                   "fs/fuse/test.c", "through_static",
+                   "stores address of member target.id"},
+        GateDefect{"IntoAnElement",
+                   R"(
+        void into_element(struct target *ff) {
+          int *kept[2] = { [1] = &ff->id };
+          kept[1][2] = 0;
+        }
+      )",
+                   "fs/fuse/test.c", "into_element",
+                   "stores address of member target.id"},
+        // Others may read it.
+        GateDefect{"StoredOutsideFuse",
+                   R"(
+# 1 "/src/include/linux/holder.h"
+        struct holder { int *p; };
+# 1 "/src/fs/fuse/test.c"
+        void outside(struct holder *h, struct target *ff) { h->p = &ff->id; }
+      )",
+                   "fs/fuse/test.c", "outside",
+                   "stores address of member target.id"},
+        GateDefect{"IndexBeyondArray",
+                   R"(
+        struct many { struct target t; int arr[4]; void *next; };
+        void index_beyond(struct many *m) { m->arr[4] = 0; }
+      )",
+                   "fs/fuse/test.c", "index_beyond",
+                   "subscript on member many.arr"},
+        GateDefect{"CastToOtherLayout",
+                   R"(
+        struct in { unsigned size; const void *value; };
+        struct wide { unsigned long size; void *value; void *more; };
+        struct has_in { struct target t; struct in in[2]; };
+        void to_wide(struct has_in *h) {
+          struct wide *w = (struct wide *)h->in;
+          w->more = 0;
+        }
+      )",
+                   "fs/fuse/test.c", "to_wide",
+                   "casts address of member has_in.in"},
+        // Each function that the field may have takes it on.
+        GateDefect{"ThroughCallback",
+                   R"(
+        struct cb { void (*end)(int *); };
+        static void end_adds(int *p) { *(p + 2) = 0; }
+        void through_callback(struct cb *c, struct target *ff) {
+          c->end(&ff->id);
+        }
+      )",
+                   "fs/fuse/test.c", "end_adds",
+                   "pointer arithmetic on member target.id",
+                   /*file_roots=*/true},
+        // What may be no element does not step.
+        GateDefect{"ArrayOrNot",
+                   R"(
+        struct many { struct target t; int arr[4]; int one; void *next; };
+        void array_or_not(struct many *m, int n) {
+          int *p = m->arr;
+          if (n) p = &m->one;
+          p++;
+        }
+      )",
+                   "fs/fuse/test.c", "array_or_not",
+                   "pointer arithmetic on member many.arr"},
+        GateDefect{"GlobalComparesAddress",
+                   R"(
+        static int g_compares = &((struct box *)0)->val == 0;
+      )",
+                   "fs/fuse/test.c", "g_compares",
+                   "takes address of member box.val"},
+        // Others may store functions of their own there.
+        GateDefect{"ThroughCallbackOfOthers",
+                   R"(
+# 1 "/src/include/linux/cb.h"
+        struct cb { void (*end)(int *); };
+# 1 "/src/fs/fuse/test.c"
+        static void end_reads(int *p) { (void)*p; }
+        void through_others(struct cb *c, struct target *ff) {
+          c->end(&ff->id);
+        }
+      )",
+                   "fs/fuse/test.c", "through_others",
+                   "gives an indirect call the address of member target.id",
+                   /*file_roots=*/true},
+        GateDefect{"CastToUnion",
+                   R"(
+        union either { long one; void *other; };
+        struct has_long { struct target t; struct { long one; } in; };
+        void to_union(struct has_long *h) {
+          union either *e = (union either *)&h->in;
+          e->other = 0;
+        }
+      )",
+                   "fs/fuse/test.c", "to_union",
+                   "casts address of member has_long.in"},
+        GateDefect{"CastFromUnion",
+                   R"(
+        union either { long one; void *other; };
+        struct one { long one; };
+        struct has_union { struct target t; union either in; };
+        void from_union(struct has_union *h) {
+          struct one *e = (struct one *)&h->in;
+          e->one = 0;
+        }
+      )",
+                   "fs/fuse/test.c", "from_union",
+                   "casts address of member has_union.in"},
+        GateDefect{"AddressOfElementPointer",
+                   R"(
+        struct many { struct target t; int arr[4]; void *next; };
+        void address_of_element(struct many *m) {
+          int *p = m->arr;
+          int **pp = &p;
+          *pp += 6;
+        }
+      )",
+                   "fs/fuse/test.c", "address_of_element",
+                   "takes address of a pointer to member many.arr"},
+        GateDefect{"IndexBeforeArray",
+                   R"(
+        struct many { struct target t; int arr[4]; void *next; };
+        void index_before(struct many *m) { m->arr[-1] = 0; }
+      )",
+                   "fs/fuse/test.c", "index_before",
+                   "subscript on member many.arr"},
+        // Another member of a union reads the address as a number.
+        GateDefect{"StoredInUnion",
+                   R"(
+        struct number { union { int *p; long n; }; };
+        void stored_in_union(struct number *u, struct target *ff) {
+          u->p = &ff->id;
+          *(int *)(u->n + 8) = 0;
+        }
+      )",
+                   "fs/fuse/test.c", "stored_in_union",
+                   "stores address of member target.id"},
+        // An arm of a conditional is no comparison.
+        GateDefect{"SlotThroughConditional",
+                   R"(
+        int store_first(struct file *f, struct target *t) {
+          f->private_data = t;
+          return 0;
+        }
+        void through_arm(struct file *f, void *dst, int n) {
+          void *p = n ? f->private_data : 0;
+          __builtin_memcpy(dst, p, 8);
+        }
+      )",
+                   "fs/fuse/test.c", "through_arm",
+                   "raw void * use of opaque slot file.private_data"},
+        // What was stored as one type is read as another.
+        GateDefect{"SlotReadAsAnother",
+                   R"(
+        struct pun { long words[8]; };
+        int store_it(struct file *f, struct target *t) {
+          f->private_data = t;
+          return 0;
+        }
+        void read_pun(struct file *f) {
+          struct pun *p = f->private_data;
+          p->words[1] = 0;
+        }
+      )",
+                   "fs/fuse/test.c", "read_pun",
+                   "reads opaque slot file.private_data as pun"}),
+    [](const ::testing::TestParamInfo<GateDefect> &param) {
+      return std::string(param.param.name);
+    });
+
+// A value that is derived from a tracked object, by one more step than the rule
+// for the object itself asks about.
+// NOLINTNEXTLINE(modernize-type-traits): gtest macro expansion.
+INSTANTIATE_TEST_SUITE_P(
+    DerivedValue, GateDefectTest,
+    ::testing::Values(
+        GateDefect{.name = "ReturnedAddress",
+                   .code = R"(
+        int *gives_back(struct target *ff) { return &ff->id; }
+      )",
+                   .file = "fs/fuse/test.c",
+                   .func = "gives_back",
+                   .node = "returns address of member target.id"},
+        GateDefect{.name = "CastThatKeepsTheType",
+                   .code = R"(
+        void same_type(struct target *ff) { *((int *)&ff->id + 1) = 0; }
+      )",
+                   .file = "fs/fuse/test.c",
+                   .func = "same_type",
+                   .node = "pointer arithmetic on member target.id"},
+        GateDefect{.name = "VolatileCastThenIndex",
+                   .code = R"(
+        void volatile_index(struct target *ff) {
+          ((volatile int *)&ff->id)[1] = 0;
+        }
+      )",
+                   .file = "fs/fuse/test.c",
+                   .func = "volatile_index",
+                   .node = "subscript on member target.id"},
+        GateDefect{.name = "ReadOnceInAnArm",
+                   .code = R"(
+        int store_first(struct file *f, struct target *t) {
+          f->private_data = t;
+          return 0;
+        }
+        void once_in_arm(struct file *f, void *dst, int n) {
+          void *p = n ? ({ (void)0; *(void *volatile *)&f->private_data; }) : 0;
+          __builtin_memcpy(dst, p, 8);
+        }
+      )",
+                   .file = "fs/fuse/test.c",
+                   .func = "once_in_arm",
+                   .node = "of opaque slot file.private_data"},
+        GateDefect{.name = "SlotPointerCopied",
+                   .code = R"(
+        int store_first(struct file *f, struct target *t) {
+          f->private_data = t;
+          return 0;
+        }
+        void copied_pp(struct fsc_ctx *c, struct file *f, void *dst) {
+          c->fudptr = &f->private_data;
+          void **pp = c->fudptr;
+          __builtin_memcpy(dst, *pp, 8);
+        }
+      )",
+                   .file = "fs/fuse/test.c",
+                   .func = "copied_pp",
+                   .node = "opaque slot pointer fsc_ctx.fudptr"},
+        GateDefect{.name = "SlotPointerIndexed",
+                   .code = R"(
+        int store_first(struct file *f, struct target *t) {
+          f->private_data = t;
+          return 0;
+        }
+        void indexed_pp(struct fsc_ctx *c, struct file *f, void *dst) {
+          c->fudptr = &f->private_data;
+          __builtin_memcpy(dst, c->fudptr[0], 8);
+        }
+      )",
+                   .file = "fs/fuse/test.c",
+                   .func = "indexed_pp",
+                   .node = "opaque slot pointer fsc_ctx.fudptr"},
+        GateDefect{.name = "UnionReadsANumber",
+                   .code = R"(
+        void as_number(struct target *ff, void *dst) {
+          union { struct target *ff; unsigned long w; } u = { .ff = ff };
+          __builtin_memcpy(dst, (void *)u.w, 8);
+        }
+      )",
+                   .file = "fs/fuse/test.c",
+                   .func = "as_number",
+                   .node = "union"},
+        GateDefect{.name = "UnionOfAFile",
+                   .code = R"(
+        void file_union(struct file *f, void *dst) {
+          union { struct file *f; void *p; } u;
+          u.f = f;
+          __builtin_memcpy(dst, u.p, 8);
+        }
+      )",
+                   .file = "fs/fuse/test.c",
+                   .func = "file_union",
+                   .node = "union",
+                   .file_roots = true},
+        GateDefect{.name = "UnionOfTwoTrackedTypes",
+                   .code = R"(
+        void two_kinds(struct target *t) {
+          struct { union { struct target *a; struct mid *b; }; } u = {};
+          u.a = t;
+          u.b->x = 0;
+        }
+      )",
+                   .file = "fs/fuse/test.c",
+                   .func = "two_kinds",
+                   .node = "union member access on tracked type:65 u.a"},
+        GateDefect{.name = "UnionReadsTheBytesOfAnObject",
+                   .code = R"(
+        void its_bytes(unsigned long *out) {
+          struct { union { struct target val; unsigned long w[9]; }; } u = {};
+          *out = u.w[0];
+        }
+      )",
+                   .file = "fs/fuse/test.c",
+                   .func = "its_bytes",
+                   .node = "union member access on tracked type:65 u.w"},
+        GateDefect{.name = "NamedUnionOfOneThatTells",
+                   .code = R"(
+        struct told { int type; union { struct target *a; long n; } u; };
+        long not_told(struct told *t) { return t->u.n; }
+      )",
+                   .file = "fs/fuse/test.c",
+                   .func = "not_told",
+                   .node = "union member access on tracked type:64 t->u.n"},
+        GateDefect{.name = "SlotFilledWithAnother",
+                   .code = R"(
+        struct wpc_like { void *priv; };
+        void ext_fill(int n, void *priv);
+        struct plain { int n; };
+        int fill_other(struct wpc_like *w, struct plain *p) {
+          struct target *ff = w->priv;
+          ext_fill(1, p);
+          return ff->id;
+        }
+      )",
+                   .file = "fs/fuse/test.c",
+                   .func = "fill_other",
+                   .node = "incompatible store into opaque slot wpc_like.priv",
+                   .callers = true},
+        GateDefect{.name = "ErrorIsNoFormatsArgument",
+                   .code = R"(
+        long PTR_ERR(const void *p);
+        __attribute__((format(printf, 2, 3)))
+        int ext_log(long n, const char *fmt, ...);
+        void no_format(struct target *ff) { ext_log(PTR_ERR(ff), "x"); }
+      )",
+                   .file = "fs/fuse/test.c",
+                   .func = "no_format",
+                   .node = "PTR_ERR"},
+        GateDefect{.name = "ErrorToOneThatKeepsIt",
+                   .code = R"(
+        long PTR_ERR(const void *p);
+        void ext_number(long n);
+        void keeps_number(struct target *ff) { ext_number(PTR_ERR(ff)); }
+      )",
+                   .file = "fs/fuse/test.c",
+                   .func = "keeps_number",
+                   .node = "PTR_ERR"},
+        GateDefect{.name = "TakesAnArgumentWithoutAParameter",
+                   .code = R"(
+        void takes(int n, ...) {
+          __builtin_va_list a;
+          __builtin_va_start(a, n);
+          *__builtin_va_arg(a, int *) = 0;
+          __builtin_va_end(a);
+        }
+      )",
+                   .file = "fs/fuse/test.c",
+                   .func = "takes",
+                   .node = "no parameter"},
+        GateDefect{.name = "ErrCastOfAnObject",
+                   .code = R"(
+        void *ERR_CAST(const void *p);
+        void err_cast(struct target *ff, void *dst) {
+          void *p = ERR_CAST(ff);
+          __builtin_memcpy(dst, p, sizeof(*ff));
+        }
+      )",
+                   .file = "fs/fuse/test.c",
+                   .func = "err_cast",
+                   .node = "ERR_CAST"},
+        GateDefect{.name = "PtrErrToAPointer",
+                   .code = R"(
+        long PTR_ERR(const void *p);
+        void ptr_err(struct target *ff, void *dst) {
+          *(long *)dst = PTR_ERR(ff);
+        }
+      )",
+                   .file = "fs/fuse/test.c",
+                   .func = "ptr_err",
+                   .node = "PTR_ERR"},
+        GateDefect{.name = "ErrPtrOfAPointer",
+                   .code = R"(
+        struct target *from_number(void *vp) { return ERR_PTR((long)vp); }
+      )",
+                   .file = "fs/fuse/test.c",
+                   .func = "from_number",
+                   .node = "ERR_PTR"},
+        GateDefect{.name = "OwnerCopiedToVoid",
+                   .code = R"(
+        static void own(fl_owner_t id, void *d) {
+          void *p = id;
+          __builtin_memcpy(d, p, sizeof(struct file));
+        }
+        void give_owner(struct file *f, void *d) { own((fl_owner_t)f, d); }
+      )",
+                   .file = "fs/fuse/test.c",
+                   .func = "own",
+                   .node = "fl_owner_t",
+                   .file_roots = true},
+        GateDefect{.name = "OwnerThroughANumber",
+                   .code = R"(
+        static void own(fl_owner_t id, void *d) {
+          unsigned long n = (unsigned long)id;
+          __builtin_memcpy(d, (void *)n, sizeof(struct file));
+        }
+        void give_owner(struct file *f, void *d) { own((fl_owner_t)f, d); }
+      )",
+                   .file = "fs/fuse/test.c",
+                   .func = "own",
+                   .node = "makes a pointer of a number",
+                   .file_roots = true},
+        GateDefect{.name = "UnionInAGlobal",
+                   .code = R"(
+        union mixed { struct target *a; long n; };
+        static unsigned long g_u = sizeof(((union mixed *)0)->n);
+      )",
+                   .file = "fs/fuse/test.c",
+                   .func = "g_u",
+                   .node = "union member access on tracked type:64"},
+        GateDefect{.name = "ErrorToAnIndirectCall",
+                   .code = R"(
+        long PTR_ERR(const void *p);
+        void by_number(void (*fn)(long), struct target *ff) {
+          fn(PTR_ERR(ff));
+        }
+      )",
+                   .file = "fs/fuse/test.c",
+                   .func = "by_number",
+                   .node = "PTR_ERR"},
+        GateDefect{.name = "ErrorToAFormatOfAList",
+                   .code = R"(
+        long PTR_ERR(const void *p);
+        __attribute__((format(printf, 1, 0)))
+        int ext_vlog(const char *fmt, long n);
+        void no_arguments(struct target *ff) { ext_vlog("x", PTR_ERR(ff)); }
+      )",
+                   .file = "fs/fuse/test.c",
+                   .func = "no_arguments",
+                   .node = "PTR_ERR"},
+        GateDefect{.name = "ErrorAsALongerNumber",
+                   .code = R"(
+        long PTR_ERR(const void *p);
+        unsigned long longer(struct target *ff) {
+          return (unsigned long)PTR_ERR(ff);
+        }
+      )",
+                   .file = "fs/fuse/test.c",
+                   .func = "longer",
+                   .node = "PTR_ERR"},
+        GateDefect{.name = "ErrorAsAPointer",
+                   .code = R"(
+        long PTR_ERR(const void *p);
+        void as_pointer(struct target *ff) {
+          ext_take_void((void *)PTR_ERR(ff));
+        }
+      )",
+                   .file = "fs/fuse/test.c",
+                   .func = "as_pointer",
+                   .node = "PTR_ERR"},
+        GateDefect{.name = "ErrorStepped",
+                   .code = R"(
+        long PTR_ERR(const void *p);
+        long stepped_number(struct target *ff) { return PTR_ERR(ff) + 1; }
+      )",
+                   .file = "fs/fuse/test.c",
+                   .func = "stepped_number",
+                   .node = "PTR_ERR"},
+        GateDefect{.name = "CleanupTakesAPart",
+                   .code = R"(
+        void ext_clean(int **p);
+        void part_cleaned(struct target *ff) {
+          int *x __attribute__((cleanup(ext_clean))) = &ff->id;
+          (void)x;
+        }
+      )",
+                   .file = "fs/fuse/test.c",
+                   .func = "part_cleaned",
+                   .node = "gives a cleanup the address of member"},
+        GateDefect{.name = "CleanupOfAnArray",
+                   .code = R"(
+        void ext_clean(struct target *(*p)[1]);
+        void array_cleaned(struct target *ff) {
+          struct target *x[1] __attribute__((cleanup(ext_clean)));
+          x[0] = ff;
+        }
+      )",
+                   .file = "fs/fuse/test.c",
+                   .func = "array_cleaned",
+                   .node = "cleanup"},
+        GateDefect{.name = "CleanupOfOthers",
+                   .code = R"(
+        void ext_clean(struct file **p);
+        void file_cleaned(struct file *f) {
+          struct file *x __attribute__((cleanup(ext_clean))) = f;
+          (void)x;
+        }
+      )",
+                   .file = "fs/fuse/test.c",
+                   .func = "file_cleaned",
+                   .node = "cleanup",
+                   .file_roots = true},
+        GateDefect{.name = "ObjectWithoutAPrototype",
+                   .code = R"(
+        void by_old(void (*fn)(), struct target *ff) { fn(ff); }
+      )",
+                   .file = "fs/fuse/test.c",
+                   .func = "by_old",
+                   .node = "no parameter"},
+        GateDefect{.name = "CallbackToAnIndirectCall",
+                   .code = R"(
+        static void done(void *data) {
+          struct target *ff = data;
+          ff->id = 0;
+        }
+        void calls_it(struct target *ff) { ext_caller(done, ff); }
+        void sets_it(void (*set)(void (*)(void *))) { set(done); }
+      )",
+                   .file = "fs/fuse/test.c",
+                   .func = "sets_it",
+                   .node = "gives done, which",
+                   .callers = true},
+        GateDefect{.name = "CallbackToOneOfOurs",
+                   .code = R"(
+        static void done(void *data) {
+          struct target *ff = data;
+          ff->id = 0;
+        }
+        void calls_it(struct target *ff) { ext_caller(done, ff); }
+        static void own_set(void (*fn)(void *)) { (void)fn; }
+        void sets_it(void) { own_set(done); }
+      )",
+                   .file = "fs/fuse/test.c",
+                   .func = "sets_it",
+                   .node = "gives done, which",
+                   .callers = true},
+        GateDefect{.name = "CallbackToOneNotKnownToCallBack",
+                   .code = R"(
+        static void done(void *data) {
+          struct target *ff = data;
+          ff->id = 0;
+        }
+        void calls_it(struct target *ff) { ext_caller(done, ff); }
+        void ext_set(void (*fn)(void *));
+        void sets_it(void) { ext_set(done); }
+      )",
+                   .file = "fs/fuse/test.c",
+                   .func = "sets_it",
+                   .node = "gives done, which",
+                   .callers = true},
+        GateDefect{.name = "OwnerToAnotherPointer",
+                   .code = R"(
+        static void own(fl_owner_t id, void *d) {
+          void *p = id;
+          (void)p;
+        }
+        void give_owner(struct file *f, void *d) { own((fl_owner_t)f, d); }
+      )",
+                   .file = "fs/fuse/test.c",
+                   .func = "own",
+                   .node = "fl_owner_t goes to another type:64",
+                   .file_roots = true},
+        GateDefect{.name = "OwnerStepped",
+                   .code = R"(
+        static void own(fl_owner_t id, void *d) {
+          ext_take_void(id + 1);
+        }
+        void give_owner(struct file *f, void *d) { own((fl_owner_t)f, d); }
+      )",
+                   .file = "fs/fuse/test.c",
+                   .func = "own",
+                   .node = "fl_owner_t goes to another type:64",
+                   .file_roots = true},
+        GateDefect{.name = "OwnerToAFunction",
+                   .code = R"(
+        static void own(fl_owner_t id, void *d) {
+          ext_take_void(id);
+        }
+        void give_owner(struct file *f, void *d) { own((fl_owner_t)f, d); }
+      )",
+                   .file = "fs/fuse/test.c",
+                   .func = "own",
+                   .node = "fl_owner_t goes to another type:64",
+                   .file_roots = true},
+        GateDefect{.name = "OwnerToAnIndirectCall",
+                   .code = R"(
+        static void own(fl_owner_t id, void *d) {
+          void (*fn)(fl_owner_t) = ext_owner;
+          fn(id);
+        }
+        void give_owner(struct file *f, void *d) { own((fl_owner_t)f, d); }
+      )",
+                   .file = "fs/fuse/test.c",
+                   .func = "own",
+                   .node = "fl_owner_t goes to another type:65",
+                   .file_roots = true},
+        GateDefect{.name = "OwnerPrinted",
+                   .code = R"(
+        static void own(fl_owner_t id, void *d) {
+          _printk("%p", id);
+        }
+        void give_owner(struct file *f, void *d) { own((fl_owner_t)f, d); }
+      )",
+                   .file = "fs/fuse/test.c",
+                   .func = "own",
+                   .node = "fl_owner_t goes to another type:64",
+                   .file_roots = true},
+        GateDefect{.name = "ContainerOfAPart",
+                   .code = R"(
+        struct part_args { void (*end)(struct part_args *); void *base; };
+        struct part_pages { struct part_args args; int n; };
+        struct io { struct target *ff; struct part_pages ap; };
+        struct req { struct part_args *args; };
+        void sends(struct req *r, struct io *ia) { r->args = &ia->ap.args; }
+        void past_pages(struct req *r) {
+          struct part_pages *ap = ({
+            void *__mptr = (void *)(r->args);
+            (struct part_pages *)(__mptr -
+                                  __builtin_offsetof(struct part_pages, args));
+          });
+          ((void **)(ap + 1))[1] = 0;
+        }
+      )",
+                   .file = "fs/fuse/test.c",
+                   .func = "past_pages",
+                   .node = "pointer arithmetic on member io.ap"},
+        GateDefect{.name = "DirectContainerOfAPart",
+                   .code = R"(
+        struct part_args { void (*end)(struct part_args *); void *base; };
+        struct part_pages { struct part_args args; int n; };
+        struct io { struct target *ff; struct part_pages ap; };
+        struct req { struct part_args *args; };
+        void past_direct(struct io *ia) {
+          struct part_pages *ap =
+              (struct part_pages *)((void *)(&ia->ap.args) -
+                                    __builtin_offsetof(struct part_pages, args));
+          ((void **)ap)[4] = 0;
+        }
+      )",
+                   .file = "fs/fuse/test.c",
+                   .func = "past_direct",
+                   .node = "casts address of member io.ap"},
+        GateDefect{.name = "PartThroughAnAddress",
+                   .code = R"(
+        struct part_args { void (*end)(struct part_args *); void *base; };
+        struct part_pages { struct part_args args; int n; };
+        struct io { struct target *ff; struct part_pages ap; };
+        struct req { struct part_args *args; };
+        void through_address(struct io *ia) {
+          struct part_args *a = &(&ia->ap)->args;
+          ((void **)a)[4] = 0;
+        }
+      )",
+                   .file = "fs/fuse/test.c",
+                   .func = "through_address",
+                   .node = "casts address of member io.ap"},
+        GateDefect{.name = "PartThroughAChoice",
+                   .code = R"(
+        struct part_args { void (*end)(struct part_args *); void *base; };
+        struct part_pages { struct part_args args; int n; };
+        struct io { struct target *ff; struct part_pages ap; };
+        struct req { struct part_args *args; };
+        void through_choice(struct io *ia, struct part_pages *own, int n) {
+          struct part_args *a = &(n ? own : &ia->ap)->args;
+          ((void **)a)[4] = 0;
+        }
+      )",
+                   .file = "fs/fuse/test.c",
+                   .func = "through_choice",
+                   .node = "casts address of member io.ap"},
+        GateDefect{.name = "PartThroughAStatement",
+                   .code = R"(
+        struct part_args { void (*end)(struct part_args *); void *base; };
+        struct part_pages { struct part_args args; int n; };
+        struct io { struct target *ff; struct part_pages ap; };
+        struct req { struct part_args *args; };
+        void through_statement(struct io *ia) {
+          struct part_args *a = &({ struct part_pages *p = &ia->ap; p; })->args;
+          ((void **)a)[4] = 0;
+        }
+      )",
+                   .file = "fs/fuse/test.c",
+                   .func = "through_statement",
+                   .node = "casts address of member io.ap"},
+        GateDefect{.name = "PartThroughAStep",
+                   .code = R"(
+        struct part_args { void (*end)(struct part_args *); void *base; };
+        struct part_pages { struct part_args args; int n; };
+        struct io { struct target *ff; struct part_pages ap; };
+        struct req { struct part_args *args; };
+        void through_step(struct io *ia, struct part_pages *p, int n) {
+          struct part_args *a = &(n, p = &ia->ap)->args;
+          ((void **)a)[4] = 0;
+        }
+      )",
+                   .file = "fs/fuse/test.c",
+                   .func = "through_step",
+                   .node = "casts address of member io.ap"},
+        GateDefect{.name = "PartThroughAnIncrement",
+                   .code = R"(
+        struct item { int a, b; };
+        struct items { struct target *ff; struct item many[4]; };
+        void through_increment(struct items *in) {
+          struct item *p = in->many;
+          int *b = &(p++)->b;
+          b[9] = 0;
+        }
+      )",
+                   .file = "fs/fuse/test.c",
+                   .func = "through_increment",
+                   .node = "subscript on member items.many"},
+        GateDefect{.name = "PartThroughAContainerOf",
+                   .code = R"(
+        struct part_args { void (*end)(struct part_args *); void *base; };
+        struct part_pages { struct part_args args; int n; };
+        struct io { struct target *ff; struct part_pages ap; };
+        void through_container(struct io *ia) {
+          struct part_args *a = &ia->ap.args;
+          int *n = &({
+            void *__mptr = (void *)(a);
+            (struct part_pages *)(__mptr -
+                                  __builtin_offsetof(struct part_pages, args));
+          })->n;
+          n[9] = 0;
+        }
+      )",
+                   .file = "fs/fuse/test.c",
+                   .func = "through_container",
+                   .node = "subscript on member io.ap"},
+        GateDefect{.name = "PartThroughTwoAddresses",
+                   .code = R"(
+        struct part_args { void (*end)(struct part_args *); void *base; };
+        struct part_pages { struct part_args args; int n; };
+        struct io { struct target *ff; struct part_pages ap; };
+        void through_two(struct io *ia) {
+          struct part_pages *p = &ia->ap;
+          void **base = &(&p->args)->base;
+          base[9] = 0;
+        }
+      )",
+                   .file = "fs/fuse/test.c",
+                   .func = "through_two",
+                   .node = "subscript on member io.ap"},
+        GateDefect{.name = "StoredAddressOfASlotInAPart",
+                   .code = R"(
+        struct part_args { void (*end)(struct part_args *); void *base; };
+        struct part_pages { struct part_args args; int n; };
+        struct io { struct target *ff; struct part_pages ap; };
+        struct req { struct part_args *args; };
+        void stores_slot(struct io *ia, void ***out) {
+          *out = &ia->ap.args.base;
+        }
+      )",
+                   .file = "fs/fuse/test.c",
+                   .func = "stores_slot",
+                   .node = "stores address of member io.ap"},
+        GateDefect{.name = "OwnFunctionAsAnotherType",
+                   .code = R"(
+        struct part_args { void (*end)(struct part_args *); void *base; };
+        struct part_pages { struct part_args args; int n; };
+        struct io { struct target *ff; struct part_pages ap; };
+        struct req { struct part_args *args; };
+        static void bad_end(struct target *t, struct part_args *p) {
+          t->id = p->base != 0;
+        }
+        void sets_end(struct io *ia) { ia->ap.args.end = (void *)bad_end; }
+      )",
+                   .file = "fs/fuse/test.c",
+                   .func = "sets_end",
+                   .node = "casts bad_end to another type"},
+        GateDefect{.name = "OwnFunctionAsAnotherTypeInATable",
+                   .code = R"(
+        struct ends { void (*end)(void); };
+        static void bad_end(int n) { (void)n; }
+        static const struct ends k_ends = { .end = (void *)bad_end };
+      )",
+                   .file = "fs/fuse/test.c",
+                   .func = "k_ends",
+                   .node = "casts bad_end to another type"},
+        GateDefect{.name = "ErrorToAFormatThatReads",
+                   .code = R"(
+        long PTR_ERR(const void *p);
+        __attribute__((format(scanf, 1, 2)))
+        int ext_scan(const char *fmt, ...);
+        void scans(struct target *ff) { ext_scan("%ld", PTR_ERR(ff)); }
+      )",
+                   .file = "fs/fuse/test.c",
+                   .func = "scans",
+                   .node = "PTR_ERR"},
+        GateDefect{.name = "CleanupTakesTheObject",
+                   .code = R"(
+        static void stash_it(void *p) { ext_take_void(*(void **)p); }
+        void cleaned(struct target *ff) {
+          struct target *x __attribute__((cleanup(stash_it))) = ff;
+          (void)x;
+        }
+      )",
+                   .file = "fs/fuse/test.c",
+                   .func = "cleaned",
+                   .node = "cleanup"},
+        GateDefect{.name = "AddressInAssembly",
+                   .code = R"(
+        void in_asm(struct target *ff) {
+          __asm__("movl $0, 4(%0);" :: "r"(&ff->id) : "memory");
+        }
+      )",
+                   .file = "fs/fuse/test.c",
+                   .func = "in_asm",
+                   .node = "member target.id"},
+        GateDefect{.name = "ObjectToAVariadic",
+                   .code = R"(
+        static void va(int n, ...) {
+          __builtin_va_list a;
+          __builtin_va_start(a, n);
+          __builtin_va_end(a);
+        }
+        void to_variadic(struct target *ff) { va(1, ff); }
+      )",
+                   .file = "fs/fuse/test.c",
+                   .func = "to_variadic",
+                   .node = "no parameter"},
+        GateDefect{.name = "AddressThroughALocalFunctionPointer",
+                   .code = R"(
+        void by_pointer(void (*fn)(void *), struct target *ff) { fn(&ff->id); }
+      )",
+                   .file = "fs/fuse/test.c",
+                   .func = "by_pointer",
+                   .node = "member target.id",
+                   .file_roots = true},
+        GateDefect{.name = "OwnFunctionWithATrustedName",
+                   .code = R"(
+        static void list_stash(void *p, void *d) { __builtin_memcpy(d, p, 64); }
+        void trusts_name(struct target *ff, void *d) { list_stash(ff, d); }
+      )",
+                   .file = "fs/fuse/test.c",
+                   .func = "trusts_name",
+                   .node = "void *",
+                   .callers = true},
+        GateDefect{.name = "CallbackCalledDirectly",
+                   .code = R"(
+        static void done(void *data) {
+          struct target *ff = data;
+          ff->id = 0;
+        }
+        void both_ways(struct target *ff, void *vp) {
+          ext_caller((void (*)(void *))0, ff);
+          ext_caller(done, ff);
+          done(vp);
+        }
+      )",
+                   .file = "fs/fuse/test.c",
+                   .func = "both_ways",
+                   .node = "cb_param",
+                   .callers = true},
+        GateDefect{.name = "CallbackKeptByOthers",
+                   .code = R"(
+        struct keeps { void (*fn)(void *); };
+        static void done(void *data) {
+          struct target *ff = data;
+          ff->id = 0;
+        }
+        void keeps_it(struct keeps *k, struct target *ff) {
+          ext_caller(done, ff);
+          k->fn = done;
+        }
+      )",
+                   .file = "fs/fuse/test.c",
+                   .func = "keeps_it",
+                   .node = "gives done, which",
+                   .callers = true},
+        GateDefect{.name = "CallbackInATable",
+                   .code = R"(
+        struct keeps { void (*fn)(void *); };
+        static void done(void *data) {
+          struct target *ff = data;
+          ff->id = 0;
+        }
+        void calls_it(struct target *ff) { ext_caller(done, ff); }
+        static const struct keeps g_keeps = { .fn = done };
+      )",
+                   .file = "fs/fuse/test.c",
+                   .func = "g_keeps",
+                   .node = "gives done, which",
+                   .callers = true},
+        GateDefect{.name = "SlotThatNothingFills",
+                   .code = R"(
+        struct wpc_like { void *priv; };
+        int not_filled(struct wpc_like *w) {
+          struct target *ff = w->priv;
+          return ff->id;
+        }
+      )",
+                   .file = "fs/fuse/test.c",
+                   .func = "not_filled",
+                   .node = "wpc_like.priv"}),
+    [](const ::testing::TestParamInfo<GateDefect> &param) {
+      return std::string(param.param.name);
+    });
+
 struct GateNear {
   std::string_view name;
   std::string_view code;
@@ -2760,6 +3990,122 @@ INSTANTIATE_TEST_SUITE_P(
           });
         }
       )"},
+        // fuse_parse_param, fuse_iomap_read_folio_range whose slot
+        // iomap_file_buffered_write fills, and fuse_passthrough_open.
+        GateNear{"NearFormsOfTheKernel",
+                 R"(
+        struct told { int type; union { char *s; struct file *f; }; };
+        struct wpc_like { void *priv; };
+        void ext_fill(int n, struct file *priv);
+        long PTR_ERR(const void *p);
+        __attribute__((format(printf, 1, 2)))
+        int ext_log(const char *fmt, ...);
+        char *near_told(struct told *t) { return t->type ? t->s : 0; }
+        int near_filled(struct wpc_like *w) {
+          struct file *f = w->priv;
+          return f != 0;
+        }
+        void near_fill(struct file *f) {
+          ext_fill(1, f);
+          ext_log("%d %ld", 1, PTR_ERR(f));
+        }
+      )",
+                 /*file_roots=*/true},
+        // The tables of a tracepoint of fuse_trace.h.
+        GateNear{"NearTracepoint",
+                 R"(
+        #define TRACE_EVENT(name)                                         \
+          static void __traceiter_##name(void *data, int n) { (void)n; }  \
+          static void *const __tp_func_##name = (void *)__traceiter_##name;
+        TRACE_EVENT(sent)
+      )"},
+        // fl_owner_t's of fs/fuse's own, and a file closed by __free(fput).
+        GateNear{"NearOwnersAndErrors",
+                 R"(
+        long PTR_ERR(const void *p);
+        void __free_fput(struct file **p);
+        struct lock_like { fl_owner_t owner; };
+        static fl_owner_t near_owner(fl_owner_t id, struct lock_like *l) {
+          _Static_assert(sizeof(long) == 8, "wide enough");
+          fl_owner_t other = id;
+          l->owner = id;
+          other = 0;
+          if (id && id != l->owner) (void)id;
+          id;
+          ext_owner(other);
+          return id;
+        }
+        static unsigned near_mix(fl_owner_t id) {
+          _Bool any = id;
+          return any ? (unsigned long)id >> 3 : 0;
+        }
+        _Bool near_named(void) {
+          (void)near_mix;
+          return near_mix;
+        }
+        int near_errors(struct file *f, struct lock_like *l) {
+          struct file *x __attribute__((cleanup(__free_fput))) = f;
+          int err = PTR_ERR(x);
+          l->owner = near_owner((fl_owner_t)f, l);
+          return PTR_ERR(f) == -11 ? err : (int)near_mix(l->owner);
+        }
+        struct pair { struct plain_n { int n; } a, b; };
+        int near_own_address(void) {
+          struct pair own = {};
+          int *n = &(&own)->b.n;
+          return n[0];
+        }
+        int near_slot_pointer(struct fsc_ctx *c, struct file *f) {
+          c->fudptr = &f->private_data;
+          return !c->fudptr;
+        }
+      )",
+                 /*file_roots=*/true},
+        // fuse_read_args_fill's arguments, and fuse_req::args.
+        GateNear{"NearPartsThatStayParts",
+                 R"(
+        struct sub { int x, y; };
+        struct arg { unsigned size; const void *value; };
+        struct arg_out { unsigned size; void *value; };
+        struct has_sub {
+          struct target t;
+          struct sub s;
+          int arr[4];
+          struct arg in[3];
+        };
+        struct holder { struct sub *held; void (*end)(struct sub *); };
+        static void end_sub(struct sub *s) { s->x = 0; }
+        static int read_part(struct sub *s) { return s ? s->x : 0; }
+        int near_parts(struct has_sub *h, struct arg *a, struct holder *to,
+                       int n, int i) {
+          a[0].size = sizeof(h->s);
+          a[0].value = &h->s;
+          to->held = &h->s;
+          to->held->y = 1;
+          int *p = n ? &h->arr[1] : 0;
+          if (p && p != h->arr) p[0] = h->arr[i];
+          p = &*h->arr;
+          for (int *at = h->arr; at < h->arr + 4; at++) at[i] = *(at + n);
+          struct arg_out *out = (struct arg_out *)h->in;
+          out[i].size = 0;
+          to->end(&h->s);
+          if (to->held == &h->s) return h->arr[3];
+          &h->s;
+          ({ &h->s; 0; });
+          if (!p || (&h->s, n)) ext_take_int(h->arr[1] ? &n : &i);
+          return read_part(to->held) + *h->arr + (int)sizeof(h->arr);
+        }
+        struct dev_of_others { int fd; };
+        int near_dev_of_others(struct file *f, struct target *t, int is_dev) {
+          if (is_dev) {
+            struct dev_of_others *d = f->private_data;
+            return d->fd;
+          }
+          f->private_data = t;
+          return 0;
+        }
+      )",
+                 /*file_roots=*/true},
         GateNear{"NearIdiomsAsTheKernelsWriteThem",
                  R"(
         struct target *near_read_once(struct file *f, struct wpc *w) {
