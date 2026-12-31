@@ -34,6 +34,8 @@ as they are, and what is missing.
 | `own_requests` | Requests that the server has the kernel send it, so that one that waits gets a slot |
 | `own_file` | A regular file of the server's own mount that no program sees, which one of the ways to do that needs |
 | `ring_threads` | Which threads a server has, one for each CPU, and which queues of the kernel each serves |
+| `cpu_share` | What the ring threads of one CPU share, and each decision about it. Nothing uses it yet |
+| `shared_list` | The lists of slots that they share |
 | `ring_slot` | The memory of one request at a time, and the commands that hand it to the kernel and back |
 | `payload_pool` | The memory that all slots of a queue share for zero copy, and the commands that make such a queue |
 | `put_whole` | Gives a program a value from memory by the rule of `getxattr` and `listxattr` |

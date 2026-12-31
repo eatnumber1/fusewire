@@ -17,8 +17,10 @@ exports_files(
 # for each canary.
 exports_files(
     [
+        "cpu_share.cc",
         "file_system_server.h",
         "fuse_wire.cc",
+        "shared_list.cc",
     ],
     visibility = ["//visibility:public"],
 )
@@ -430,6 +432,38 @@ cc_test(
         "@googletest//:gtest",
         "@googletest//:gtest_main",
         "@ringwork//ringwork:co",
+    ],
+)
+
+# What the ring threads of one CPU share. Plain data and decisions.
+# Apart from its code, for the stand-in of the proofs (//fusewire/proof).
+cc_library(
+    name = "shared_list_header",
+    hdrs = ["shared_list.h"],
+    visibility = ["//fusewire/proof:__pkg__"],
+    deps = ["@absl//absl/base:nullability"],
+)
+
+cc_library(
+    name = "shared_list",
+    srcs = ["shared_list.cc"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":shared_list_header",
+        "@absl//absl/base:nullability",
+    ],
+)
+
+cc_library(
+    name = "cpu_share",
+    srcs = ["cpu_share.cc"],
+    hdrs = ["cpu_share.h"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":shared_list",
+        ":shared_list_header",
+        "@absl//absl/base:nullability",
+        "@absl//absl/functional:function_ref",
     ],
 )
 
