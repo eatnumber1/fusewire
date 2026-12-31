@@ -594,6 +594,68 @@ cc_library(
     ],
 )
 
+# Shared forward finite-lattice CFG worklist (cfg_worklist.h).
+cc_library(
+    name = "cfg_worklist_lib",
+    hdrs = ["cfg_worklist.h"],
+    tags = ["clang_libraries"],
+    visibility = ["//visibility:private"],
+    deps = [
+        "//third_party/clang:analysis",
+        "@absl//absl/base:nullability",
+        "@absl//absl/container:flat_hash_map",
+        "@absl//absl/functional:function_ref",
+    ],
+)
+
+# Parameterized transitive type closure, canonical kernel idiom matchers, and
+# refuse-by-default AST syntax gate (syntax_gate.h).
+cc_library(
+    name = "syntax_gate_lib",
+    srcs = ["syntax_gate.cc"],
+    hdrs = ["syntax_gate.h"],
+    tags = ["clang_libraries"],
+    visibility = ["//visibility:private"],
+    deps = [
+        ":cfg_worklist_lib",
+        ":kinds_lib",
+        ":path_runner_lib",
+        ":program_lib",
+        "//third_party/clang:analysis",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/base:nullability",
+        "@absl//absl/container:btree",
+        "@absl//absl/container:flat_hash_map",
+        "@absl//absl/container:flat_hash_set",
+        "@absl//absl/functional:function_ref",
+        "@absl//absl/strings",
+    ],
+)
+
+cc_test(
+    name = "syntax_gate_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["syntax_gate_test.cc"],
+    tags = ["clang_libraries"],
+    deps = [
+        ":analysis_lib",
+        ":cfg_worklist_lib",
+        ":path_runner_lib",
+        ":program_lib",
+        ":syntax_gate_lib",
+        "//third_party/clang:analysis",
+        "//third_party/clang:tooling",
+        "@absl//absl/base:nullability",
+        "@absl//absl/container:flat_hash_map",
+        "@absl//absl/functional:function_ref",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
 # Whether an object that a count of references sends was always filled by then.
 cc_library(
     name = "references_lib",
@@ -606,6 +668,7 @@ cc_library(
         ":kinds_lib",
         ":path_runner_lib",
         ":program_lib",
+        ":syntax_gate_lib",
         "//third_party/clang:analysis",
         "@absl//absl/algorithm:container",
         "@absl//absl/base:nullability",

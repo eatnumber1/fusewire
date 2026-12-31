@@ -2,6 +2,7 @@
 #include "kernel/extract/references.h"
 
 #include <algorithm>
+#include <array>
 #include <climits>
 #include <cstdint>
 #include <iterator>
@@ -31,6 +32,7 @@
 #include "kernel/extract/path_runner.h"
 #include "kernel/extract/path_state.h"
 #include "kernel/extract/program.h"
+#include "kernel/extract/syntax_gate.h"
 #include "llvm/Support/Casting.h"
 
 namespace dcfs {
@@ -868,13 +870,95 @@ References Follower::Follow() {
           .refused = {refused_.begin(), refused_.end()}};
 }
 
+void AddCallerOpaqueSlots(const FunctionDecl *absl_nonnull f,
+                          SyntaxGateConfig &cfg) {
+  for (const clang::ParmVarDecl *p : f->parameters()) {
+    const clang::RecordDecl *r = RecordOf(p->getType());
+    if (r == nullptr || r->getDefinition() == nullptr) {
+      continue;
+    }
+    for (const clang::FieldDecl *fd : r->getDefinition()->fields()) {
+      if (IsVoidPtrType(fd->getType())) {
+        cfg.opaque_slots.insert(NameOfField(fd));
+      }
+    }
+  }
+}
+
+absl::flat_hash_set<std::string_view> DirectCalleesOf(const FuseProgram &prog) {
+  absl::flat_hash_set<std::string_view> names;
+  for (const auto &fp : prog.functions()) {
+    for (const Stmt *s : fp->stmts) {
+      if (const FunctionDecl *cf = CalleeOf(s); cf != nullptr) {
+        names.insert(NameOf(cf));
+      }
+    }
+  }
+  return names;
+}
+
+absl::btree_set<std::string> GateRefusals(
+    const clang::FieldDecl *absl_nonnull count,
+    std::span<clang::ASTContext *const> units,
+    std::span<clang::ASTContext *const> callers, std::string_view root) {
+  FuseProgram prog(units, root);
+  std::array<RootTypeSpec, 2> roots = {{
+      {.name = std::string(OwnerOf(count)),
+       .track_pointers = true,
+       .track_cb_tables = false},
+      {.name = "file", .track_pointers = false, .track_cb_tables = false},
+  }};
+  TrackedTypes types = TrackedTypes::Build(units, roots);
+  SyntaxGateConfig cfg;
+  absl::flat_hash_set<std::string_view> called = DirectCalleesOf(prog);
+  for (clang::ASTContext *cu : callers) {
+    for (const clang::Decl *d : cu->getTranslationUnitDecl()->decls()) {
+      const auto *f = llvm::dyn_cast<FunctionDecl>(d);
+      if (f == nullptr || !f->doesThisDeclarationHaveABody()) {
+        continue;
+      }
+      cfg.caller_defs.insert(f->getName().str());
+      if (f->isExternallyVisible() &&
+          prog.FileOf(f).starts_with("fs/iomap/") &&
+          called.contains(NameOf(f))) {
+        AddCallerOpaqueSlots(f, cfg);
+      }
+    }
+  }
+  cfg.opaque_slots.insert("file.private_data");
+  cfg.allow_cb_void_params = true;
+  cfg.allow_typed_external_roots = uint32_t{1} << 1;
+  cfg.allow_printk_roots = uint32_t{1} << 1;
+  cfg.allow_typed_field_addr_ext_calls = true;
+  cfg.allow_zero_memset_roots = 0;
+  cfg.allow_same_type_ternary = true;
+  cfg.allow_checked_stmt_expr = true;
+  cfg.allowed_external_calls = {"__builtin_expect"};
+  cfg.allowed_external_prefixes = {"trace_", "refcount_", "list_", "rb_",
+                                   "wake_up"};
+  return RunSyntaxGate(prog, types, cfg).refusals;
+}
+
 }  // namespace
 
 References FollowReferences(const clang::FieldDecl *absl_nonnull count,
                             std::span<clang::ASTContext *const> units,
                             std::span<clang::ASTContext *const> callers,
                             std::string_view root, int max_steps) {
-  return Follower(CountedCode(count, units, callers, root), max_steps).Follow();
+  References out =
+      Follower(CountedCode(count, units, callers, root), max_steps).Follow();
+  absl::btree_set<std::string> all(out.refused.begin(), out.refused.end());
+  bool no_sent_shape =
+      out.refused.size() == 1 &&
+      (out.refused[0] == "it has no pointer to what is sent" ||
+       out.refused[0] == "it has two objects to send");
+  if (!no_sent_shape) {
+    absl::btree_set<std::string> gate =
+        GateRefusals(count, units, callers, root);
+    all.insert(gate.begin(), gate.end());
+  }
+  out.refused.assign(all.begin(), all.end());
+  return out;
 }
 
 }  // namespace dcfs
