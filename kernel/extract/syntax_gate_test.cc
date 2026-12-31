@@ -12,6 +12,7 @@
 #include <memory>
 #include <optional>
 #include <ostream>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -22,6 +23,7 @@
 #include "absl/functional/function_ref.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
+#include "absl/strings/str_replace.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/Decl.h"
 #include "clang/AST/Expr.h"
@@ -33,6 +35,7 @@
 #include "gtest/gtest.h"
 #include "kernel/extract/analysis.h"
 #include "kernel/extract/cfg_worklist.h"
+#include "kernel/extract/kernel_functions.h"
 #include "kernel/extract/path_body.h"
 #include "kernel/extract/program.h"
 #include "llvm/Support/Casting.h"
@@ -43,6 +46,7 @@ namespace {
 using ::testing::AllOf;
 using ::testing::Contains;
 using ::testing::ElementsAre;
+using ::testing::ElementsAreArray;
 using ::testing::HasSubstr;
 using ::testing::IsEmpty;
 using ::testing::ResultOf;
@@ -142,14 +146,16 @@ absl_nonnull std::unique_ptr<clang::ASTUnit> ParseFuse(
 
 SyntaxGateResult RunGateOn(std::string_view code, SyntaxGateConfig cfg = {},
                            bool track_cb = false,
-                           std::string_view preamble = kBaseTypes) {
+                           std::string_view preamble = kBaseTypes,
+                           std::optional<std::span<const KernelFunction>>
+                               known = std::nullopt) {
   std::unique_ptr<clang::ASTUnit> unit = ParseFuse(code, preamble);
   std::array<clang::ASTContext *, 1> units = {&unit->getASTContext()};
   std::array<RootTypeSpec, 2> roots = {{
       {.name = "target", .track_pointers = true, .track_cb_tables = track_cb},
       {.name = "file", .track_pointers = false, .track_cb_tables = false},
   }};
-  FuseProgram prog(units, "/src");
+  FuseProgram prog(units, "/src", FuseProgram::kFuseFiles, known);
   TrackedTypes types = TrackedTypes::Build(units, roots);
   cfg.opaque_slots.insert("file.private_data");
   return RunSyntaxGate(prog, types, cfg);
@@ -585,7 +591,8 @@ TEST(SyntaxGateTest, CfgWorklistConvergesOnLoopAndIntersectsMaps) {
     }
   )");
   std::array<clang::ASTContext *, 1> units = {&unit->getASTContext()};
-  FuseProgram prog(units, "/src");
+  FuseProgram prog(units, "/src", FuseProgram::kFuseFiles,
+                   /*known=*/std::nullopt);
   ASSERT_EQ(prog.functions().size(), 1U);
   std::unique_ptr<PathBody> body = PathBodyOf(prog.functions()[0]->decl);
   ASSERT_NE(body->cfg, nullptr);
@@ -631,7 +638,8 @@ TEST(SyntaxGateTest, CfgWorklistConvergesOnLoopAndIntersectsMaps) {
     }
   )");
   std::array<clang::ASTContext *, 1> cu = {&clean_unit->getASTContext()};
-  FuseProgram cprog(cu, "/src");
+  FuseProgram cprog(cu, "/src", FuseProgram::kFuseFiles,
+                   /*known=*/std::nullopt);
   std::unique_ptr<PathBody> cbody = PathBodyOf(cprog.functions()[0]->decl);
   ASSERT_NE(cbody->cfg, nullptr);
   LoopProbe cprobe(cbody->cfg.get());
@@ -688,7 +696,8 @@ TEST(SyntaxGateTest, CoversOptionsHooksOpaqueAndIdioms) {
   EXPECT_FALSE(types.all_records().empty());
   EXPECT_FALSE(types.InfoOfRecord(nullptr).tracked());
   EXPECT_FALSE(types.InfoOfType(clang::QualType()).tracked());
-  FuseProgram prog(units, "/src");
+  FuseProgram prog(units, "/src", FuseProgram::kFuseFiles,
+                   /*known=*/std::nullopt);
   const clang::FunctionDecl *h = prog.functions()[0]->decl;
   EXPECT_TRUE(types.IsDirectRoot(h->getParamDecl(0)->getType(), 0));
   EXPECT_FALSE(types.IsDirectRoot(h->getParamDecl(1)->getType(), 0));
@@ -714,8 +723,7 @@ TEST(SyntaxGateTest, CoversOptionsHooksOpaqueAndIdioms) {
   cfg.allow_checked_stmt_expr = true;
   cfg.caller_defs = {"ext_caller"};
   cfg.opaque_slots.insert("wpc.priv");
-  cfg.allowed_external_calls = {"ext_take_void"};
-  cfg.allowed_external_prefixes = {"ext_take_"};
+  cfg.allowed_external_calls = {"ext_take_void", "ext_take_file"};
   EXPECT_THAT(
       RunGateOn(R"(
         void variadic_untracked(int a, ...) { (void)a; }
@@ -1031,7 +1039,8 @@ TEST(SyntaxGateTest, CoversNegativeOptionsAndDomainHooks) {
       static const struct file_operations reg2_ops = { .open = reg_r };
     )");
     std::array<clang::ASTContext *, 1> hunits = {&hu->getASTContext()};
-    FuseProgram hprog(hunits, "/src");
+    FuseProgram hprog(hunits, "/src", FuseProgram::kFuseFiles,
+                      /*known=*/std::nullopt);
     TrackedTypes htypes = TrackedTypes::Build(hunits, roots);
     SyntaxGateConfig hcfg;
     hcfg.allow_unconverted_field_addr = false;
@@ -1165,7 +1174,8 @@ TEST(SyntaxGateTest, CoversCanonicalMatcherEdgeCases) {
       }
     )");
     std::array<clang::ASTContext *, 1> eunits = {&eu->getASTContext()};
-    FuseProgram eprog(eunits, "/src");
+    FuseProgram eprog(eunits, "/src", FuseProgram::kFuseFiles,
+                      /*known=*/std::nullopt);
     TrackedTypes etypes = TrackedTypes::Build(eunits, roots);
     SyntaxGateConfig ecfg;
     auto domain_stmt = [](const clang::Stmt *absl_nonnull s,
@@ -1419,7 +1429,8 @@ TEST(SyntaxGateTest, RefusesReview210FindingsAndAcceptsKernelMacros) {
       }
     )");
     std::array<clang::ASTContext *, 1> units = {&unit->getASTContext()};
-    FuseProgram prog(units, "/src");
+    FuseProgram prog(units, "/src", FuseProgram::kFuseFiles,
+                   /*known=*/std::nullopt);
     std::vector<std::optional<bool>> results;
     for (const clang::Stmt *s : prog.functions()[0]->stmts) {
       if (const auto *call = llvm::dyn_cast<clang::CallExpr>(s)) {
@@ -1646,7 +1657,8 @@ void CheckPositiveGateBranchCases() {
     }
   )");
   std::array<clang::ASTContext *, 1> units = {&u->getASTContext()};
-  FuseProgram prog(units, "/src");
+  FuseProgram prog(units, "/src", FuseProgram::kFuseFiles,
+                   /*known=*/std::nullopt);
   TrackedTypes types = TrackedTypes::Build(units, roots);
   SyntaxGateConfig cfg;
   cfg.opaque_slots.insert("file.private_data");
@@ -1736,7 +1748,8 @@ void CheckNegativeGateBranchCases() {
         {.name = "target", .track_pointers = true, .track_cb_tables = true},
         {.name = "file", .track_pointers = false, .track_cb_tables = false},
     }};
-    FuseProgram prog(units, "/src");
+    FuseProgram prog(units, "/src", FuseProgram::kFuseFiles,
+                   /*known=*/std::nullopt);
     TrackedTypes types = TrackedTypes::Build(units, roots);
     SyntaxGateConfig c = cfg;
     c.opaque_slots.insert("file.private_data");
@@ -2088,7 +2101,8 @@ void CheckMatcherEdgeBranchCases() {
       {.name = "target", .track_pointers = true, .track_cb_tables = true},
       {.name = "file", .track_pointers = false, .track_cb_tables = false},
   }};
-  FuseProgram prog(units, "/src");
+  FuseProgram prog(units, "/src", FuseProgram::kFuseFiles,
+                   /*known=*/std::nullopt);
   TrackedTypes types = TrackedTypes::Build(units, roots);
   SyntaxGateConfig ecfg;
   EXPECT_THAT(RunSyntaxGate(prog, types, ecfg).refusals,
@@ -2187,7 +2201,8 @@ void CheckTwoArgKcallocIsNoAllocator() {
       "void *kcalloc(size_t n, size_t s);"
       "void kc(void) { void *p = kcalloc(2, 8); (void)p; }");
   std::array<clang::ASTContext *, 1> kunits = {&ku->getASTContext()};
-  FuseProgram kprog(kunits, "/src");
+  FuseProgram kprog(kunits, "/src", FuseProgram::kFuseFiles,
+                   /*known=*/std::nullopt);
   for (const clang::Stmt *s : kprog.functions()[0]->stmts) {
     if (const auto *call = llvm::dyn_cast<clang::CallExpr>(s)) {
       EXPECT_EQ(AllocCallZeroed(call, call->getDirectCallee(), kprog,
@@ -2280,7 +2295,6 @@ SyntaxGateConfig DefectCfg(const GateDefect &d) {
   if (d.callers) {
     cfg.allow_cb_void_params = true;
     cfg.caller_defs = {"ext_caller"};
-    cfg.allowed_external_prefixes = {"list_"};
   }
   return cfg;
 }
@@ -3788,6 +3802,31 @@ INSTANTIATE_TEST_SUITE_P(
                    .file = "fs/fuse/test.c",
                    .func = "through_two",
                    .node = "subscript on member io.ap"},
+        GateDefect{.name = "PartThroughAnElvis",
+                   .code = R"(
+        struct part_args { void (*end)(struct part_args *); void *base; };
+        struct part_pages { struct part_args args; int n; };
+        struct io { struct target *ff; struct part_pages ap; };
+        void through_elvis(struct io *ia, struct part_pages *own) {
+          struct part_args *a = &(own ?: &ia->ap)->args;
+          ((void **)a)[4] = 0;
+        }
+      )",
+                   .file = "fs/fuse/test.c",
+                   .func = "through_elvis",
+                   .node = "address of member io.ap"},
+        GateDefect{.name = "SlotFilledWithNullAlone",
+                   .code = R"(
+        struct wpc_like { void *priv; };
+        int null_filled(struct wpc_like *w) {
+          struct target *ff = w->priv;
+          w->priv = 0;
+          return ff->id;
+        }
+      )",
+                   .file = "fs/fuse/test.c",
+                   .func = "null_filled",
+                   .node = "reads opaque slot wpc_like.priv, which none fills"},
         GateDefect{.name = "StoredAddressOfASlotInAPart",
                    .code = R"(
         struct part_args { void (*end)(struct part_args *); void *base; };
@@ -4193,6 +4232,7 @@ INSTANTIATE_TEST_SUITE_P(
         GateNear{"Near210_4b_NullGlobalOpaqueSlotStaysAccepted",
                  R"(
         static struct wpc near_g_wpc = { .priv = 0 };
+        void near_fill_wpc(struct wpc *w, struct target *t) { w->priv = t; }
         int near_read_wpc(struct wpc *w) {
           struct target *t = w->priv;
           return t ? t->id : 0;
@@ -4207,6 +4247,216 @@ INSTANTIATE_TEST_SUITE_P(
         }
       )"}),
     [](const ::testing::TestParamInfo<GateNear> &param) {
+      return std::string(param.param.name);
+    });
+
+// A header with functions that a table of the test's own has, and with others.
+constexpr std::string_view kDeclared = R"(
+# 1 "/src/include/linux/x.h"
+struct target { int id; };
+struct file { int flags; void *private_data; };
+enum { ___GFP_ZERO_BIT = 8 };
+void kfree(const void *p);
+void *kzalloc(unsigned long size, int flags);
+void *kmalloc_from_file(struct file *f, int flags);
+void *kmalloc_from_void(void *p, int flags);
+int look(struct file *f);
+int hide(struct file *f);
+int fill(struct file *f, const void *from);
+unsigned long size_mul(unsigned long a, unsigned long b);
+unsigned long size_add(unsigned long a, unsigned long b);
+# 1 "/src/fs/fuse/fuse_i.h"
+int fuse_look(struct file *f);
+# 1 "/src/include/linux/iomap.h"
+int iomap_go(int n, void *given);
+# 1 "/src/fs/fuse/test.c"
+)";
+
+// One change of kDeclared or of the code after it, and all that is refused.
+struct Listed {
+  std::string_view name;
+  std::string_view code;
+  std::vector<std::string> refused;
+  std::string_view from = {};
+  std::string_view to = {};
+
+  friend std::ostream &operator<<(std::ostream &out, const Listed &listed) {
+    return out << listed.name;
+  }
+};
+
+class KernelFunctionTest : public ::testing::TestWithParam<Listed> {};
+
+// NOLINTNEXTLINE(misc-override-with-different-visibility): gtest macro code
+TEST_P(KernelFunctionTest, IsKnownByItsRowAlone) {
+  constexpr auto kRows = std::to_array<KernelFunction>({
+      {.name = "fill",
+       .header = "include/linux/x.h",
+       .type = "int (struct file *, const void *)",
+       .does = Handling::kWritesOver,
+       .clause = "copies over it"},
+      {.name = "fuse_look",
+       .header = "fs/fuse/fuse_i.h",
+       .type = "int (struct file *)",
+       .does = Handling::kReads,
+       .clause = "reads it"},
+      {.name = "iomap_go",
+       .header = "include/linux/iomap.h",
+       .type = "int (int, void *)",
+       .does = Handling::kKeeps,
+       .clause = "gives it back"},
+      {.name = "kfree",
+       .header = "include/linux/x.h",
+       .type = "void (const void *)",
+       .does = Handling::kFrees,
+       .clause = "frees it"},
+      {.name = "kzalloc",
+       .header = "include/linux/x.h",
+       .type = "void *(unsigned long, int)",
+       .does = Handling::kMakes,
+       .clause = "returns new memory"},
+      {.name = "size_mul",
+       .header = "include/linux/x.h",
+       .type = "unsigned long (unsigned long, unsigned long)",
+       .does = Handling::kReads,
+       .clause = "multiplies"},
+      {.name = "look",
+       .header = "include/linux/x.h",
+       .type = "int (struct file *)",
+       .does = Handling::kReads,
+       .clause = "reads it"},
+  });
+  const Listed &c = GetParam();
+  std::string declared(kDeclared);
+  if (!c.from.empty()) {
+    ASSERT_EQ(absl::StrReplaceAll({{c.from, c.to}}, &declared), 1);
+  }
+  SyntaxGateConfig cfg = GateCfg(/*file_roots=*/true, /*wpc_slot=*/false);
+  EXPECT_THAT(RunGateOn(c.code, cfg, /*track_cb=*/false, declared, kRows)
+                  .refusals,
+              ElementsAreArray(c.refused))
+      << c.code;
+}
+
+// NOLINTNEXTLINE(modernize-type-traits): gtest macro expansion.
+INSTANTIATE_TEST_SUITE_P(
+    Cases, KernelFunctionTest,
+    ::testing::Values(
+        Listed{.name = "AsItsRowSays",
+               .code = R"(
+struct target *make(struct file *f) {
+  if (look(f)) return 0;
+  return kzalloc(8, 0);
+}
+void drop(struct target *t) { kfree(t); }
+int go(void) { return iomap_go(1, 0); }
+struct target *sized(void) {
+  return ({
+    const unsigned long n = size_mul(8, 1);
+    (struct target *)kzalloc(n, 0);
+  });
+}
+int look_too(struct file *f) { return fuse_look(f); }
+)",
+               .refused = {}},
+        // fs/fuse has it in a unit that some kernels leave out.
+        Listed{.name = "DefinedInFuseWhereItsRowSays",
+               .code = "int fuse_look(struct file *f) { return f->flags; }",
+               .refused = {}},
+        Listed{.name = "WithoutARow",
+               .code = "int f(struct file *f) { return hide(f); }",
+               .refused = {"fs/fuse/test.c:f: gives an object, or an address "
+                           "in one, to hide of include/linux/x.h as int "
+                           "(struct file *), which kernel_functions.cc does "
+                           "not have; read its source and add a row:20"}},
+        Listed{.name = "InAnotherHeader",
+               .code = "int f(struct file *f) { return look(f); }",
+               .refused = {"fs/fuse/test.c:f: calls look of "
+                           "include/linux/y.h as int (struct file *), which "
+                           "is not that of kernel_functions.cc:21",
+                           "fs/fuse/test.c:f: gives an object, or an address "
+                           "in one, to look of include/linux/y.h as int "
+                           "(struct file *), which kernel_functions.cc does "
+                           "not have; read its source and add a row:21"},
+               .from = "int look(struct file *f);",
+               .to = "# 1 \"/src/include/linux/y.h\"\n"
+                     "int look(struct file *f);"},
+        Listed{.name = "DeclaredAgainElsewhere",
+               .code = "int look(struct file *f);"
+                       "int f(struct file *f) { return look(f); }",
+               .refused = {"fs/fuse/test.c:f: calls look of fs/fuse/test.c "
+                           "as int (struct file *), which is not that of "
+                           "kernel_functions.cc:20",
+                           "fs/fuse/test.c:f: gives an object, or an address "
+                           "in one, to look of fs/fuse/test.c as int (struct "
+                           "file *), which kernel_functions.cc does not "
+                           "have; read its source and add a row:20"}},
+        Listed{.name = "FreeInAnotherHeader",
+               .code = "void f(struct target *t) { kfree(t); }",
+               .refused = {"fs/fuse/test.c:f: calls kfree of "
+                           "include/linux/y.h as void (const void *), which "
+                           "is not that of kernel_functions.cc:22",
+                           "fs/fuse/test.c:f: gives an object, or an address "
+                           "in one, to kfree of include/linux/y.h as void "
+                           "(const void *), which kernel_functions.cc does "
+                           "not have; read its source and add a row:22"},
+               .from = "void kfree(const void *p);",
+               .to = "# 1 \"/src/include/linux/y.h\"\n"
+                     "void kfree(const void *p);\n"
+                     "# 1 \"/src/include/linux/x.h\""},
+        Listed{.name = "SizeFromAFunctionWithoutARow",
+               .code = "struct target *f(void) {"
+                       "  return ({"
+                       "    const unsigned long n = size_add(8, 1);"
+                       "    (struct target *)kzalloc(n, 0);"
+                       "  });"
+                       "}",
+               .refused = {"fs/fuse/test.c:f: disallowed statement expression "
+                           "on tracked type:20"}},
+        Listed{.name = "OfAnotherType",
+               .code = "int f(struct file *f) { return look(f); }",
+               .refused = {"fs/fuse/test.c:f: calls look of "
+                           "include/linux/x.h as long (struct file *), which "
+                           "is not that of kernel_functions.cc:20",
+                           "fs/fuse/test.c:f: gives an object, or an address "
+                           "in one, to look of include/linux/x.h as long "
+                           "(struct file *), which kernel_functions.cc does "
+                           "not have; read its source and add a row:20"},
+               .from = "int look(struct file *f);",
+               .to = "long look(struct file *f);"},
+        // CallKnown (references.cc) takes it for the kernel's, by its name.
+        Listed{.name = "OfFuseItself",
+               .code = "static void kfree(const void *p) {}",
+               .refused = {"fs/fuse/test.c:kfree: has the name of a function "
+                           "of kernel_functions.cc"},
+               .from = "void kfree(const void *p);\n",
+               .to = "\n"},
+        Listed{.name = "WritesOver",
+               .code = "int f(struct file *f, const void *p) {"
+                       "  return fill(f, p);"
+                       "}",
+               .refused = {"fs/fuse/test.c:f: lets fill write over an "
+                           "object:20"}},
+        // 210-3: what begins as an allocator's name need not make an object.
+        Listed{.name = "KmallocPrefixLaundersFilePointer",
+               .code = "struct target *f(struct file *f) {"
+                       "  return kmalloc_from_file(f, 1U << ___GFP_ZERO_BIT);"
+                       "}",
+               .refused = {"fs/fuse/test.c:f: unverified void * cast to "
+                           "tracked type:20 kmalloc_from_file(f, 1U << "
+                           "___GFP_ZERO_BIT)"}},
+        Listed{.name = "KmallocPrefixLaundersVoidPointer",
+               .code = "struct target *f(void *p) {"
+                       "  return kmalloc_from_void(p, 1U << ___GFP_ZERO_BIT);"
+                       "}",
+               .refused = {"fs/fuse/test.c:f: unverified void * cast to "
+                           "tracked type:20 kmalloc_from_void(p, 1U << "
+                           "___GFP_ZERO_BIT)"}},
+        Listed{.name = "IomapGivenWhatIsNotFollowed",
+               .code = "int f(void *p) { return iomap_go(1, p); }",
+               .refused = {"fs/fuse/test.c:f: gives iomap_go a void * that "
+                           "is not followed:20"}}),
+    [](const ::testing::TestParamInfo<Listed> &param) {
       return std::string(param.param.name);
     });
 

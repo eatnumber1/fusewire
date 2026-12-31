@@ -35,6 +35,7 @@
 #include "clang/Basic/SourceLocation.h"
 #include "clang/Basic/SourceManager.h"
 #include "kernel/extract/cfg_worklist.h"
+#include "kernel/extract/kernel_functions.h"
 #include "kernel/extract/kinds.h"
 #include "kernel/extract/path_body.h"
 #include "kernel/extract/program.h"
@@ -70,6 +71,9 @@ using clang::VarDecl;
 
 using ParentMap = absl::flat_hash_map<const Stmt *, const Stmt *>;
 
+// Where fs/iomap's functions are declared: they give a `void *` that they are
+// given back to fs/fuse, by a slot.
+constexpr std::string_view kIomapHeader = "include/linux/iomap.h";
 constexpr std::string_view kFilePrivateData = "file.private_data";
 constexpr std::string_view kCbParamPrefix = "cb_param:";
 // C11 7.24.6.1: memset(dest, ch, count) takes three arguments.
@@ -409,7 +413,7 @@ bool IsAllocHelperCall(const CallExpr *absl_nonnull call,
   if (cf->getBuiltinID() != 0) {
     return IsPureBuiltinCall(call);
   }
-  if (prog.Ours(cf) != nullptr) {
+  if (prog.Ours(cf) != nullptr || !prog.IsKnown(*cf)) {
     return false;
   }
   std::string_view n = NameOf(cf);
@@ -931,6 +935,9 @@ class GateRunner {
     FollowParts();
     CheckGlobals();
     for (const auto &fp : prog_.functions()) {
+      if (prog_.IsImpostor(*fp->decl)) {
+        Refuse(fp->where, "has the name of a function of kernel_functions.cc");
+      }
       CheckFunction(*fp);
     }
     CheckOpaqueSlots();
@@ -961,14 +968,8 @@ class GateRunner {
   }
 
   bool IsAllowedExternalCall(std::string_view name) const {
-    if (config_.allowed_external_calls.contains(name) ||
-        config_.caller_defs.contains(name)) {
-      return true;
-    }
-    return absl::c_any_of(config_.allowed_external_prefixes,
-                          [&](std::string_view p) {
-                            return absl::StartsWith(name, p);
-                          });
+    return config_.allowed_external_calls.contains(name) ||
+           config_.caller_defs.contains(name);
   }
 
   // ---- Globals ----
@@ -1241,6 +1242,12 @@ class GateRunner {
         RecordOpaqueStore(where, f, it->second,
                           call->getArg(i)->IgnoreParenCasts()->getType(),
                           IsNullExpr(call->getArg(i), ctx));
+      } else if (prog_.FileOf(callee) == kIomapHeader &&
+                 IsVoidPtrType(call->getArg(i)->getType()) &&
+                 !IsNullExpr(call->getArg(i), ctx)) {
+        Refuse(where, absl::StrCat("gives ", NameOf(callee),
+                                   " a void * that is not followed",
+                                   LocationText(call, ctx)));
       }
     }
   }
@@ -2211,7 +2218,8 @@ class GateRunner {
       const FunctionDecl *cf = call->getDirectCallee();
       if (cf != nullptr && prog_.Ours(cf) == nullptr &&
           (AllocCallZeroed(call, cf, prog_, cctx.ctx).has_value() ||
-           (NameOf(cf) == "ERR_PTR" && IsOfAnInt(call->getArg(0), cctx.ctx)))) {
+           (NameOf(cf) == "ERR_PTR" && prog_.IsKnown(*cf) &&
+            IsOfAnInt(call->getArg(0), cctx.ctx)))) {
         return true;
       }
     }
@@ -2508,6 +2516,23 @@ class GateRunner {
       }
       return ok;
     }
+    if (!config_.allowed_external_calls.contains(name) &&
+        !prog_.IsKnown(*callee)) {
+      Refuse(cctx.where,
+             absl::StrCat("gives an object, or an address in one, to ", name,
+                          " of ", prog_.FileOf(callee), " as ",
+                          callee->getType().getAsString(),
+                          ", which kernel_functions.cc does not have; read its "
+                          "source and add a row",
+                          LocationText(call, cctx.ctx)));
+      return false;
+    }
+    if (const KernelFunction *row = prog_.RowOf(*callee);
+        row != nullptr && row->does == Handling::kWritesOver) {
+      Refuse(cctx.where, absl::StrCat("lets ", name, " write over an object",
+                                      LocationText(call, cctx.ctx)));
+      return false;
+    }
     if (IsFreeHelper(name) || IsErrPtrHelper(name) ||
         IsAllowedExternalCall(name) ||
         AllArgsAllowedForTypedExternal(call, callee)) {
@@ -2671,6 +2696,24 @@ class GateRunner {
     }
   }
 
+  // Of a call in `f`, whether it is given an object or not.
+  void CheckAnyCall(const CallExpr *absl_nonnull call, const FuseFunction &f) {
+    if (const FunctionDecl *callee = call->getDirectCallee();
+        callee != nullptr && prog_.IsImpostor(*callee)) {
+      Refuse(f.where,
+             absl::StrCat("calls ", NameOf(callee), " of ",
+                          prog_.FileOf(callee), " as ",
+                          callee->getType().getAsString(),
+                          ", which is not that of kernel_functions.cc",
+                          LocationText(call, f.decl->getASTContext())));
+    }
+    RecordCallerCbParams(call, f);
+    if (const FuseFunction *callee = prog_.Ours(call->getDirectCallee());
+        callee != nullptr && config_.allow_cb_void_params) {
+      RecordCbParamStore(call, *callee, f);
+    }
+  }
+
   bool CheckStmtInFunction(const Stmt *absl_nonnull s, const FuseFunction &f,
                            const ParentMap &parent) {
     if (const auto *asm_stmt = llvm::dyn_cast<GCCAsmStmt>(s)) {
@@ -2690,11 +2733,7 @@ class GateRunner {
       }
     }
     if (const auto *call = llvm::dyn_cast<CallExpr>(s)) {
-      RecordCallerCbParams(call, f);
-      if (const FuseFunction *callee = prog_.Ours(call->getDirectCallee());
-          callee != nullptr && config_.allow_cb_void_params) {
-        RecordCbParamStore(call, *callee, f);
-      }
+      CheckAnyCall(call, f);
     }
     if (config_.check_domain_stmt.has_value()) {
       if (std::string why = (*config_.check_domain_stmt)(s, f); !why.empty()) {
@@ -2814,7 +2853,9 @@ class GateRunner {
       }
       bool has_store = absl::c_any_of(
           res_.opaque_stores,
-          [&](const OpaqueStoreRecord &st) { return st.slot == slot; });
+          [&](const OpaqueStoreRecord &st) {
+            return st.slot == slot && !st.is_null;
+          });
       if (has_store) {
         continue;
       }
@@ -3743,7 +3784,7 @@ std::optional<bool> AllocCallZeroed(const CallExpr *absl_nonnull call,
                                     const FunctionDecl *absl_nonnull callee,
                                     const FuseProgram &prog,
                                     const ASTContext &ctx) {
-  if (prog.Ours(callee) != nullptr ||
+  if (prog.Ours(callee) != nullptr || !prog.IsKnown(*callee) ||
       !IsVoidPtrType(callee->getReturnType()) ||
       call->getNumArgs() < kAllocMinArgs) {
     return std::nullopt;
