@@ -39,7 +39,9 @@
 namespace dcfs {
 namespace {
 
+using ::testing::AllOf;
 using ::testing::Contains;
+using ::testing::ElementsAre;
 using ::testing::HasSubstr;
 using ::testing::IsEmpty;
 
@@ -106,17 +108,40 @@ extern void __compiletime_assert_err(void) __attribute__((__error__("err")));
 enum { ___GFP_ZERO_BIT = 8, ___GFP_NOFAIL_BIT = 15 };
 )";
 
-absl_nonnull std::unique_ptr<clang::ASTUnit> ParseFuse(std::string_view code) {
-  absl::StatusOr<std::unique_ptr<clang::ASTUnit>> u = ParseUnit(
-      absl::StrCat(kBaseTypes, code),
-      {"-std=gnu11", "--target=x86_64-linux-gnu"}, "/src/fs/fuse/test.c");
+// 210-1b: fs/fuse may redefine the idiom helpers and records. kBaseTypes
+// already declares the kernel forms, so this preamble replaces them.
+std::string TrackedAllocTagPreamble() {
+  std::string preamble(kBaseTypes);
+  auto replace = [&](std::string_view from, std::string_view to) {
+    const size_t pos = preamble.find(from);
+    EXPECT_NE(pos, std::string::npos) << from;
+    if (pos != std::string::npos) {
+      preamble.replace(pos, from.size(), to);
+    }
+  };
+  replace("struct alloc_tag { int x; };",
+          "struct alloc_tag { struct target *leaked; };");
+  replace("struct alloc_tag *alloc_tag_save(struct alloc_tag *t);",
+          "void alloc_tag_save(struct target *t);");
+  replace("size_t size_mul(size_t a, size_t b);",
+          "void size_mul(struct target *t);");
+  return preamble;
+}
+
+absl_nonnull std::unique_ptr<clang::ASTUnit> ParseFuse(
+    std::string_view code, std::string_view preamble = kBaseTypes) {
+  absl::StatusOr<std::unique_ptr<clang::ASTUnit>> u =
+      ParseUnit(absl::StrCat(preamble, code),
+                {"-std=gnu11", "--target=x86_64-linux-gnu"},
+                "/src/fs/fuse/test.c");
   EXPECT_TRUE(u.ok()) << u.status();
   return *std::move(u);
 }
 
 SyntaxGateResult RunGateOn(std::string_view code, SyntaxGateConfig cfg = {},
-                           bool track_cb = false) {
-  std::unique_ptr<clang::ASTUnit> unit = ParseFuse(code);
+                           bool track_cb = false,
+                           std::string_view preamble = kBaseTypes) {
+  std::unique_ptr<clang::ASTUnit> unit = ParseFuse(code, preamble);
   std::array<clang::ASTContext *, 1> units = {&unit->getASTContext()};
   std::array<RootTypeSpec, 2> roots = {{
       {.name = "target", .track_pointers = true, .track_cb_tables = track_cb},
@@ -1143,15 +1168,17 @@ TEST(SyntaxGateTest, CoversCanonicalMatcherEdgeCases) {
     EXPECT_THAT(RunSyntaxGate(eprog, etypes, ecfg).refusals,
                 Contains(HasSubstr("domain break")));
     const clang::ASTContext &ectx = eu->getASTContext();
+    std::vector<bool> got_co, got_list, got_alloc, got_wo, got_comma;
     for (const clang::Stmt *s : eprog.functions()[0]->stmts) {
       if (const auto *se = llvm::dyn_cast<clang::StmtExpr>(s)) {
-        (void)CanonicalContainerOf(se, ectx);
-        (void)IsListFirstEntryOrNull(se, ectx);
-        (void)AllocStmtExprZeroed(se, eprog, etypes, ectx);
+        got_co.push_back(CanonicalContainerOf(se, ectx).has_value());
+        got_list.push_back(IsListFirstEntryOrNull(se, ectx).has_value());
+        got_alloc.push_back(
+            AllocStmtExprZeroed(se, eprog, etypes, ectx).has_value());
       } else if (const auto *ds = llvm::dyn_cast<clang::DoStmt>(s)) {
-        (void)IsWriteOnceConstCbTable(ds, etypes, ectx);
+        got_wo.push_back(IsWriteOnceConstCbTable(ds, etypes, ectx));
       } else if (const auto *bin = llvm::dyn_cast<clang::BinaryOperator>(s)) {
-        (void)IsSafeListComma(bin, etypes);
+        got_comma.push_back(IsSafeListComma(bin, etypes));
       } else if (const auto *call = llvm::dyn_cast<clang::CallExpr>(s)) {
         if (const clang::FunctionDecl *cf = call->getDirectCallee();
             cf != nullptr && NameOf(cf) == "kmalloc") {
@@ -1159,6 +1186,18 @@ TEST(SyntaxGateTest, CoversCanonicalMatcherEdgeCases) {
         }
       }
     }
+    // Inner container_of forms still match; the outer non-matching idioms do
+    // not. List, alloc, WRITE_ONCE and comma match none of these cases.
+    EXPECT_EQ(got_co, (std::vector<bool>{
+                          false, false, false, false, false, false, false,
+                          false, false, false, false, false, false, false, true,
+                          false, true,  false, true,  false, true,  false, false,
+                          false, false, false, false, false, false, false, false,
+                          false, false}));
+    EXPECT_EQ(got_list, std::vector<bool>(33, false));
+    EXPECT_EQ(got_alloc, std::vector<bool>(33, false));
+    EXPECT_EQ(got_wo, std::vector<bool>(13, false));
+    EXPECT_EQ(got_comma, std::vector<bool>(38, false));
     // Nested field offset in HasFieldAtOffset.
     for (const clang::RecordDecl *r : etypes.all_records()) {
       if (r->getName() == "nested_box") {
@@ -1990,24 +2029,93 @@ void CheckMatcherEdgeBranchCases() {
     return llvm::isa<clang::CompoundStmt>(s);
   };
   ecfg.is_domain_idiom = domain_idiom;
-  (void)RunSyntaxGate(prog, types, ecfg);
+  EXPECT_THAT(RunSyntaxGate(prog, types, ecfg).refusals,
+              ElementsAre("fs/fuse/test.c:edges: disallowed address-of on "
+                          "tracked object:75"));
   const clang::ASTContext &ctx = u->getASTContext();
+  std::vector<bool> got_co, got_list, got_alloc, got_wo;
+  std::vector<std::string> got_calls;
   for (const clang::Stmt *s : prog.functions()[2]->stmts) {
     if (const auto *se = llvm::dyn_cast<clang::StmtExpr>(s)) {
-      (void)CanonicalContainerOf(se, ctx);
-      (void)IsListFirstEntryOrNull(se, ctx);
-      (void)AllocStmtExprZeroed(se, prog, types, ctx);
+      got_co.push_back(CanonicalContainerOf(se, ctx).has_value());
+      got_list.push_back(IsListFirstEntryOrNull(se, ctx).has_value());
+      got_alloc.push_back(
+          AllocStmtExprZeroed(se, prog, types, ctx).has_value());
     } else if (const auto *ds = llvm::dyn_cast<clang::DoStmt>(s)) {
-      (void)IsWriteOnceConstCbTable(ds, types, ctx);
+      got_wo.push_back(IsWriteOnceConstCbTable(ds, types, ctx));
     } else if (const auto *call = llvm::dyn_cast<clang::CallExpr>(s)) {
       if (const clang::FunctionDecl *cf = call->getDirectCallee();
           cf != nullptr) {
-        (void)AllocCallZeroed(call, cf, prog, ctx);
+        std::optional<bool> z = AllocCallZeroed(call, cf, prog, ctx);
+        got_calls.push_back(absl::StrCat(
+            NameOf(cf), " ",
+            z.has_value() ? (*z ? "zeroed" : "nonzero") : "none"));
       }
     } else if (llvm::isa<clang::NullStmt>(s)) {
       EXPECT_FALSE(IsWriteOnceConstCbTable(s, types, ctx));
     }
   }
+  EXPECT_EQ(got_list, std::vector<bool>(70, false));
+  EXPECT_EQ(got_wo, (std::vector<bool>{false, true, false, false, false, false,
+                                       false, false, false, false, false,
+                                       false}));
+  EXPECT_EQ(got_co, (std::vector<bool>{
+                        false, false, false, false, false, false, false, false,
+                        false, false, false, false, false, false, false, false,
+                        true,  false, true,  false, true,  false, true,  false,
+                        true,  false, false, true,  false, false, true,  false,
+                        true,  false, true,  false, true,  false, true,  false,
+                        true,  false, true,  false, true,  false, false, false,
+                        false, false, false, false, false, false, false, false,
+                        false, false, false, false, false, false, false, false,
+                        false, false, false, false, false, false}));
+  EXPECT_EQ(got_alloc, (std::vector<bool>{
+                           false, false, false, false, false, false, false,
+                           false, false, false, false, false, false, false,
+                           false, false, false, false, false, false, false,
+                           false, false, false, false, false, false, false,
+                           false, false, false, false, false, false, false,
+                           false, false, false, false, false, false, false,
+                           false, false, false, false, false, false, false,
+                           false, false, false, false, false, false, false,
+                           false, false, false, false, false, false,
+                           true,  false, false, true,  false, false, false,
+                           false}));
+  EXPECT_THAT(got_calls,
+              ElementsAre(
+                  "kzalloc zeroed", "__builtin_memcpy none",
+                  "ext_list_leak none", "__builtin_memcpy none",
+                  "__builtin_assume_aligned none", "kzalloc zeroed",
+                  "ext_leak_target none", "__builtin_assume_aligned none",
+                  "kzalloc zeroed", "kzalloc zeroed", "ext_leak_target none",
+                  "kmalloc_t nonzero", "mem_alloc_profiling_enabled none",
+                  "kzalloc zeroed", "kzalloc zeroed", "kzalloc zeroed",
+                  "mem_alloc_profiling_enabled none", "kzalloc zeroed",
+                  "kzalloc zeroed", "mem_alloc_profiling_enabled none",
+                  "kzalloc zeroed", "kzalloc zeroed",
+                  "mem_alloc_profiling_enabled none", "kzalloc zeroed",
+                  "kzalloc zeroed", "mem_alloc_profiling_enabled none",
+                  "kzalloc zeroed", "kzalloc zeroed",
+                  "mem_alloc_profiling_enabled none", "kzalloc zeroed",
+                  "kzalloc zeroed", "mem_alloc_profiling_enabled none",
+                  "local_helper none", "kzalloc zeroed", "kzalloc zeroed",
+                  "mem_alloc_profiling_enabled none", "ext_ret_ptr none",
+                  "kzalloc zeroed", "kzalloc zeroed",
+                  "mem_alloc_profiling_enabled none", "alloc_tag_save none",
+                  "ext_ret_ptr none", "kzalloc zeroed", "kzalloc zeroed",
+                  "mem_alloc_profiling_enabled none", "kzalloc zeroed",
+                  "kzalloc zeroed", "mem_alloc_profiling_enabled none",
+                  "kzalloc zeroed", "kzalloc zeroed",
+                  "mem_alloc_profiling_enabled none", "kzalloc zeroed",
+                  "ext_leak_target none", "kzalloc zeroed", "kzalloc zeroed",
+                  "mem_alloc_profiling_enabled none", "kzalloc zeroed",
+                  "kzalloc zeroed", "ext_take_target none",
+                  "mem_alloc_profiling_enabled none", "kzalloc zeroed",
+                  "kzalloc zeroed", "mem_alloc_profiling_enabled none",
+                  "kzalloc zeroed", "mem_alloc_profiling_enabled none",
+                  "kzalloc zeroed", "kcalloc zeroed", "kmalloc_array zeroed",
+                  "kmalloc_array_short nonzero", "kmalloc_badflag none",
+                  "kzalloc_int none", "kmalloc nonzero", "kmalloc nonzero"));
   // 2-arg kcalloc declaration (too few args for kcalloc).
   std::unique_ptr<clang::ASTUnit> ku = ParseFuse(
       "void *kcalloc(size_t n, size_t s);"
@@ -2028,6 +2136,252 @@ TEST(SyntaxGateTest, CoversMendBranchesAndEdgeCases) {
   CheckNegativeGateBranchCases();
   CheckMatcherEdgeBranchCases();
 }
+
+// Whole list of refusals. The reason text is still to be written, so each
+// refusal is checked for file, function and node. Provisional: every word
+// of the reason after FILE:FUNC.
+void ExpectWholeRefusalsName(const SyntaxGateResult &got, std::string_view file,
+                             std::string_view func, std::string_view node) {
+  std::string listed;
+  for (const std::string &r : got.refusals) {
+    absl::StrAppend(&listed, r, "\n");
+  }
+  EXPECT_THAT(got.refusals, ElementsAre(AllOf(HasSubstr(file), HasSubstr(func),
+                                              HasSubstr(node))))
+      << listed;
+}
+
+struct GateDefect {
+  std::string_view name;
+  std::string_view code;
+  std::string_view file;
+  std::string_view func;
+  std::string_view node;
+  bool file_roots = false;
+  bool wpc_slot = false;
+  bool tracked_alloc_tag = false;
+};
+
+SyntaxGateConfig GateCfg(bool file_roots, bool wpc_slot) {
+  SyntaxGateConfig cfg;
+  if (file_roots) {
+    cfg.allow_typed_external_roots = 2U;
+  }
+  if (wpc_slot) {
+    cfg.opaque_slots.insert("wpc.priv");
+  }
+  return cfg;
+}
+
+class GateDefectTest : public ::testing::TestWithParam<GateDefect> {};
+
+// NOLINTNEXTLINE(misc-override-with-different-visibility): gtest macro code
+TEST_P(GateDefectTest, NamesFileFunctionAndNode) {
+  const GateDefect &d = GetParam();
+  const std::string preamble =
+      d.tracked_alloc_tag ? TrackedAllocTagPreamble() : std::string(kBaseTypes);
+  ExpectWholeRefusalsName(
+      RunGateOn(d.code, GateCfg(d.file_roots, d.wpc_slot),
+                /*track_cb=*/false, preamble),
+      d.file, d.func, d.node);
+}
+
+// NOLINTNEXTLINE(modernize-type-traits): gtest macro expansion.
+INSTANTIATE_TEST_SUITE_P(
+    Cases, GateDefectTest,
+    ::testing::Values(
+        // 210-1a: tracked pointer cast hidden in alloc_hooks.
+        // Node: CStyleCastExpr `(struct alloc_tag *)ff`.
+        // Provisional: the reason words; file, function and node stay.
+        GateDefect{"Fixture210_1a_TrackedCastHiddenInAllocTagRestore",
+                   R"(
+        struct target *p1_alloc_tag_arg(struct target *ff) {
+          return ({
+            alloc_tag_restore((struct alloc_tag *)ff, (struct alloc_tag *)0);
+            kzalloc_noprof(sizeof(*ff), 0);
+          });
+        }
+      )",
+                   "fs/fuse/test.c", "p1_alloc_tag_arg", "alloc_tag_restore"},
+        // 210-1b: fs/fuse record `struct alloc_tag` known by bare name.
+        // Node: DeclStmt `static struct alloc_tag s`.
+        // Provisional: the reason words; file, function and node stay.
+        GateDefect{"Fixture210_1b_TrackedAllocTagKnownByBareName",
+                   R"(
+        struct target *p1b_tracked_alloc_tag(void) {
+          return ({
+            (struct target *)({
+              static struct alloc_tag_counters _alloc_tag_cntr = {};
+              static struct alloc_tag s;
+              (void)_alloc_tag_cntr;
+              (void)s;
+              ({
+                void *_res;
+                if (mem_alloc_profiling_enabled()) {
+                  _res = kzalloc_noprof(sizeof(struct target), 0);
+                } else {
+                  _res = kzalloc_noprof(sizeof(struct target), 0);
+                }
+                _res;
+              });
+            });
+          });
+        }
+      )",
+                   "fs/fuse/test.c", "p1b_tracked_alloc_tag", "alloc_tag",
+                   /*file_roots=*/false, /*wpc_slot=*/false,
+                   /*tracked_alloc_tag=*/true},
+        // 210-3: prefix-matched kmalloc* launders a struct file *.
+        // Node: CallExpr kmalloc_from_file.
+        // Provisional: the reason words; file, function and node stay.
+        GateDefect{"Fixture210_3_KmallocPrefixLaundersFilePointer",
+                   R"(
+        void *kmalloc_from_file(struct file *f, int gfp);
+        struct target *p3_launder_file(struct file *f) {
+          return kmalloc_from_file(f, 1U << ___GFP_ZERO_BIT);
+        }
+      )",
+                   "fs/fuse/test.c", "p3_launder_file", "kmalloc_from_file",
+                   /*file_roots=*/true},
+        // 210-4a: nested field address in a global initializer.
+        // Node: MemberExpr s.x.
+        // Provisional: the reason words; file, function and node stay.
+        GateDefect{"Fixture210_4a_NestedFieldAddressInGlobalInit",
+                   R"(
+        struct sub_i { int x; };
+        struct has_sub_arr { struct target t; struct sub_i s; int arr[4]; };
+        static int *g_nested = &((struct has_sub_arr *)0)->s.x;
+      )",
+                   "fs/fuse/test.c", "g_nested", "s.x"},
+        // 210-4b: global opaque-slot initializer skips slot checks.
+        // Node: InitListExpr `.priv = &g_x`.
+        // Provisional: the reason words; file, function and node stay.
+        GateDefect{"Fixture210_4b_GlobalOpaqueSlotInitSkipped",
+                   R"(
+        static int g_x;
+        static struct wpc g_wpc = { .priv = &g_x };
+        int read_wpc(struct wpc *w) {
+          struct target *t = w->priv;
+          return t ? t->id : 0;
+        }
+      )",
+                   "fs/fuse/test.c", "g_wpc", "priv", /*file_roots=*/false,
+                   /*wpc_slot=*/true},
+        // 210-4c: `&x->f` assigned into a void *.
+        // Node: assignment `p = &ff->id`.
+        // Provisional: the reason words; file, function and node stay.
+        GateDefect{"Fixture210_4c_FieldAddressAssignedToVoidPointer",
+                   R"(
+        void byte_copy_assign(struct target *ff, void *dst) {
+          void *p = 0;
+          p = &ff->id;
+          __builtin_memcpy(dst, p, sizeof(*ff));
+        }
+      )",
+                   "fs/fuse/test.c", "byte_copy_assign", "id"}),
+    [](const ::testing::TestParamInfo<GateDefect> &param) {
+      return std::string(param.param.name);
+    });
+
+struct GateNear {
+  std::string_view name;
+  std::string_view code;
+  bool file_roots = false;
+  bool wpc_slot = false;
+};
+
+class GateNearTest : public ::testing::TestWithParam<GateNear> {};
+
+// NOLINTNEXTLINE(misc-override-with-different-visibility): gtest macro code
+TEST_P(GateNearTest, KernelFormStaysAccepted) {
+  const GateNear &n = GetParam();
+  EXPECT_THAT(RunGateOn(n.code, GateCfg(n.file_roots, n.wpc_slot)).refusals,
+              IsEmpty())
+      << n.code;
+}
+
+// NOLINTNEXTLINE(modernize-type-traits): gtest macro expansion.
+INSTANTIATE_TEST_SUITE_P(
+    Cases, GateNearTest,
+    ::testing::Values(
+        GateNear{"Near210_1a_KernelAllocHooksStaysAccepted",
+                 R"(
+        static struct target *near_1a_kernel_alloc_hooks(void) {
+          return ({
+            const size_t __obj_size = size_mul(sizeof(struct target), 1);
+            (struct target *)({
+              static struct alloc_tag_counters _alloc_tag_cntr = {};
+              static struct alloc_tag _alloc_tag = { .x = 1 };
+              (void)_alloc_tag_cntr;
+              ({
+                void *_res;
+                if (mem_alloc_profiling_enabled()) {
+                  struct alloc_tag *_old;
+                  _old = alloc_tag_save(&_alloc_tag);
+                  _res = _kzalloc_noprof(__obj_size, 0, ((kmalloc_token_t){}));
+                  alloc_tag_restore(&_alloc_tag, _old);
+                } else {
+                  _res = _kzalloc_noprof(__obj_size, 0, ((kmalloc_token_t){}));
+                }
+                _res;
+              });
+            });
+          });
+        }
+      )"},
+        GateNear{"Near210_1b_KernelAllocTagRecordStaysAccepted",
+                 R"(
+        static struct target *near_1b_kernel_alloc_tag(void) {
+          return ({
+            (struct target *)({
+              static struct alloc_tag_counters _alloc_tag_cntr = {};
+              static struct alloc_tag s = { .x = 1 };
+              (void)_alloc_tag_cntr;
+              (void)s;
+              ({
+                void *_res;
+                if (mem_alloc_profiling_enabled()) {
+                  _res = kzalloc_noprof(sizeof(struct target), 0);
+                } else {
+                  _res = kzalloc_noprof(sizeof(struct target), 0);
+                }
+                _res;
+              });
+            });
+          });
+        }
+      )"},
+        GateNear{"Near210_3_KernelKzallocStaysAccepted",
+                 R"(
+        struct target *near_3_kzalloc(void) {
+          return kzalloc(sizeof(struct target), 0);
+        }
+      )",
+                 /*file_roots=*/true},
+        GateNear{"Near210_4a_UntrackedNestedFieldStaysAccepted",
+                 R"(
+        struct sub_i { int x; };
+        static int *near_g_nested = &((struct sub_i *)0)->x;
+      )"},
+        GateNear{"Near210_4b_NullGlobalOpaqueSlotStaysAccepted",
+                 R"(
+        static struct wpc near_g_wpc = { .priv = 0 };
+        int near_read_wpc(struct wpc *w) {
+          struct target *t = w->priv;
+          return t ? t->id : 0;
+        }
+      )",
+                 /*file_roots=*/false, /*wpc_slot=*/true},
+        GateNear{"Near210_4c_TypedFieldAddressStaysAccepted",
+                 R"(
+        void near_4c_typed_field_addr(struct target *t) {
+          const int *ip = &t->id;
+          (void)ip;
+        }
+      )"}),
+    [](const ::testing::TestParamInfo<GateNear> &param) {
+      return std::string(param.param.name);
+    });
 
 }  // namespace
 }  // namespace dcfs

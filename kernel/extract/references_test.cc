@@ -3,6 +3,7 @@
 // Whether the references of an object are followed (references.h), on a small
 // file.c with the shapes of the kernels' own, and on one change of it at a
 // time that breaks what is to be shown.
+// No proof: what Clang makes of C has no model to prove against. None tried.
 #include "kernel/extract/references.h"
 
 #include <memory>
@@ -29,11 +30,12 @@
 namespace dcfs {
 namespace {
 
+using ::testing::AllOf;
 using ::testing::Contains;
 using ::testing::ElementsAre;
+using ::testing::ElementsAreArray;
 using ::testing::HasSubstr;
 using ::testing::IsEmpty;
-using ::testing::Not;
 
 constexpr std::string_view kTypes = R"(
 typedef unsigned long size_t;
@@ -820,58 +822,78 @@ TEST(ReferencesTest, AnObjectWithNothingToSendIsNotFollowed) {
 // is") is derived by the refuse-by-default syntax gate.
 // No proof: what Clang makes of C has no model to prove against. None tried.
 TEST(ReferencesTest, FieldAddressesAndVoidCopiesAreRefused) {
-  for (std::string_view bad : {
+  for (const auto &[bad, refused] :
+       std::vector<std::pair<std::string_view, std::vector<std::string>>>{
            // Address of one field of fuse_file cast/offset to reach another.
-           "void more(struct fuse_file *ff) {"
-           "  *(struct fuse_release_args **)((char *)&ff->id + 8) = 0;"
-           "}",
+           {"void more(struct fuse_file *ff) {"
+            "  *(struct fuse_release_args **)((char *)&ff->id + 8) = 0;"
+            "}",
+            {"fs/fuse/file.c:more: casts address of member fuse_file.id:166"}},
            // Address of one field of struct file cast/offset to reach another.
-           "void more(struct file *file, struct fuse_file *ff) {"
-           "  *(void **)((char *)&file->flags + 8) = ff;"
-           "}",
+           {"void more(struct file *file, struct fuse_file *ff) {"
+            "  *(void **)((char *)&file->flags + 8) = ff;"
+            "}",
+            {"fs/fuse/file.c:more: casts address of member file.flags:166"}},
            // Address of one field of a holder cast/offset to reach another.
-           "void more(struct fuse_io_args *ia, struct fuse_file *ff) {"
-           "  *(struct fuse_file **)((char *)&ia->args + 16) = ff;"
-           "}",
+           {"void more(struct fuse_io_args *ia, struct fuse_file *ff) {"
+            "  *(struct fuse_file **)((char *)&ia->args + 16) = ff;"
+            "}",
+            {"fs/fuse/file.c:more: disallowed pointer cast on tracked type:166"}},
            // Bogus container_of offset (not the field's real offset).
-           "void more(struct fuse_args *args) {"
-           "  struct fuse_io_args *ia = (void *)((char *)args - 8);"
-           "  if (ia) send(&ia->args);"
-           "}",
+           {"void more(struct fuse_args *args) {"
+            "  struct fuse_io_args *ia = (void *)((char *)args - 8);"
+            "  if (ia) send(&ia->args);"
+            "}",
+            {"fs/fuse/file.c:more: unverified void * cast to tracked type:166"}},
            // Object copied by bytes through a void * local.
-           "void more(struct fuse_file *ff, void *dst) {"
-           "  void *p = ff;"
-           "  __builtin_memcpy(dst, p, sizeof(*ff));"
-           "}",
+           {"void more(struct fuse_file *ff, void *dst) {"
+            "  void *p = ff;"
+            "  __builtin_memcpy(dst, p, sizeof(*ff));"
+            "}",
+            {"fs/fuse/file.c:more: disallowed cast of tracked type to void "
+             "*:166"}},
            // File copied by bytes through a void * local.
-           "void more(struct file *file, void *dst) {"
-           "  void *p = file;"
-           "  __builtin_memcpy(dst, p, sizeof(*file));"
-           "}",
+           {"void more(struct file *file, void *dst) {"
+            "  void *p = file;"
+            "  __builtin_memcpy(dst, p, sizeof(*file));"
+            "}",
+            {"fs/fuse/file.c:more: disallowed cast of tracked type to void "
+             "*:166"}},
            // Object copied by bytes directly through file->private_data void *.
-           "void more(struct file *file, void *dst) {"
-           "  __builtin_memcpy(dst, file->private_data, 16);"
-           "}",
+           {"void more(struct file *file, void *dst) {"
+            "  __builtin_memcpy(dst, file->private_data, 16);"
+            "}",
+            {"fs/fuse/file.c:more: raw void * use of opaque slot "
+             "file.private_data:166"}},
            // file->private_data smuggled into a void * local.
-           "void more(struct file *file, void *dst) {"
-           "  void *p = file->private_data;"
-           "  __builtin_memcpy(dst, p, 16);"
-           "}",
+           {"void more(struct file *file, void *dst) {"
+            "  void *p = file->private_data;"
+            "  __builtin_memcpy(dst, p, 16);"
+            "}",
+            {"fs/fuse/file.c:more: raw void * use of opaque slot "
+             "file.private_data:166"}},
            // Multi-hop pointer chain to fuse_file cast to void *.
-           "struct outer { struct fuse_io_args *ia; };"
-           "void more(struct outer *o, void *dst) {"
-           "  void *p = o;"
-           "  __builtin_memcpy(dst, p, sizeof(*o));"
-           "}",
+           {"struct outer { struct fuse_io_args *ia; };"
+            "void more(struct outer *o, void *dst) {"
+            "  void *p = o;"
+            "  __builtin_memcpy(dst, p, sizeof(*o));"
+            "}",
+            {"fs/fuse/file.c:more: disallowed cast of tracked type to void "
+             "*:166"}},
            // Tracked pointer stored into unlisted void * field and handed off.
-           "struct stash { void *p; };"
-           "void hand_off(void *p);"
-           "void more(struct stash *s, struct fuse_file *ff) {"
-           "  s->p = ff;"
-           "  hand_off(s->p);"
-           "}",
+           {"struct stash { void *p; };"
+            "void hand_off(void *p);"
+            "void more(struct stash *s, struct fuse_file *ff) {"
+            "  s->p = ff;"
+            "  hand_off(s->p);"
+            "}",
+            {"fs/fuse/file.c:more: disallowed cast of tracked type to void "
+             "*:166",
+             "fs/fuse/file.c:more: unverified tracked store into void * slot "
+             "stash.p"}},
        }) {
-    EXPECT_THAT(Follow(absl::StrCat(kFile, bad)).refused, Not(IsEmpty()))
+    EXPECT_THAT(Follow(absl::StrCat(kFile, bad)).refused,
+                ElementsAreArray(refused))
         << bad;
   }
   // Caller-unit opaque slot discovery skips static/uncalled/non-iomap
@@ -892,6 +914,145 @@ TEST(ReferencesTest, FieldAddressesAndVoidCopiesAreRefused) {
                  "void other_call(void) {}\n"))
           .refused,
       IsEmpty());
+}
+
+// Whole list of refusals. The reason text is still to be written, so each
+// refusal is checked for file, function and node. Provisional: every word
+// of the reason after FILE:FUNC.
+void ExpectWholeFollowRefusalsName(const References &got, std::string_view file,
+                                   std::string_view func,
+                                   std::string_view node) {
+  std::string listed;
+  for (const std::string &r : got.refused) {
+    absl::StrAppend(&listed, r, "\n");
+  }
+  EXPECT_THAT(got.refused, ElementsAre(AllOf(HasSubstr(file), HasSubstr(func),
+                                             HasSubstr(node))))
+      << listed;
+}
+
+// 210-2a: a tracked fuse_file * stored into iomap_read_folio_ctx.read_ctx
+// still gets through, because the slot is made opaque from the iomap callee.
+// Node: store `ctx->read_ctx = ff` in leak_via_read_ctx.
+// Provisional: the reason words; file, function and node stay.
+TEST(ReferencesTest, Fixture210_2a_ReadCtxMadeOpaqueFromIomapCallee) {
+  ExpectWholeFollowRefusalsName(
+      Follow(absl::StrCat(kFile, R"(
+        struct iomap_read_folio_ctx { void *read_ctx; };
+        void iomap_readahead(struct iomap_read_folio_ctx *ctx);
+        void leak_via_read_ctx(struct iomap_read_folio_ctx *ctx,
+                               struct fuse_file *ff) {
+          ctx->read_ctx = ff;
+          iomap_readahead(ctx);
+        }
+      )"),
+             absl::StrCat(kIomap, R"(
+        struct iomap_read_folio_ctx { void *read_ctx; };
+        void hand_off(void *p);
+        void iomap_readahead(struct iomap_read_folio_ctx *ctx) {
+          hand_off(ctx->read_ctx);
+        }
+      )")),
+      "fs/fuse/file.c", "leak_via_read_ctx", "read_ctx");
+}
+
+// Near 210-2a: iomap_readahead of a ctx whose read_ctx holds an untracked
+// pointer, the kernel's real form of that handoff, must stay accepted.
+TEST(ReferencesTest, Near210_2a_UntrackedReadCtxHandoffStaysAccepted) {
+  References shown = Follow(
+      absl::StrCat(kFile, R"(
+        struct untracked_box { int n; };
+        struct iomap_read_folio_ctx { void *read_ctx; };
+        void iomap_readahead(struct iomap_read_folio_ctx *ctx);
+        void near_2a_untracked_read_ctx(struct iomap_read_folio_ctx *ctx,
+                                        struct untracked_box *b) {
+          ctx->read_ctx = b;
+          iomap_readahead(ctx);
+        }
+      )"),
+      absl::StrCat(kIomap, R"(
+        struct iomap_read_folio_ctx { void *read_ctx; };
+        void hand_off(void *p);
+        void iomap_readahead(struct iomap_read_folio_ctx *ctx) {
+          hand_off(ctx->read_ctx);
+        }
+      )"));
+  EXPECT_THAT(shown.held_in, ElementsAre("fuse_io_args.ff"));
+  EXPECT_THAT(shown.refused, IsEmpty());
+}
+
+// 210-2b: fs/iomap is neither gated nor entered. A local ctx whose
+// read_ctx is cast back in fs/fuse still lets iomap_readahead copy one
+// counted object onto another and put twice.
+// Node: CallExpr iomap_readahead in read_via_readahead.
+// Provisional: the reason words; file, function and node stay.
+TEST(ReferencesTest, Fixture210_2b_IomapReadaheadNeitherGatedNorEntered) {
+  References got = Follow(absl::StrCat(kFile, R"(
+        struct fuse_r_data { struct fuse_file *ff; };
+        struct outer_box { struct fuse_r_data *d; };
+        struct iomap_read_folio_ctx {
+          const struct fuse_r_ops *ops;
+          void *read_ctx;
+          void *scratch;
+        };
+        struct fuse_r_ops { void (*submit)(struct iomap_read_folio_ctx *); };
+        void iomap_readahead(struct iomap_read_folio_ctx *ctx);
+        static void fuse_r_submit(struct iomap_read_folio_ctx *ctx) {
+          struct outer_box *o = ctx->read_ctx;
+          if (o->d && o->d->ff) fuse_file_put(o->d->ff);
+          kfree(o->d);
+          kfree(o);
+        }
+        static const struct fuse_r_ops fuse_r_ops = { .submit = fuse_r_submit };
+        void read_via_readahead(struct file *file) {
+          struct fuse_file *ff = file->private_data;
+          struct fuse_r_data *d1 = kzalloc_noprof(sizeof(*d1), 0);
+          struct fuse_r_data *d2 = kzalloc_noprof(sizeof(*d2), 0);
+          struct outer_box *o1 = kzalloc_noprof(sizeof(*o1), 0);
+          struct outer_box *o2 = kzalloc_noprof(sizeof(*o2), 0);
+          if (!d1 || !d2 || !o1 || !o2) return;
+          d1->ff = fuse_file_get(ff);
+          o1->d = d1;
+          o2->d = d2;
+          struct iomap_read_folio_ctx ctx = {
+            .ops = &fuse_r_ops, .read_ctx = o1, .scratch = o2
+          };
+          iomap_readahead(&ctx);
+        }
+      )"),
+             absl::StrCat(kIomap, R"(
+        struct fuse_r_data { struct fuse_file *ff; };
+        struct outer_box { struct fuse_r_data *d; };
+        struct iomap_read_folio_ctx {
+          const struct fuse_r_ops *ops;
+          void *read_ctx;
+          void *scratch;
+        };
+        struct fuse_r_ops { void (*submit)(struct iomap_read_folio_ctx *); };
+        void iomap_readahead(struct iomap_read_folio_ctx *ctx) {
+          struct outer_box *o1 = ctx->read_ctx;
+          struct outer_box *o2 = ctx->scratch;
+          *o2->d = *o1->d;
+          ctx->ops->submit(ctx);
+          ctx->ops->submit(ctx);
+        }
+      )"));
+  std::string listed;
+  for (const std::string &r : got.refused) {
+    absl::StrAppend(&listed, r, "\n");
+  }
+  EXPECT_THAT(got.refused,
+              ElementsAre(AllOf(HasSubstr("fs/fuse/file.c"),
+                                HasSubstr("read_via_readahead"),
+                                HasSubstr("iomap_readahead"))))
+      << listed;
+}
+
+// Near 210-2b: the kernel's iomap_writepages callback path stays accepted.
+TEST(ReferencesTest, Near210_2b_KernelIomapWritepagesStaysAccepted) {
+  References shown = Follow(kFile, kIomap);
+  ASSERT_THAT(shown.held_in, ElementsAre("fuse_io_args.ff"));
+  EXPECT_TRUE(shown.refused.empty());
 }
 
 }  // namespace
