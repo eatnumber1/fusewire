@@ -2203,6 +2203,73 @@ INSTANTIATE_TEST_SUITE_P(
         }
       )",
                    "fs/fuse/test.c", "p1_alloc_tag_arg", "alloc_tag_restore"},
+        // 210-1a: size_mul casts tracked pointer to size_t.
+        // Node: CallExpr size_mul.
+        // Provisional: the reason words; file, function and node stay.
+        GateDefect{"Fixture210_1a_SizeMulCastsTrackedPointerToSizeT",
+                   R"(
+        struct target *p1_size_mul_arg(struct target *ff) {
+          return ({
+            const size_t n = size_mul((size_t)ff, sizeof(*ff));
+            kzalloc_noprof(n, 0);
+          });
+        }
+      )",
+                   "fs/fuse/test.c", "p1_size_mul_arg", "size_mul"},
+        // 210-1a: compound literal hides tracked pointer.
+        // Node: MemberExpr val.
+        // Provisional: the reason words; file, function and node stay.
+        GateDefect{"Fixture210_1a_CompoundLiteralHidesTrackedPointer",
+                   R"(
+        struct box *p1_compound_lit(struct target *ff) {
+          return ({
+            struct target *alias = ((struct { struct target *t; }){ .t = ff }).t;
+            (struct box *)((char *)alias - __builtin_offsetof(struct box, val));
+          });
+        }
+      )",
+                   "fs/fuse/test.c", "p1_compound_lit", "val"},
+        // 210-1a: record copy inside container_of.
+        // Node: MemberExpr val.
+        // Provisional: the reason words; file, function and node stay.
+        GateDefect{"Fixture210_1a_RecordCopyInsideContainerOf",
+                   R"(
+        struct box *p1_record_copy(struct target *ff) {
+          return ({
+            struct target copy = *ff;
+            (struct box *)((char *)ff - __builtin_offsetof(struct box, val));
+          });
+        }
+      )",
+                   "fs/fuse/test.c", "p1_record_copy", "val"},
+        // 210-1a: list subscript index casts tracked pointer.
+        // Node: MemberExpr processing.
+        // Provisional: the reason words; file, function and node stay.
+        GateDefect{"Fixture210_1a_ListSubscriptIndexCastsTrackedPointer",
+                   R"(
+        struct bucket { struct list_head processing[4]; };
+        struct target *p1_list_sub_idx(struct bucket *b, struct target *ff) {
+          return ({
+            void *__mptr = (void *)(&b->processing[(unsigned long)ff])->next;
+            (struct target *)((char *)__mptr - __builtin_offsetof(struct target, link));
+          });
+        }
+      )",
+                   "fs/fuse/test.c", "p1_list_sub_idx", "processing"},
+        // 210-1a: __error__ attribute call hidden in write_once.
+        // Node: CallExpr fuse_err_fn.
+        // Provisional: the reason words; file, function and node stay.
+        GateDefect{"Fixture210_1a_ErrorAttrCallHiddenInWriteOnce",
+                   R"(
+        static void fuse_err_fn(void) __attribute__((__error__("err"))) {}
+        void p1_err_attr_write_once(struct file *f, struct target *ff) {
+          do {
+            fuse_err_fn();
+            *(void *volatile *)&f->private_data = ff;
+          } while (0);
+        }
+      )",
+                   "fs/fuse/test.c", "p1_err_attr_write_once", "fuse_err_fn"},
         // 210-1b: fs/fuse record `struct alloc_tag` known by bare name.
         // Node: DeclStmt `static struct alloc_tag s`.
         // Provisional: the reason words; file, function and node stay.
@@ -2229,6 +2296,30 @@ INSTANTIATE_TEST_SUITE_P(
         }
       )",
                    "fs/fuse/test.c", "p1b_tracked_alloc_tag", "alloc_tag",
+                   /*file_roots=*/false, /*wpc_slot=*/false,
+                   /*tracked_alloc_tag=*/true},
+        // 210-1b: alloc_tag_save takes tracked pointer by bare name.
+        // Node: CallExpr alloc_tag_save.
+        // Provisional: the reason words; file, function and node stay.
+        GateDefect{"Fixture210_1b_AllocTagSaveTakesTrackedPointerByBareName",
+                   R"(
+        void p1b_alloc_tag_save(struct target *ff) {
+          alloc_tag_save(ff);
+        }
+      )",
+                   "fs/fuse/test.c", "p1b_alloc_tag_save", "alloc_tag_save",
+                   /*file_roots=*/false, /*wpc_slot=*/false,
+                   /*tracked_alloc_tag=*/true},
+        // 210-1b: size_mul takes tracked pointer by bare name.
+        // Node: CallExpr size_mul.
+        // Provisional: the reason words; file, function and node stay.
+        GateDefect{"Fixture210_1b_SizeMulTakesTrackedPointerByBareName",
+                   R"(
+        void p1b_size_mul(struct target *ff) {
+          size_mul(ff);
+        }
+      )",
+                   "fs/fuse/test.c", "p1b_size_mul", "size_mul",
                    /*file_roots=*/false, /*wpc_slot=*/false,
                    /*tracked_alloc_tag=*/true},
         // 210-3: prefix-matched kmalloc* launders a struct file *.
@@ -2278,7 +2369,108 @@ INSTANTIATE_TEST_SUITE_P(
           __builtin_memcpy(dst, p, sizeof(*ff));
         }
       )",
-                   "fs/fuse/test.c", "byte_copy_assign", "id"}),
+                   "fs/fuse/test.c", "byte_copy_assign", "id"},
+        // 210-3: kvzalloc takes void pointers.
+        // Node: CallExpr kvzalloc.
+        // Provisional: the reason words; file, function and node stay.
+        GateDefect{"Fixture210_3_KvzallocTakesVoidPointers",
+                   R"(
+        void *kvzalloc(void *a, void *b);
+        struct target *p3_kvz_void(void *a, void *b) { return kvzalloc(a, b); }
+      )",
+                   "fs/fuse/test.c", "p3_kvz_void", "kvzalloc",
+                   /*file_roots=*/true},
+        // 210-3: prefix-matched kmalloc* launders a void *.
+        // Node: CallExpr kmalloc_from_void.
+        // Provisional: the reason words; file, function and node stay.
+        GateDefect{"Fixture210_3_KmallocPrefixLaundersVoidPointer",
+                   R"(
+        void *kmalloc_from_void(void *p, int gfp);
+        struct target *p3_launder_void(void *p) {
+          return kmalloc_from_void(p, 1U << ___GFP_ZERO_BIT);
+        }
+      )",
+                   "fs/fuse/test.c", "p3_launder_void", "kmalloc_from_void",
+                   /*file_roots=*/true},
+        // 210-4a: array decay in a global initializer.
+        // Node: MemberExpr arr.
+        // Provisional: the reason words; file, function and node stay.
+        GateDefect{"Fixture210_4a_ArrayDecayInGlobalInit",
+                   R"(
+        struct sub_i { int x; };
+        struct has_sub_arr { struct target t; struct sub_i s; int arr[4]; };
+        static int *g_decay = ((struct has_sub_arr *)0)->arr;
+      )",
+                   "fs/fuse/test.c", "g_decay", "arr"},
+        // 210-4a: array element address in a global initializer.
+        // Node: MemberExpr arr.
+        // Provisional: the reason words; file, function and node stay.
+        GateDefect{"Fixture210_4a_ArrayElementAddressInGlobalInit",
+                   R"(
+        struct sub_i { int x; };
+        struct has_sub_arr { struct target t; struct sub_i s; int arr[4]; };
+        static int *g_elem = &((struct has_sub_arr *)0)->arr[2];
+      )",
+                   "fs/fuse/test.c", "g_elem", "arr"},
+        // 210-4a: nested field address in a global array initializer.
+        // Node: MemberExpr s.x.
+        // Provisional: the reason words; file, function and node stay.
+        GateDefect{"Fixture210_4a_NestedFieldAddressInGlobalArrayInit",
+                   R"(
+        struct sub_i { int x; };
+        struct has_sub_arr { struct target t; struct sub_i s; int arr[4]; };
+        static int *g_in_arr[2] = { 0, &((struct has_sub_arr *)0)->s.x };
+      )",
+                   "fs/fuse/test.c", "g_in_arr", "s.x"},
+        // 210-4a: array element address in a nested global initializer.
+        // Node: MemberExpr arr.
+        // Provisional: the reason words; file, function and node stay.
+        GateDefect{"Fixture210_4a_ArrayElementAddressInNestedGlobalInit",
+                   R"(
+        struct sub_i { int x; };
+        struct has_sub_arr { struct target t; struct sub_i s; int arr[4]; };
+        static struct { int *p; } g_in_nest = { .p = &((struct has_sub_arr *)0)->arr[1] };
+      )",
+                   "fs/fuse/test.c", "g_in_nest", "arr"},
+        // 210-4b: global opaque-slot array initializer skips slot checks.
+        // Node: InitListExpr `.priv = &g_x`.
+        // Provisional: the reason words; file, function and node stay.
+        GateDefect{"Fixture210_4b_GlobalOpaqueSlotArrayInitSkipped",
+                   R"(
+        static int g_x;
+        static struct wpc g_wpc_arr[1] = { { .priv = &g_x } };
+        int read_wpc(struct wpc *w) {
+          struct target *t = w->priv;
+          return t ? t->id : 0;
+        }
+      )",
+                   "fs/fuse/test.c", "g_wpc_arr", "priv", /*file_roots=*/false,
+                   /*wpc_slot=*/true},
+        // 210-4b: global opaque-slot nested initializer skips slot checks.
+        // Node: InitListExpr `.priv = &g_x`.
+        // Provisional: the reason words; file, function and node stay.
+        GateDefect{"Fixture210_4b_GlobalOpaqueSlotNestedInitSkipped",
+                   R"(
+        static int g_x;
+        static struct { struct wpc w; } g_wpc_nest = { .w = { .priv = &g_x } };
+        int read_wpc(struct wpc *w) {
+          struct target *t = w->priv;
+          return t ? t->id : 0;
+        }
+      )",
+                   "fs/fuse/test.c", "g_wpc_nest", "priv", /*file_roots=*/false,
+                   /*wpc_slot=*/true},
+        // 210-4c: `&x->f` in a void pointer array initializer.
+        // Node: InitListExpr `&ff->id`.
+        // Provisional: the reason words; file, function and node stay.
+        GateDefect{"Fixture210_4c_FieldAddressInVoidPointerArrayInit",
+                   R"(
+        void byte_copy_arr_init(struct target *ff, void *dst) {
+          void *arr[1] = { &ff->id };
+          __builtin_memcpy(dst, arr[0], sizeof(*ff));
+        }
+      )",
+                   "fs/fuse/test.c", "byte_copy_arr_init", "id"}),
     [](const ::testing::TestParamInfo<GateDefect> &param) {
       return std::string(param.param.name);
     });
