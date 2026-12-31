@@ -425,60 +425,28 @@ int fill(void) {
               "returns 0"))));
 }
 
-// A flag stored with a field of another record, or with no said check, is
-// not kept. No proof: what the analysis makes of C has no model to prove
-// against. None tried.
-TEST(RepliesTest, AFlagWithoutACompanionSaidStoreIsNotKept) {
+// dev_uring.c's fuse_uring_conn_init keeps a flag alone once a said check has
+// passed, and fuse_uring_cmd refuses when the flag is missing. No proof: what
+// the analysis makes of C has no model to prove against. None tried.
+TEST(RepliesTest, AMissingFlagKeptAloneIsARow) {
   EXPECT_THAT(
       RowsOf(R"(
-#define invalfc(fsc, fmt, ...) (raw(), -EINVAL)
-struct conn { unsigned long mode; int present; };
-struct other { int x; };
+struct conn { int io_uring; };
 extern struct conn *conn;
-extern struct other *other;
-int parse(struct fuse_entry_out *o, void *fsc) {
-  if (!o->attr.mode) return invalfc(fsc, "bad");
-  other->x = 1;
-  conn->present = 1;
+int init(struct fuse_entry_out *o) {
+  if (!o->attr.mode) return -EINVAL;
+  conn->io_uring = 1;
   return 0;
 }
-int fill(void) {
-  if (!conn->present) return -EINVAL;
+int cmd(void) {
+  if (!conn->io_uring) return -EIO;
   return 0;
 })"),
       IsOkAndHolds(ElementsAre(
-          Row("parse reply#1 if `!o->attr.mode` | then returns -EINVAL | else "
+          Row("cmd reply#1 if `!conn->io_uring` | then returns -EIO | else "
+              "returns 0"),
+          Row("init reply#1 if `!o->attr.mode` | then returns -EINVAL | else "
               "returns 0"))));
-  EXPECT_THAT(
-      RowsOf(R"(
-struct conn { unsigned long mode; int present; };
-extern struct conn *conn;
-int parse(struct fuse_entry_out *o) {
-  conn->mode = o->nodeid;
-  conn->present = 1;
-  return 0;
-}
-int fill(void) {
-  if (!conn->present) return -EINVAL;
-  return 0;
-})"),
-      IsOkAndHolds(IsEmpty()));
-  EXPECT_THAT(
-      RowsOf(R"(
-struct conn { unsigned long mode; int present; };
-extern struct conn *conn;
-int parse(struct fuse_entry_out *o) {
-  if (raw()) {
-    conn->mode = o->nodeid;
-    conn->present = 1;
-  }
-  return 0;
-}
-int fill(void) {
-  if (!conn->present) return -EINVAL;
-  return 0;
-})"),
-      IsOkAndHolds(IsEmpty()));
 }
 
 // Where both sides may do anything, what tells them apart is an error that one
@@ -766,15 +734,15 @@ int next(void) { if (node->root) return -5; return 0; }
   }
 }
 
-// What is stored whatever the daemon says, by who is run at another time too, a
-// value that says nothing of whether it was stored, and what an answer only
-// refuses to come to.
+// What is stored whatever the daemon says, by who is run at another time too,
+// and a value that says nothing of whether it was stored.
 TEST(RepliesTest, WhatIsKeptOfNoAnswerIsNotFollowed) {
   for (std::string_view keeps :
        {"conn->no_open = 1;", "if (raw()) conn->no_open = 1;",
+        "conn->id = o->nodeid; conn->no_open = 1;",
+        "if (raw()) { conn->id = o->nodeid; conn->no_open = 1; }",
         "if (o->nodeid == 3) conn->no_open = raw();",
         "if (o->nodeid == 3) note_any();", "if (o->nodeid == 3) note_later();",
-        "if (o->nodeid == 3) return -5; conn->no_open = 1;",
         "if (o->nodeid == 3) { struct conn own; own.no_open = 1; }",
         "if (o->nodeid == 3) conn->root = 0;",
         "if (PTR_ERR(full(o)) == -38) conn->no_open = 1;",

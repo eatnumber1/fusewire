@@ -618,12 +618,14 @@ releases 7.4
 7.4- fs/fuse/dev_uring.c:fuse_uring_args_to_ring reply#1 if `err == -EIO && args->opcode == FUSE_SETXATTR` | then returns -E2BIG | else goes on | for=?, FUSE_INIT, FUSE_READ, FUSE_RELEASE, FUSE_RELEASEDIR, FUSE_WRITE, fuse_dev_operations.uring_cmd, fuse_io_uring_ops.send_req
 6.18- fs/fuse/dev_uring.c:fuse_uring_cancel copy#1 out: to the ring, as `io_uring_cmd_done(cmd, -ENOTCONN, issue_flags)`
 6.18-6.18.56,6.19-7.1.13 fs/fuse/dev_uring.c:fuse_uring_cmd reply#1 if `!enable_uring && !fc->io_uring` | then returns -EOPNOTSUPP | else goes on | for=fuse_dev_operations.uring_cmd
-7.2-7.2.3 fs/fuse/dev_uring.c:fuse_uring_cmd reply#1 if `!enable_uring && !fch->io_uring` | then returns -EOPNOTSUPP | else goes on | for=fuse_dev_operations.uring_cmd
+7.2-7.2.5 fs/fuse/dev_uring.c:fuse_uring_cmd reply#1 if `!enable_uring && !fch->io_uring` | then returns -EOPNOTSUPP | else goes on | for=fuse_dev_operations.uring_cmd
 6.18.57-6.18.71 fs/fuse/dev_uring.c:fuse_uring_cmd reply#1 if `fc->aborted` | then returns -ECONNABORTED | else goes on | for=fuse_dev_operations.uring_cmd
-7.2.4- fs/fuse/dev_uring.c:fuse_uring_cmd reply#1 if `fch->abort_with_err` | then returns -ECONNABORTED | else goes on | for=fuse_dev_operations.uring_cmd
+7.2.6- fs/fuse/dev_uring.c:fuse_uring_cmd reply#1 if `fch->abort_with_err` | then returns -ECONNABORTED | else goes on | for=fuse_dev_operations.uring_cmd
 6.18.57-6.18.71 fs/fuse/dev_uring.c:fuse_uring_cmd reply#2 if `!enable_uring && !fc->io_uring` | then returns -EOPNOTSUPP | else goes on | for=fuse_dev_operations.uring_cmd
+7.2.6- fs/fuse/dev_uring.c:fuse_uring_cmd reply#2 if `!enable_uring && !fch->io_uring` | then returns -EOPNOTSUPP | else goes on | for=fuse_dev_operations.uring_cmd
 6.18-6.18.56,6.19-7.1.13 fs/fuse/dev_uring.c:fuse_uring_cmd reply#2 if `fc->aborted` | then returns -ECONNABORTED | else goes on | for=fuse_dev_operations.uring_cmd
-7.2-7.2.3 fs/fuse/dev_uring.c:fuse_uring_cmd reply#2 if `fch->abort_with_err` | then returns -ECONNABORTED | else goes on | for=fuse_dev_operations.uring_cmd
+7.2-7.2.5 fs/fuse/dev_uring.c:fuse_uring_cmd reply#2 if `fch->abort_with_err` | then returns -ECONNABORTED | else goes on | for=fuse_dev_operations.uring_cmd
+7.2.6- fs/fuse/dev_uring.c:fuse_uring_cmd reply#3 if `!fch->io_uring` | then returns -EOPNOTSUPP | else goes on | for=fuse_dev_operations.uring_cmd
 6.18.57-6.18.71 fs/fuse/dev_uring.c:fuse_uring_cmd reply#3 if `cmd_op == FUSE_IO_URING_CMD_REGISTER && !fc->io_uring` | then returns -EOPNOTSUPP | else goes on | for=fuse_dev_operations.uring_cmd
 7.3- fs/fuse/dev_uring.c:fuse_uring_cmd_index_ok reply#1 if `!bufpool_registered(queue)` | then returns 1 | else goes on | for=fuse_dev_operations.uring_cmd
 6.18.39-6.18.50,7.1.4-7.1.13 fs/fuse/dev_uring.c:fuse_uring_commit reply#1 if `copy_from_user(&req->out.h, &ent->headers->in_out, sizeof(req->out.h))` | then goes on, and fuse_uring_req_end is given -EFAULT | else goes on | for=fuse_dev_operations.uring_cmd
