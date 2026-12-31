@@ -150,6 +150,8 @@
 + 7.4 value MAX_LFS_FILESIZE | 70368744161280
 + 7.4 value O_EXCL | 1024
 - 7.4 value O_EXCL | 128
++ 7.4 value O_NONBLOCK | 128
+- 7.4 value O_NONBLOCK | 2048
 - 7.4 value PAGE_SHIFT | 12
 + 7.4 value PAGE_SHIFT | 14
 + 7.4 value PAGE_SIZE | 16384

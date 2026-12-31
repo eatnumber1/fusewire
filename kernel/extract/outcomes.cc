@@ -37,8 +37,9 @@ constexpr int64_t kLastErrno = 511;  // what fuse_dev_do_write takes for one
 
 bool IsError(int64_t value) { return value < 0 && value >= -kLastErrno; }
 
-// `e` past what keeps its value (parentheses, a cast, __builtin_expect, and
-// ERR_PTR, whose pointer is an error's number), with the signs on it.
+// `e` past what keeps its value (parentheses, a cast, __builtin_expect,
+// ERR_PTR, whose pointer is an error's number, and a comma, whose value is
+// its right side), with the signs on it.
 struct Signed {
   const Expr *absl_nonnull e;
   std::vector<clang::UnaryOperatorKind> signs = {};  // the outermost first
@@ -65,6 +66,10 @@ Signed PastSigns(const Expr *absl_nonnull e) {
     } else if (callee != nullptr &&
                absl::c_contains(kGiveTheirFirst, NameOf(callee))) {
       at.e = llvm::cast<clang::CallExpr>(at.e)->getArg(0);
+    } else if (const auto *comma = llvm::dyn_cast<clang::BinaryOperator>(at.e);
+               comma != nullptr && comma->getOpcode() == clang::BO_Comma) {
+      // C11 6.5.17p2: the value of a comma is the value of its right side.
+      at.e = comma->getRHS();
     } else {
       return at;
     }
@@ -259,6 +264,13 @@ Paths::Numbers Paths::SimpleValue(const Expr *absl_nonnull e,
 std::vector<Paths::Numbers> Paths::ValuesOf(const Expr *absl_nonnull e,
                                             const State &state) const {
   const Expr *bare = e->IgnoreParenImpCasts();
+  for (;;) {
+    const auto *comma = llvm::dyn_cast<clang::BinaryOperator>(bare);
+    if (comma == nullptr || comma->getOpcode() != clang::BO_Comma) {
+      break;
+    }
+    bare = comma->getRHS()->IgnoreParenImpCasts();
+  }
   const auto *choice = llvm::dyn_cast<clang::AbstractConditionalOperator>(bare);
   if (choice == nullptr) {
     return {SimpleValue(e, state)};
@@ -647,7 +659,8 @@ std::vector<const Expr *> Paths::DecidingAll(const Stmt *absl_nonnull s) const {
 }
 
 std::vector<Paths::Side> Paths::Around(const Stmt *absl_nonnull branch,
-                                       const Expr *absl_nonnull asks) const {
+                                       const Expr *absl_nonnull asks,
+                                       bool past) const {
   Statements own;
   own.TraverseStmt(asks);
   std::vector<Side> sides;
@@ -668,7 +681,7 @@ std::vector<Paths::Side> Paths::Around(const Stmt *absl_nonnull branch,
       std::optional<bool> holds = SideTo(*decides, *block);
       // One that a path goes round is not known there.
       if (holds.has_value() && !Reaches(&cfg_->getEntry(), *block, *decides) &&
-          !IsPast(*decides, *blocks_.at(branch))) {
+          (past || !IsPast(*decides, *blocks_.at(branch)))) {
         sides.push_back({.condition = condition, .holds = *holds});
       }
     }
