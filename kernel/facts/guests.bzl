@@ -26,6 +26,7 @@ _LIMITS = {
     "kernel_facts_fuse_replies_test": ("short", 5, 4.2, 5.7, "2026-12-26", "asan"),
     "kernel_facts_fuse_requests_test": ("moderate", 5, 18, 29.9, "2026-12-24", "plain"),
     "kernel_facts_fuse_stacked_test": ("moderate", 5, 19.4, 21.1, "2026-12-26", "plain"),
+    "kernel_facts_fuse_watch_test": ("short", 5, 4.6, 7.9, "2026-12-30", "plain"),
     "kernel_facts_fusectl_test": ("moderate", 20, 23.5, 60, "2026-12-21", "coverage"),
 }
 
