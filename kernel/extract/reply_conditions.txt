@@ -137,6 +137,7 @@ releases 7.4
 6.18-7.1.13 fs/fuse/dev_uring.c:fuse_uring_flush_bg asks `(fc->active_background < fc->max_background || !queue->active_background) && (!list_empty(&queue->fuse_req_bg_queue))`
 7.2- fs/fuse/dev_uring.c:fuse_uring_flush_bg asks `(fch->active_background < fch->max_background || !queue->active_background) && (!list_empty(&queue->fuse_req_bg_queue))`
 7.3- fs/fuse/dev_uring.c:fuse_uring_get_next_fuse_req asks `err`
+7.3- fs/fuse/dev_uring.c:fuse_uring_import_payload asks `bufpool_registered(ent->queue)`
 6.18-7.1.13 fs/fuse/dev_uring.c:fuse_uring_next_fuse_req asks `err`
 6.18- fs/fuse/dev_uring.c:fuse_uring_out_header_has_err asks `WARN_ON_ONCE(oh->unique & FUSE_INT_REQ_BIT)`
 6.18-7.1.13,7.3- fs/fuse/dev_uring.c:fuse_uring_prepare_send asks `!err`
@@ -252,17 +253,11 @@ releases 7.4
 6.18- fs/fuse/dir.c:get_create_ext asks `fc->init_security`
 6.18- fs/fuse/dir.c:iattr_to_fattr asks `!(ivalid & ATTR_MTIME_SET) && !trust_local_cmtime`, which is `!(ivalid & (1 << 8)) && !trust_local_cmtime`
 6.18- fs/fuse/dir.c:iattr_to_fattr asks `(ivalid & ATTR_CTIME) && trust_local_cmtime`, which is `(ivalid & (1 << 6)) && trust_local_cmtime`
-7.4- fs/fuse/ext_map.c:fuse_add_extent asks `!PAGE_ALIGNED(ext->offset) || !PAGE_ALIGNED(ext->length) || !PAGE_ALIGNED(ext->addr)`
-7.4- fs/fuse/ext_map.c:fuse_add_extent asks `!ext->length`
-7.4- fs/fuse/ext_map.c:fuse_add_extent asks `ext->reserved[0] || ext->reserved[1]`
-7.4- fs/fuse/ext_map.c:fuse_add_extent asks `overflows_type(ext->offset, loff_t) || check_add_overflow(ext->offset, ext->length, &end) || check_add_overflow(ext->addr, ext->length, &tmp)`
 7.4- fs/fuse/ext_map.c:fuse_ext_map_destroy asks `i < fb->nr_extents`
 7.4- fs/fuse/ext_map.c:fuse_ext_map_finish asks `ext[i].start != ext[i - 1].end || ext[i].end - ext[i].start != len`
 7.4- fs/fuse/ext_map.c:fuse_ext_map_finish asks `i < n`
 7.4- fs/fuse/ext_map.c:fuse_ext_map_finish asks `uniform`
-7.4- fs/fuse/ext_map.c:fuse_ext_map_iomap_begin asks `!fb || fb->type != FUSE_BACKING_EXTMAP`
 7.4- fs/fuse/ext_map.c:fuse_ext_map_iomap_begin asks `WARN_ON(fie->backing->type != FUSE_BACKING_DAXDEV)`
-7.4- fs/fuse/ext_map.c:fuse_ext_map_iomap_begin asks `check_mul_overflow(ncycle, ext_len, &tmp) || check_add_overflow(addr, tmp, &addr)`, which is `__must_check_overflow(__builtin_mul_overflow(ncycle, ext_len, &tmp)) || __must_check_overflow(__builtin_add_overflow(addr, tmp, &addr))`
 7.4- fs/fuse/ext_map.c:fuse_ext_map_is_dax asks `WARN_ON(fb->type != FUSE_BACKING_EXTMAP || !fb->nr_extents)`
 7.4- fs/fuse/ext_map.c:fuse_ext_map_populate asks `i < arg->num_extents`
 7.4- fs/fuse/ext_map.c:fuse_find_extent asks `fb->ext_len`
@@ -503,6 +498,7 @@ releases 7.4
 6.18- fs/fuse/inode.c:fuse_reverse_inval_inode asks `len <= 0`
 7.4- fs/fuse/inode.c:fuse_reverse_inval_inode asks `offset >= 0 && !FUSE_IS_EXTMAP_DAX(inode)`
 6.18-7.3.11 fs/fuse/inode.c:fuse_reverse_inval_inode asks `offset >= 0`
+6.18- fs/fuse/inode.c:fuse_send_destroy asks `fm->fc->conn_init`
 6.18- fs/fuse/inode.c:fuse_send_init asks `!err`
 6.18- fs/fuse/inode.c:fuse_send_init asks `err > 0`
 6.18- fs/fuse/inode.c:fuse_show_options asks `fc->default_permissions`
@@ -594,18 +590,9 @@ releases 7.4
 6.18- fs/fuse/iomode.c:fuse_file_cached_io_release asks `fi->iocachectr == 0`
 6.18- fs/fuse/iomode.c:fuse_file_io_open asks `!(ff->open_flags & FOPEN_DIRECT_IO)`, which is `!(ff->open_flags & (1 << 0))`
 7.4- fs/fuse/iomode.c:fuse_file_io_open asks `!(ff->open_flags & FOPEN_PASSTHROUGH)`, which is `!(ff->open_flags & (1 << 7))`
-7.4- fs/fuse/iomode.c:fuse_file_io_open asks `(ff->open_flags & FOPEN_DIRECT_IO) && FUSE_IS_EXTMAP_DAX(inode)`, which is `(ff->open_flags & (1 << 0)) && FUSE_IS_EXTMAP_DAX(inode)`
-6.18- fs/fuse/iomode.c:fuse_file_io_open asks `ff->open_flags & FOPEN_PASSTHROUGH`, which is `ff->open_flags & (1 << 7)`
-7.3.10-7.3.11 fs/fuse/iomode.c:fuse_file_io_open asks `fuse_inode_backing(fi) && !(ff->open_flags & FOPEN_PASSTHROUGH)`, which is `fuse_inode_backing(fi) && !(ff->open_flags & (1 << 7))`
-7.4- fs/fuse/iomode.c:fuse_file_io_open asks `fuse_inode_backing(fi)`
+6.18-7.3.9 fs/fuse/iomode.c:fuse_file_io_open asks `ff->open_flags & FOPEN_PASSTHROUGH`, which is `ff->open_flags & (1 << 7)`
 6.18- fs/fuse/iomode.c:fuse_file_io_release asks `ff->iomode`
-7.3.10- fs/fuse/iomode.c:fuse_file_passthrough_open asks `!IS_ENABLED(CONFIG_FUSE_PASSTHROUGH) || !fc->passthrough`, which is `!1 || !fc->passthrough`
 7.4- fs/fuse/iomode.c:fuse_file_passthrough_open asks `!fc->backing_id_64`
-7.4- fs/fuse/iomode.c:fuse_file_passthrough_open asks `!outarg->backing_id_64`
-7.3.10- fs/fuse/iomode.c:fuse_file_passthrough_open asks `ff->open_flags & ~FOPEN_PASSTHROUGH_MASK`, which is `ff->open_flags & ~((1 << 7) | (1 << 0) | (1 << 6) | (1 << 5))`
-7.4- fs/fuse/iomode.c:fuse_file_passthrough_open asks `outarg->backing_id != 0`
-7.4- fs/fuse/iomode.c:fuse_file_passthrough_open asks `outarg->backing_id <= 0`
-7.4- fs/fuse/iomode.c:fuse_file_passthrough_open asks `outarg->backing_id_64 != 0`
 6.18- fs/fuse/iomode.c:fuse_file_uncached_io_open asks `WARN_ON(ff->iomode != IOM_NONE)`
 6.18- fs/fuse/iomode.c:fuse_file_uncached_io_release asks `WARN_ON(ff->iomode != IOM_UNCACHED)`
 6.18- fs/fuse/iomode.c:fuse_inode_uncached_io_end asks `!fi->iocachectr`
@@ -628,9 +615,6 @@ releases 7.4
 7.2- fs/fuse/notify.c:fuse_retrieve asks `num && ap->num_folios < num_pages`
 7.2- fs/fuse/notify.c:fuse_retrieve asks `num > file_size - pos`
 7.2- fs/fuse/notify.c:fuse_retrieve asks `pos > file_size`
-7.3.10-7.3.11 fs/fuse/passthrough.c:fuse_passthrough_open asks `!fb`
-7.3.10-7.3.11 fs/fuse/passthrough.c:fuse_passthrough_open asks `backing_id <= 0`
-7.4- fs/fuse/passthrough.c:fuse_passthrough_open asks `fb->type != FUSE_BACKING_PATH`
 7.4- fs/fuse/passthrough.c:fuse_passthrough_open asks `fb->type == FUSE_BACKING_EXTMAP`
 7.2- fs/fuse/poll.c:fuse_file_poll asks `!err`
 7.2- fs/fuse/poll.c:fuse_find_polled_node asks `kh < ff->kh`

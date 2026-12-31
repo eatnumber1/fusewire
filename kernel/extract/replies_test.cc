@@ -337,6 +337,150 @@ TEST(RepliesTest, AnEndIsWhatEveryPathReturns) {
             "then returns 1 | else returns 0");
 }
 
+// From 7.3.10 fs/fuse returns fuse_EIO("..."), `#define fuse_EIO(fmt, ...)
+// (pr_notice_once(...), -EIO)`: the value of a comma is its right side, also
+// when it is nested, and when it is stored. The left is still run: a
+// fuse_make_bad there still makes the inode bad. ext_map.c's
+// fuse_ext_map_iomap_begin (v7.4): a said refusal, then a condition that is
+// not said makes the inode bad and returns fuse_EIO, then a later fuse_EIO.
+// No proof: what the analysis makes of C has no model to prove against. None
+// tried.
+TEST(RepliesTest, ARefusalAfterTheInodeIsBadIsARow) {
+  constexpr std::string_view kMacro = R"(
+#define pr_notice_once(fmt, ...) raw()
+#define fuse_EIO(fmt, ...) (pr_notice_once(fmt, ##__VA_ARGS__), -EIO)
+)";
+  struct Case {
+    std::string_view others;
+    std::string_view code;
+    std::string_view row;
+  };
+  Case cases[] = {
+      {.others = kMacro,
+       .code = "int f(struct fuse_entry_out *o) {"
+               " if (o->nodeid) return fuse_EIO(\"bad\"); return 0; }",
+       .row = "f reply#1 if `o->nodeid` | then returns -EIO | else returns 0"},
+      {.others = "",
+       .code = "int f(struct fuse_entry_out *o) {"
+               " if (o->nodeid) return (raw(), (raw(), -5)); return 0; }",
+       .row = "f reply#1 if `o->nodeid` | then returns -EIO | else returns 0"},
+      {.others = "",
+       .code = "int f(struct inode *inode, struct fuse_entry_out *o) {"
+               " if (o->nodeid) return (fuse_make_bad(inode), -5); return 0; }",
+       .row = "f reply#1 if `o->nodeid` | then returns -EIO, and the inode is "
+              "bad | else returns 0"},
+      {.others = kMacro,
+       .code = "int f(struct fuse_entry_out *o) { int err = 0;"
+               " if (o->nodeid) err = fuse_EIO(\"bad\"); return err; }",
+       .row = "f reply#1 if `o->nodeid` | then returns -EIO | else returns 0"},
+  };
+  for (const Case &one : cases) {
+    EXPECT_THAT(RowsOf(absl::StrCat(one.others, one.code)),
+                IsOkAndHolds(ElementsAre(Row(one.row))))
+        << one.code;
+  }
+  EXPECT_THAT(
+      RowsOf(R"(
+#define pr_notice_once(fmt, ...) raw()
+#define fuse_EIO(fmt, ...) (pr_notice_once(fmt, ##__VA_ARGS__), -EIO)
+int f(struct inode *inode, struct fuse_entry_out *o) {
+  if (!o->nodeid) return fuse_EIO("missing");
+  if (raw()) { fuse_make_bad(inode); return fuse_EIO("dax"); }
+  if (raw()) return fuse_EIO("overflow");
+  return 0;
+})"),
+      IsOkAndHolds(ElementsAre(
+          Row("f reply#1 if `!o->nodeid` | then returns -EIO | else returns "
+              "-EIO or 0"),
+          Row("f reply#2 if `raw()` | then returns -EIO, and the inode is bad "
+              "| else returns -EIO or 0"),
+          Row("f reply#3 if `raw()` | then returns -EIO | else returns 0"))));
+}
+
+// inode.c's fuse_fill_super: parse_param keeps a flag under a said
+// condition, and fill_super refuses when the flag is missing. The rest
+// may return anything. No proof: what the analysis makes of C has no
+// model to prove against. None tried.
+TEST(RepliesTest, AMissingMountOptionIsARow) {
+  EXPECT_THAT(
+      RowsOf(R"(
+#define invalfc(fsc, fmt, ...) (raw(), -EINVAL)
+struct conn { unsigned long mode; int present; };
+extern struct conn *conn;
+int parse(struct fuse_entry_out *o, void *fsc) {
+  if (!o->attr.mode) return invalfc(fsc, "bad");
+  conn->mode = o->nodeid;
+  conn->present = 1;
+  return 0;
+}
+int send_init(void) { return raw(); }
+int fill(void) {
+  if (!conn->present) return -EINVAL;
+  return send_init();
+})"),
+      IsOkAndHolds(ElementsAre(
+          Row("fill reply#1 if `!conn->present` | then returns -EINVAL | else "
+              "goes on"),
+          Row("parse reply#1 if `!o->attr.mode` | then returns -EINVAL | else "
+              "returns 0"))));
+}
+
+// A flag stored with a field of another record, or with no said check, is
+// not kept. No proof: what the analysis makes of C has no model to prove
+// against. None tried.
+TEST(RepliesTest, AFlagWithoutACompanionSaidStoreIsNotKept) {
+  EXPECT_THAT(
+      RowsOf(R"(
+#define invalfc(fsc, fmt, ...) (raw(), -EINVAL)
+struct conn { unsigned long mode; int present; };
+struct other { int x; };
+extern struct conn *conn;
+extern struct other *other;
+int parse(struct fuse_entry_out *o, void *fsc) {
+  if (!o->attr.mode) return invalfc(fsc, "bad");
+  other->x = 1;
+  conn->present = 1;
+  return 0;
+}
+int fill(void) {
+  if (!conn->present) return -EINVAL;
+  return 0;
+})"),
+      IsOkAndHolds(ElementsAre(
+          Row("parse reply#1 if `!o->attr.mode` | then returns -EINVAL | else "
+              "returns 0"))));
+  EXPECT_THAT(
+      RowsOf(R"(
+struct conn { unsigned long mode; int present; };
+extern struct conn *conn;
+int parse(struct fuse_entry_out *o) {
+  conn->mode = o->nodeid;
+  conn->present = 1;
+  return 0;
+}
+int fill(void) {
+  if (!conn->present) return -EINVAL;
+  return 0;
+})"),
+      IsOkAndHolds(IsEmpty()));
+  EXPECT_THAT(
+      RowsOf(R"(
+struct conn { unsigned long mode; int present; };
+extern struct conn *conn;
+int parse(struct fuse_entry_out *o) {
+  if (raw()) {
+    conn->mode = o->nodeid;
+    conn->present = 1;
+  }
+  return 0;
+}
+int fill(void) {
+  if (!conn->present) return -EINVAL;
+  return 0;
+})"),
+      IsOkAndHolds(IsEmpty()));
+}
+
 // Where both sides may do anything, what tells them apart is an error that one
 // alone returns: file.c's fuse_perform_write.
 TEST(RepliesTest, AnErrorOfOneSideIsSaid) {

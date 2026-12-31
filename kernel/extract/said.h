@@ -60,7 +60,7 @@ class Said {
   // Those of Paths::Around that are on such a value.
   std::vector<Paths::Side> Around(const clang::Stmt *absl_nonnull branch,
                                   const clang::Expr *absl_nonnull asks,
-                                  const FuseFunction &f);
+                                  const FuseFunction &f, bool past = false);
   const Paths &PathsOf(const FuseFunction &f);
 
  private:
@@ -90,6 +90,9 @@ class Said {
                        const FuseFunction &f) const;
   bool Tells(const clang::Expr *absl_nonnull condition,
              const FuseFunction &f) const;
+  // Whether a condition on what the daemon wrote decides that `s` is run,
+  // also one whose other side refuses.
+  bool UnderAll(const clang::Stmt *absl_nonnull s, const FuseFunction &f);
   bool IsForItsNumber(const clang::Stmt *absl_nonnull s, const FuseFunction &f);
   bool IsOfOneRequest(const clang::RecordDecl *absl_nonnull record) const;
   void NoteCalls(const std::vector<const clang::Stmt *> &stmts,
