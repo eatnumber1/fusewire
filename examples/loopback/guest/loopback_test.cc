@@ -7,6 +7,7 @@
 #include <fcntl.h>
 #include <linux/capability.h>
 #include <linux/falloc.h>
+#include <linux/fuse.h>
 #include <linux/stat.h>
 // The SIG* names: include-cleaner looks for them in <signal.h>, not
 // <csignal>.
@@ -20,6 +21,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bit>
 #include <cerrno>
 #include <cstddef>
@@ -27,9 +29,11 @@
 #include <ctime>
 #include <future>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -55,8 +59,10 @@
 #include "bedrock/thread.h"
 #include "bedrock/whole_file.h"
 #include "examples/loopback/source_handles.h"
+#include "fusewire/connection_end.h"
 #include "fusewire/kernel_ring.h"
 #include "fusewire/ring_threads.h"
+#include "fusewire/testonly/fuse_read_buffer.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "test/qemu/guest/daemon_mount.h"
@@ -970,6 +976,219 @@ TEST_F(LoopbackTest, ADefaultAclOverrulesTheUmask) {
   EXPECT_EQ(plain.st_mode, S_IFREG | 0640);
   ASSERT_OK_AND_ASSIGN(struct stat acl, syscalls::stat(Source("acl/file")));
   EXPECT_EQ(acl.st_mode, S_IFREG | 0666);
+}
+
+// A FUSE file system of one file, whose FLUSH answers `flush_error`. The
+// loopback serves it as a directory of the source, so a close through the
+// mount is a close of this file system. No proof is possible: the source's
+// kernel decides what close(2) returns.
+class FlushSource {
+ public:
+  static absl::StatusOr<std::unique_ptr<FlushSource>> Mount(
+      std::string mountpoint, int flush_error) {
+    RETURN_IF_ERROR(dcfs::Mkdir(mountpoint));
+    ASSIGN_OR_RETURN(FileDescriptor device,
+                     syscalls::open("/dev/fuse", O_RDWR));
+    std::string data = absl::StrCat(dcfs::FuseMountData(device),
+                                    ",default_permissions,allow_other");
+    RETURN_IF_ERROR(syscalls::mount("flush-source", mountpoint, "fuse", 0,
+                                    data.c_str()));
+    ASSIGN_OR_RETURN(
+        dcfs::FuseReadBuffer buffer,
+        dcfs::FuseReadBuffer::OfSize(sizeof(fuse_in_header) +
+                                     sizeof(fuse_write_in) +
+                                     FUSE_MIN_READ_BUFFER));
+    std::unique_ptr<FlushSource> source(
+        new FlushSource(std::move(mountpoint), std::move(device),
+                        std::move(buffer), flush_error));
+    // Asks the server, which runs by now.
+    ASSIGN_OR_RETURN(struct stat root, syscalls::stat(source->mountpoint_));
+    ASSIGN_OR_RETURN(source->abort_,
+                     fusewire::ConnectionAbort::Open(minor(root.st_dev)));
+    return source;
+  }
+
+  FlushSource(const FlushSource &) = delete;
+  FlushSource &operator=(const FlushSource &) = delete;
+  FlushSource(FlushSource &&) = delete;
+  FlushSource &operator=(FlushSource &&) = delete;
+  ~FlushSource() {
+    // Loopback keeps an O_PATH of each source node (source_nodes.h), so an
+    // umount does not end the connection. Closing the device does not either:
+    // the read that waits in Serve keeps it open.
+    stopping_ = true;
+    if (abort_.has_value()) EXPECT_THAT(abort_->Abort(), IsOk());
+    EXPECT_THAT(syscalls::umount2(mountpoint_, MNT_DETACH), IsOk());
+    serving_.join();
+  }
+
+ private:
+  static constexpr uint64_t kFileNode = 2;
+  static constexpr std::string_view kText = "kept";
+  static constexpr uint32_t kMaxWrite = 4096;
+  static constexpr blksize_t kBlksize = 4096;
+  static constexpr mode_t kDirMode = S_IFDIR | 0755;
+  static constexpr mode_t kFileMode = S_IFREG | 0644;
+  static constexpr nlink_t kDirLinks = 2;
+  static constexpr nlink_t kFileLinks = 1;
+
+  FlushSource(std::string mountpoint, FileDescriptor device,
+              dcfs::FuseReadBuffer buffer, int flush_error)
+      : mountpoint_(std::move(mountpoint)),
+        device_(std::move(device)),
+        buffer_(std::move(buffer)),
+        flush_error_(flush_error),
+        serving_([this] { Serve(); }) {}
+
+  template <typename T>
+  static T BodyAs(std::span<const char> body) {
+    std::array<char, sizeof(T)> raw = {};
+    std::ranges::copy(body.first(std::min(sizeof(T), body.size())),
+                      raw.begin());
+    return std::bit_cast<T>(raw);
+  }
+
+  static fuse_attr AttrOf(uint64_t node) {
+    fuse_attr attr = {};
+    attr.ino = node;
+    attr.nlink = node == FUSE_ROOT_ID ? kDirLinks : kFileLinks;
+    attr.mode = node == FUSE_ROOT_ID ? kDirMode : kFileMode;
+    attr.size = node == FUSE_ROOT_ID ? 0 : static_cast<off_t>(kText.size());
+    attr.blksize = kBlksize;
+    return attr;
+  }
+
+  void Serve() {
+    while (true) {
+      absl::StatusOr<std::span<const char>> message = buffer_.Read(device_);
+      if (!message.ok()) {
+        EXPECT_TRUE(stopping_) << message.status();
+        return;
+      }
+      Answer(BodyAs<fuse_in_header>(*message),
+             message->subspan(sizeof(fuse_in_header)));
+    }
+  }
+
+  void Answer(const fuse_in_header &header, std::span<const char> body) {
+    switch (header.opcode) {
+      case FUSE_INIT: {
+        fuse_init_in in = BodyAs<fuse_init_in>(body);
+        fuse_init_out out = {};
+        out.major = FUSE_KERNEL_VERSION;
+        out.minor = std::min<uint32_t>(in.minor, FUSE_KERNEL_MINOR_VERSION);
+        out.max_readahead = in.max_readahead;
+        out.max_write = kMaxWrite;
+        Reply(header, out);
+        return;
+      }
+      case FUSE_LOOKUP: {
+        std::string_view name(body.data(), body.size());
+        name = name.substr(0, name.find('\0'));
+        if (header.nodeid != FUSE_ROOT_ID || name != "file") {
+          Send(header, ENOENT, "");
+          return;
+        }
+        fuse_entry_out out = {};
+        out.nodeid = kFileNode;
+        out.generation = 1;
+        out.attr = AttrOf(kFileNode);
+        Reply(header, out);
+        return;
+      }
+      case FUSE_GETATTR: {
+        fuse_attr_out out = {};
+        out.attr = AttrOf(header.nodeid);
+        Reply(header, out);
+        return;
+      }
+      case FUSE_OPEN:
+      case FUSE_OPENDIR:
+        Reply(header, fuse_open_out{});
+        return;
+      case FUSE_READ: {
+        fuse_read_in in = BodyAs<fuse_read_in>(body);
+        std::string_view text = kText;
+        if (in.offset >= text.size()) {
+          Send(header, 0, "");
+          return;
+        }
+        text = text.substr(in.offset);
+        if (text.size() > in.size) text = text.substr(0, in.size);
+        Send(header, 0, text);
+        return;
+      }
+      case FUSE_FLUSH:
+        Send(header, flush_error_, "");
+        return;
+      case FUSE_RELEASE:
+      case FUSE_RELEASEDIR:
+      case FUSE_DESTROY:
+        Send(header, 0, "");
+        return;
+      case FUSE_FORGET:
+      case FUSE_BATCH_FORGET:
+        return;
+      default:
+        Send(header, ENOSYS, "");
+        return;
+    }
+  }
+
+  template <typename T>
+  void Reply(const fuse_in_header &header, const T &out) {
+    auto raw = std::bit_cast<std::array<char, sizeof(T)>>(out);
+    Send(header, 0, std::string_view(raw.data(), raw.size()));
+  }
+  void Send(const fuse_in_header &header, int error, std::string_view body) {
+    fuse_out_header reply = {};
+    reply.len = static_cast<uint32_t>(sizeof(reply) + body.size());
+    reply.error = -error;
+    reply.unique = header.unique;
+    auto raw = std::bit_cast<std::array<char, sizeof(reply)>>(reply);
+    std::string bytes =
+        absl::StrCat(std::string_view(raw.data(), raw.size()), body);
+    absl::StatusOr<size_t> written =
+        syscalls::write(device_, bytes.data(), bytes.size());
+    if (!written.ok() && stopping_) return;
+    EXPECT_THAT(written, IsOkAndHolds(bytes.size()));
+  }
+
+  const std::string mountpoint_;
+  const FileDescriptor device_;
+  dcfs::FuseReadBuffer buffer_;
+  const int flush_error_;
+  std::atomic<bool> stopping_{false};
+  std::optional<fusewire::ConnectionAbort> abort_;
+  std::thread serving_;
+};
+
+// A source whose FLUSH fails. Loopback's Flush closes a copy of the source's
+// descriptor, so close(2) through the mount gives that error.
+// No proof tried: the source's kernel decides what close(2) returns.
+TEST_F(LoopbackTest, ACloseGivesTheSourcesError) {
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<FlushSource> source,
+                       FlushSource::Mount(Source("fails"), EDQUOT));
+  ASSERT_OK_AND_ASSIGN(FileDescriptor file,
+                       syscalls::open(Mount("fails/file"), O_RDONLY));
+  EXPECT_EQ(bedrock::StatusToErrno(file.Close()), EDQUOT);
+}
+
+// FLUSH comes for each close(2), also while a dup still has the file
+// (fs/open.c:filp_flush, Linux v6.18). Closing the source's own descriptor
+// there would make the later read fail.
+// No proof tried: it is about what the kernel asks at each close.
+TEST_F(LoopbackTest, ADupStillReadsAfterTheFirstClose) {
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<FlushSource> source,
+                       FlushSource::Mount(Source("dups"), 0));
+  ASSERT_OK_AND_ASSIGN(FileDescriptor file,
+                       syscalls::open(Mount("dups/file"), O_RDONLY));
+  ASSERT_OK_AND_ASSIGN(FileDescriptor copy, syscalls::dup(file));
+  ASSERT_THAT(file.Close(), IsOk());
+  std::string text(std::string_view("kept").size(), '\0');
+  EXPECT_THAT(syscalls::pread(copy, text.data(), text.size(), 0),
+              IsOkAndHolds(text.size()));
+  EXPECT_EQ(text, "kept");
 }
 
 }  // namespace

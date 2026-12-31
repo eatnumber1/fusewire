@@ -154,6 +154,12 @@ class Loopback final {
                                         const dcfs::FallocateRequest &request);
   static co::Co<absl::Status> Fsync(const Header &header, SourceFile &file,
                                     const dcfs::FsyncRequest &request);
+  // Closes a copy of the source's descriptor, so that a failed close of the
+  // source reaches the program. FLUSH comes for each close(2), also while a
+  // dup, a fork or a mapping still has the file (fs/open.c:filp_flush, Linux
+  // v6.18); RELEASE closes the file's own descriptor.
+  static co::Co<absl::Status> Flush(const Header &header, SourceFile &file,
+                                    const dcfs::FlushRequest &request);
   co::Co<absl::Status> Release(const Header &header,
                                absl_nonnull std::unique_ptr<SourceFile> file,
                                const dcfs::ReleaseRequest &request);
@@ -191,8 +197,8 @@ static_assert(fusewire::ServesOnly<Loopback>(
      "Statx",    "Setattr",   "Readlink",     "Statfs",        "Syncfs",
      "Getxattr", "Listxattr", "Setxattr",     "Removexattr",   "Open",
      "Create",   "Tmpfile",   "ReadTransfer", "WriteTransfer", "CopyFileRange",
-     "Lseek",    "Fallocate", "Fsync",        "Release",       "Opendir",
-     "Readdir",  "Fsyncdir",  "Releasedir"}));
+     "Lseek",    "Fallocate", "Fsync",        "Flush",         "Release",
+     "Opendir",  "Readdir",   "Fsyncdir",     "Releasedir"}));
 
 }  // namespace loopback
 
