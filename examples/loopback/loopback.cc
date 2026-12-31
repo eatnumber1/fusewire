@@ -102,6 +102,24 @@ AttrReply AttrOf(const struct stat &st) {
   return {.attr = st, .timeout = absl::ZeroDuration()};
 }
 
+// Whether close(2) of `fd` cannot fail. Loopback leaves POSIX locks to the
+// kernel, so Flush is not needed to end them (file_system.h, HasSetlk). The
+// kernel ignores no_flush when it keeps a writeback cache
+// (fs/fuse/file.c:fuse_flush, Linux v6.18); Init does not grant that.
+// Lasting() is ext2 or ext4 (source_handles.h). Their file and directory
+// operations have no flush (fs/ext2/file.c, fs/ext2/dir.c, fs/ext4/file.c,
+// fs/ext4/dir.c, Linux v6.18 and v7.3-rc7), and close returns only that
+// error (fs/open.c:filp_flush). A fifo or a device has other operations, so
+// Open asks fstat. xfs, btrfs, tmpfs and the rest stay without no_flush.
+bool CloseCannotFail(const FileDescriptor &fd, bool local, bool directory) {
+  if (!local) return false;
+  if (directory) return true;
+  absl::StatusOr<struct stat> st = bedrock::BlockOnPurpose(
+      "fstat of a local ext2 or ext4 file reads the inode in memory",
+      [&] { return bedrock::syscalls::fstat(fd); });
+  return st.ok() && S_ISREG(st->st_mode);
+}
+
 // With a `backing_id` the kernel reads and writes the file itself.
 Opened OpenedOf(FileDescriptor fd, uint32_t flags, bool local,
                 std::optional<int32_t> backing_id) {
@@ -109,10 +127,23 @@ Opened OpenedOf(FileDescriptor fd, uint32_t flags, bool local,
   return {.file = std::move(file), .backing_id = backing_id};
 }
 
+// no_flush also skips the kernel's write of mapped pages at close
+// (fs/fuse/file.c:fuse_flush, Linux v6.18), so a file gets it only with a
+// backing id, whose pages are the source's.
+void SetNoFlush(Opened &opened, bool local, bool directory) {
+  if (!local) return;
+  opened.no_flush =
+      CloseCannotFail(opened.file->fd(), local, directory) &&
+      (directory || opened.backing_id.has_value());
+}
+
 Created CreatedOf(NewFile made, uint32_t flags, bool local) {
   std::optional<int32_t> backing_id = made.entry.node->BackingId();
-  return {.entry = std::move(made.entry),
-          .open = OpenedOf(std::move(made.file), flags, local, backing_id)};
+  Created created = {.entry = std::move(made.entry),
+                     .open = OpenedOf(std::move(made.file), flags, local,
+                                      backing_id)};
+  SetNoFlush(created.open, local, /*directory=*/false);
+  return created;
 }
 
 // Opens `path`, the /proc link of an object of ext4, whose inode is in memory
@@ -375,7 +406,10 @@ co::Co<absl::StatusOr<Opened>> Loopback::Open(
   absl::StatusOr<FileDescriptor> fd =
       co_await OpenNode(node, local, request.flags);
   if (!fd.ok()) co_return fd.status();
-  co_return OpenedOf(*std::move(fd), request.flags, local, node.BackingId());
+  Opened opened =
+      OpenedOf(*std::move(fd), request.flags, local, node.BackingId());
+  SetNoFlush(opened, local, /*directory=*/false);
+  co_return opened;
 }
 
 co::Co<absl::StatusOr<Created>> Loopback::Create(
@@ -452,6 +486,16 @@ co::Co<absl::Status> Loopback::Fsync(const Header & /*header*/,
   co_return co_await Sync(file.fd(), request.datasync);
 }
 
+co::Co<absl::Status> Loopback::Flush(const Header & /*header*/,
+                                     SourceFile &file,
+                                     const dcfs::FlushRequest & /*request*/) {
+  co_return co_await OnPool([&]() -> absl::Status {
+    absl::StatusOr<FileDescriptor> copy = bedrock::syscalls::dup(file.fd());
+    if (!copy.ok()) return copy.status();
+    return copy->Close();
+  });
+}
+
 co::Co<absl::Status> Loopback::Release(
     const Header & /*header*/, absl_nonnull std::unique_ptr<SourceFile> file,
     const dcfs::ReleaseRequest & /*request*/) {
@@ -479,7 +523,10 @@ co::Co<absl::StatusOr<Opened>> Loopback::Opendir(
   absl::StatusOr<FileDescriptor> fd =
       co_await OpenNode(node, local, request.flags);
   if (!fd.ok()) co_return fd.status();
-  co_return OpenedOf(*std::move(fd), request.flags, local, std::nullopt);
+  Opened opened =
+      OpenedOf(*std::move(fd), request.flags, local, std::nullopt);
+  SetNoFlush(opened, local, /*directory=*/true);
+  co_return opened;
 }
 
 co::Generator<fusewire::DirEntry> Loopback::Readdir(

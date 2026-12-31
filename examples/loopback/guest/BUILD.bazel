@@ -35,8 +35,11 @@ LOOPBACK = guest_filesystem(
 
 LOOPBACK_TEST_DEPS = [
     "//examples/loopback:source_handles",
+    "//fusewire:connection_end",
     "//fusewire:kernel_ring",
+    "//fusewire:linux_uapi_fuse",
     "//fusewire:ring_threads",
+    "//fusewire/testonly:fuse_read_buffer",
     "@absl//absl/base:nullability",
     "@absl//absl/cleanup",
     "@absl//absl/functional:function_ref",
