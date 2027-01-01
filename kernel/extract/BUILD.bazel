@@ -1063,6 +1063,7 @@ cc_library(
     tags = ["clang_libraries"],
     visibility = ["//visibility:private"],
     deps = [
+        ":path_runner_lib",
         ":program_lib",
         ":written_lib",
         "//third_party/clang:analysis",

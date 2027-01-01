@@ -22,12 +22,17 @@ using ::absl_testing::StatusIs;
 using ::testing::AllOf;
 using ::testing::HasSubstr;
 
-constexpr std::string_view kEnds = " | then returns -EINVAL | else goes on";
+constexpr std::string_view kEnds =
+    " | then returns -EINVAL | else goes on<END>";
 
-// A row of the write of an answer, whose text after `reply#N` is `rest`.
+// A row of the write of an answer, whose text after `reply#N` is `rest` but for
+// <END>: what it says of the functions that a request's `end` is given.
 std::string Row(std::string_view kernel, std::string_view rest) {
-  return absl::StrCat(kernel, " fs/fuse/dev.c:fuse_dev_do_write reply#", rest,
-                      "\n");
+  return absl::StrCat(
+      kernel, " fs/fuse/dev.c:fuse_dev_do_write reply#",
+      absl::StrReplaceAll(
+          rest, {{"<END>", ", and what fuse_args.end calls may refuse too"}}),
+      "\n");
 }
 
 // The condition of the answers to an INTERRUPT.
@@ -43,26 +48,28 @@ std::string OfInterrupts(std::string_view kernel) {
 
 // The rows a kernel must have beside its conditions of every answer.
 std::string KernelRows(std::string_view kernel) {
-  constexpr std::string_view kGone = " | then returns -ENOENT | else goes on";
+  constexpr std::string_view kGone =
+      " | then returns -ENOENT | else goes on<END>";
   constexpr std::string_view kOfAnswers =
       "not `!oh.unique`, not `oh.unique & FUSE_INT_REQ_BIT`, which is "
       "`oh.unique & (1ULL << 0)`";
   return absl::StrCat(
       kernel, " op  3 FUSE_GETATTR | derived=1\n", OfInterrupts(kernel),
       Row(kernel,
-          "5 if `fpq->connected` where not `!oh.unique` | then goes on "
-          "| else returns -ENOENT"),
+          "5 if `fpq->connected` where not `!oh.unique` | then goes "
+          "on<END> | else returns -ENOENT"),
       Row(kernel, absl::StrCat("6 if `!req` where not `!oh.unique`", kGone)),
       Row(kernel,
           absl::StrCat("7 if `oh.error` where ", kOfAnswers,
-                       " | then returns -EINVAL or -ENOENT or 0 or goes on "
-                       "| else goes on")),
+                       " | then returns -EINVAL or -ENOENT or 0 or goes "
+                       "on<END> | else goes on<END>")),
       Row(kernel, absl::StrCat("8 if `nbytes != sizeof(oh)` where `oh.error`, ",
                                kOfAnswers,
-                               " | then returns -EINVAL or -ENOENT | else goes "
-                               "on | for=write")),
-      Row(kernel,
-          absl::StrCat("9 if `!fpq->connected` where ", kOfAnswers, kGone)));
+                               " | then returns -EINVAL or -ENOENT<END> | "
+                               "else goes on<END> | for=write")),
+      Row(kernel, absl::StrCat("9 if `!fpq->connected` where ", kOfAnswers,
+                               " | then returns -ENOENT<END> | else goes "
+                               "on<END>")));
 }
 
 std::string Length(std::string_view kernel) {
@@ -123,14 +130,16 @@ TEST(ReplyRulesTextTest, AKernelWithoutConditionsIsAnError) {
       StatusIs(absl::StatusCode::kInvalidArgument, HasSubstr("no kernel")));
 }
 
-// A refusal by another error, or of only some answers.
+// A refusal by another error, or of only some answers; or one that says nothing
+// of the request's `end`.
 TEST(ReplyRulesTextTest, ARuleTheProofWasNotWrittenForIsAnError) {
   for (std::string_view rest :
-       {"1 if `x` | then returns -EIO | else goes on",
-        "1 if `x` | then goes on | else returns -EINVAL",
-        "1 if `x` where `y` | then returns -EINVAL | else goes on",
-        "1 if `x` where not `y` | then returns -EINVAL | else goes on",
-        "1 if `x` | then returns -EINVAL | else returns 0"}) {
+       {"1 if `x` | then returns -EIO | else goes on<END>",
+        "1 if `x` | then goes on<END> | else returns -EINVAL",
+        "1 if `x` where `y` | then returns -EINVAL | else goes on<END>",
+        "1 if `x` where not `y` | then returns -EINVAL | else goes on<END>",
+        "1 if `x` | then returns -EINVAL | else returns 0<END>",
+        "1 if `x` | then returns -EINVAL | else goes on"}) {
     EXPECT_THAT(
         ReplyRulesHeader(absl::StrCat(KernelRows("7.3"), Row("7.3", rest))),
         StatusIs(absl::StatusCode::kInvalidArgument,
@@ -149,13 +158,14 @@ TEST(ReplyRulesTextTest, AKnownRuleThatIsNotAsItWasIsAnError) {
            {"`!req` where not `!oh.unique` | then returns -ENOENT",
             "`!req` where not `!oh.unique` | then returns -EINVAL"},
            {"where `oh.error`, not", "where not"},
-           {"| then returns -EINVAL or -ENOENT or 0 or goes on | else goes on",
-            "| then goes on | else returns -EINVAL or -ENOENT or 0 or goes "
-            "on"}}) {
+           {"what fuse_args.end calls", "what fuse_args.start calls"},
+           {"| then returns -EINVAL or -ENOENT or 0 or goes on, and what "
+            "fuse_args.end calls may refuse too | else goes on,",
+            "| then goes on, and what fuse_args.end calls may refuse too | "
+            "else returns -EINVAL or -ENOENT or 0 or goes on,"}}) {
     ASSERT_THAT(known, HasSubstr(was));
     EXPECT_THAT(ReplyRulesHeader(absl::StrReplaceAll(known, {{was, is}})),
-                StatusIs(absl::StatusCode::kInvalidArgument,
-                         HasSubstr("7.3 ")))
+                StatusIs(absl::StatusCode::kInvalidArgument, HasSubstr("7.3 ")))
         << is;
   }
 }
