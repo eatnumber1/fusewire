@@ -443,6 +443,38 @@ cc_test(
     ],
 )
 
+# Of which requests a kernel sends an INTERRUPT.
+cc_library(
+    name = "interrupts_text",
+    srcs = ["interrupts_text.cc"],
+    hdrs = ["interrupts_text.h"],
+    deps = [
+        "//kernel/extract:releases_lib",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:status",
+    ],
+)
+
+cc_test(
+    name = "interrupts_text_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["interrupts_text_test.cc"],
+    deps = [
+        ":interrupts_text",
+        "//kernel/extract:releases_lib",
+        "@absl//absl/status",
+        "@absl//absl/status:status_macros",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
 cc_binary(
     name = "table_header_gen",
     testonly = True,
@@ -455,6 +487,7 @@ cc_binary(
         ":dirent_names_text",
         ":enosys_text",
         ":init_answer_text",
+        ":interrupts_text",
         ":kernels",
         ":lookups_text",
         ":reply_rules_text",
@@ -527,6 +560,14 @@ kernel_fact(
            "R3 (a ring says payload_sz with the pages that it does not copy)",
     visibility = ["//fusewire/proof:__pkg__"],
     deps = [],
+)
+
+# For the models of //formal:MCring_server.tla.
+model_fact(
+    name = "kernel_interrupts",
+    kind = "interrupts",
+    owed = "G6, I1 (when an INTERRUPT comes, and that it comes)",
+    visibility = ["//formal:__pkg__"],
 )
 
 # For //formal:kernel_holds_test.
