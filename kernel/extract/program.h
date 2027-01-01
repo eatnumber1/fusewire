@@ -111,6 +111,10 @@ class FuseProgram {
   // Whether the body of `f` says that it does no more than read what it is
   // given, or return an address that it found there.
   bool OnlyReads(const clang::FunctionDecl &f) const;
+  // The call of an allocator, one of a row, whose result is all that `f`
+  // returns, as kzalloc's is; null for none.
+  const clang::CallExpr *absl_nullable MadeIn(
+      const clang::FunctionDecl &f) const;
   // Why there is no RowOf `f`; empty where nobody can say.
   std::string WhyNoRow(const clang::FunctionDecl &f) const;
   // Whether each declaration of `f` is that of `row`, by its name, file and type.
@@ -119,6 +123,12 @@ class FuseProgram {
   // Whether `f`, which is not one of functions(), does what its name says.
   bool IsKnown(const clang::FunctionDecl &f) const {
     return !known_.has_value() || RowOf(f) != nullptr;
+  }
+  // Whether `f`, where it has the name of an allocator, is one.
+  bool Makes(const clang::FunctionDecl &f) const {
+    const KernelFunction *row = RowOf(f);
+    return !known_.has_value() ||
+           (row != nullptr && row->does == Handling::kMakes);
   }
   // Whether `f`, of fs/fuse or not, has the name of a function of the kernel's
   // headers that it is not.

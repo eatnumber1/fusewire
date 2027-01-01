@@ -3989,10 +3989,14 @@ std::optional<bool> AllocCallZeroed(const CallExpr *absl_nonnull call,
                                     const FunctionDecl *absl_nonnull callee,
                                     const FuseProgram &prog,
                                     const ASTContext &ctx) {
-  if (prog.Ours(callee) != nullptr || !prog.IsKnown(*callee) ||
+  if (prog.Ours(callee) != nullptr || !prog.Makes(*callee) ||
       !IsVoidPtrType(callee->getReturnType()) ||
       call->getNumArgs() < kAllocMinArgs) {
     return std::nullopt;
+  }
+  if (const CallExpr *made = prog.MadeIn(*callee)) {
+    call = made;
+    callee = made->getDirectCallee();
   }
   std::string_view name = NameOf(callee);
   constexpr std::array<std::string_view, 9> kZeroAllocs = {

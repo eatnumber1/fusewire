@@ -28,12 +28,15 @@ struct UnprovedFacts {
   // Functions of fs/fuse that, where they return true, leave their first
   // argument, a request, to nobody but who calls them.
   std::vector<KernelFunction> takes_alone = {};
+  // Functions outside fs/fuse that are given the address of a part of a
+  // fuse_io_priv, and change no other part (end_steady.h).
+  std::vector<KernelFunction> keeps_to_part = {};
 };
 
 // The facts of `list`, whose lines are
 //   NAME | DOES | HEADER | TYPE | what its proof must show
-// where DOES is `makes`, `reads`, `frees`, `at-most N` or `takes-alone`. An
-// error for another line.
+// where DOES is `makes`, `reads`, `frees`, `at-most N`, `takes-alone` or
+// `keeps-to-part`. An error for another line.
 absl::StatusOr<UnprovedFacts> ParseUnproved(std::string_view list);
 
 }  // namespace dcfs
