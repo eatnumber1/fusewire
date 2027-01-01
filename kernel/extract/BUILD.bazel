@@ -1396,6 +1396,23 @@ cc_test(
     ],
 )
 
+# What a claim says of a copy from the daemon and of a lookup (stand_ins.h).
+cc_library(
+    name = "stand_ins_lib",
+    srcs = ["stand_ins.cc"],
+    hdrs = ["stand_ins.h"],
+    tags = ["clang_libraries"],
+    visibility = ["//visibility:private"],
+    deps = [
+        ":program_lib",
+        "//third_party/clang:analysis",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/base:nullability",
+        "@absl//absl/container:btree",
+        "@absl//absl/strings",
+    ],
+)
+
 # The rows of a reply as claims for bedrock's prover (claims.h).
 cc_library(
     name = "claims_lib",
@@ -1407,6 +1424,7 @@ cc_library(
         ":kinds_lib",
         ":outcomes_lib",
         ":program_lib",
+        ":stand_ins_lib",
         "//third_party/clang:analysis",
         "@absl//absl/algorithm:container",
         "@absl//absl/base:nullability",
@@ -1417,6 +1435,7 @@ cc_library(
         "@absl//absl/status:status_macros",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
+        "@absl//absl/types:optional_ref",
         "@bedrock//bedrock:status",
     ],
 )
@@ -1437,6 +1456,7 @@ cc_test(
         "@absl//absl/status:status_matchers",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
         "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
