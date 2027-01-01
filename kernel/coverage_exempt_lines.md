@@ -10,3 +10,4 @@ for a whole file that no measured program links. Write a `|` in a cell as `\|`.
 | File | Text of the line | Reason |
 |---|---|---|
 | `kernel/claims/compile_main.cc` | `ASSIGN_OR_RETURN(bedrock::ProgramRun run` | It returns where fork(2) fails, which no test can have. A clang that is missing or fails is tested |
+| `kernel/claims/fuse_copy_out_args.c` | `(no coverage record)` | The kernel's clang compiles it, for proofs. No program of ours has it, so none can measure it |

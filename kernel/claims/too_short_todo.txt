@@ -1,0 +1,8 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+memory fuse_copy_out_args
+memory fuse_len_args
+memory header_of
+memory last_of
+memory sum_to
+memory too_short_if

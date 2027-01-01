@@ -1,0 +1,5 @@
+# All that the proofs about fuse_copy_out_args come to, but for the body of
+# fuse_copy_args, which none reads: same_program_test compares it.
+# shrink-only: no
+true every_claim
+trusted fuse_copy_args gives_copied

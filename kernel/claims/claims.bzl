@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-"""claimed_source: what a proof about a kernel's source reads."""
+"""claimed_source and row_spec: what a proof about a kernel's source reads."""
 
+load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("@bedrock//tools:run_program.bzl", "run_program")
 
 def claimed_source(name, bundle, source, claims):
@@ -35,4 +36,20 @@ def claimed_source(name, bundle, source, claims):
             "@llvm_release//:include",
             "@llvm_release//:lib",
         ],
+    )
+
+def row_spec(name, claim, lines):
+    """The specification `NAME.txt` of `claim`, a ROW of the claims.
+
+    Args:
+      name: the target.
+      claim: the function that is always true.
+      lines: what else the proof has, with {claim} for it.
+    """
+    write_file(
+        name = name,
+        testonly = True,
+        out = name + ".txt",
+        content = ["true " + claim] +
+                  [line.format(claim = claim) for line in lines] + [""],
     )
