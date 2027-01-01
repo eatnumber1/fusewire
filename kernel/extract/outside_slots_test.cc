@@ -24,6 +24,7 @@
 #include "kernel/extract/analysis.h"
 #include "kernel/extract/kernel_functions.h"
 #include "kernel/extract/program.h"
+#include "kernel/extract/syntax_gate.h"
 
 namespace dcfs {
 namespace {
@@ -87,6 +88,7 @@ TEST_P(OutsideSlotsTest, WhatIsGivenIsOnlyGivenBack) {
        .does = Handling::kWritesOver,
        .clause = "writes over it"},
   });
+  std::array<RootTypeSpec, 1> roots = {{{.name = "ctx"}}};
   std::unique_ptr<clang::ASTUnit> fuse =
       Parse(GetParam().fuse, "/src/fs/fuse/a.c");
   std::unique_ptr<clang::ASTUnit> iomap =
@@ -100,6 +102,7 @@ TEST_P(OutsideSlotsTest, WhatIsGivenIsOnlyGivenBack) {
       OutsideSlotRefusals(
           FuseProgram(ours, "/src", FuseProgram::kFuseFiles, kRows),
           FuseProgram(others, "/src", kIomapFiles, kRows),
+          TrackedTypes::Build(ours, roots),
           {"ctx.slot", "two.a", "two.b", "with_union.slot", "in_struct.slot"}),
       ElementsAreArray(GetParam().refused))
       << GetParam().iomap;
@@ -407,6 +410,15 @@ int never(struct ctx *c) { return anything(c->slot); }
                          "  set(c, p); set(c, &n); return 0;"
                          "}",
                 .refused = {"fs/iomap/b.c:set: fills ctx.slot:14"}},
+        Outside{.name = "FillsWithAnotherStructOfFuse",
+                .iomap = "int run(struct ctx *c, void *p) {"
+                         "  c->slot = p; return 0;"
+                         "}",
+                .refused = {"fs/iomap/b.c:run: fills ctx.slot:14"},
+                .fuse = "int run(struct ctx *c, void *p);"
+                        "int go(struct ctx *c, struct part *o) {"
+                        "  return run(c, o);"
+                        "}"},
         Outside{.name = "FillsWithWhatACallerUnknownGives",
                 .iomap = "struct ctx *now;"
                          "static int set(void *p) { now->slot = p; return 0; }"
