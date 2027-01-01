@@ -165,6 +165,9 @@ ssize_t iov_iter_extract_pages(struct iov_iter *i, struct page ***pages,
                                size_t maxsize, unsigned maxpages,
                                iov_iter_extraction_t extraction_flags,
                                size_t *offset0);
+size_t iov_iter_single_seg_count(const struct iov_iter *i);
+void iov_iter_revert(struct iov_iter *i, size_t bytes);
+struct iov_iter *ask_iterator(void);
 unsigned long ask_size(void);
 # 1 "include/linux/fs.h"
 struct file { void *private_data; };
@@ -935,7 +938,6 @@ void fuse_retrieve(struct fuse_chan *fch) {
 constexpr std::string_view kUnproved = R"(# why
 kmem_cache_alloc_noprof | makes | include/linux/slab.h | void *(struct kmem_cache *, gfp_t) | it does
 kmem_cache_free | frees | include/linux/slab.h | void (struct kmem_cache *, void *) | it does
-iov_iter_extract_pages | at-most 2 | include/linux/uio.h | ssize_t (struct iov_iter *, struct page ***, size_t, unsigned int, iov_iter_extraction_t, size_t *) | it does
 fuse_remove_pending_req | takes-alone | fs/fuse/fuse_dev_i.h | bool (struct fuse_req *) | it does
 lock_it | keeps-to-part | include/linux/spinlock.h | void (struct spinlock *) | it does
 )";
@@ -3923,9 +3925,9 @@ static inline int *spinlock_check(struct spinlock *lock) { return &lock->raw; }
 void lock_it(struct spinlock *lock);
 void other_lock(int *lock);
 # 1 "fs/fuse/file.c"
-static unsigned long frag_size(unsigned long max_size) {
+static unsigned long frag_size(struct iov_iter *ii, unsigned long max_size) {
   return ({
-    unsigned long ux = ask_size();
+    unsigned long ux = iov_iter_single_seg_count(ii);
     unsigned long uy = max_size;
     ux < uy ? ux : uy;
   });
@@ -3936,7 +3938,7 @@ static int get_pages(struct fuse_io_args *ia, struct iov_iter *ii,
   long ret = 0;
   struct page **pages = (void *)0;
   if (ask()) {
-    *nbytesp = frag_size(*nbytesp);
+    *nbytesp = frag_size(ii, *nbytesp);
     return 0;
   }
   while (nbytes < *nbytesp && ask()) {
@@ -3997,38 +3999,16 @@ void direct_IO(struct fuse_chan *fch, struct iov_iter *ii) {
 }
 void fuse_retrieve(struct fuse_chan *fch) {)";
 
-// The row is red once what it says is open is shown, or is not alone.
-TEST(EndOnceTest, SaysWhatIsOpenOn32Bits) {
-  constexpr std::string_view kNext =
-      "void fuse_retrieve(struct fuse_chan *fch) {";
-  constexpr std::string_view kFrees = "if (!io->async || nres < 0) kfree(ia);";
-  constexpr std::string_view kKvec =
-      "    *nbytesp = frag_size(*nbytesp);\n    return 0;\n";
-  auto rows = [&](std::string_view was, std::string_view is) {
-    std::string code = absl::StrReplaceAll(
-        kDirectIo, {{kFrees, "if (!io->async || nres < 0) fuse_io_free(ia);"},
-                    {"static int get_pages(",
-                     "static void fuse_io_free(struct fuse_io_args *ia) {\n"
-                     "  kfree(ia);\n}\nstatic int get_pages("}});
-    EXPECT_THAT(code, HasSubstr(was));
-    code = absl::StrReplaceAll(code, {{was, is}});
-    std::vector<std::string> prior = {
-        "k counted fs/fuse/file.c:fuse_file_put | count=fuse_file.count "
-        "| held in=-"};
-    return RowsOf(With({{kNext, code}}), prior, "k",
-                  {"-std=gnu11", "--target=mips-linux-gnu"});
-  };
-  EXPECT_THAT(rows(kKvec, kKvec),
-              ElementsAre(HasSubstr(
-                  "k end fs/fuse/file.c:fuse_io_free | OPEN on 32 bits")));
-  constexpr std::string_view kNotIt =
-      "fuse_io_free not derived: request `end`: is open on 32 bits";
-  EXPECT_THAT(rows("nres < 0", "0"), Contains(HasSubstr(kNotIt)));
-  EXPECT_THAT(rows("void direct_IO(", "void frees(struct fuse_args *args) {\n"
-                                      "  args->end(args, 0);\n"
-                                      "}\n"
-                                      "void direct_IO("),
-              Contains(HasSubstr(kNotIt)));
+// Where a size is as wide as max_read, which may say any number.
+TEST(EndOnceTest, FollowsASizeOf32Bits) {
+  std::string code =
+      With({{"void fuse_retrieve(struct fuse_chan *fch) {", kDirectIo}});
+  std::vector<std::string> prior = {
+      "k counted fs/fuse/file.c:fuse_file_put | count=fuse_file.count "
+      "| held in=-"};
+  EXPECT_THAT(RefusedIn(RowsOf(code, prior, "k",
+                               {"-std=gnu11", "--target=mips-linux-gnu"})),
+              IsEmpty());
 }
 
 // Who is given a part of a fuse_io_priv is known to change that alone.
@@ -4107,32 +4087,41 @@ INSTANTIATE_TEST_SUITE_P(
         {.name = "OfOneWithMemoryInIt",
          .was = "kzalloc_noprof(sizeof(*io), 0)",
          .is = "kmalloc_noprof(sizeof(*io), 0) /*fine*/"},
-        {.name = "AnyNumber",
+        {.name = "AnyNumberIsAskedFor",
          .was = "unsigned long nmax = max;",
-         .is = "unsigned long nmax = ask_size();"},
+         .is = "unsigned long nmax = ask_size(); /*fine*/"},
+        {.name = "APieceOfAnyLength",
+         .was = "ux = iov_iter_single_seg_count(ii);",
+         .is = "ux = ask_size();"},
         {.name = "TheGreaterOne",
-         .was = "ux < uy ? ux : uy;\n  });\n  int",
-         .is = "ux > uy ? ux : uy;\n  });\n  int"},
+         .was = "uy = max_size;\n    ux < uy ? ux : uy;",
+         .is = "uy = ask_size();\n    ux < uy ? uy : ux;"},
         {.name = "AnErrorIsAdded", .was = "if (ret < 0) break;", .is = ""},
-        {.name = "AsksForAll", .was = "*nbytesp - nbytes,", .is = "*nbytesp,"},
-        {.name = "AsksForAnyRest",
-         .was = "*nbytesp - nbytes,",
-         .is = "ask_size() - nbytes,"},
-        {.name = "AsksForTheRestOfAnother",
-         .was = "*nbytesp - nbytes,",
-         .is = "*nbytesp - max_pages,"},
         {.name = "AddsItTwice",
          .was = "nbytes += ret;",
          .is = "nbytes += ret; nbytes += ret;"},
+        {.name = "AddsACopyOfIt",
+         .was = "nbytes += ret;",
+         .is = "long same = ret; nbytes += ret; nbytes += same;"},
+        {.name = "PutsItBack",
+         .was = "nbytes += ret;",
+         .is = "nbytes += ret; iov_iter_revert(ii, ret);"},
+        {.name = "AnotherPutsItBack",
+         .was = "nbytes += ret;",
+         .is = "nbytes += ret; (void)frag_size(ii, 1);"},
+        {.name = "OfAnotherIterator",
+         .was = "nbytes += ret;",
+         .is = "nbytes += ret; ii = ask_iterator();"},
+        {.name = "OfTwoIterators",
+         .was = "ret = iov_iter_extract_pages(ii,",
+         .is = "struct iov_iter *other = ask_iterator();\n"
+               "    ret = iov_iter_extract_pages(ask() ? ii : other,"},
         {.name = "AddsAnother",
          .was = "nbytes += ret;",
          .is = "nbytes += ask_size();"},
         {.name = "TakesItAway",
          .was = "nbytes += ret;",
          .is = "nbytes -= ret;"},
-        {.name = "AsksForMoreMeanwhile",
-         .was = "if (ret < 0) break;",
-         .is = "if (ret < 0) break; *nbytesp = ask_size();"},
         {.name = "AnotherMayChangeIt",
          .was = "  *nbytesp = nbytes;",
          .is = "  *nbytesp = nbytes; look(nbytesp);"},

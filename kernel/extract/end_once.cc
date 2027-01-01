@@ -2,7 +2,6 @@
 #include "kernel/extract/end_once.h"
 
 #include <cstddef>
-#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -15,7 +14,6 @@
 #include "clang/AST/ASTContext.h"
 #include "kernel/extract/end_excused.h"
 #include "kernel/extract/end_gate.h"
-#include "kernel/extract/end_open.h"
 #include "kernel/extract/end_runner.h"
 #include "kernel/extract/end_steady.h"
 #include "kernel/extract/end_unproved.h"
@@ -77,10 +75,6 @@ std::vector<std::string> EndOnceRows(std::string_view kernel,
   gate.refusals.merge(runs.refusals);
   gate.refusals.merge(PartsGivenAway(prog, unproved.keeps_to_part));
   ExcuseSyncInit(kernel, prog, gate.refusals);
-  if (std::optional<std::string> open =
-          OpenOn32Bits(kernel, units, gate.refusals)) {
-    return {*std::move(open)};
-  }
   std::vector<std::string> rows;
   absl::btree_set<std::string> refused;
   for (const auto &[where, why] : gate.refusals) {

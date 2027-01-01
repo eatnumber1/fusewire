@@ -99,7 +99,10 @@ std::optional<bool> TruthOf(const EndValue &value, const EndState &state) {
         return false;
       }
       return std::nullopt;
-    default:
+    case Kind::kUnknown:
+    case Kind::kNatural:
+    case Kind::kTaken:
+    case Kind::kSum:
       return std::nullopt;
   }
 }
@@ -550,9 +553,6 @@ class Walk {
   static EndValue Joined(const BinaryOperator &b, const EndValue &left,
                          const EndValue &right, const EndState &state);
   EndValue Moved(const BinaryOperator &b, const EndValue &pointer) const;
-  EndValue Assigned(const BinaryOperator &b, const EndValue &right) const;
-  EndValue RestOf(const BinaryOperator &b, const EndValue &cell,
-                  const EndState &state) const;
 
   EndPlace PlaceOf(const Expr *absl_nonnull e, const EndState &state) const;
   EndPlace PlaceOfWhole(const Expr *absl_nonnull e,
@@ -626,9 +626,9 @@ class Walk {
   bool CallSplits(const CallExpr &call, const FunctionDecl &callee,
                   const std::vector<EndValue> &args, const EndState &state,
                   States &after);
-  bool CallOfAtMost(const CallExpr &call, const FunctionDecl &callee,
-                    const std::vector<EndValue> &args, const EndState &state,
-                    States &after);
+  bool CallOfIterator(const CallExpr &call, const FunctionDecl &callee,
+                      const std::vector<EndValue> &args, const EndState &state,
+                      States &after);
   bool CallOfErrors(const CallExpr &call, std::string_view name,
                     const EndValue &arg, const EndState &state, States &after);
   void AskIsError(const CallExpr &call, const EndValue &arg,
@@ -648,7 +648,7 @@ class Walk {
   // `state` where `condition` came to `taken`; whether it can.
   bool Narrow(const Expr *absl_nonnull condition, bool taken,
               EndState &state) const;
-  void NarrowLess(const BinaryOperator &b, EndState &state) const;
+  void NarrowLess(const BinaryOperator &b, bool taken, EndState &state) const;
   bool NarrowPlace(const EndPlace &place, bool taken, EndState &state) const;
   bool NarrowVariable(const VarDecl *absl_nonnull variable, bool taken,
                       EndState &state) const;
@@ -945,11 +945,12 @@ const VarDecl *absl_nullable LoadedLocal(const Expr *absl_nonnull e) {
                                                             : nullptr;
 }
 
-// `b` is `x < y` of two unsigned locals, as in the kernel's min(), and is true:
-// where y is not negative, x is not either.
-void Walk::NarrowLess(const BinaryOperator &b, EndState &state) const {
-  const VarDecl *less = LoadedLocal(b.getLHS());
-  const VarDecl *than = LoadedLocal(b.getRHS());
+// `b` is `x < y` of two unsigned locals, as in the kernel's min(), and is
+// `taken`: where the greater one is not negative, the other is not either.
+void Walk::NarrowLess(const BinaryOperator &b, bool taken,
+                      EndState &state) const {
+  const VarDecl *less = LoadedLocal(taken ? b.getLHS() : b.getRHS());
+  const VarDecl *than = LoadedLocal(taken ? b.getRHS() : b.getLHS());
   if (less == nullptr || than == nullptr ||
       !IsSizeType(less->getType(), context_) ||
       !IsSizeType(than->getType(), context_) ||
@@ -957,7 +958,8 @@ void Walk::NarrowLess(const BinaryOperator &b, EndState &state) const {
     return;
   }
   auto known = state.variables.find(than);
-  if (known != state.variables.end() && IsNatural(known->second)) {
+  if (known != state.variables.end() && IsNatural(known->second) &&
+      !IsNatural(state.variables[less])) {
     state.variables[less] = {.kind = Kind::kNatural};
   }
 }
@@ -965,8 +967,8 @@ void Walk::NarrowLess(const BinaryOperator &b, EndState &state) const {
 bool Walk::Narrow(const Expr *absl_nonnull condition, bool taken,
                   EndState &state) const {
   if (const auto *b = llvm::dyn_cast<BinaryOperator>(condition->IgnoreParens());
-      b != nullptr && b->getOpcode() == clang::BO_LT && taken) {
-    NarrowLess(*b, state);
+      b != nullptr && b->getOpcode() == clang::BO_LT) {
+    NarrowLess(*b, taken, state);
   }
   std::optional<Asked> asked = Asked{.condition = condition, .taken = taken};
   while (asked.has_value()) {
@@ -1409,39 +1411,25 @@ EndValue Walk::Moved(const BinaryOperator &b, const EndValue &pointer) const {
 
 // What `b` sets its left side to. To add to a local what is at most the rest of
 // a cell beyond it makes it no more than the cell.
-EndValue Walk::Assigned(const BinaryOperator &b, const EndValue &right) const {
+EndValue Assigned(const BinaryOperator &b, const EndValue &right,
+                  EndState &state) {
   if (!b.isCompoundAssignmentOp()) {
     return right;
   }
-  const VarDecl *variable = NamedVariable(b.getLHS());
-  return b.getOpcode() == clang::BO_AddAssign && variable != nullptr &&
-                 right.Is(Kind::kPartOfRest) && right.decl == variable
-             ? EndValue{.kind = Kind::kWithinCell, .object = right.object}
-             : EndValue{};
-}
-
-// `cell`, the value of one, less the local that `b` takes away.
-EndValue Walk::RestOf(const BinaryOperator &b, const EndValue &cell,
-                      const EndState &state) const {
-  const VarDecl *variable = LoadedLocal(b.getRHS());
-  auto value = state.variables.find(variable);
-  if (variable == nullptr || value == state.variables.end()) {
+  auto sum = state.variables.find(NamedVariable(b.getLHS()));
+  if (b.getOpcode() != clang::BO_AddAssign || sum == state.variables.end()) {
     return {};
   }
-  bool is_within = value->second.Is(Kind::kZero) ||
-                   (value->second.Is(Kind::kWithinCell) &&
-                    value->second.object == cell.object);
-  return is_within ? EndValue{.kind = Kind::kRestOfCell,
-                              .object = cell.object,
-                              .decl = variable}
-                   : EndValue{};
+  EndValue value = Added(sum->second, right);
+  ForgetTaken(state);
+  return value;
 }
 
 std::optional<EndValue> Walk::ComputeBinary(const BinaryOperator &b,
                                             EndState &state) {
   EndValue right = ValueOf(b.getRHS(), state);
   if (b.isAssignmentOp()) {
-    EndValue value = Assigned(b, right);
+    EndValue value = Assigned(b, right, state);
     if (!Store(&b, PlaceOf(b.getLHS(), state), value, state)) {
       return std::nullopt;
     }
@@ -1456,9 +1444,6 @@ std::optional<EndValue> Walk::ComputeBinary(const BinaryOperator &b,
   }
   if (b.isComparisonOp()) {
     return Compare(b, left, right, state);
-  }
-  if (b.getOpcode() == clang::BO_Sub && left.Is(Kind::kOfCell)) {
-    return RestOf(b, left, state);
   }
   if (b.getType()->isPointerType()) {
     return Moved(b, left.Is(Kind::kObject) ? left : right);
@@ -2025,7 +2010,6 @@ void Walk::Escape(const Stmt *absl_nonnull at, const EndValue &value,
     if (!each.Is(Kind::kObject) || !seen.insert(each.object).second) {
       continue;
     }
-    ForgetCell(each.object, state);
     EscapeFields(at, each, state, work);
     EndObject &object = state.At(each);
     object.others = true;
@@ -2053,6 +2037,20 @@ void Walk::EscapeFields(const Stmt *absl_nonnull at, const EndValue &value,
   }
 }
 
+// Whether `callee`, which is not of fs/fuse, is given an iterator by `call`, and
+// may give it bytes back.
+bool MayPutBack(const CallExpr &call, const FunctionDecl &callee,
+                const FuseProgram &ours) {
+  return absl::c_any_of(call.arguments(),
+                        [](const Expr *absl_nonnull arg) {
+                          const clang::RecordDecl *record =
+                              RecordOf(arg->IgnoreParenCasts()->getType());
+                          return record != nullptr &&
+                                 RecordKey(record) == "iov_iter";
+                        }) &&
+         !ours.IsDeclaredAs(callee, kTakes);
+}
+
 // ---- Calls ----
 
 void Walk::Call(const CallExpr &call, EndState state, States &after) {
@@ -2070,7 +2068,11 @@ void Walk::Call(const CallExpr &call, EndState state, States &after) {
     callee = llvm::cast<FunctionDecl>(value.decl);
   }
   if (callee != nullptr) {
-    if (const FuseFunction *f = runner_.Find(callee)) {
+    const FuseFunction *f = runner_.Find(callee);
+    if (f != nullptr || MayPutBack(call, *callee, runner_.ours())) {
+      ForgetIterators(state);
+    }
+    if (f != nullptr) {
       CallOurs(call, *f, args, std::move(state), after);
       return;
     }
@@ -2142,8 +2144,8 @@ void HoldSent(const EndState &state, const std::vector<int> &given,
 }
 
 // Whether `call` is not followed, as it is given nothing that a path knows but
-// cells. Those it may change. It is where it makes a size of one that is known
-// by a cell, as the least of two.
+// cells. Those it may change. It is where it makes a size of what an iterator
+// has, as the least of two.
 bool Walk::PassesOver(const CallExpr &call, const FuseFunction &callee,
                       const std::vector<EndValue> &args, EndState &state) {
   auto is_cell = [&](const EndValue &v) {
@@ -2155,8 +2157,10 @@ bool Walk::PassesOver(const CallExpr &call, const FuseFunction &callee,
   });
   bool is_of_size =
       IsSizeType(call.getType(), context_) &&
-      absl::c_any_of(args, [](const EndValue &v) {
-        return IsNatural(v) && Plain(v) != v;
+      absl::c_any_of(callee.stmts, [&](const Stmt *absl_nonnull s) {
+        const FunctionDecl *called = CalleeOf(s);
+        return called != nullptr &&
+               runner_.ours().IsDeclaredAs(*called, kCountsPiece);
       });
   if (!IsOfTrace(callee) &&
       (is_given || is_of_size || runner_.Touches(callee))) {
@@ -2239,9 +2243,6 @@ void Walk::AfterCall(const CallExpr &call, const EndRun &run,
     object.held = i < given.size() &&
                   before[static_cast<size_t>(given[i])].held;
     state.heap[static_cast<size_t>(numbers[i])] = std::move(object);
-  }
-  for (int object : given) {
-    ForgetCell(object, state);
   }
   if (TakesAlone(run, outcome)) {
     state.At(args[0]).sent = {};
@@ -2349,24 +2350,27 @@ void Walk::AskIsError(const CallExpr &call, const EndValue &arg,
   Keep(&call, state, result, after);
 }
 
-// A call of an UnprovedFacts::at_most that is asked for the rest of a cell.
-bool Walk::CallOfAtMost(const CallExpr &call, const FunctionDecl &callee,
-                        const std::vector<EndValue> &args,
-                        const EndState &state, States &after) {
-  const auto &facts = runner_.unproved().at_most;
-  auto fact = absl::c_find_if(facts, [&](const auto &each) {
-    return runner_.ours().IsDeclaredAs(callee, each.first);
-  });
-  if (fact == facts.end() || !args[fact->second].Is(Kind::kRestOfCell)) {
+// A call that asks an iterator for bytes, or how many it has (end_numbers.h).
+bool Walk::CallOfIterator(const CallExpr &call, const FunctionDecl &callee,
+                          const std::vector<EndValue> &args,
+                          const EndState &state, States &after) {
+  if (runner_.ours().IsDeclaredAs(callee, kCountsPiece)) {
+    Keep(&call, state, {.kind = Kind::kNatural}, after);
+    return true;
+  }
+  if (!runner_.ours().IsDeclaredAs(callee, kTakes)) {
     return false;
   }
   EndState next = state;
   for (const EndValue &arg : args) {
     Escape(&call, arg, next);
   }
-  EndValue part = args[fact->second];
-  part.kind = Kind::kPartOfRest;
-  Keep(&call, next, part, after);
+  const VarDecl *iterator = LoadedLocal(call.getArg(0));
+  bool is_known = iterator != nullptr && !body_.addressed.contains(iterator);
+  Keep(&call, next,
+       is_known ? EndValue{.kind = Kind::kTaken, .decl = iterator}
+                : EndValue{.kind = Kind::kNatural},
+       after);
   Keep(&call, std::move(next), {.kind = Kind::kNegative}, after);
   return true;
 }
@@ -2390,7 +2394,7 @@ bool Walk::CallSplits(const CallExpr &call, const FunctionDecl &callee,
     Keep(&call, state, {.kind = Kind::kNull}, after);
     return true;
   }
-  if (CallOfAtMost(call, callee, args, state, after)) {
+  if (CallOfIterator(call, callee, args, state, after)) {
     return true;
   }
   if (args.empty() ||

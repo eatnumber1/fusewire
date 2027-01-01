@@ -11,9 +11,7 @@
 
 #include "absl/algorithm/container.h"
 #include "absl/status/statusor.h"
-#include "absl/strings/numbers.h"
 #include "absl/strings/str_split.h"
-#include "absl/strings/strip.h"
 #include "bedrock/status.h"
 #include "kernel/extract/kernel_functions.h"
 
@@ -52,7 +50,6 @@ absl::StatusOr<UnprovedFacts> ParseUnproved(std::string_view list) {
                                .type = *field,
                                .does = Handling::kReads,
                                .clause = "is taken to, without a proof"};
-    unsigned argument = 0;
     if (const auto *known = absl::c_find_if(
             kDoes, [&](const auto &each) { return each.first == does; });
         known != kDoes.end()) {
@@ -62,9 +59,6 @@ absl::StatusOr<UnprovedFacts> ParseUnproved(std::string_view list) {
       facts.takes_alone.push_back(function);
     } else if (does == "keeps-to-part") {
       facts.keeps_to_part.push_back(function);
-    } else if (absl::ConsumePrefix(&does, "at-most ") &&
-               absl::SimpleAtoi(does, &argument)) {
-      facts.at_most.emplace_back(function, argument);
     } else {
       return InvalidArgumentErrorBuilder() << "what does it do: " << line;
     }

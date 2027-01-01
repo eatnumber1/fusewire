@@ -40,15 +40,11 @@ bool IsSizeType(clang::QualType type, const clang::ASTContext &context) {
 
 bool IsNatural(const EndValue &value) {
   return value.Is(Kind::kZero) || value.Is(Kind::kNatural) ||
-         value.Is(Kind::kOfCell) || value.Is(Kind::kWithinCell) ||
-         value.Is(Kind::kPartOfRest);
+         value.Is(Kind::kTaken) || value.Is(Kind::kSum);
 }
 
 EndValue Plain(const EndValue &value) {
-  if (value.Is(Kind::kRestOfCell)) {
-    return {};
-  }
-  return IsNatural(value) && !value.Is(Kind::kZero)
+  return value.Is(Kind::kTaken) || value.Is(Kind::kSum)
              ? EndValue{.kind = Kind::kNatural}
              : value;
 }
@@ -93,37 +89,32 @@ std::optional<bool> Ordered(clang::BinaryOperatorKind op, const EndValue &left,
 EndValue LoadCell(int object, const EndState &state) {
   const EndObject &cell = state.heap[static_cast<size_t>(object)];
   auto value = cell.fields.find(kValueOfCell);
-  if (cell.others || value == cell.fields.end()) {
-    return {};
-  }
-  return value->second.Is(Kind::kNatural)
-             ? EndValue{.kind = Kind::kOfCell, .object = object}
-             : value->second;
+  return cell.others || value == cell.fields.end() ? EndValue{} : value->second;
 }
 
 void StoreCell(int object, const EndValue &value, EndState &state) {
-  EndValue plain = Plain(value);
-  ForgetCell(object, state);
   state.heap[static_cast<size_t>(object)].fields[std::string(kValueOfCell)] =
-      plain;
+      Plain(value);
 }
 
-void ForgetCell(int object, EndState &state) {
-  Forget(
-      [&](const EndValue &value) {
-        return !value.Is(Kind::kObject) && !value.Is(Kind::kEnd) &&
-               value.object == object;
-      },
-      state);
+EndValue Added(const EndValue &sum, const EndValue &taken) {
+  bool is_sum = sum.Is(Kind::kZero) ||
+                (sum.Is(Kind::kSum) && sum.decl == taken.decl);
+  return is_sum && taken.Is(Kind::kTaken)
+             ? EndValue{.kind = Kind::kSum, .decl = taken.decl}
+             : EndValue{};
+}
+
+void ForgetTaken(EndState &state) {
+  Forget([](const EndValue &value) { return value.Is(Kind::kTaken); }, state);
+}
+
+void ForgetIterators(EndState &state) {
+  Forget([](const EndValue &) { return true; }, state);
 }
 
 void ForgetVariable(const clang::VarDecl &variable, EndState &state) {
-  Forget(
-      [&](const EndValue &value) {
-        return (value.Is(Kind::kRestOfCell) || value.Is(Kind::kPartOfRest)) &&
-               value.decl == &variable;
-      },
-      state);
+  Forget([&](const EndValue &value) { return value.decl == &variable; }, state);
 }
 
 }  // namespace dcfs

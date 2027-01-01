@@ -33,14 +33,12 @@ struct EndValue {
     kTable,     // the address of the global `decl`
     kFunction,  // of `decl`
     kEnd,       // what `end` of the arguments `object` is
-    // Of a number (end_numbers.h), where the value of a cell, `object`, is not
-    // negative:
-    kNatural,     // not negative, whatever the cell is
-    kNegative,    // below 0
-    kOfCell,      // the cell's value
-    kWithinCell,  // not negative, and at most that
-    kRestOfCell,  // that, less what the variable `decl` is
-    kPartOfRest,  // not negative, and at most that rest
+    // Of a number (end_numbers.h):
+    kNatural,   // not negative
+    kNegative,  // below 0
+    kTaken,     // the bytes that one call took off the iterator that the
+                // variable `decl` points to
+    kSum,       // those of some such calls, each of them once
   };
   Kind kind = Kind::kUnknown;
   int object = -1;

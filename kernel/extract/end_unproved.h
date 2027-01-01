@@ -9,7 +9,6 @@
 #include <memory>
 #include <string>
 #include <string_view>
-#include <utility>
 #include <vector>
 
 #include "absl/base/nullability.h"
@@ -23,8 +22,6 @@ struct UnprovedFacts {
   absl_nullable std::unique_ptr<const std::string> text = {};
   // Functions outside fs/fuse, and what they do with what they are given.
   std::vector<KernelFunction> functions = {};
-  // Functions that return an error, or at most their argument of that number.
-  std::vector<std::pair<KernelFunction, unsigned>> at_most = {};
   // Functions of fs/fuse that, where they return true, leave their first
   // argument, a request, to nobody but who calls them.
   std::vector<KernelFunction> takes_alone = {};
@@ -35,8 +32,7 @@ struct UnprovedFacts {
 
 // The facts of `list`, whose lines are
 //   NAME | DOES | HEADER | TYPE | what its proof must show
-// where DOES is `makes`, `reads`, `frees`, `at-most N`, `takes-alone` or
-// `keeps-to-part`. An error for another line.
+// where DOES is `makes`, `reads`, `frees`, `takes-alone` or `keeps-to-part`. An error for another line.
 absl::StatusOr<UnprovedFacts> ParseUnproved(std::string_view list);
 
 }  // namespace dcfs

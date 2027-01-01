@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #include "kernel/extract/end_steady.h"
 
+#include <iterator>
 #include <span>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include "absl/algorithm/container.h"
 #include "absl/base/nullability.h"
@@ -117,6 +119,24 @@ std::string WhyNotKept(const clang::CallExpr &call, const FuseProgram &prog,
                       callee->getType().getAsString());
 }
 
+// Whether `address` is of something in a struct of kStruct.
+bool IsInSteady(const clang::Expr *absl_nonnull address) {
+  const clang::Expr *at = AddressedBy(address);
+  while (at != nullptr) {
+    const clang::MemberExpr *member = MemberOf(at);
+    if (member == nullptr) {
+      return false;
+    }
+    if (OwnerOf(FieldOf(member)) == kStruct) {
+      return true;
+    }
+    const clang::Expr *in = member->getBase()->IgnoreParenCasts();
+    const clang::Expr *pointed = AddressedBy(in);
+    at = pointed == nullptr ? in : pointed;
+  }
+  return false;
+}
+
 // The same of who has `s`, where that is the address of a part. Who names a
 // part of it again, or what is there, writes that alone.
 std::string WhyGivenAway(const Stmt *absl_nonnull s, const Uses &uses,
@@ -144,27 +164,19 @@ std::string WhyGivenAway(const Stmt *absl_nonnull s, const Uses &uses,
 }  // namespace
 
 bool IsOfPart(const clang::Expr *absl_nonnull e, const FuseProgram &prog) {
-  e = e->IgnoreParenCasts();
-  const clang::FunctionDecl *callee = CalleeOf(e);
-  if (callee != nullptr && e->getType()->isPointerType() &&
-      prog.OnlyReads(*callee)) {
-    return absl::c_any_of(llvm::cast<clang::CallExpr>(e)->arguments(),
-                          [&](const clang::Expr *absl_nonnull each) {
-                            return IsOfPart(each, prog);
-                          });
-  }
-  const clang::Expr *at = AddressedBy(e);
-  while (at != nullptr) {
-    const clang::MemberExpr *member = MemberOf(at);
-    if (member == nullptr) {
-      return false;
-    }
-    if (OwnerOf(FieldOf(member)) == kStruct) {
+  // `e`, and what each call that only reads is given.
+  std::vector<const clang::Expr *> work = {e};
+  while (!work.empty()) {
+    const clang::Expr *each = work.back()->IgnoreParenCasts();
+    work.pop_back();
+    const clang::FunctionDecl *callee = CalleeOf(each);
+    if (callee != nullptr && each->getType()->isPointerType() &&
+        prog.OnlyReads(*callee)) {
+      absl::c_copy(llvm::cast<clang::CallExpr>(each)->arguments(),
+                   std::back_inserter(work));
+    } else if (IsInSteady(each)) {
       return true;
     }
-    const clang::Expr *in = member->getBase()->IgnoreParenCasts();
-    const clang::Expr *pointed = AddressedBy(in);
-    at = pointed == nullptr ? in : pointed;
   }
   return false;
 }
