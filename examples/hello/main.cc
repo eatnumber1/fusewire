@@ -4,13 +4,14 @@
 #include <sys/mount.h>  // IWYU pragma: keep (MS_* macros)
 
 #include <cstdlib>
+#include <span>
 #include <string>
 
 #include "absl/status/status.h"
 #include "absl/status/status_macros.h"
 #include "absl/strings/str_format.h"
 #include "bedrock/fd.h"
-#include "bedrock/span_of.h"
+#include "bedrock/init.h"
 #include "examples/hello/hello.h"
 #include "examples/serve_mount.h"
 #include "fusewire/file_system_server.h"
@@ -33,11 +34,12 @@ absl::Status Serve(const std::string &mountpoint) {
 }  // namespace
 
 int main(int argc, char *argv[]) {
-  if (argc != 2) {
+  std::span<char *> args = bedrock::Init(argc, argv);
+  if (args.size() != 2) {
     absl::FPrintF(stderr, "usage: hello MOUNTPOINT\n");
     return EXIT_FAILURE;
   }
-  if (absl::Status served = Serve(bedrock::SpanOf(argv, 2)[1]); !served.ok()) {
+  if (absl::Status served = Serve(args[1]); !served.ok()) {
     absl::FPrintF(stderr, "hello: %v\n", served);
     return EXIT_FAILURE;
   }

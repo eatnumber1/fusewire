@@ -28,7 +28,7 @@ cc_binary(
         "@absl//absl/status:statusor",
         "@absl//absl/strings:str_format",
         "@absl//absl/time",
-        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:init",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
         "@ringwork//ringwork:co",
