@@ -2652,7 +2652,8 @@ class GateRunner {
   // What was found in the body that `callee` has here, as `: ...`.
   std::string WhyNoRow(const FunctionDecl &callee) const {
     std::string why = prog_.WhyNoRow(callee);
-    return callee.getDefinition() == nullptr || why.empty()
+    return why.empty() || why == absl::StrCat(NameOf(&callee),
+                                              " has no body here")
                ? ""
                : absl::StrCat(" (", why, ")");
   }

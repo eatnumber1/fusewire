@@ -13,6 +13,7 @@
 #include "clang/AST/ASTContext.h"
 #include "kernel/extract/end_gate.h"
 #include "kernel/extract/end_runner.h"
+#include "kernel/extract/kernel_functions.h"
 #include "kernel/extract/outside_slots.h"
 #include "kernel/extract/program.h"
 #include "kernel/extract/syntax_gate.h"
@@ -41,8 +42,11 @@ std::vector<std::string> EndOnceRows(std::string_view kernel,
                                      std::string_view root,
                                      std::span<const std::string> prior_rows,
                                      std::span<clang::ASTContext *const>
-                                         callers) {
-  FuseProgram prog(units, root);
+                                         callers,
+                                     std::span<clang::ASTContext *const>
+                                         bodies) {
+  FuseProgram prog(units, root, FuseProgram::kFuseFiles, KernelFunctions(),
+                   bodies);
   FuseProgram outside(callers, root, kIomapFiles);
   TrackedTypes types = EndTypes(units);
   EndGate gate = CheckEndUses(prog, outside, types);

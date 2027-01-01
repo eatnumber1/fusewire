@@ -21,11 +21,13 @@ namespace dcfs {
 //   KERNEL end FILE:FUNC | at most once; never when it fails
 //   KERNEL end FILE:FUNC | at most once; may run when it returns an error
 // plus `not derived` rows for anything broken or unfollowed. `prior_rows`
-// supplies already-derived `counted` rows for reference-counted owners.
+// supplies already-derived `counted` rows for reference-counted owners. `bodies`
+// are units that have the body of what fs/fuse calls (read_bodies.h).
 std::vector<std::string> EndOnceRows(
     std::string_view kernel, std::span<clang::ASTContext *const> units,
     std::string_view root, std::span<const std::string> prior_rows = {},
-    std::span<clang::ASTContext *const> callers = {});
+    std::span<clang::ASTContext *const> callers = {},
+    std::span<clang::ASTContext *const> bodies = {});
 
 }  // namespace dcfs
 

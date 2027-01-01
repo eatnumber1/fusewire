@@ -769,6 +769,7 @@ cc_library(
     deps = [
         ":end_gate_lib",
         ":end_runner_lib",
+        ":kernel_functions_lib",
         ":outside_slots_lib",
         ":program_lib",
         ":syntax_gate_lib",
