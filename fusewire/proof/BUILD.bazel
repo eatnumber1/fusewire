@@ -6,8 +6,13 @@ load("@bedrock//bedrock/proof:proved_test.bzl", "planted", "proof", "proof_of_va
 load("@bedrock//bedrock/proof:rests_on.bzl", "stand_in")
 load("@bedrock//tools:style_checks.bzl", "style_findings_here")
 load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
+load("//proofs:proofs.bzl", "wrong_fact_proof_canary")
 
 package(default_testonly = True)
+
+# A row of kernel/extract/table.txt, without its releases.
+_LEN = " fs/fuse/dev.c:fuse_send_one header len is %d and the size of each " + \
+       "argument\n"
 
 cc_test(
     name = "header_refusal_test",
@@ -85,6 +90,7 @@ cc_test(
         ":zero_copy_write_named",
         "//fusewire:fuse_wire",
         "//fusewire:linux_uapi_fuse",
+        "//proofs:request_len_lib",
         "@absl//absl/status:statusor",
         "@bedrock//bedrock/proof:proved_test",
         "@bedrock//bedrock/proof:proved_test_native",
@@ -124,9 +130,31 @@ proof(
     deps = [
         "//fusewire:fuse_wire",
         "//fusewire:linux_uapi_fuse",
+        "//proofs:request_len_lib",
         "@absl//absl/status:statusor",
         "@googletest//:gtest",
     ],
+)
+
+# The proof above, of a release that counts more in the len of a request.
+wrong_fact_proof_canary(
+    name = "plant_a_release_that_counts_more",
+    fact = "request_len",
+    harness_deps = [
+        "//fusewire:fuse_wire",
+        "//fusewire:linux_uapi_fuse",
+        "@absl//absl/status:statusor",
+        "@googletest//:gtest",
+    ],
+    kind = "len",
+    plant = {
+        "6.18-" + _LEN % 40: "6.18-7.3.11" + _LEN % 40 + "7.4-" + _LEN % 48,
+    },
+    source = "zero_copy_write_test.cc",
+    strategy = "split-dfs",
+    test = "ZeroCopyWriteProof.IsDecodedIfItsSizesAgree",
+    what = "'good || !as_sent'",
+    deps = [],
 )
 
 cc_library(

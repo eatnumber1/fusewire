@@ -94,6 +94,12 @@ TEST(LookupsTextTest, AnotherTypeThanAskedIsARefusalOfTheAttributes) {
                      "61440` | forgets=queue | for=FUSE_MKDIR")),
       IsOkAndHolds(HasSubstr("DropsInvalidAnyKernel == {\n  \"FUSE_LOOKUP\",\n "
                              " \"FUSE_MKDIR\"}")));
+  // One of that type and a size that is too large it takes.
+  EXPECT_THAT(
+      ModuleWith(Row("lookup fs/fuse/dir.c:a | one; none if `(outarg.attr.mode "
+                     "^ mode) & S_IFMT`, which is `(outarg.attr.mode ^ mode) & "
+                     "61440` | forgets=queue | for=FUSE_MKDIR")),
+      IsOkAndHolds(HasSubstr("TakesInvalidAnyKernel == {\n  \"FUSE_MKDIR\"}")));
 }
 
 TEST(LookupsTextTest, OneKernelThatForgetsOtherwiseIsNotEveryKernel) {

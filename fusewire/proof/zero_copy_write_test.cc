@@ -5,12 +5,15 @@
 #include <array>
 #include <bit>
 #include <cstdint>
+#include <limits>
+#include <span>
 #include <variant>
 
 #include "absl/status/statusor.h"
 #include "bedrock/proof/proved_test.h"
 #include "fusewire/fuse_wire.h"
 #include "gtest/gtest.h"
+#include "proofs/request_len.h"
 
 namespace dcfs {
 namespace {
@@ -34,10 +37,21 @@ PROVED_TEST(ZeroCopyWriteProof, IsDecodedIfItsSizesAgree) {
   // What the kernel has put into the pages.
   uint32_t size = write.size;
   uint64_t whole = sizeof(header) + sizeof(write) + uint64_t{size};
-  // As the kernel counts it, in 32 bits.
-  header.len = static_cast<uint32_t>(whole);
-  if (Either("another size")) size = Any32("size");
+  // As one of the kernels counts it, in 32 bits.
+  uint32_t beside = kLenBesideArgumentsOfAnyKernel.front();
+  for (uint32_t other : std::span(kLenBesideArgumentsOfAnyKernel).subspan(1)) {
+    if (Either("another kernel")) beside = other;
+  }
+  header.len = beside + static_cast<uint32_t>(sizeof(write)) + size;
+  // No request has so much data that its len does not fit: it is at most
+  // max_write.
+  bool as_sent = whole <= std::numeric_limits<uint32_t>::max();
+  if (Either("another size")) {
+    size = Any32("size");
+    as_sent = false;
+  }
   if (Either("another header")) {
+    as_sent = false;
     header.len = Any32("len");
     header.opcode = Any32("opcode");
     header.total_extlen = static_cast<uint16_t>(Any32("total_extlen"));
@@ -53,6 +67,8 @@ PROVED_TEST(ZeroCopyWriteProof, IsDecodedIfItsSizesAgree) {
   const auto *request =
       decoded.ok() ? std::get_if<WriteRequest>(&decoded->body) : nullptr;
   EXPECT_EQ(request != nullptr, good);
+  // What a kernel sends is decoded.
+  EXPECT_TRUE(good || !as_sent);
   if (request == nullptr) return;
   EXPECT_EQ(decoded->header.nodeid, header.nodeid);
   EXPECT_EQ(decoded->header.unique, header.unique);

@@ -40,7 +40,13 @@ def _header(name, kind, table, architectures, out, **kwargs):
         **kwargs
     )
 
-def kernel_fact(name, kind, deps, owed = None, proved_by = None):
+def kernel_fact(
+        name,
+        kind,
+        deps,
+        owed = None,
+        proved_by = None,
+        visibility = None):
     """NAME.h and its library NAME_lib, and NAME_rests_on.txt: what it rests on.
 
     `kind` is the argument of table_header_gen. `proved_by` is the test that
@@ -51,6 +57,7 @@ def kernel_fact(name, kind, deps, owed = None, proved_by = None):
     cc_library(
         name = name + "_lib",
         hdrs = [":" + name],
+        visibility = visibility,
         deps = deps,
     )
     rests_on(
