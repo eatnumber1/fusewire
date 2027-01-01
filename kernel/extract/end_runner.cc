@@ -168,16 +168,61 @@ bool IsScalarNumber(QualType type) {
   return type->isIntegralOrEnumerationType();
 }
 
+// `value` as what the object of it is, whatever part it is the address of.
+EndValue Whole(EndValue value) {
+  if (value.Is(Kind::kObject)) {
+    value.decl = nullptr;
+  }
+  return value;
+}
+
+// The field that `value` is the address of; null where that is not known.
+const clang::FieldDecl *absl_nullable PartOf(const EndValue &value) {
+  return value.Is(Kind::kObject)
+             ? llvm::dyn_cast_or_null<clang::FieldDecl>(value.decl)
+             : nullptr;
+}
+
+// Whether an lvalue of the type `one` is all of one of the type `other`. They
+// may be of two units.
+bool IsSameType(QualType one, QualType other) {
+  return one.getCanonicalType().getUnqualifiedType().getAsString() ==
+         other.getCanonicalType().getUnqualifiedType().getAsString();
+}
+
+// Puts `to` wherever `state` has `value`.
+void Replace(const EndValue &value, const EndValue &to, EndState &state) {
+  const EndValue was = value;
+  auto replace = [&](EndValue &each) {
+    if (each == was) {
+      each = to;
+    }
+  };
+  for (auto &[variable, each] : state.variables) {
+    replace(each);
+  }
+  for (auto &[operand, each] : state.operands) {
+    replace(each);
+  }
+  for (EndObject &object : state.heap) {
+    for (auto &[name, each] : object.fields) {
+      replace(each);
+    }
+  }
+}
+
 class Runner {
  public:
   Runner(const FuseProgram &ours, const FuseProgram &outside,
          const TrackedTypes &types, const absl::btree_set<std::string> &counted,
-         int64_t finished)
+         int64_t finished,
+         const absl::flat_hash_set<const CallExpr *> &error_calls)
       : ours_(ours),
         outside_(outside),
         types_(types),
         counted_(counted),
-        finished_(finished) {
+        finished_(finished),
+        error_calls_(error_calls) {
     for (const clang::RecordDecl *record : types.all_records()) {
       std::string name = RecordKey(record);
       if (!absl::c_any_of(counted, [&](const std::string &count) {
@@ -224,6 +269,9 @@ class Runner {
   const FuseProgram &ours() const { return ours_; }
   const TrackedTypes &types() const { return types_; }
   int64_t finished() const { return finished_; }
+  bool IsErrorCall(const CallExpr &call) const {
+    return error_calls_.contains(&call);
+  }
   bool IsCount(const std::string &field) const {
     return counted_.contains(field);
   }
@@ -249,6 +297,7 @@ class Runner {
   const TrackedTypes &types_;
   const absl::btree_set<std::string> &counted_;
   int64_t finished_;
+  const absl::flat_hash_set<const CallExpr *> &error_calls_;
   absl::btree_set<std::string> kept_clean_ = {};
   std::deque<EndRun> runs_ = {};
   absl::flat_hash_map<std::string, size_t> run_of_ = {};
@@ -525,22 +574,7 @@ bool Walk::NarrowValue(EndValue value, bool taken, EndState &state) {
     state.At(value).maybe_null = false;
     return true;
   }
-  auto forget = [&](EndValue &each) {
-    if (each == value) {
-      each = {.kind = Kind::kNull};
-    }
-  };
-  for (auto &[variable, each] : state.variables) {
-    forget(each);
-  }
-  for (auto &[operand, each] : state.operands) {
-    forget(each);
-  }
-  for (EndObject &object : state.heap) {
-    for (auto &[name, each] : object.fields) {
-      forget(each);
-    }
-  }
+  Replace(value, {.kind = Kind::kNull}, state);
   return true;
 }
 
@@ -807,7 +841,8 @@ EndValue Walk::Found(QualType pointee, EndState &state) const {
     return o.last_reference && o.record == record;
   });
   return state.Add(
-      {.record = std::move(record), .stale = stale, .maybe_null = true});
+      {.record = std::move(record), .stale = stale, .maybe_null = true,
+       .maybe_error = true});
 }
 
 // `value` as one of the type `pointer`.
@@ -821,7 +856,8 @@ EndValue Walk::Named(const EndValue &value, QualType pointer,
   if (value.Is(Kind::kUnknown)) {
     return Found(pointer->getPointeeType(), state);
   }
-  if (value.Is(Kind::kObject) && state.At(value).record.empty()) {
+  if (value.Is(Kind::kObject) && PartOf(value) == nullptr &&
+      state.At(value).record.empty()) {
     state.At(value).record = RecordNameOf(pointer->getPointeeType());
   }
   return value;
@@ -845,8 +881,15 @@ std::optional<EndValue> Walk::ComputeCast(const CastExpr &cast,
     case clang::CK_NullToPointer:
       return EndValue{.kind = Kind::kNull};
     case clang::CK_BitCast:
-    case clang::CK_NoOp:
-      return Named(ValueOf(sub, state), cast.getType(), state);
+    case clang::CK_NoOp: {
+      EndValue value = ValueOf(sub, state);
+      if (const clang::FieldDecl *part = PartOf(value);
+          part != nullptr && !IsVoidPtrType(cast.getType()) &&
+          !IsSameType(part->getType(), cast.getType()->getPointeeType())) {
+        value = Whole(value);
+      }
+      return Named(value, cast.getType(), state);
+    }
     case clang::CK_IntegralToBoolean:
     case clang::CK_PointerToBoolean:
       return FromTruth(TruthOf(ValueOf(sub, state), state));
@@ -921,7 +964,7 @@ EndValue Walk::Moved(const BinaryOperator &b, const EndValue &pointer) const {
     if (const auto *cast = llvm::dyn_cast<CastExpr>(up);
         cast != nullptr &&
         CanonicalDirectContainerOf(cast, context_).has_value()) {
-      return pointer;
+      return Whole(pointer);
     }
   }
 }
@@ -978,7 +1021,7 @@ EndValue Walk::ComputeBlock(const clang::StmtExpr &e, EndState &state) {
                        ? state.variables[source]
                        : ValueOf(container->src_ptr, state);
   if (!value.Is(Kind::kUnknown)) {
-    return Named(value, e.getType(), state);
+    return Named(Whole(value), e.getType(), state);
   }
   EndValue found = Named({}, e.getType(), state);
   QualType link = container->src_ptr->getType()->getPointeeType();
@@ -988,6 +1031,7 @@ EndValue Walk::ComputeBlock(const clang::StmtExpr &e, EndState &state) {
     state.At(found).listed = true;
     state.At(found).flight = Flight::kHome;
     state.At(found).maybe_null = false;
+    state.At(found).maybe_error = false;
   }
   return found;
 }
@@ -1016,7 +1060,7 @@ EndPlace Walk::PlaceOf(const Expr *absl_nonnull e,
   }
   if (const auto *member = llvm::dyn_cast<MemberExpr>(e)) {
     EndValue base = member->isArrow()
-                        ? ValueOf(member->getBase(), state)
+                        ? Whole(ValueOf(member->getBase(), state))
                         : PlaceOf(member->getBase(), state).base;
     return {.kind = EndPlace::Kind::kField,
             .base = base,
@@ -1024,12 +1068,16 @@ EndPlace Walk::PlaceOf(const Expr *absl_nonnull e,
   }
   if (const auto *u = llvm::dyn_cast<UnaryOperator>(e);
       u != nullptr && u->getOpcode() == clang::UO_Deref) {
-    return {.kind = EndPlace::Kind::kWhole,
-            .base = ValueOf(u->getSubExpr(), state)};
+    EndValue to = ValueOf(u->getSubExpr(), state);
+    const clang::FieldDecl *part = PartOf(to);
+    bool is_part = part != nullptr && IsSameType(part->getType(), e->getType());
+    return {.kind = is_part ? EndPlace::Kind::kField : EndPlace::Kind::kWhole,
+            .base = Whole(to),
+            .field = is_part ? part : nullptr};
   }
   if (const auto *element = llvm::dyn_cast<clang::ArraySubscriptExpr>(e)) {
     // Of the object, but which part is not known.
-    return {.base = ValueOf(element->getBase(), state)};
+    return {.base = Whole(ValueOf(element->getBase(), state))};
   }
   return {};
 }
@@ -1046,7 +1094,13 @@ EndValue Walk::AddressOf(const Expr *absl_nonnull e,
       return {.kind = Kind::kTable, .decl = variable->getCanonicalDecl()};
     }
   }
-  EndValue base = PlaceOf(e, state).base;
+  EndPlace place = PlaceOf(e, state);
+  EndValue base = place.base;
+  if (const clang::FieldDecl *field = place.field;
+      field != nullptr && base.Is(Kind::kObject) && !field->isBitField() &&
+      field->getType()->isScalarType()) {
+    base.decl = field;
+  }
   if (base.Is(Kind::kTable)) {
     runner_.AddRoot(base.decl);  // a part of it goes somewhere
     return {};
@@ -1103,7 +1157,7 @@ EndValue Walk::LoadField(const EndPlace &place, QualType type,
   }
   EndValue found;
   if (IsVoidPtrType(type)) {
-    found = state.Add({.maybe_null = true});
+    found = state.Add({.maybe_null = true, .maybe_error = true});
   } else {
     found = Named({}, type, state);
   }
@@ -1362,7 +1416,7 @@ void Walk::Call(const CallExpr &call, EndState state, States &after) {
 }
 
 void Walk::CallEnd(const CallExpr &call, EndState state, States &after) {
-  EndValue end = ValueOf(call.getCallee()->IgnoreParenImpCasts(), state);
+  EndValue end = ValueOf(call.getCallee(), state);
   EndObject *request = nullptr;
   for (EndObject &object : state.heap) {
     auto it = object.fields.find(kArgsOfRequest);
@@ -1521,6 +1575,20 @@ bool Walk::CallOfErrors(const CallExpr &call, std::string_view name,
     return true;
   }
   if (name == "IS_ERR" || name == "PTR_ERR" || name == "PTR_ERR_OR_ZERO") {
+    if (runner_.IsErrorCall(call) && !args[0].Is(Kind::kError) &&
+        !args[0].Is(Kind::kNull)) {
+      Refuse(&call, "PTR_ERR may give a tracked object on");
+    }
+    if (name != "PTR_ERR" && args[0].Is(Kind::kObject) &&
+        state.heap[static_cast<size_t>(args[0].object)].maybe_error) {
+      EndState error = state;
+      Replace(args[0], {.kind = Kind::kError}, error);
+      Keep(&call, std::move(error), Number(true), after);
+      EndState object = state;
+      object.At(args[0]).maybe_error = false;
+      Keep(&call, std::move(object), Number(false), after);
+      return true;
+    }
     EndValue result;
     if (args[0].Is(Kind::kError)) {
       result = Number(true);
@@ -1973,8 +2041,9 @@ EndRuns Runner::Run() {
 
 EndRuns RunEnds(const FuseProgram &ours, const FuseProgram &outside,
                 const TrackedTypes &types,
-                const absl::btree_set<std::string> &counted, int64_t finished) {
-  return Runner(ours, outside, types, counted, finished).Run();
+                const absl::btree_set<std::string> &counted, int64_t finished,
+                const absl::flat_hash_set<const CallExpr *> &error_calls) {
+  return Runner(ours, outside, types, counted, finished, error_calls).Run();
 }
 
 }  // namespace dcfs

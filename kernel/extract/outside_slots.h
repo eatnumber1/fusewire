@@ -30,7 +30,7 @@ inline constexpr std::array<std::string_view, 2> kIomapFiles = {
 // as it was: `FILE:FUNC: WHY`. `outside` are the functions of fs/iomap.
 absl::btree_set<std::string> OutsideSlotRefusals(
     const FuseProgram &ours, const FuseProgram &outside,
-    const absl::flat_hash_set<std::string> &filled);
+    const TrackedTypes &types, const absl::flat_hash_set<std::string> &filled);
 
 // RunSyntaxGate with `config`, to which it adds the functions of fs/iomap and
 // the slots that they fill; and OutsideSlotRefusals of what is stored in those.

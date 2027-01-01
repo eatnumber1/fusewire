@@ -26,7 +26,8 @@ struct EndValue {
     kError,     // of a pointer: an error, or null; no object
     kZero,      // of a number
     kNonZero,
-    kObject,    // `object` of the state's heap, or an address in it
+    kObject,    // `object` of the state's heap, or an address in it: where
+                // `decl` is a field, that of this field, which is no struct
     kTable,     // the address of the global `decl`
     kFunction,  // of `decl`
     kEnd,       // what `end` of the arguments `object` is
@@ -66,6 +67,7 @@ struct EndObject {
   bool stale = false;  // another name of it may have had the last reference
   bool zeroed = false;  // what is not in `fields` is null
   bool maybe_null = false;
+  bool maybe_error = false;  // what IS_ERR says of it is not known
   bool freed = false;
   // Of a fuse_req.
   bool finished = false;  // this path set FR_FINISHED

@@ -791,6 +791,7 @@ cc_test(
         ":kernel_functions_lib",
         ":outside_slots_lib",
         ":program_lib",
+        ":syntax_gate_lib",
         "//third_party/clang:analysis",
         "//third_party/clang:tooling",
         "@absl//absl/base:nullability",

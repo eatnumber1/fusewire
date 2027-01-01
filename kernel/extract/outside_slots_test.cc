@@ -24,6 +24,7 @@
 #include "kernel/extract/analysis.h"
 #include "kernel/extract/kernel_functions.h"
 #include "kernel/extract/program.h"
+#include "kernel/extract/syntax_gate.h"
 
 namespace dcfs {
 namespace {
@@ -87,6 +88,7 @@ TEST_P(OutsideSlotsTest, WhatIsGivenIsOnlyGivenBack) {
        .does = Handling::kWritesOver,
        .clause = "writes over it"},
   });
+  const std::array<RootTypeSpec, 1> roots = {{{.name = "ctx"}}};
   std::unique_ptr<clang::ASTUnit> fuse =
       Parse(GetParam().fuse, "/src/fs/fuse/a.c");
   std::unique_ptr<clang::ASTUnit> iomap =
@@ -100,6 +102,7 @@ TEST_P(OutsideSlotsTest, WhatIsGivenIsOnlyGivenBack) {
       OutsideSlotRefusals(
           FuseProgram(ours, "/src", FuseProgram::kFuseFiles, kRows),
           FuseProgram(others, "/src", kIomapFiles, kRows),
+          TrackedTypes::Build(ours, roots),
           {"ctx.slot", "two.a", "two.b", "with_union.slot", "in_struct.slot"}),
       ElementsAreArray(GetParam().refused))
       << GetParam().iomap;

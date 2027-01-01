@@ -332,9 +332,12 @@ SyntaxGateConfig EndGateConfig(const FuseProgram &prog,
                           {"copy_from_user", {.at = 0, .size = 2}},
                           {"copy_to_user", {.at = 1, .size = 2}}};
   cfg.macros_that_read = {"TRACE_EVENT"};
+  cfg.calls_followed = {std::string(kArgsEnd)};
+  cfg.errors_followed = true;
   cfg.allow_cb_void_params = true;
   cfg.allow_zero_memset_roots =
       (uint32_t{1} << kEndArgsBit) | (uint32_t{1} << kEndRequestBit);
+  cfg.allow_zero_memset_of_parts = true;
   cfg.allow_printk_roots = uint32_t{1} << kEndRequestBit;
   cfg.allow_typed_field_addr_ext_calls = true;
   cfg.allow_checked_stmt_expr = true;
@@ -373,6 +376,7 @@ EndGate CheckEndUses(const FuseProgram &prog, const FuseProgram &outside,
   };
   cfg.check_domain_stmt = check;
   SyntaxGateResult gate = RunGateWithOutside(prog, outside, types, cfg);
+  out.error_calls = std::move(gate.error_calls);
   for (const std::string &refusal : gate.refusals) {
     size_t colon = refusal.find(": ");
     out.refusals.insert({refusal.substr(0, colon), refusal.substr(colon + 2)});
