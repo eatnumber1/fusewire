@@ -510,6 +510,40 @@ cc_test(
     ],
 )
 
+# Which rows each fact reads, and what it says of their gaps.
+cc_library(
+    name = "fact_gaps",
+    testonly = True,
+    srcs = ["fact_gaps.cc"],
+    hdrs = ["fact_gaps.h"],
+    deps = [
+        "//kernel/extract:releases_lib",
+        "//kernel/extract:row_gaps_lib",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/base:no_destructor",
+        "@absl//absl/status:status_macros",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:status",
+    ],
+)
+
+cc_test(
+    name = "fact_gaps_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["fact_gaps_test.cc"],
+    deps = [
+        ":fact_gaps",
+        "//kernel/extract:releases_lib",
+        "//kernel/extract:row_gaps_lib",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
 cc_binary(
     name = "table_header_gen",
     testonly = True,
@@ -521,6 +555,7 @@ cc_binary(
     deps = [
         ":dirent_names_text",
         ":enosys_text",
+        ":fact_gaps",
         ":init_answer_text",
         ":interrupts_text",
         ":kernels",
@@ -544,56 +579,100 @@ cc_binary(
     ],
 )
 
-# The gaps of the extractor are by their ids in its ledger.
+# What a fact rests on that nothing shows (`owed`), by the ids of the
+# extractor's ledger: a G is a gap of the rows (kernel/extract/row_gaps.txt).
 kernel_fact(
     name = "row_shapes",
     kind = "shapes",
-    owed = "G9 (nobody changes a request while the daemon reads it), " +
-           "G12 (one configuration of x86-64), " +
-           "G16 (only INIT sets a connection's bit), " +
-           "R3 (which requests of a ring have no copy of their pages)",
+    not_owed = {
+        "G6": "when an INTERRUPT comes is not in its shape",
+        "G29": "what is not sent has no shape",
+    },
+    owed = {
+        "G9": "nobody changes a request while the daemon reads it",
+        "G11": "how many a BATCH_FORGET says that it has",
+        "G12": "one configuration of x86-64",
+        "G16": "only INIT sets a connection's bit",
+        "G17": "a NOTIFY_REPLY has the pages that it counts",
+        "G18": "no other module calls the exported senders",
+        "G20": "of 11 opcodes no kernel was seen to send one",
+        "G23": "a later kernel that does otherwise is noticed",
+        "R3": "which requests of a ring have no copy of their pages",
+    },
     deps = ["//fusewire:decoder_reference_lib"],
 )
 
 kernel_fact(
     name = "reply_rules",
     kind = "rules",
-    owed = "G5 (what code outside fs/fuse refuses), G15 (a row says what its " +
-           "function returns, not what the write does)",
+    not_owed = {
+        "G14": "each row of fuse_dev_do_write names who calls it",
+    },
+    owed = {
+        "G4": "the conditions of reply_conditions.txt refuse nothing",
+        "G5": "what code outside fs/fuse refuses",
+        "G12": "one configuration of x86-64",
+        "G15": "a row says what its function returns, not what the write does",
+        "G23": "a later kernel that does otherwise is noticed",
+    },
     deps = ["//fusewire:linux_uapi_fuse"],
 )
 
 kernel_fact(
     name = "after_enosys",
     kind = "enosys",
-    owed = "G16 (nobody outside fs/fuse sets a connection's bit), " +
-           "G23 (a field that a helper sets, and a request whose opcode is a " +
-           "variable, have no row)",
+    not_owed = {},
+    owed = {
+        "G12": "one configuration of x86-64",
+        "G16": "nobody outside fs/fuse sets a connection's bit",
+        "G23": "a field that a helper sets, and a request whose opcode is a " +
+               "variable, have no row",
+    },
     deps = ["//fusewire:linux_uapi_fuse"],
 )
 
 kernel_fact(
     name = "init_answer",
     kind = "init",
-    owed = "B3 (DAX is off in every kernel that was read: map_alignment), " +
-           "S4 (what a limit then does to requests), " +
-           "G16 (nobody outside fs/fuse sets a connection's bit)",
+    not_owed = {},
+    owed = {
+        "B3": "DAX is off in every kernel that was read: map_alignment",
+        "G4": "the conditions of reply_conditions.txt refuse nothing",
+        "G12": "one configuration of x86-64",
+        "G16": "nobody outside fs/fuse sets a connection's bit",
+        "G23": "a later kernel that does otherwise is noticed",
+        "S4": "what a limit then does to requests",
+    },
     deps = ["//fusewire:linux_uapi_fuse"],
 )
 
 kernel_fact(
     name = "dirent_names",
     kind = "names",
-    owed = "G5 (what code outside fs/fuse refuses), G15 (a row says what its " +
-           "function returns, not what readdir(2) does)",
+    not_owed = {
+        "G14": "each row of parse_dirfile and parse_dirplusfile names who " +
+               "calls it",
+    },
+    owed = {
+        "G4": "the conditions of reply_conditions.txt refuse nothing",
+        "G5": "what code outside fs/fuse refuses",
+        "G12": "one configuration of x86-64",
+        "G15": "a row says what its function returns, not what readdir(2) does",
+        "G23": "a later kernel that does otherwise is noticed",
+    },
     deps = ["@absl//absl/strings"],
 )
 
 kernel_fact(
     name = "request_len",
     kind = "len",
-    owed = "G12 (one configuration of x86-64), " +
-           "R3 (a ring says payload_sz with the pages that it does not copy)",
+    not_owed = {},
+    owed = {
+        "G9": "the header does not change while the server reads it",
+        "G12": "one configuration of x86-64",
+        "G23": "a later kernel that does otherwise is noticed",
+        "R3": "a ring says payload_sz with the pages that it does not copy",
+    },
     visibility = ["//fusewire/proof:__pkg__"],
     deps = [],
 )
@@ -602,9 +681,16 @@ kernel_fact(
 kernel_fact(
     name = "zero_fields",
     kind = "zeros",
-    owed = "G9 (the field does not change while the server reads it), " +
-           "G12 (one configuration of x86-64), " +
-           "G25 (the memory of kzalloc is new and all 0)",
+    not_owed = {
+        "G24": "a row that says 0 is of every request with the struct, and a " +
+               "struct without rows is not in the fact",
+    },
+    owed = {
+        "G9": "the field does not change while the server reads it",
+        "G12": "one configuration of x86-64",
+        "G23": "a later kernel that does otherwise is noticed",
+        "G25": "the memory of kzalloc is new and all 0",
+    },
     deps = ["//fusewire:linux_uapi_fuse"],
 )
 
@@ -612,7 +698,13 @@ kernel_fact(
 model_fact(
     name = "kernel_interrupts",
     kind = "interrupts",
-    owed = "G6, I1 (when an INTERRUPT comes, and that it comes)",
+    not_owed = {},
+    owed = {
+        "G6": "an INTERRUPT comes only for a request that is not answered yet",
+        "G12": "one configuration of x86-64",
+        "G23": "a later kernel that does otherwise is noticed",
+        "I1": "when an INTERRUPT comes, and that it comes",
+    },
     visibility = ["//formal:__pkg__"],
 )
 
@@ -620,9 +712,17 @@ model_fact(
 model_fact(
     name = "kernel_lookups",
     kind = "lookups",
-    owed = "O1 (each lookup that is counted comes back once, over all " +
-           "functions), O2 (when an inode is let go of, and SB_ACTIVE at an " +
-           "unmount), O9 (no FORGET while a request names the node)",
+    not_owed = {},
+    owed = {
+        "G4": "the conditions of reply_conditions.txt refuse nothing",
+        "G11": "a FORGET gives back what was counted",
+        "G12": "one configuration of x86-64",
+        "G16": "a bit of the connection that no function sets is 0",
+        "G23": "a later kernel that does otherwise is noticed",
+        "O1": "each lookup that is counted comes back once, over all functions",
+        "O2": "when an inode is let go of, and SB_ACTIVE at an unmount",
+        "O9": "no FORGET while a request names the node",
+    },
     visibility = ["//formal:__pkg__"],
 )
 

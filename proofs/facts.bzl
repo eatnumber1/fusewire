@@ -16,11 +16,13 @@ kernels it is:
 load("@bazel_skylib//rules:run_binary.bzl", "run_binary")
 load("@bedrock//bedrock/proof:rests_on.bzl", "rests_on", "stand_in")
 load("@bedrock//bedrock/proof:verdict_test.bzl", "plant_source")
-load("@rules_cc//cc:defs.bzl", "cc_library")
+load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
 
 TABLE = "//kernel/extract:table.txt"
 
 ARCHITECTURES = "//kernel/extract:architectures.txt"
+
+ROW_GAPS = "//kernel/extract:row_gaps.txt"
 
 def _header(name, kind, table, architectures, out, **kwargs):
     run_binary(
@@ -40,18 +42,54 @@ def _header(name, kind, table, architectures, out, **kwargs):
         **kwargs
     )
 
+def _text(owed):
+    return "owed: " + ", ".join(["%s (%s)" % gap for gap in owed.items()])
+
+def _gaps_test(name, kind, owed, not_owed):
+    """NAME_gaps_test: each gap of the rows that the fact reads is in one."""
+    for gap, reason in owed.items() + not_owed.items():
+        if not reason:
+            fail("%s: %s has no words" % (name, gap))
+    cc_test(
+        name = name + "_gaps_test",
+        size = "small",
+        timeout = "short",
+        srcs = ["//proofs:fact_says_its_gaps_test.cc"],
+        args = [
+            "--FACT=" + name,
+            "--KIND=" + kind,
+            "--OWED=" + ",".join(owed.keys()),
+            "--NOT_OWED=" + ",".join(not_owed.keys()),
+            "--GAPS=$(rootpath %s)" % ROW_GAPS,
+        ],
+        data = [ROW_GAPS],
+        deps = [
+            "//fusewire/testonly:test_arguments",
+            "//fusewire/testonly:test_arguments_main",
+            "//kernel/extract:row_gaps_lib",
+            "//proofs:fact_gaps",
+            "@absl//absl/strings",
+            "@bedrock//bedrock/testonly:assert_ok_and_assign",
+            "@bedrock//bedrock/testonly:files",
+            "@googletest//:gtest",
+        ],
+    )
+
 def kernel_fact(
         name,
         kind,
         deps,
-        owed = None,
-        proved_by = None,
+        owed,
+        not_owed,
         visibility = None):
     """NAME.h and its library NAME_lib, and NAME_rests_on.txt: what it rests on.
 
-    `kind` is the argument of table_header_gen. `proved_by` is the test that
-    proves the rows of the kernel's code. Without one the fact is `owed`: the
-    gaps of the extractor that lie under its rows, by their ids.
+    `kind` is the argument of table_header_gen. `owed` has what nothing shows of
+    the rows that the fact reads and that it rests on, by the ids of the gaps in
+    the extractor's ledger, or of that ledger's other lists, each with its
+    words.
+    `not_owed` has the gaps of those rows that do not matter to it, each with
+    the reason. NAME_gaps_test checks that no gap is missing.
     """
     _header(name, kind, TABLE, ARCHITECTURES, name + ".h")
     cc_library(
@@ -64,16 +102,16 @@ def kernel_fact(
         name = name + "_rests_on",
         stand_ins = [stand_in(
             library = ":" + name + "_lib",
-            proved_by = proved_by,
-            trusted = "owed: " + owed if owed else None,
+            trusted = _text(owed),
         )],
         stubs = [],
     )
+    _gaps_test(name, kind, owed, not_owed)
 
-def model_fact(name, kind, owed, visibility):
+def model_fact(name, kind, owed, not_owed, visibility):
     """NAME.tla, a module of constants for a model, and NAME_rests_on.txt.
 
-    `kind` and `owed` are as in `kernel_fact`.
+    `kind`, `owed` and `not_owed` are as in `kernel_fact`.
     """
     _header(
         name,
@@ -87,10 +125,11 @@ def model_fact(name, kind, owed, visibility):
         name = name + "_rests_on",
         stand_ins = [stand_in(
             library = ":" + name,
-            trusted = "owed: " + owed,
+            trusted = _text(owed),
         )],
         stubs = [],
     )
+    _gaps_test(name, kind, owed, not_owed)
 
 def wrong_model_fact(name, fact, kind, plant):
     """The module of `fact`, under its name, of the table made wrong.
