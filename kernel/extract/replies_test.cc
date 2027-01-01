@@ -20,6 +20,7 @@
 #include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_split.h"
+#include "absl/strings/strip.h"
 #include "absl/strings/substitute.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/Frontend/ASTUnit.h"
@@ -1520,6 +1521,244 @@ TEST(RepliesTest, AStructThatIsCopiedInIsTheDaemons) {
   EXPECT_THAT(RowsOf("void *kmemdup(const void *from, unsigned long n);\n"
                      "void *f(void *argp) { return kmemdup(argp, 8); }"),
               IsOk());
+}
+
+// What f refuses by but its `reply` rows, where it has `body`.
+absl::StatusOr<std::string> RefusalsIn(std::string_view type,
+                                       std::string_view body) {
+  absl::StatusOr<std::unique_ptr<clang::ASTUnit>> unit = ParseUnit(
+      absl::StrCat(
+          kIncludes, kKernel,
+          "struct fuse_conn { unsigned conn_error; };\n"
+          "struct fuse_io_priv { int err; unsigned size; long long pos;"
+          " struct inode *inode; };\n"
+          "struct inode *find(void);\n"
+          "_Bool IS_ERR(const void *ptr);\n"
+          "#define wait_event_killable(c) "
+          "({ int r = 0; if (!(c)) r = raw(); r; })\n",
+          type,
+          " f(struct fuse_entry_out *o, struct inode *inode,"
+          " struct fuse_conn *fc, struct fuse_io_priv *io, int err)"
+          " { ",
+          body, " }"),
+      {"-std=gnu11"}, "fs/fuse/dir.c", FilesOf(kX86));
+  EXPECT_THAT(unit, IsOk());
+  std::vector<clang::ASTContext *> contexts = {&(*unit)->getASTContext()};
+  ASSIGN_OR_RETURN(Replies replies, ReplyRows("k", contexts, "", {}, {}, {}));
+  for (std::string_view row : replies.refusals) {
+    if (absl::ConsumePrefix(&row, "k fs/fuse/dir.c:f refusals | ")) {
+      return std::string(row);
+    }
+  }
+  return "no row";
+}
+
+// dev.c's fuse_dev_do_write: the error is set before the condition, and every
+// path ends at one `return`. What a listed condition only chooses between, as
+// whether an answer is an interrupt's, refuses nothing.
+// No proof: what the analysis makes of C has no model to prove against. None
+// tried.
+TEST(RepliesTest, WhatRefusesButTheRowsIsSaid) {
+  EXPECT_THAT(RefusalsIn("long", R"(
+  err = -22;
+  if (o->nodeid < 3 || o->nodeid > 9) goto out;
+  err = raw();
+  if (err) goto out;
+  if (o->attr.size) {
+    err = is_old(inode);
+    goto out;
+  }
+  err = o->attr.mode ? -5 : 0;
+out:
+  return err ? err : 7;)"),
+              IsOkAndHolds("by=reply#1,reply#3 | else gives what is_old "
+                           "returns, what raw returns"));
+  EXPECT_THAT(RefusalsIn("int",
+                         "if (o->nodeid) return -5;"
+                         " if (o->attr.size) raw(); return 0;"),
+              IsOkAndHolds("by=reply#1 | else none"));
+  EXPECT_THAT(RefusalsIn("int", "if (o->nodeid) raw(); return 0;"),
+              IsOkAndHolds("by=- | else none"));
+  EXPECT_THAT(RefusalsIn("int", "raw(); return 0;"), IsOkAndHolds("no row"));
+  EXPECT_THAT(
+      RefusalsIn("int",
+                 "if (o->nodeid > sizeof(inode && io)) return -5; return 0;"),
+      IsOkAndHolds("by=reply#1 | else none"));
+  // A condition within the other side leads to where this one does.
+  EXPECT_THAT(RefusalsIn("int",
+                         "err = -22; if (o->nodeid) { err = raw();"
+                         " if (is_old(inode) && err < 0) return 0; }"
+                         " return err;"),
+              IsOkAndHolds("by=reply#1 | else gives what raw returns, what raw "
+                           "returns where that is no error"));
+}
+
+// A refusal that no row says, and one that a path comes to past a row.
+// No proof: what the analysis makes of C has no model to prove against. None
+// tried.
+TEST(RepliesTest, ARefusalThatNoRowSaysIsSaid) {
+  constexpr std::string_view kAsks = "if (o->nodeid) return -5; ";
+  for (auto [body, says] :
+       std::vector<std::pair<std::string_view, std::string_view>>{
+           // What is no error below 0 may still be one for another to find.
+           {"err = raw(); if (err < 0) return 0; if (err) return -22;"
+            " return 0;",
+            "returns -EINVAL"},
+           {"err = raw(); if (err < 0) return 0; return err;",
+            "gives what raw returns where that is no error"},
+           {"err = raw(); if (err) return 0; return err;", "none"},
+           {"err = raw(); if (!err) return 0; return err;",
+            "gives what raw returns"},
+           // What it was given, where only one path has another.
+           {"if (is_old(inode)) err = 0; return err;", "gives `err`"},
+           {"err += 1; return err;", "gives `err`"},
+           {"return (err = raw());", "gives what raw returns"},
+           {"err = -22; while (is_old(inode)) err = 0; return err;",
+            "returns -EINVAL"},
+           {"return err ?: 0;", "gives `err`"},
+           {"return !err ? err : -12;", "returns -ENOMEM"},
+           {"int had = err; return raw() ? had : 0;", "gives `err`"},
+           {"return raw(), err;", "gives `err`"},
+           {"return io->err = -12;",
+            "returns -ENOMEM | else stores -ENOMEM in fuse_io_priv.err"},
+           {"err = raw(); if (err < 3) return 0; return err;",
+            "gives what raw returns"},
+           {"err = is_old(inode) ? -22 : 0; if (err < 0) return 0;"
+            " return err;",
+            "none"},
+           {"err = raw(); if (err < 0) return 0; if (err < 0) return -12;"
+            " return 0;",
+            "none"},
+           // The first part of a condition leads to the side at once.
+           {"err = 1; return is_old(inode) && err ? 0 : -12;",
+            "returns -ENOMEM"},
+           // What a cast leaves of a number says nothing of the rest of it.
+           {"if ((unsigned char)err) return 0; return err;", "gives `err`"},
+           {"if ((long)err) return 0; return err;", "none"},
+           {"if ((long)(unsigned)err < 0) return 0; return err;",
+            "gives `err`"},
+           {"unsigned char low = (unsigned char)-256;"
+            " if (low) return 0; return -12;",
+            "returns -ENOMEM"},
+           {"_Bool has = 2; if (has) return 0; return -12;", "none"},
+           {"_Bool has = io; return has ? is_old(inode) : -12;",
+            "returns -ENOMEM | else gives what is_old returns"},
+           {"unsigned long big = (unsigned long)-22;"
+            " return big ? 0 : -12;",
+            "returns -ENOMEM"},
+           // dev.c's `return err ? err : nbytes`: the same error again.
+           {"err = is_old(inode) ? -22 : 0; return err ? err : sizeof(int);",
+            "returns -EINVAL"},
+           {"err = raw(); if (err < 0) return 0; return (unsigned char)err;",
+            "gives what raw returns"},
+           {"unsigned long big = 18446744073709551615ul;"
+            " return big ? -12 : 0;",
+            "returns -ENOMEM"},
+           {"struct inode *found = find(); if ((long)found) return 0;"
+            " return found ? -5 : is_old(inode);",
+            "gives what is_old returns"},
+       }) {
+    EXPECT_THAT(RefusalsIn("int", absl::StrCat(kAsks, body)),
+                IsOkAndHolds(absl::StrCat("by=reply#1 | else ", says)))
+        << body;
+  }
+  // Before the answer is asked: after it, it is asked because of the answer.
+  for (auto [body, says] :
+       std::vector<std::pair<std::string_view, std::string_view>>{
+           {"if (is_old(inode)) return -12; ", "returns -ENOMEM"},
+           {"if (is_old(inode)) fuse_make_bad(inode); ", "`inode` may be bad"},
+       }) {
+    EXPECT_THAT(RefusalsIn("int", absl::StrCat(body, kAsks, "return 0;")),
+                IsOkAndHolds(absl::StrCat("by=reply#1 | else ", says)))
+        << body;
+  }
+}
+
+// dir.c's fuse_valid_size, where a 0 refuses, and a vm_fault_t, where no error
+// is below 0: the function that says it knows not which of them does.
+// No proof: what the analysis makes of C has no model to prove against. None
+// tried.
+TEST(RepliesTest, OneOfSeveralNumbersMayRefuse) {
+  constexpr std::string_view kAsks = "if (o->attr.size) raw(); ";
+  EXPECT_THAT(RefusalsIn("_Bool", absl::StrCat(kAsks, "return 1;")),
+              IsOkAndHolds("by=- | else none"));
+  // What it says of the answer has a row, which is all that there is to say.
+  EXPECT_THAT(RefusalsIn("_Bool", "return o->attr.size > 9;"),
+              IsOkAndHolds("no row"));
+  EXPECT_THAT(
+      RefusalsIn("_Bool", absl::StrCat(kAsks, "return o->attr.size > 9;")),
+      IsOkAndHolds("by=- | else gives `o->attr.size > 9`"));
+  EXPECT_THAT(
+      RefusalsIn("_Bool",
+                 absl::StrCat(kAsks, "if (is_old(inode)) return 0; return 1;")),
+      IsOkAndHolds("by=- | else returns 0 or 1"));
+  EXPECT_THAT(
+      RefusalsIn("unsigned",
+                 absl::StrCat(kAsks, "return is_old(inode) ? 2 : 512;")),
+      IsOkAndHolds("by=- | else returns 2 or 512"));
+}
+
+// dev.c's `req->out.h.error = -EIO`, and file.c's `io->err = io->err ?: err`.
+// No proof: what the analysis makes of C has no model to prove against. None
+// tried.
+TEST(RepliesTest, AnErrorThatIsStoredIsSaid) {
+  for (auto [body, says] :
+       std::vector<std::pair<std::string_view, std::string_view>>{
+           {"io->err = -5;", "stores -EIO in fuse_io_priv.err"},
+           {"io->err = raw();", "stores what raw returns in fuse_io_priv.err"},
+           {"io->err = io->err ?: err;",
+            "stores `err` or `io->err` in fuse_io_priv.err"},
+           {"*(&io->err + 1) = -5;", "stores -EIO in `*(&io->err + 1)`"},
+           {"io->inode = ERR_PTR(-5);", "stores -EIO in fuse_io_priv.inode"},
+           {"io->inode = find();",
+            "stores what find returns in fuse_io_priv.inode"},
+           {"io->inode = inode; io->inode = (void *)16ul;", "none"},
+           {"io->size = raw(); io->pos = raw();", "none"},
+           // The daemon's number, which has no sign, and a truth.
+           {"io->err = o->attr.mode; io->err = err > 3;", "none"},
+           {"err = raw(); if (err >= 0) return 0; io->err = err;",
+            "stores what raw returns in fuse_io_priv.err"},
+           {"err = raw(); if (err < 0) return 0; io->err = err;", "none"},
+           {"struct inode *found = find(); if (IS_ERR(found)) return 0;"
+            " io->inode = found;",
+            "none"},
+           {"struct inode *found = find(); if (!IS_ERR(found)) return 0;"
+            " io->inode = found;",
+            "stores what find returns in fuse_io_priv.inode"},
+       }) {
+    EXPECT_THAT(RefusalsIn("int", absl::StrCat("if (o->nodeid) return -5; ",
+                                               body, " return 0;")),
+                IsOkAndHolds(absl::StrCat("by=reply#1 | else ", says)))
+        << body;
+  }
+}
+
+// inode.c's process_init_reply, and a `switch`.
+// No proof: what the analysis makes of C has no model to prove against. None
+// tried.
+TEST(RepliesTest, AFunctionWithNoValueRefusesByWhatItDoes) {
+  EXPECT_THAT(
+      RefusalsIn("void",
+                 "_Bool ok = 1; if (o->nodeid > 7) ok = 0;"
+                 " if (o->attr.size) raw(); if (!ok) fc->conn_error = 1;"
+                 " raw();"),
+      IsOkAndHolds("by=reply#1 | else none"));
+  EXPECT_THAT(
+      RefusalsIn("void",
+                 "_Bool ok = 1; if (is_old(inode)) ok = 0;"
+                 " if (o->nodeid > 7) ok = 0; if (!ok) fc->conn_error = 1;"
+                 " raw();"),
+      IsOkAndHolds("by=reply#1 | else the connection may have an error"));
+  // An abort of what was killed refuses no answer.
+  EXPECT_THAT(RefusalsIn("void",
+                         "if (o->nodeid > 7) fc->conn_error = 1;"
+                         " err = wait_event_killable(raw()); if (!err) return;"
+                         " fc->conn_error = 1;"),
+              IsOkAndHolds("by=reply#1 | else none"));
+  EXPECT_THAT(RefusalsIn("int",
+                         "switch (o->attr.mode) { case 1: return 0;"
+                         " case 2: return -5; default: return -22; }"),
+              IsOkAndHolds("by=reply#1 | else none"));
 }
 
 }  // namespace

@@ -243,28 +243,6 @@ bool IsChoice(const Stmt *absl_nullable s) {
   return s != nullptr && llvm::isa<clang::AbstractConditionalOperator>(s);
 }
 
-std::unique_ptr<clang::CFG> absl_nonnull CfgOf(const clang::FunctionDecl &f) {
-  clang::CFG::BuildOptions build;
-  build.setAllAlwaysAdd();
-  return clang::CFG::buildCFG(&f, f.getBody(), &f.getASTContext(), build);
-}
-
-// The block after `block` by its `edge`; null where no path goes there. A
-// `switch` over an enum with a case for each name goes to its `default` too:
-// Clang says not, but the daemon may write another number.
-const clang::CFGBlock *absl_nullable NextOf(const clang::CFGBlock &block,
-                                            unsigned edge) {
-  const clang::CFGBlock::AdjacentBlock &next =
-      *std::next(block.succ_begin(), edge);
-  const auto *choice =
-      llvm::dyn_cast_or_null<clang::SwitchStmt>(block.getTerminatorStmt());
-  const clang::CFGBlock *skipped = next.getPossiblyUnreachableBlock();
-  return choice != nullptr && choice->isAllEnumCasesCovered() &&
-                 skipped != nullptr
-             ? skipped
-             : next.getReachableBlock();
-}
-
 // Whether a path goes from `at`, which may be null, to `to` and not through
 // `past`.
 bool Reaches(const clang::CFGBlock *absl_nullable at, const clang::CFGBlock &to,
@@ -306,6 +284,25 @@ std::optional<bool> SideTo(const clang::CFGBlock &decides,
 }
 
 }  // namespace
+
+std::unique_ptr<clang::CFG> absl_nonnull CfgOf(const clang::FunctionDecl &f) {
+  clang::CFG::BuildOptions build;
+  build.setAllAlwaysAdd();
+  return clang::CFG::buildCFG(&f, f.getBody(), &f.getASTContext(), build);
+}
+
+const clang::CFGBlock *absl_nullable NextOf(const clang::CFGBlock &block,
+                                            unsigned edge) {
+  const clang::CFGBlock::AdjacentBlock &next =
+      *std::next(block.succ_begin(), edge);
+  const auto *choice =
+      llvm::dyn_cast_or_null<clang::SwitchStmt>(block.getTerminatorStmt());
+  const clang::CFGBlock *skipped = next.getPossiblyUnreachableBlock();
+  return choice != nullptr && choice->isAllEnumCasesCovered() &&
+                 skipped != nullptr
+             ? skipped
+             : next.getReachableBlock();
+}
 
 std::string Mark::Text(bool may) const {
   if (kind == Kind::kByPointer) {
@@ -698,6 +695,26 @@ void Paths::Ask(const clang::CFGBlock &block, bool holds, State &state) const {
   if (auto may = state.may.find(call); may != state.may.end()) {
     may->second = InBoth(may->second, did.may);
   }
+}
+
+Marks Paths::MayDo(const Stmt &s) const {
+  Marks may;
+  const auto *assign = llvm::dyn_cast<clang::BinaryOperator>(&s);
+  const auto *call = llvm::dyn_cast<clang::CallExpr>(&s);
+  std::optional<Mark::Kind> refuses = RefusalBy(&s);
+  Expr::EvalResult given;
+  if (refuses.has_value() && !killed_.contains(&s) &&
+      (assign == nullptr || !assign->getRHS()->EvaluateAsInt(given, context_) ||
+       !given.Val.getInt().isZero())) {
+    may.insert(refuses == Mark::Kind::kBadInode ? BadInode(call->getArg(0))
+                                                : Mark{.kind = *refuses});
+  }
+  if (call != nullptr) {
+    Outcome did = MarksOf(*call, std::nullopt);
+    may.merge(did.marks);
+    may.merge(did.may);
+  }
+  return may;
 }
 
 // The end of a path that is in `state` and returns `values`.
@@ -1132,6 +1149,7 @@ std::vector<Paths::Way> Paths::AfterEach(
       const clang::CFGBlock *next = NextOf(*block, edge);
       ways.push_back(
           {.of = llvm::dyn_cast_or_null<clang::CaseStmt>(next->getLabel()),
+           .edge = edge,
            .outcome = *std::move(outcome)});
     }
   }
