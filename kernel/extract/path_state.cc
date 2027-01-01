@@ -145,7 +145,9 @@ std::string TextOf(const PathBase &b) {
   return absl::StrCat(
       absl::Hex(reinterpret_cast<uintptr_t>(b.var)), ",",
       BitsOf({b.nonzero, b.zeroed, b.allocated, b.counted, b.filled, b.empty,
-              b.ended, b.dropped, b.in_file, b.own, b.was_read}),
+              b.ended, b.dropped, b.in_file, b.own, b.was_read, b.given,
+              b.may_hold, b.holds, b.opened.has_value(),
+              b.opened.value_or(false)}),
       ",", b.at.value_or(-1), ",", b.first, ",", b.taken, ",", b.sent_by, ",",
       from.first, ",", from.second, ",", b.field, ",",
       absl::StrJoin(b.lost, " ",
@@ -162,6 +164,23 @@ std::string TextOf(const std::vector<PathDebt> &debts) {
                     d.field, ";");
   }
   return text;
+}
+
+// Notes what becomes of the references of each base of `s` that is not reached.
+void NoteLost(PathState &s, const Names &names) {
+  for (auto &[old, b] : s.bases) {
+    if (names.Of(old) >= 0) {
+      continue;
+    }
+    if (b.in_file && b.first > 0) {
+      s.filed = true;
+      b.first = 0;
+    }
+    if (b.in_file && b.dropped) {
+      s.closed = true;
+    }
+    s.gave = s.gave || PathState::IsLeft(b);
+  }
 }
 
 }  // namespace
@@ -381,11 +400,7 @@ void PathState::Rename() {
   }
   RenameDebts(stored, names);
   RenameDebts(unfreed, names);
-  for (const auto &[old, b] : bases) {
-    bool lost = names.Of(old) < 0;
-    gave = gave || (lost && b.first + b.taken > 0);
-    closed = closed || (lost && b.in_file && b.dropped);
-  }
+  NoteLost(*this, names);
   widths = RenamedWidths(*this, names);
   cells = std::move(renamed);
   bases = std::move(kept);
@@ -415,7 +430,7 @@ std::string PathState::Key() const {
     absl::StrAppend(&key, cell.first, "+", cell.second, ":", bits, ";");
   }
   absl::StrAppend(&key, absl::StrJoin(copied, ","), TextOf(stored),
-                  TextOf(unfreed), BitsOf({gave, closed}));
+                  TextOf(unfreed), BitsOf({gave, filed, closed}));
   return key;
 }
 

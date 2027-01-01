@@ -29,6 +29,7 @@
 #include "kernel/extract/counted_code.h"
 #include "kernel/extract/kernel_functions.h"
 #include "kernel/extract/kinds.h"
+#include "kernel/extract/opened_files.h"
 #include "kernel/extract/outside_slots.h"
 #include "kernel/extract/path_body.h"
 #include "kernel/extract/path_runner.h"
@@ -69,9 +70,27 @@ bool IsClosed(const State &s) {
 }
 
 bool HasReference(const State &s) {
-  return absl::c_any_of(s.bases, [](const auto &b) {
-    return b.second.first + b.second.taken > 0;
-  });
+  return absl::c_any_of(s.bases,
+                        [](const auto &b) { return State::IsLeft(b.second); });
+}
+
+// Whether the path that ends in `s`, and returns `v`, leaves a reference with
+// nobody. An object in a file is the VFS's where `open` returns 0.
+bool Leaves(const State &s, const Val &v) {
+  return s.gave || (s.filed && s.Truth(v) != false) || HasReference(s);
+}
+
+// Somebody else has the memory `b` from here on, and the reference in it.
+void GiveAway(Base &b) {
+  b.given = b.allocated;
+  b.holds = false;
+}
+
+// Whether `file`, where it is known, is opened from here on.
+void SetOpened(State &s, const Val &file, bool opened) {
+  if (file.kind == Kind::kPointer) {
+    s.bases.at(file.base).opened = opened;
+  }
 }
 
 // Whether `field`, at `cell`, may hold a reference that who frees the memory
@@ -84,10 +103,13 @@ bool MayHoldAt(const State &s, PathCell cell, std::string_view field) {
 
 class Follower : private PathRunner {
  public:
-  Follower(const FuseProgram &prog, CountedCode code, int max_steps)
+  // `opened` is FMODE_OPENED.
+  Follower(const FuseProgram &prog, CountedCode code, int64_t opened,
+           int max_steps)
       : PathRunner(max_steps, /*counts=*/false),
         prog_(prog),
-        code_(std::move(code)) {}
+        code_(std::move(code)),
+        opened_(opened) {}
   References Follow();
 
  private:
@@ -144,6 +166,8 @@ class Follower : private PathRunner {
                    const std::string &name) override {
     Hold(s, cell, v, name);
   }
+  Val Computed(State &s, const clang::BinaryOperator *absl_nonnull e,
+               const Val &v, const Val &left, const Val &right) override;
   void Change(State &s, int sent, bool fills);
   void Settle(State &s);
 
@@ -166,10 +190,12 @@ class Follower : private PathRunner {
   Outcomes FinishOpen(State s, const std::vector<Val> &arguments);
   Outcomes Drop(State s, int object);
   Val CallOther(State &s, const std::vector<Val> &arguments);
-  void Free(State &s, const Val &v);
+  void Free(State &s, const Val &v, const Expr *absl_nonnull given);
+  void FreeHolders(State &s, const Val &v, const Expr *absl_nonnull freed);
 
   void CheckFiles();
   void CheckFile(const VarDecl *absl_nonnull operations);
+  void CheckMaker(const FunctionDecl *absl_nonnull f);
   void Report();
   absl::flat_hash_set<const FunctionDecl *> LedTo();
   void RefuseAs(const Status &status) {
@@ -178,6 +204,7 @@ class Follower : private PathRunner {
 
   const FuseProgram &prog_;
   CountedCode code_;
+  int64_t opened_;
   absl::btree_set<std::string> demanded_;  // the holders that were found
   absl::flat_hash_map<const FunctionDecl *, std::unique_ptr<Status>> statuses_;
   absl::flat_hash_set<const FunctionDecl *> escaped_;
@@ -229,6 +256,16 @@ bool Follower::Carries(const State &s, const Val &v) {
          });
 }
 
+constexpr auto kOpeners =
+    std::to_array<std::string_view>({"atomic_open", "tmpfile"});
+
+// Whether the VFS calls `entry`, of a table of inodes, with a file that it
+// opens there.
+bool OpensFile(const VarDecl *absl_nonnull table, const TableEntry &entry) {
+  return IsRecord(table->getType(), "inode_operations") &&
+         absl::c_linear_search(kOpeners, entry.field);
+}
+
 // `v` goes where it is not followed: anybody may call what is in it.
 void Follower::Escape(const Val &v) {
   if (!IsHeld(v)) {
@@ -243,7 +280,8 @@ void Follower::Escape(const Val &v) {
   for (const TableEntry &entry : code_.EntriesOf(var)) {
     const FunctionDecl *f = code_.Defined(entry.function);
     // The VFS calls these as CheckFiles has it.
-    if (!(files && entry.field == "release") && IsHeld(f)) {
+    if (!(files && entry.field == "release") && !OpensFile(var, entry) &&
+        IsHeld(f)) {
       escaped_.insert(f);
     }
   }
@@ -308,6 +346,9 @@ Val Follower::Load(State &s, const Val &address,
 Val Follower::LoadCell(State &s, PathCell cell,
                        const Expr *absl_nonnull lvalue) {
   std::string field = NameOfLvalue(lvalue);
+  if (field == "file.f_mode") {
+    return s.New({.opened = s.bases.at(cell.first).opened});
+  }
   bool sent = field == code_.sent();
   int64_t width = WidthOf(lvalue, Context());
   std::optional<Val> held = s.Held(cell, width);
@@ -336,6 +377,19 @@ Val Follower::LoadCell(State &s, PathCell cell,
     s.Put(cell, width, v);
   }
   return v;
+}
+
+// Whether a file is opened, where `e` asks that.
+Val Follower::Computed(State &s, const clang::BinaryOperator *absl_nonnull e,
+                       const Val &v, const Val &left, const Val & /*right*/) {
+  if (ModeAskedBy(*e, Context()) != opened_ || left.kind != Kind::kPointer) {
+    return v;
+  }
+  std::optional<bool> opened = s.bases.at(left.base).opened;
+  if (!opened.has_value()) {
+    return v;
+  }
+  return *opened ? Val::NonZero() : Val::Int(0);
 }
 
 // What `sent`, the base of what an object sends, has is changed: only who has
@@ -399,6 +453,10 @@ void Follower::StoreInMemory(State &s, const Val &address, const Val &v,
     StoreSent(s, address.base, v);
   }
   // Who has the memory that is stored has the reference in it.
+  if (const Base &in = s.bases.at(address.base);
+      v.kind == Kind::kPointer && (!in.allocated || in.given)) {
+    GiveAway(s.bases.at(v.base));
+  }
   if (v.kind == Kind::kPointer && v.base != address.base &&
       absl::c_any_of(s.stored, [&](const PathDebt &d) {
         return d.cell.first == v.base;
@@ -419,6 +477,7 @@ void Follower::Hold(State &s, PathCell cell, const Val &v,
   }
   std::erase_if(s.stored, [&](const PathDebt &d) { return d.cell == cell; });
   if (!v.IsZero()) {
+    s.bases.at(cell.first).may_hold = s.bases.at(cell.first).allocated;
     s.stored.push_back({.cell = cell,
                         .object = v.kind == Kind::kPointer ? v.base : -1,
                         .field = name});
@@ -486,6 +545,12 @@ void Follower::Settle(State &s) {
     if (d.object >= 0 && s.bases.at(d.object).taken > 0) {
       --s.bases.at(d.object).taken;
       s.cells.erase(d.cell);
+      if (d.cell.first >= 0) {
+        Base &in = s.bases.at(d.cell.first);
+        in.holds = in.allocated && !in.given;
+      } else {
+        s.gave = true;
+      }
     } else {
       Refuse(absl::StrCat("it stores an object in ", d.field,
                           " with no reference taken for it"));
@@ -496,11 +561,33 @@ void Follower::Settle(State &s) {
 
 // --- Calls.
 
+// Each field that holds a reference in what `freed` points to, which is at `v`,
+// has to be empty, or its reference dropped.
+void Follower::FreeHolders(State &s, const Val &v,
+                           const Expr *absl_nonnull freed) {
+  for (const auto &[field, at] :
+       code_.HoldersIn(freed->IgnoreParenCasts()->getType())) {
+    PathCell cell = {v.base, v.n + at};
+    const Base &memory = s.bases.at(v.base);
+    std::optional<Val> held = s.Held(
+        cell, static_cast<int64_t>(Context().getTypeSize(Context().VoidPtrTy)));
+    bool dropped = absl::c_any_of(
+        s.unfreed, [&](const PathDebt &d) { return d.cell == cell; });
+    bool is_empty = (held.has_value() && s.Truth(*held) == false) ||
+                    (memory.allocated && !memory.may_hold);
+    if (!dropped && !is_empty) {
+      Refuse(absl::StrCat("it frees ", field, ", which may hold a reference"));
+    }
+  }
+}
+
 // Memory is freed: a reference it held was dropped by who frees it.
-void Follower::Free(State &s, const Val &v) {
+void Follower::Free(State &s, const Val &v, const Expr *absl_nonnull given) {
   if (v.kind != Kind::kPointer || s.IsLocal(v.base)) {
     return;
   }
+  FreeHolders(s, v, given);
+  s.bases.at(v.base).holds = false;
   std::erase_if(s.unfreed, [&](const PathDebt &d) {
     bool freed = d.cell.first == v.base && d.cell.second >= v.n;
     if (freed) {
@@ -579,11 +666,14 @@ Follower::Outcomes Follower::CallCount(
   return out;
 }
 
-// Where it returns 0 the VFS releases the file, and has its reference.
+// Where it returns 0 the file is opened, so that the VFS releases it and has
+// its reference; and only there (opened_files.h).
 Follower::Outcomes Follower::FinishOpen(State s,
                                         const std::vector<Val> &arguments) {
   CallOther(s, arguments);
+  SetOpened(s, arguments[0], false);
   State opened = s;
+  SetOpened(opened, arguments[0], true);
   for (auto &[id, b] : opened.bases) {
     b.first = b.in_file ? 0 : b.first;
   }
@@ -601,6 +691,7 @@ Follower::Outcomes Follower::FinishOpen(State s,
 Val Follower::CallOther(State &s, const std::vector<Val> &arguments) {
   Settle(s);
   for (int base : s.Give(arguments)) {
+    GiveAway(s.bases.at(base));
     if (int by = s.bases.at(base).sent_by; by >= 0) {
       Change(s, base, /*fills=*/false);
       s.bases.at(by).filled = s.bases.at(by).ended;
@@ -652,7 +743,7 @@ std::optional<Follower::Outcomes> Follower::CallKnown(
     return FinishOpen(std::move(s), arguments);
   }
   if (name == "kfree") {
-    Free(s, arguments[0]);
+    Free(s, arguments[0], e->getArg(0));
     return one({});
   }
   if (IsCountCall(name)) {
@@ -668,6 +759,16 @@ std::optional<Follower::Outcomes> Follower::CallKnown(
     }
   }
   return std::nullopt;
+}
+
+// A function that has to do with the count was given `arguments`: only such a
+// one stores an object in a holder.
+void MayHold(State &s, const std::vector<Val> &arguments) {
+  for (const Val &v : arguments) {
+    if (v.kind == Kind::kPointer) {
+      s.bases.at(v.base).may_hold = s.bases.at(v.base).allocated;
+    }
+  }
 }
 
 Follower::Outcomes Follower::Call(State s, const CallExpr *absl_nonnull e) {
@@ -703,6 +804,9 @@ Follower::Outcomes Follower::Call(State s, const CallExpr *absl_nonnull e) {
         ", whose source is not here"));
   }
   Val returned = CallOther(s, arguments);
+  if (code_.IsRelevant(body)) {
+    MayHold(s, arguments);
+  }
   Outcomes out;
   out.push_back({.state = std::move(s), .returned = returned});
   return out;
@@ -733,7 +837,11 @@ Follower::Status Follower::Alone(const FunctionDecl *absl_nonnull f,
     if (IsClosed(one.state) && one.state.Truth(one.returned) != true) {
       Refuse("it drops the reference that its file has, and may return 0");
     }
-    status.gave = status.gave || one.state.gave || HasReference(one.state);
+    if (Leaves(one.state, one.returned)) {
+      Refuse("it may end with a reference that nobody has");
+    }
+    status.gave = status.gave || one.state.gave || one.state.filed ||
+                  HasReference(one.state);
   }
   status.alone = status.refused.empty();
   running_ = std::move(outside);
@@ -782,6 +890,17 @@ void Follower::CheckFile(const VarDecl *absl_nonnull operations) {
   }
 }
 
+// What the VFS gives a file to that it has just made (the header).
+void Follower::CheckMaker(const FunctionDecl *absl_nonnull f) {
+  RefuseAs(Alone(f, [&](State &s, const std::vector<Val> &arguments) {
+    for (unsigned i = 0; i < f->getNumParams(); ++i) {
+      if (IsRecord(f->getParamDecl(i)->getType(), "file")) {
+        s.bases.at(arguments[i].base).opened = false;
+      }
+    }
+  }));
+}
+
 void Follower::CheckFiles() {
   for (const VarDecl *var : code_.tables()) {
     std::span<const TableEntry> entries = code_.EntriesOf(var);
@@ -800,6 +919,12 @@ void Follower::CheckFiles() {
     }
     if (IsRecord(var->getType(), "file_operations")) {
       CheckFile(var);
+    }
+    for (const TableEntry &entry : entries) {
+      const FunctionDecl *f = code_.Defined(entry.function);
+      if (OpensFile(var, entry) && IsHeld(f)) {
+        CheckMaker(f);
+      }
     }
   }
 }
@@ -916,10 +1041,12 @@ References FollowReferences(const clang::FieldDecl *absl_nonnull count,
                             std::optional<std::span<const KernelFunction>>
                                 known) {
   FuseProgram prog(units, root, FuseProgram::kFuseFiles, known);
-  References out =
-      Follower(prog, CountedCode(count, units, callers, root), max_steps)
-          .Follow();
+  OpenedFiles opened = ReadOpenedFiles(prog, callers);
+  References out = Follower(prog, CountedCode(count, units, callers, root),
+                            opened.bit, max_steps)
+                       .Follow();
   absl::btree_set<std::string> all(out.refused.begin(), out.refused.end());
+  all.merge(opened.refused);
   bool no_sent_shape =
       out.refused.size() == 1 &&
       (out.refused[0] == "it has no pointer to what is sent" ||

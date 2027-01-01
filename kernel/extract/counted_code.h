@@ -6,9 +6,11 @@
 #ifndef KERNEL_EXTRACT_COUNTED_CODE_H_
 #define KERNEL_EXTRACT_COUNTED_CODE_H_
 
+#include <cstdint>
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "absl/base/nullability.h"
@@ -92,6 +94,9 @@ class CountedCode {
   // who stores in one has to do with the count too.
   const absl::btree_set<std::string> &holders() const { return holders_; }
   void SetHolders(absl::btree_set<std::string> holders);
+  // Those in what `pointer` points to, and how many bytes into it.
+  std::vector<std::pair<std::string, int64_t>> HoldersIn(
+      clang::QualType pointer) const;
   bool IsHolder(std::string_view field) const {
     return holders_.contains(field);
   }

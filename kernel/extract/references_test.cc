@@ -54,7 +54,7 @@ void *ERR_PTR(long e);
 _Bool IS_ERR(const void *p);
 int PTR_ERR_OR_ZERO(const void *p);
 struct inode { struct fuse_file *files; };
-struct file { int flags; void *private_data; };
+struct file { int flags; unsigned f_mode; const struct file_operations *f_op; void *private_data; };
 struct file_operations {
   int (*open)(struct inode *, struct file *);
   int (*release)(struct inode *, struct file *);
@@ -64,7 +64,7 @@ struct address_space_operations {
   int (*writepages)(struct file *);
   int (*direct_IO)(struct file *);
 };
-int finish_open(struct file *file);
+int finish_open(struct file *file), do_dentry_open(struct file *f);
 struct fuse_args { int opcode; int nodeid; void (*end)(struct fuse_args *, int); };
 struct fuse_release_args { struct fuse_args args; int flags; };
 struct fuse_file { int id; struct fuse_release_args *args; refcount_t count; };
@@ -212,6 +212,23 @@ static const struct address_space_operations fuse_file_aops = {
 };
 )";
 
+// What fs/open.c and fs/file_table.c say of an opened file (opened_files.h).
+constexpr std::string_view kVfs = R"(
+int finish_open(struct file *file) {
+  if (file->f_mode & 524288) __builtin_unreachable();
+  int error = ask();
+  if (error) return error;
+  return do_dentry_open(file);
+}
+int do_dentry_open(struct file *f) {
+  f->f_mode |= 524288;
+  return 0;
+}
+void __fput(struct file *file) {
+  if (file->f_mode & 524288) file->f_op->release(0, file);
+}
+)";
+
 constexpr std::string_view kIomap = R"(
 int iomap_writepages(struct wpc *wpc) {
   int error = 0;
@@ -235,17 +252,19 @@ const clang::FieldDecl *absl_nonnull CountOf(const clang::ASTContext &unit) {
   LOG(FATAL) << "no fuse_file.count";
 }
 
-// What is followed in a file.c of `file` and an outer unit of `iomap`.
-References Follow(std::string_view file, std::string_view iomap = kIomap,
-                  std::string_view types = kTypes, int max_steps = kMaxSteps,
-                  std::string_view target = "x86_64-linux-gnu",
-                  std::optional<std::span<const KernelFunction>> known =
-                      std::nullopt) {
+// What is followed in a file.c of `file` and outer units of `iomap` and `vfs`.
+References Follow(
+    std::string_view file, std::string_view iomap = kIomap,
+    std::string_view types = kTypes, int max_steps = kMaxSteps,
+    std::string_view target = "x86_64-linux-gnu",
+    std::optional<std::span<const KernelFunction>> known = std::nullopt,
+    std::string_view vfs = kVfs) {
   std::vector<std::unique_ptr<clang::ASTUnit>> units;
   std::vector<clang::ASTContext *> contexts;
   for (const auto &[text, name] :
        {std::pair(file, std::string("/src/fs/fuse/file.c")),
-        std::pair(iomap, std::string("/src/fs/iomap/buffered-io.c"))}) {
+        std::pair(iomap, std::string("/src/fs/iomap/buffered-io.c")),
+        std::pair(vfs, std::string("/src/fs/open.c"))}) {
     absl::StatusOr<std::unique_ptr<clang::ASTUnit>> unit =
         ParseUnit(absl::StrCat(types, text),
                   {"-std=gnu11", absl::StrCat("--target=", target)}, name);
@@ -256,7 +275,7 @@ References Follow(std::string_view file, std::string_view iomap = kIomap,
     units.push_back(*std::move(unit));
   }
   std::span<clang::ASTContext *const> all = contexts;
-  return FollowReferences(CountOf(*contexts[0]), all.first(1), all.last(1),
+  return FollowReferences(CountOf(*contexts[0]), all.first(1), all.subspan(1),
                           "/src", max_steps, known);
 }
 
@@ -390,6 +409,166 @@ TEST(ReferencesTest, EachOtherReferenceIsDroppedByWhoTookIt) {
        "static void again(struct fuse_file *ff, int n) { more(ff); }",
        kNotTaken},
   });
+}
+
+// No proof: what the analysis makes of C has no model to prove against. None
+// tried.
+TEST(ReferencesTest, WhichFilesTheVfsReleasesIsRead) {
+  EXPECT_THAT(Follow(kFile, kIomap, kTypes, kMaxSteps, "x86_64-linux-gnu",
+                     std::nullopt, With(kVfs, "  f->f_mode |= 524288;\n", ""))
+                  .refused,
+              Contains(HasSubstr("finish_open: it may return 0")));
+}
+
+// No proof: what the analysis makes of C has no model to prove against. None
+// tried.
+TEST(ReferencesTest, EachReferenceComesToItsEnd) {
+  constexpr std::string_view kLeft = "may end with a reference that nobody has";
+  constexpr std::string_view kFreed =
+      "it frees fuse_io_args.ff, which may hold a reference";
+  ExpectRefused(Changes{
+      // The object that a failed open made, and one whose file is released.
+      {"  if (err) { fuse_file_free(ff); return ERR_PTR(err); }\n",
+       "  if (err) return ERR_PTR(err);\n", kLeft},
+      {"  if (err) fuse_file_release(ff);\n  return err;\n", "  return err;\n",
+       kLeft},
+      {"  struct fuse_file *ff = file->private_data;\n  "
+       "fuse_file_release(ff);\n",
+       "  if (ask()) fuse_file_release(file->private_data);\n", kLeft},
+      // What a write-back took for itself.
+      {"  if (data->ff) fuse_file_put(data->ff);\n", "", kLeft},
+      // The memory that holds one, where that is dropped at all.
+      {"  if (ia->ff) fuse_file_put(ia->ff);\n", "", kLeft},
+      {"  if (ia->ff) fuse_file_put(ia->ff);\n",
+       "  if (err && ia->ff) fuse_file_put(ia->ff);\n", kFreed},
+  });
+  ExpectRefused(Additions{
+      {"void more(struct fuse_file *ff) { fuse_file_get(ff); }", kLeft},
+      {"void more(struct fuse_file *ff) {"
+       "  struct fuse_io_args *ia = kzalloc_noprof(sizeof(*ia), 0);"
+       "  if (ia) ia->ff = fuse_file_get(ff);"
+       "}",
+       kLeft},
+      {"struct fuse_file *more(struct fuse_file *ff) {"
+       "  struct fuse_io_args *ia = kzalloc_noprof(sizeof(*ia), 0);"
+       "  if (ia) ia->ff = fuse_file_get(ff);"
+       "  return ff;"
+       "}",
+       kLeft},
+      // Memory that is in other memory of its own is with nobody yet.
+      {"struct box { struct fuse_args *args; };"
+       "void more(struct fuse_file *ff) {"
+       "  struct box *box = kzalloc_noprof(sizeof(*box), 0);"
+       "  if (!box) return;"
+       "  struct fuse_io_args *ia = kzalloc_noprof(sizeof(*ia), 0);"
+       "  if (!ia) return;"
+       "  ia->ff = fuse_file_get(ff);"
+       "  box->args = &ia->args;"
+       "  schedule();"
+       "}",
+       kLeft},
+      // Another function may have stored one.
+      {"static void note(struct fuse_io_args *ia) {"
+       "  if (ia->ff) refcount_read(&ia->ff->count);"
+       "}"
+       "void more(void) {"
+       "  struct fuse_io_args *ia = kzalloc_noprof(sizeof(*ia), 0);"
+       "  if (ia) note(ia);"
+       "  kfree(ia);"
+       "}",
+       kFreed},
+      {"void more(struct fuse_file *ff) {"
+       "  struct fuse_io_args *ia = kzalloc_noprof(sizeof(*ia), 0);"
+       "  if (!ia) return;"
+       "  ia->ff = fuse_file_get(ff);"
+       "  schedule();"
+       "}",
+       kLeft},
+  });
+  ExpectShown(
+      "void more(struct fuse_file *ff) {"
+      "  fuse_file_get(ff);"
+      "  struct fuse_io_args *ia = kzalloc_noprof(sizeof(*ia), 0);"
+      "  if (ia) schedule();"
+      "  kfree(ia);"
+      "  fuse_file_put(ff);"
+      "}");
+  ExpectShown(
+      "void more(struct fuse_io_args *ia, struct fuse_file *ff) {"
+      "  ia->ff = fuse_file_get(ff);"
+      "  schedule();"
+      "}");
+  ExpectShown(
+      "void more(struct fuse_file *ff, unsigned long at) {"
+      "  fuse_file_get(ff);"
+      "  kfree((void *)at);"
+      "  fuse_file_put(ff);"
+      "}");
+}
+
+// From Linux 7.4 on fs/fuse asks whether the VFS has the file before it drops
+// the reference of one that finish_open failed for.
+TEST(ReferencesTest, AFileThatIsOpenedIsReleasedByTheVfs) {
+  constexpr std::string_view kDrops = "  if (err) fuse_file_release(ff);\nout:";
+  constexpr std::string_view kUnopened =
+      "  if (err && !(file->f_mode & 524288)) fuse_file_release(ff);\nout:";
+  constexpr std::string_view kTable = R"(
+struct inode_operations {
+  int (*atomic_open)(struct file *);
+  int (*tmpfile)(struct inode *, struct file *);
+  int (*permission)(struct inode *);
+};
+static int fuse_permission(struct inode *dir) { return ask(); }
+static int fuse_tmpfile(struct inode *dir, struct file *file) {
+  return fuse_create_open(file);
+}
+static const struct inode_operations fuse_dir_inode_operations = {
+  .atomic_open = fuse_create_open,
+  .tmpfile = fuse_tmpfile,
+  .permission = fuse_permission,
+};
+)";
+  constexpr std::string_view kLeft = "may end with a reference that nobody has";
+  std::string by_mode =
+      absl::StrCat(With(With(kFile, kDrops, kUnopened), "int fuse_create_open(",
+                        "static int fuse_create_open("),
+                   kTable);
+  EXPECT_THAT(Follow(by_mode).refused, IsEmpty());
+  // Nor does one have to ask whether it failed.
+  EXPECT_THAT(Follow(With(by_mode, "err && !(file", "!(file")).refused,
+              IsEmpty());
+  // A file of nobody's is not followed, but it is refused.
+  EXPECT_THAT(Follow(absl::StrCat(by_mode,
+                                  "extern struct file spare;"
+                                  "int more(struct fuse_file *ff) {"
+                                  "  fuse_file_get(ff);"
+                                  "  int err = finish_open(&spare);"
+                                  "  if (spare.f_mode & 524288) err = 0;"
+                                  "  fuse_file_put(ff);"
+                                  "  return err;"
+                                  "}"))
+                  .refused,
+              ElementsAre(HasSubstr("disallowed address-of on tracked object"),
+                          HasSubstr("global variable of tracked type")));
+  // It fails before the file is opened.
+  std::string before = With(by_mode, "  err = finish_open(file);",
+                            "  err = ask() ? -22 : finish_open(file);");
+  EXPECT_THAT(Follow(before).refused, IsEmpty());
+  // One of who calls it may have another file than a new one.
+  EXPECT_THAT(Follow(absl::StrCat(before,
+                                  "int more(struct file *file) {"
+                                  "  return fuse_create_open(file);"
+                                  "}"))
+                  .refused,
+              Contains(HasSubstr(absl::StrCat("more: it ", kLeft))));
+  // The other way round, and by another bit.
+  for (std::string_view asks :
+       {"(file->f_mode & 524288)", "!(file->f_mode & 262144)",
+        "!(file->flags & 524288)"}) {
+    EXPECT_THAT(Follow(With(by_mode, "!(file->f_mode & 524288)", asks)).refused,
+                Contains(HasSubstr(kLeft)))
+        << asks;
+  }
 }
 
 TEST(ReferencesTest, OneThatIsTakenMayBeDropped) {
