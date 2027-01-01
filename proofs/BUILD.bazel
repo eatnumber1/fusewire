@@ -90,9 +90,8 @@ cc_test(
     ],
 )
 
-# What the file system's server answers by itself: the test, and the proof of
-# the same file.
-# What the proof needs beside its fact.
+# What the file system's server answers by itself: what the test, and the proof
+# of the same file, need beside the fact.
 _FILE_SYSTEM_PROOF_DEPS = [
     "//fusewire:file_system",
     "//fusewire:file_system_server",
@@ -242,6 +241,39 @@ cc_test(
     ],
 )
 
+# The answers to an INIT that the kernels refuse, and the limits they take.
+cc_library(
+    name = "init_answer_text",
+    srcs = ["init_answer_text.cc"],
+    hdrs = ["init_answer_text.h"],
+    deps = [
+        "//kernel/extract:releases_lib",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/container:btree",
+        "@absl//absl/status",
+        "@absl//absl/status:status_macros",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:status",
+    ],
+)
+
+cc_test(
+    name = "init_answer_text_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["init_answer_text_test.cc"],
+    deps = [
+        ":init_answer_text",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
 # The rules of an answer's write, as the table's rows give them, written as a
 # header harness_reply.cc includes.
 cc_library(
@@ -290,6 +322,7 @@ cc_binary(
     deps = [
         ":dirent_names_text",
         ":enosys_text",
+        ":init_answer_text",
         ":reply_rules_text",
         ":row_shapes_text",
         "//fusewire:fuse_wire",
@@ -330,6 +363,15 @@ kernel_fact(
     owed = "G16 (nobody outside fs/fuse sets a connection's bit), " +
            "G23 (a field that a helper sets, and a request whose opcode is a " +
            "variable, have no row)",
+    deps = ["//fusewire:linux_uapi_fuse"],
+)
+
+kernel_fact(
+    name = "init_answer",
+    kind = "init",
+    owed = "B3 (DAX is off in every kernel that was read: map_alignment), " +
+           "S4 (what a limit then does to requests), " +
+           "G16 (nobody outside fs/fuse sets a connection's bit)",
     deps = ["//fusewire:linux_uapi_fuse"],
 )
 
@@ -476,7 +518,7 @@ DIRENT_PROOFS = {
 
 REPLY_PROOFS = {
     "reply_header": ("proof_only/harness_reply.cc", ":reply_rules_lib"),
-    "reply_init": ("proof_only/harness_init.cc", None),
+    "reply_init": ("proof_only/harness_init.cc", ":init_answer_lib"),
     "reply_computed": ("proof_only/harness_computed.cc", "@absl//absl/time"),
     "reply_open": ("proof_only/harness_open.cc", "@absl//absl/time"),
 }
@@ -857,6 +899,7 @@ canary(
     plant = {"granted_ |= offered_ & bit;": "granted_ |= bit;"},
     shape_source = "proof_only/harness_init.cc",
     what = "granted-unoffered",
+    deps = [":init_answer_lib"],
 )
 
 canary(
@@ -869,6 +912,7 @@ canary(
     },
     shape_source = "proof_only/harness_init.cc",
     what = "flags",
+    deps = [":init_answer_lib"],
 )
 
 canary(
@@ -1135,6 +1179,7 @@ canary(
     plant = {"  out.max_pages = limits.max_pages;\n": ""},
     shape_source = "proof_only/harness_init.cc",
     what = "max-pages",
+    deps = [":init_answer_lib"],
 )
 
 canary(
@@ -1143,6 +1188,7 @@ canary(
     plant = {"  out.max_background = limits.max_background;\n": ""},
     shape_source = "proof_only/harness_init.cc",
     what = "max-background",
+    deps = [":init_answer_lib"],
 )
 
 # The table made wrong, and the decoder right.
@@ -1223,6 +1269,36 @@ wrong_fact_canary(
     },
     source = "proof_only/harness_reply.cc",
     what = "refused",
+    deps = ["//fusewire:linux_uapi_fuse"],
+)
+
+# The kernels refuse the major that fusewire answers.
+wrong_fact_canary(
+    name = "plant_a_kernel_of_another_major",
+    fact = "init_answer",
+    kind = "init",
+    plant = {
+        "fuse_init_out.major != FUSE_KERNEL_VERSION": (
+            "fuse_init_out.major == FUSE_KERNEL_VERSION"
+        ),
+    },
+    source = "proof_only/harness_init.cc",
+    what = "refused",
+    deps = ["//fusewire:linux_uapi_fuse"],
+)
+
+# The kernels take a congestion_threshold of 0 too.
+wrong_fact_canary(
+    name = "plant_a_kernel_that_takes_a_limit_of_zero",
+    fact = "init_answer",
+    kind = "init",
+    plant = {
+        "capable(CAP_SYS_ADMIN) && fuse_init_out.congestion_threshold)": (
+            "capable(CAP_SYS_ADMIN))"
+        ),
+    },
+    source = "proof_only/harness_init.cc",
+    what = "own-congestion",
     deps = ["//fusewire:linux_uapi_fuse"],
 )
 
