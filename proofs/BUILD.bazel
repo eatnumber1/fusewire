@@ -11,7 +11,7 @@ load("@bedrock//bedrock/proof:proved_test.bzl", "planted", "proof")
 load("@bedrock//tools:style_checks.bzl", "style_findings_here")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
 load(":facts.bzl", "kernel_fact")
-load(":proofs.bzl", "canary", "proof_shape", "wrong_shape_canary")
+load(":proofs.bzl", "canary", "proof_shape", "wrong_fact_canary")
 
 package(default_testonly = True)
 
@@ -142,6 +142,7 @@ cc_library(
     srcs = ["reply_rules_text.cc"],
     hdrs = ["reply_rules_text.h"],
     deps = [
+        "//kernel/extract:releases_lib",
         "@absl//absl/algorithm:container",
         "@absl//absl/base:nullability",
         "@absl//absl/container:btree",
@@ -158,13 +159,19 @@ cc_test(
     size = "small",
     timeout = "short",
     srcs = ["reply_rules_text_test.cc"],
+    args = ["--TABLE=$(rootpath //kernel/extract:table.txt)"],
+    data = ["//kernel/extract:table.txt"],
     deps = [
         ":reply_rules_text",
+        "//fusewire/testonly:test_arguments",
+        "//fusewire/testonly:test_arguments_main",
         "@absl//absl/status",
         "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
         "@absl//absl/strings",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@bedrock//bedrock/testonly:files",
         "@googletest//:gtest",
-        "@googletest//:gtest_main",
     ],
 )
 
@@ -177,10 +184,8 @@ cc_binary(
         ":row_shapes_text",
         "//fusewire:fuse_wire",
         "//fusewire:served_lib",
-        "//kernel/extract:releases_lib",
         "@absl//absl/base:nullability",
         "@absl//absl/status",
-        "@absl//absl/status:status_macros",
         "@absl//absl/status:statusor",
         "@absl//absl/strings:str_format",
         "@bedrock//bedrock:span_of",
@@ -1001,25 +1006,104 @@ canary(
 )
 
 # The table made wrong, and the decoder right.
-wrong_shape_canary(
+wrong_fact_canary(
     name = "plant_a_kernel_with_a_longer_getattr",
-    opcode = "FUSE_GETATTR",
+    defines = ["OPCODE=FUSE_GETATTR"],
+    fact = "row_shapes",
+    kind = "shapes",
     plant = {
         "op=3[FUSE_GETATTR] | in=16[": "op=3[FUSE_GETATTR] | in=24[",
     },
+    source = "proof_only/harness_ops.cc",
     what = "verdict",
+    deps = ["//fusewire:decoder_reference_lib"],
 )
 
 # Which of the two structs of a WRITE comes is by the guard of its rows. Here
 # each has the other's.
-wrong_shape_canary(
+wrong_fact_canary(
     name = "plant_the_old_write_for_a_new_minor",
-    opcode = "FUSE_WRITE",
+    defines = ["OPCODE=FUSE_WRITE"],
+    fact = "row_shapes",
+    kind = "shapes",
     plant = {
         "guard=fuse_conn.minor < 9 ": "guard=!(fuse_conn.minor < 8) ",
         "guard=!(fuse_conn.minor < 9) ": "guard=fuse_conn.minor < 9 ",
     },
+    source = "proof_only/harness_ops.cc",
     what = "verdict",
+    deps = ["//fusewire:decoder_reference_lib"],
+)
+
+# The bytes of a WRITE end at the first zero.
+wrong_fact_canary(
+    name = "plant_a_write_of_a_string",
+    defines = ["OPCODE=FUSE_WRITE"],
+    fact = "row_shapes",
+    kind = "shapes",
+    plant = {
+        "in=40[sizeof(ia->write.in)];bytes[len == arg0.fuse_write_in.size]": (
+            "in=40[sizeof(ia->write.in)];cstr[len == arg0.fuse_write_in.size]"
+        ),
+    },
+    source = "proof_only/harness_ops.cc",
+    what = "verdict",
+    deps = ["//fusewire:decoder_reference_lib"],
+)
+
+# The kernel takes an answer with an error only with a body.
+wrong_fact_canary(
+    name = "plant_an_error_with_a_body",
+    fact = "reply_rules",
+    kind = "rules",
+    plant = {
+        "if `nbytes != sizeof(oh)` where": "if `nbytes == sizeof(oh)` where",
+    },
+    source = "proof_only/harness_reply.cc",
+    what = "refused",
+    deps = ["//fusewire:linux_uapi_fuse"],
+)
+
+# One release marks the unique of an INTERRUPT with another bit. Then no bit is
+# every kernel's, and what the proof assumes of a request's unique is gone.
+_BIT = "`oh.unique & FUSE_INT_REQ_BIT`, which is `oh.unique & (1ULL << %d)`"
+
+_NO_INTERRUPT = "not `!oh.unique`, not " + _BIT
+
+_MAY_REFUSE = ", and what fuse_args.end calls may refuse too"
+
+_WRITE_ROW = " fs/fuse/dev.c:fuse_dev_do_write reply#"
+
+_GOES_ON = (
+    " | else goes on" + _MAY_REFUSE + " | for=fuse_dev_operations." +
+    "splice_write, fuse_dev_operations.write_iter\n"
+)
+
+_ROWS_WITH_THE_BIT = [
+    "6 if `nbytes != sizeof(struct fuse_out_header)` where " + _BIT +
+    ", not `!oh.unique` | then returns -EINVAL",
+    "7 if `oh.error` where " + _NO_INTERRUPT +
+    " | then returns -EINVAL or -ENOENT or 0 or goes on" + _MAY_REFUSE,
+    "8 if `nbytes != sizeof(oh)` where `oh.error`, " + _NO_INTERRUPT +
+    " | then returns -EINVAL or -ENOENT" + _MAY_REFUSE,
+    "9 if `!fpq->connected` where " + _NO_INTERRUPT +
+    " | then returns -ENOENT" + _MAY_REFUSE,
+]
+
+wrong_fact_canary(
+    name = "plant_a_release_with_another_interrupt_bit",
+    fact = "reply_rules",
+    kind = "rules",
+    plant = {
+        "6.18-7.1.13" + _WRITE_ROW + row % 0 + _GOES_ON: (
+            "6.18.1-7.1.13" + _WRITE_ROW + row % 0 + _GOES_ON +
+            "6.18" + _WRITE_ROW + row % 1 + _GOES_ON
+        )
+        for row in _ROWS_WITH_THE_BIT
+    },
+    source = "proof_only/harness_reply.cc",
+    what = "refused",
+    deps = ["//fusewire:linux_uapi_fuse"],
 )
 
 # A decoder that takes a shorter opcode header than the request's, that reads

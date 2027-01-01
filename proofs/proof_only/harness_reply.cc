@@ -26,18 +26,15 @@
 namespace dcfs {
 namespace {
 
-// FUSE_INT_REQ_BIT (fs/fuse/dev.c, Linux v7.3-rc7).
-constexpr uint64_t kInterruptBit = 1;
-
-// An answer with an error is a header and no more, by the type of what makes
-// it: the kernel asks that where `oh.error` is set (`nbytes != sizeof(oh)`,
-// which proofs/reply_rules_text.cc leaves out).
-static_assert(sizeof(EncodeErrorReply(0, ReplyError::Of<EIO>())) ==
-              sizeof(fuse_out_header));
+// Assumed: the connection is not aborted, and the request still waits for its
+// answer. A kernel without either refuses every answer, with ENOENT.
+constexpr WriteState kWaiting = {.connected = true, .has_request = true};
 
 // No kernel refuses the answer of `nbytes` bytes that starts with `header`.
 void CheckTaken(const fuse_out_header &header, size_t nbytes) {
-  for (bool refused : WriteRefusals(header, nbytes)) Check(!refused, "refused");
+  for (bool refused : WriteRefusalsOfAnyKernel(header, nbytes, kWaiting)) {
+    Check(!refused, "refused");
+  }
 }
 
 // Whether every kernel takes an answer that says `errnum`, as an error. The
@@ -46,8 +43,9 @@ bool KernelsTake(int errnum, uint64_t unique) {
   if (errnum == std::numeric_limits<int>::min()) return false;
   fuse_out_header header = {
       .len = sizeof(header), .error = -errnum, .unique = unique};
-  return std::ranges::none_of(WriteRefusals(header, sizeof(header)),
-                              [](bool refused) { return refused; });
+  return std::ranges::none_of(
+      WriteRefusalsOfAnyKernel(header, sizeof(header), kWaiting),
+      [](bool refused) { return refused; });
 }
 
 // `errnum`'s answer: the errno itself where the kernels take it, ERANGE where
@@ -85,16 +83,21 @@ void CheckSuccess(uint32_t body, uint64_t unique) {
 }  // namespace dcfs
 
 int main() {
-  auto unique = static_cast<uint64_t>(dcfs::CrucibleInt64("unique"));
-  // Assumed: the unique is a request's. 0 makes a notification of the answer,
-  // and the lowest bit an INTERRUPT's.
-  //
   // Trusted, not proved: that fusewire answers with the unique of the request
-  // it read, and no INTERRUPT; that init_answer.cc and device_messages.cc write
-  // the header and the body whose size it encoded, and nothing more; and that
+  // it read; that init_answer.cc and device_messages.cc write the header and
+  // the body whose size it encoded, and nothing more; and that
   // RingSlot::Commit, which fills in a header of its own, gives it these
   // fields, with an error that the kernels take.
-  dcfs::Assume(unique != 0 && (unique & dcfs::kInterruptBit) == 0);
+  auto unique = static_cast<uint64_t>(dcfs::CrucibleInt64("unique"));
+  // Assumed: the unique is a request's, so that no kernel takes it for that of
+  // a notification or of an INTERRUPT. That a kernel gives a request no other
+  // is owed here: a counter of its queue (fuse_get_unique) that begins at 0,
+  // that nothing else writes, and that gives fewer than 2^62 - 1. fusewire
+  // answers neither an INTERRUPT, whose unique has the bit, nor a NOTIFY_REPLY,
+  // whose unique is the daemon's own and may be 0.
+  fuse_out_header any = {};
+  any.unique = unique;
+  dcfs::Assume(!dcfs::IsOfNoRequestToEveryKernel(any));
   // RingSlot::Commit cuts the size to 32 bits. No body comes near: it is no
   // longer than its request asked for, which is at most max_pages pages (1 MiB,
   // ChooseInit) or XATTR_SIZE_MAX.

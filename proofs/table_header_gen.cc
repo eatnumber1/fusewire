@@ -13,14 +13,12 @@
 
 #include "absl/base/nullability.h"
 #include "absl/status/status.h"
-#include "absl/status/status_macros.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/str_format.h"
 #include "bedrock/span_of.h"
 #include "bedrock/testonly/files.h"
 #include "fusewire/fuse_wire.h"
 #include "fusewire/served.h"
-#include "kernel/extract/releases.h"
 #include "proofs/reply_rules_text.h"
 #include "proofs/row_shapes_text.h"
 
@@ -37,11 +35,6 @@ constexpr int kUsage = 2;
 absl::StatusOr<std::string> ShapesHeader(std::string_view file) {
   return dcfs::RowShapesHeader(file, {.minor = dcfs::kFuseProtocolMinor,
                                       .granted = dcfs::GrantedFlags()});
-}
-
-absl::StatusOr<std::string> RulesHeader(std::string_view file) {
-  ASSIGN_OR_RETURN(std::string table, dcfs::RowsOfEachTable(file));
-  return dcfs::ReplyRulesHeader(table);
 }
 
 }  // namespace
@@ -61,7 +54,7 @@ int main(int argc, char *absl_nonnull *absl_nonnull argv) {
     return kUsage;
   }
   absl::StatusOr<std::string> header =
-      kind == "shapes" ? ShapesHeader(*file) : RulesHeader(*file);
+      kind == "shapes" ? ShapesHeader(*file) : dcfs::ReplyRulesHeader(*file);
   if (!header.ok()) {
     absl::FPrintF(stderr, "%s\n", header.status().ToString());
     return kBadRow;
