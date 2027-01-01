@@ -1,0 +1,11 @@
+# Of slots_kept.cc: a slot with a request is listed, once, as one that waits.
+# shrink-only: no
+true ARequestThatComesIsListedOnce
+requires ARequestThatComesIsListedOnce IsASlotWithARequest
+right slot must
+trusted slot_is_held
+makes slot slot_is_held 0
+changes_only slot_is_held
+requires "fusewire::SharedList::Add(fusewire::SharedSlot&)" "fusewire::Given::IsListedRight(fusewire::SharedSlot const&) const"
+trusted "fusewire::SharedList::Add(fusewire::SharedSlot&)"
+uses slot "fusewire::SharedList::Add(fusewire::SharedSlot&)" 1

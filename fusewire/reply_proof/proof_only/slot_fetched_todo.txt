@@ -1,2 +1,51 @@
 # What is taken for granted (@bedrock//bedrock/equivalence:README.md).
 # shrink-only: lines
+alignment fusewire::RingSlot::Finished(int)
+changes_only absl::Status::Unref(unsigned long)
+changes_only bedrock::ErrnoToStatus(int, std::basic_string_view<char, std::char_traits<char>>)
+changes_only fusewire::PayloadPool::At(unsigned long)
+changes_only request_waits
+changes_only strlen
+makes request_waits reply
+memory (anonymous namespace)::CommitOf(fusewire::RingSlot const&)
+memory (anonymous namespace)::Taker::Fetched(fusewire::RingSlot&, absl::Status const&)
+memory fusewire::RingSlot::Finished(int)
+memory fusewire::RingSlot::TakeRequest()
+memory fusewire::RingSlot::payload() const
+memory fusewire::RingSlot::zero_copy() const
+memory fusewire::RingSlotPeer::Buffers(fusewire::RingSlot const&)
+memory fusewire::RingSlotPeer::SetOwner(fusewire::RingSlot&, fusewire::SlotOwner*)
+memory std::__constexpr_memmove<char, char const>(char*, char const*, std::__element_count)
+memory std::__constexpr_memmove<char, char>(char*, char*, std::__element_count)
+memory std::__copy_trivial_impl<char, char>(char*, char*, char*)
+memory std::__wrap_iter<char const*>::operator+=(long)
+memory std::__wrap_iter<char*>::operator+=(long)
+memory std::span<char const, 18446744073709551615ul>::end() const
+memory std::span<char, 18446744073709551615ul>::data() const
+memory std::span<char, 18446744073709551615ul>::subspan(unsigned long, unsigned long) const
+memory std::unique_ptr<fuse_uring_req_header, std::default_delete<fuse_uring_req_header>>::get() const
+memory std::unique_ptr<fuse_uring_req_header, std::default_delete<fuse_uring_req_header>>::operator->() const
+range fusewire::RingSlot::Finished(int)
+requires AFetchedRequestWaitsInItsSlot IsFree
+takes_none absl::Status::Unref(unsigned long) reply
+takes_none bedrock::ErrnoToStatus(int, std::basic_string_view<char, std::char_traits<char>>) reply
+takes_none fusewire::PayloadPool::At(unsigned long) reply
+takes_none strlen reply
+trusted absl::Status::Unref(unsigned long)
+trusted bedrock::ErrnoToStatus(int, std::basic_string_view<char, std::char_traits<char>>)
+trusted fusewire::PayloadPool::At(unsigned long)
+trusted has_come
+trusted request_waits
+trusted strlen
+unset_or_null (anonymous namespace)::CommitOf(fusewire::RingSlot const&)
+unset_or_null (anonymous namespace)::ReplyOf(fusewire::RingSlot const&)
+unset_or_null (anonymous namespace)::Taker::Fetched(fusewire::RingSlot&, absl::Status const&)
+unset_or_null AFetchedRequestWaitsInItsSlot
+unset_or_null fusewire::RingSlot::Finished(int)
+unset_or_null fusewire::RingSlot::TakeRequest()
+unset_or_null fusewire::RingSlot::payload() const
+unset_or_null fusewire::RingSlot::zero_copy() const
+unset_or_null fusewire::RingSlotPeer::Buffers(fusewire::RingSlot const&)
+unset_or_null fusewire::RingSlotPeer::Finished(fusewire::RingSlot&, int)
+unset_or_null std::span<char, 18446744073709551615ul>::first(unsigned long) const
+uses has_come reply

@@ -1,0 +1,16 @@
+# Of slots_kept.cc: a slot that has ended is listed nowhere.
+# shrink-only: no
+true ASlotThatEndedIsListedNowhere
+requires ASlotThatEndedIsListedNowhere IsASlotThatEnded
+right slot must
+trusted an_end_is_put IsAnEnd
+changes_only an_end_is_put 0
+keeps_none an_end_is_put
+trusted slot_is_held
+makes slot slot_is_held 0
+changes_only slot_is_held
+trusted slot_is_kept
+uses slot slot_is_kept 0
+changes_only slot_is_kept
+trusted "fusewire::(anonymous namespace)::SlotEnds::Add(absl::Status const&)"
+takes_none "fusewire::(anonymous namespace)::SlotEnds::Add(absl::Status const&)" slot

@@ -1,2 +1,60 @@
 # What is taken for granted (@bedrock//bedrock/equivalence:README.md).
+# Owed, as the prover knows no coroutine: that the result of a server's
+# coroutine is no part of its slot (`result()`), and that the end of its frame
+# changes neither the slot nor the kernel's buffers (`~Request()`). Each is so
+# as long as no server keeps the slot for something that ends with its frame.
 # shrink-only: lines
+changes_only absl::Status::Unref(unsigned long)
+changes_only bedrock::StatusToErrno(absl::Status const&)
+changes_only co::Request<absl::StatusOr<unsigned long>>::result()
+changes_only request_waits
+makes request_waits reply
+memory absl::Status::Status(absl::Status&&)
+memory absl::Status::ok() const
+memory absl::internal_statusor::PlacementNew<unsigned long, unsigned long>(void*, unsigned long&&)
+memory absl::internal_statusor::StatusOrData<unsigned long>::MaybeMoveData()
+memory fusewire::RingSlot::PutReplyHeader(absl::StatusOr<unsigned long> const&)
+memory fusewire::RingSlot::PutReplyHeader(int, unsigned long)
+memory fusewire::RingSlot::TakeReply()
+memory fusewire::RingSlotPeer::Waits(fusewire::RingSlot const&)
+memory std::__constexpr_memmove<char, char>(char*, char*, std::__element_count)
+memory std::__copy_trivial_impl<char, char>(char*, char*, char*)
+memory std::__optional_destruct_base<fusewire::RingSlot::Serving, false>::reset()
+memory std::__optional_storage_base<absl::StatusOr<unsigned long>, false>::has_value() const
+memory std::__optional_storage_base<fusewire::RingSlot::Serving, false>::has_value() const
+memory std::__wrap_iter<char*>::operator+=(long)
+memory std::unique_ptr<fuse_uring_req_header, std::default_delete<fuse_uring_req_header>>::operator->() const
+range fusewire::RingSlot::PutReplyHeader(absl::StatusOr<unsigned long> const&)
+range fusewire::RingSlotPeer::Waits(fusewire::RingSlot const&)
+range std::__optional_storage_base<absl::StatusOr<unsigned long>, false>::has_value() const
+range std::__optional_storage_base<fusewire::RingSlot::Serving, false>::has_value() const
+requires AReplyIsTakenOnceAndIsOfItsRequest IsTheClaimed
+takes_none absl::Status::Unref(unsigned long) reply
+takes_none bedrock::StatusToErrno(absl::Status const&) reply
+takes_none co::Request<absl::StatusOr<unsigned long>>::result() reply
+takes_none co::Request<absl::StatusOr<unsigned long>>::~Request() reply
+trusted absl::Status::Unref(unsigned long)
+trusted bedrock::StatusToErrno(absl::Status const&)
+trusted co::Request<absl::StatusOr<unsigned long>>::result()
+trusted co::Request<absl::StatusOr<unsigned long>>::~Request()
+trusted reply_is_made
+trusted request_waits
+trusted still_waits
+unset_or_null AReplyIsTakenOnceAndIsOfItsRequest
+unset_or_null absl::StatusOr<unsigned long>::StatusOr(absl::StatusOr<unsigned long>&&)
+unset_or_null absl::internal_statusor::PlacementNew<absl::Status, absl::Status>(void*, absl::Status&&)
+unset_or_null absl::internal_statusor::StatusOrData<unsigned long>::MakeStatus<absl::Status>(absl::Status&&)
+unset_or_null absl::internal_statusor::StatusOrData<unsigned long>::MakeValue<unsigned long>(unsigned long&&)
+unset_or_null absl::internal_statusor::StatusOrData<unsigned long>::MaybeMoveData()
+unset_or_null absl::internal_statusor::StatusOrData<unsigned long>::StatusOrData(absl::internal_statusor::StatusOrData<unsigned long>&&)
+unset_or_null absl::internal_statusor::StatusOrData<unsigned long>::ok() const
+unset_or_null fusewire::RingSlot::PutReplyHeader(absl::StatusOr<unsigned long> const&)
+unset_or_null fusewire::RingSlot::PutReplyHeader(int, unsigned long)
+unset_or_null fusewire::RingSlot::TakeReply()
+unset_or_null std::__optional_destruct_base<fusewire::RingSlot::Serving, false>::reset()
+unset_or_null std::__optional_storage_base<absl::StatusOr<unsigned long>, false>::__get() &
+unset_or_null std::__optional_storage_base<absl::StatusOr<unsigned long>, false>::operator*() &&
+unset_or_null std::__optional_storage_base<fusewire::RingSlot::Serving, false>::__get() &
+unset_or_null std::__optional_storage_base<fusewire::RingSlot::Serving, false>::operator->()
+uses reply_is_made reply
+uses still_waits reply

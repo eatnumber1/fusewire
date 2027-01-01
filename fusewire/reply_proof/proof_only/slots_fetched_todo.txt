@@ -1,0 +1,2 @@
+# What is taken for granted (@bedrock//bedrock/equivalence:README.md).
+# shrink-only: lines

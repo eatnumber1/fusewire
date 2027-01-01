@@ -193,6 +193,11 @@ property_mutants_test(
 property_mutants_test(
     name = "finished_mutants_test",
     function = "_ZN8fusewire8RingSlot8FinishedEi",
+    not_found = [
+        # Which error it is: ring_slot_test.cc,
+        # ServeRepliesToEachRequestUntilTheConnectionEnds, fails for it.
+        "if.then 4: 0 is one more",
+    ],
     program = ":slot_answered_text.ll",
     spec = "proof_only/slot_fetched.txt",
 )
@@ -200,6 +205,17 @@ property_mutants_test(
 property_mutants_test(
     name = "take_request_mutants_test",
     function = "_ZN8fusewire8RingSlot11TakeRequestEv",
+    not_found = [
+        # Where the payload is in a pool: ring_slot_test.cc,
+        # APayloadAndItsReplyAreInTheBufferOfTheRequest, fails for it.
+        "cond.false 11: the store is left out",
+        "cond.false 14: the store is left out",
+        # What MemorySanitizer is told, which does nothing without it.
+        "if.end 4: the store is left out",
+        "if.end 7: the store is left out",
+        "if.end 13: the store is left out",
+        "if.end 16: the store is left out",
+    ],
     program = ":slot_answered_text.ll",
     spec = "proof_only/slot_fetched.txt",
 )
@@ -207,6 +223,12 @@ property_mutants_test(
 property_mutants_test(
     name = "prepare_entry_mutants_test",
     function = "_ZN8fusewire8RingSlot12PrepareEntryERN2co9RingEntryE",
+    not_found = [
+        # That the store of zeros is volatile.
+        "entry 9: 0 is one more",
+        # A number of clang's own, where 1 goes the same way as 0.
+        "if.end 42: 0 is one more",
+    ],
     program = ":slot_answered_text.ll",
     spec = "proof_only/slot_commits.txt",
 )
@@ -313,4 +335,25 @@ property_test(
     program = ":slots_kept_text.ll",
     spec = "proof_only/slots_waited.txt",
     todo = "proof_only/slots_waited_todo.txt",
+)
+
+property_test(
+    name = "slots_fetched_test",
+    program = ":slots_kept_text.ll",
+    spec = "proof_only/slots_fetched.txt",
+    todo = "proof_only/slots_fetched_todo.txt",
+)
+
+property_test(
+    name = "slots_arrived_test",
+    program = ":slots_kept_text.ll",
+    spec = "proof_only/slots_arrived.txt",
+    todo = "proof_only/slots_arrived_todo.txt",
+)
+
+property_test(
+    name = "slots_ended_test",
+    program = ":slots_kept_text.ll",
+    spec = "proof_only/slots_ended.txt",
+    todo = "proof_only/slots_ended_todo.txt",
 )

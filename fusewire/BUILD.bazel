@@ -442,7 +442,10 @@ cc_test(
 cc_library(
     name = "shared_list_header",
     hdrs = ["shared_list.h"],
-    visibility = ["//fusewire/proof:__pkg__"],
+    visibility = [
+        "//fusewire/proof:__pkg__",
+        "//fusewire/reply_proof:__pkg__",
+    ],
     deps = ["@absl//absl/base:nullability"],
 )
 
@@ -844,6 +847,7 @@ cc_library(
     name = "device_messages",
     srcs = ["device_messages.cc"],
     hdrs = ["device_messages.h"],
+    visibility = ["//fusewire/reply_proof:__pkg__"],
     deps = [
         ":fuse_device",
         ":fuse_wire",

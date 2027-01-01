@@ -17,20 +17,20 @@
 // The names that those files have.
 extern "C" {
 bool IsAMessage(std::span<const char> message, uint64_t unique);
-bool IsARequest(const dcfs::DecodedRequest *absl_nullable from,
-                uint64_t unique);
-bool LeavesTheHeader(const void *absl_nonnull to,
-                     const void *absl_nonnull other,
-                     const dcfs::DecodedRequest *absl_nonnull moved,
-                     uint64_t unique);
-bool IsStillTheOne(const dcfs::DecodedRequest *absl_nonnull moved,
-                   const dcfs::DecodedRequest *absl_nonnull other);
+// This has no body: any request may be at `place` then.
+void a_request_is_put(dcfs::DecodedRequest *absl_nonnull place);
 bool IsAnErrorOfAMessage(const uintptr_t *absl_nonnull returned, int value,
                          const char *absl_nullable what, size_t size);
+bool StaysAnErrorToo(uintptr_t given, const void *absl_nullable location,
+                     uintptr_t returned);
 bool TheDecoderGivesTheIdAsItIs(std::span<const char> message,
                                 dcfs::SessionState state, uint64_t unique);
-bool AMoveKeepsTheId(dcfs::DecodedRequest *absl_nonnull from, uint64_t unique);
+bool AMoveKeepsTheId();
 }
+
+// The files say so of what a move or the end of a body changes: these bytes,
+// and so not the header beside it.
+static_assert(sizeof(dcfs::RequestBody) == 120);
 
 // The id is asked for only of a message that has a header; the decoder has to
 // refuse a shorter one by itself.
@@ -51,34 +51,26 @@ bool TheDecoderGivesTheIdAsItIs(std::span<const char> message,
                            decoded->header.unique == unique);
 }
 
-bool IsARequest(const dcfs::DecodedRequest *absl_nullable from,
-                uint64_t unique) {
-  return from != nullptr &&
-         std::bit_cast<uintptr_t>(from) % alignof(dcfs::DecodedRequest) == 0 &&
-         from->header.unique == unique;
-}
-
-// `to` is the body of the claim's `moved`, whose header is there already.
-bool LeavesTheHeader(const void *absl_nonnull /*to*/,
-                     const void *absl_nonnull /*other*/,
-                     const dcfs::DecodedRequest *absl_nonnull moved,
-                     uint64_t unique) {
-  return moved->header.unique == unique;
-}
-
-// As AMoveKeepsTheId proves. The move leaves the header that it reads.
-bool IsStillTheOne(const dcfs::DecodedRequest *absl_nonnull moved,
-                   const dcfs::DecodedRequest *absl_nonnull other) {
-  return moved->header.unique == other->header.unique;
-}
-
 // source: absl's status.h, where OK is the number 1.
 bool IsAnErrorOfAMessage(const uintptr_t *absl_nonnull returned, int /*value*/,
                          const char *absl_nullable /*what*/, size_t /*size*/) {
   return *returned != 1;
 }
 
-bool AMoveKeepsTheId(dcfs::DecodedRequest *absl_nonnull from, uint64_t unique) {
-  dcfs::DecodedRequest moved(std::move(*from));
+bool StaysAnErrorToo(uintptr_t given, const void *absl_nullable /*location*/,
+                     uintptr_t returned) {
+  return given == 1 || returned != 1;
+}
+
+bool AMoveKeepsTheId() {
+  // It has the place, and begins and ends nothing there.
+  union Place {
+    Place() {}
+    ~Place() {}
+    dcfs::DecodedRequest request;
+  } from;
+  a_request_is_put(&from.request);
+  uint64_t unique = from.request.header.unique;
+  dcfs::DecodedRequest moved(std::move(from.request));
   return moved.header.unique == unique;
 }

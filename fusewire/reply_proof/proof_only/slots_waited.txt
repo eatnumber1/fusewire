@@ -3,13 +3,13 @@
 true EachStartedRequestIsListedAgainOrAnswered
 requires EachStartedRequestIsListedAgainOrAnswered IsALane
 right slot must
-trusted fusewire::SharedList::Take() GivesWhatWasListed
+trusted fusewire::SharedList::Take() GivesAStartedOne
 makes slot fusewire::SharedList::Take()
-requires "fusewire::SharedList::Add(fusewire::SharedSlot&)" IsListedRight
+requires "fusewire::SharedList::Add(fusewire::SharedSlot&)" "fusewire::Given::IsListedRight(fusewire::SharedSlot const&) const"
 trusted "fusewire::SharedList::Add(fusewire::SharedSlot&)"
 uses slot "fusewire::SharedList::Add(fusewire::SharedSlot&)" 1
 # As slots_answered.txt proves.
-requires "fusewire::(anonymous namespace)::Served::Answer()" IsToBeAnswered
+requires "fusewire::(anonymous namespace)::Served::Answer()" "fusewire::Given::IsToBeAnswered() const"
 trusted "fusewire::(anonymous namespace)::Served::Answer()" StillWaits
 passes slot "fusewire::(anonymous namespace)::Served::Answer()" 0 unless IsStillHeld
 holds "fusewire::RingServer::Lane::AnswerEnded()" IsALane while.cond
