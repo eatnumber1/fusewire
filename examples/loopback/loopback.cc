@@ -213,7 +213,7 @@ absl::StatusOr<dcfs::InitChoice> Loopback::Init(
   // attributes that are not kept.
   for (dcfs::InitFlag flag :
        {kAsyncRead, kBigWrites, kAutoInvalData, kAsyncDio, kInitExt, kPosixAcl,
-        kDontMask, kHandleKillprivV2, kHasSyncfs}) {
+        kDontMask, kHandleKillprivV2, kHasSyncfs, kParallelDirops}) {
     grants.Grant(flag);
   }
   if (nodes_.Lasting()) grants.Grant(kExportSupport);

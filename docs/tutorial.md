@@ -238,11 +238,14 @@ into the list too.
 ## Serving it
 
 The kernel's first message offers what it can do. `Init` chooses from that, and
-sets limits. This one takes only the read-ahead that the kernel suggests:
+sets limits. This one lets the kernel send several lookups and reads of one
+directory at once, and takes the read-ahead that the kernel suggests:
 
 ```cpp
 absl::StatusOr<dcfs::InitChoice> Hello::Init(const dcfs::InitOffer &offer) {
-  return dcfs::InitChoice{.grants = dcfs::InitGrants(offer),
+  dcfs::InitGrants grants(offer);
+  grants.Grant(dcfs::InitFlag::kParallelDirops);
+  return dcfs::InitChoice{.grants = grants,
                           .limits = {.max_readahead = offer.max_readahead}};
 }
 ```

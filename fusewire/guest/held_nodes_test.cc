@@ -342,6 +342,7 @@ absl::StatusOr<dcfs::InitChoice> GrantReaddirplusExportAndLocks(
   grants.Grant(dcfs::InitFlag::kDoReaddirplus);
   grants.Grant(dcfs::InitFlag::kExportSupport);
   grants.Grant(dcfs::InitFlag::kPosixLocks);
+  grants.Grant(dcfs::InitFlag::kParallelDirops);
   return dcfs::InitChoice{.grants = grants, .limits = {}};
 }
 

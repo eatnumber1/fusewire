@@ -128,8 +128,10 @@ does not fit.
 
 **INIT.** `InitGrants` can grant only what the kernel offered. The file system
 chooses flags and limits (`InitChoice`). `AnswerInit` adds those that the ring
-server depends on: `FUSE_INIT_EXT`, `FUSE_OVER_IO_URING` and
-`FUSE_PARALLEL_DIROPS`. The kernel's own request timeout is never asked for.
+server depends on: `FUSE_INIT_EXT` and `FUSE_OVER_IO_URING`. Without
+`FUSE_PARALLEL_DIROPS`, which a file system grants if it can answer them on
+several threads at once, the kernel sends the lookups and reads of one directory
+one at a time. The kernel's own request timeout is never asked for.
 
 **The version.** The library is compiled against one pinned header, protocol
 7.46. `fuse_layout_test` compares what it uses of that header with the header of
