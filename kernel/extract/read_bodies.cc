@@ -554,7 +554,7 @@ std::optional<int64_t> AlwaysIs(const Expr *absl_nonnull e,
                                 const clang::ASTContext &context) {
   Expr::EvalResult result;
   if (!e->getType()->isIntegralOrEnumerationType() ||
-      !e->EvaluateAsInt(result, context) || result.HasSideEffects) {
+      !e->EvaluateAsInt(result, context)) {
     return std::nullopt;
   }
   return result.Val.getInt().tryExtValue();
