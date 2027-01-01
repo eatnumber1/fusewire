@@ -9,10 +9,13 @@
 #include <cstdint>
 #include <span>
 #include <string>
+#include <vector>
 
 #include "absl/base/nullability.h"
 #include "absl/container/btree_map.h"
 #include "absl/container/btree_set.h"
+#include "absl/container/flat_hash_set.h"
+#include "clang/AST/Expr.h"
 #include "clang/AST/Stmt.h"
 #include "kernel/extract/outcomes.h"
 #include "kernel/extract/program.h"
@@ -46,6 +49,28 @@ struct Refusals {
 // not said has a line of its own in row_gaps.txt.
 Refusals RefusalsBut(const FuseFunction &f, const Paths &paths,
                      std::span<const RefusingSide> but);
+
+// A side of a condition where a path that might have come to one of some steps
+// no more can, and what the function returns then.
+struct GivenUp {
+  // The condition, or the last part of it that is asked; null where Clang has
+  // none, as for an `asm goto`. Of a `switch`: what it is on.
+  const clang::Expr *absl_nullable asks = nullptr;
+  bool holds = false;  // of anything but a `switch`
+  bool is_switch = false;
+  // Of a `switch`: the case, or null for what no case is.
+  const clang::CaseStmt *absl_nullable of = nullptr;
+  absl::btree_set<int64_t> returns = {};
+  // What else: `what G returns`, or the expression as it is written.
+  absl::btree_set<std::string> gives = {};
+};
+
+// Each such side of `f`, whose Paths are `paths`, that a path may take before
+// it came to any of `steps`. A path that ends and came to none took one of
+// them, if any path comes to one: too many rather than too few.
+std::vector<GivenUp> GivenUpBefore(
+    const FuseFunction &f, const Paths &paths,
+    const absl::flat_hash_set<const clang::Stmt *> &steps);
 
 }  // namespace dcfs
 

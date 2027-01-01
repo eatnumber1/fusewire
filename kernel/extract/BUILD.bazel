@@ -1254,6 +1254,29 @@ cc_test(
 )
 
 cc_test(
+    name = "before_send_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["before_send_test.cc"],
+    tags = ["clang_libraries"],
+    deps = [
+        ":analysis_lib",
+        ":before_send_lib",
+        ":opcodes_lib",
+        "//fusewire:linux_uapi_fuse",
+        "//third_party/clang:analysis",
+        "//third_party/clang:tooling",
+        "@absl//absl/status",
+        "@absl//absl/status:status_macros",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
     name = "read_request_test",
     size = "small",
     timeout = "short",
@@ -1803,6 +1826,34 @@ cc_library(
     ],
 )
 
+# What a function returns before it sends its request (before_send.h).
+cc_library(
+    name = "before_send_lib",
+    srcs = ["before_send.cc"],
+    hdrs = ["before_send.h"],
+    tags = ["clang_libraries"],
+    visibility = ["//visibility:private"],
+    deps = [
+        ":answers_lib",
+        ":opcodes_lib",
+        ":outcomes_lib",
+        ":program_lib",
+        ":refusals_lib",
+        ":table_lib",
+        ":written_lib",
+        "//third_party/clang:analysis",
+        "@absl//absl/base:nullability",
+        "@absl//absl/container:btree",
+        "@absl//absl/container:flat_hash_map",
+        "@absl//absl/container:flat_hash_set",
+        "@absl//absl/functional:function_ref",
+        "@absl//absl/status:status_macros",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:status",
+    ],
+)
+
 # What the kernel holds the daemon's answers to (replies.h).
 cc_library(
     name = "replies_lib",
@@ -2006,6 +2057,7 @@ cc_binary(
         ":analysis_lib",
         ":answers_lib",
         ":argument_fields_lib",
+        ":before_send_lib",
         ":bundle_lib",
         ":copies_lib",
         ":copy_whole_lib",

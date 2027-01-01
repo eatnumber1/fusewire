@@ -38,6 +38,7 @@
 #include "kernel/extract/analysis.h"
 #include "kernel/extract/answers.h"
 #include "kernel/extract/argument_fields.h"
+#include "kernel/extract/before_send.h"
 #include "kernel/extract/bundle.h"
 #include "kernel/extract/caller_locks.h"
 #include "kernel/extract/copies.h"
@@ -339,6 +340,9 @@ absl::StatusOr<std::vector<std::string>> Run(const Flags &flags) {
     RETURN_IF_ERROR(WriteFile(
         absl::StrCat(flags.claims, source.substr(source.rfind('/'))), text));
   }
+  ASSIGN_OR_RETURN(
+      std::vector<std::string> before,
+      dcfs::BeforeSendRows(flags.kernel, contexts, kRoot, rows, declared));
   std::vector<std::string> lookups =
       dcfs::LookupRows(flags.kernel, contexts, kRoot, rows, declared);
   std::vector<std::string> opens =
@@ -369,8 +373,8 @@ absl::StatusOr<std::vector<std::string>> Run(const Flags &flags) {
         dcfs::ReadRequestRows(flags.kernel, contexts, kRoot),
         dcfs::ArgumentFieldRows(flags.kernel, contexts, kRoot),
         std::move(by_hand), std::move(headers), std::move(replies.rows),
-        std::move(replies.refusals), std::move(lookups), std::move(opens),
-        std::move(enosys), std::move(init), std::move(locks),
+        std::move(replies.refusals), std::move(before), std::move(lookups),
+        std::move(opens), std::move(enosys), std::move(init), std::move(locks),
         std::move(end_once)}) {
     rows.insert(rows.end(), more.begin(), more.end());
   }
@@ -380,6 +384,8 @@ absl::StatusOr<std::vector<std::string>> Run(const Flags &flags) {
                    dcfs::OpRows(flags.kernel, declared, rows));
   rows.insert(rows.end(), opcode_rows.begin(), opcode_rows.end());
   std::ranges::sort(rows);
+  // More than one kind of row says what a name is (`value`).
+  rows.erase(std::ranges::unique(rows).begin(), rows.end());
   return rows;
 }
 

@@ -12,6 +12,8 @@
 * | G12 | what a row says of x86-64 holds for another configuration than the one that is read
 * | G23 | a later kernel that does otherwise in what the kind takes for granted is noticed
 awaits | G6 | an INTERRUPT comes only for a request that is not answered yet
+before | G5 | what code outside fs/fuse answers, and never calls fs/fuse for
+before | G15 | what the program gets, which is not what a function returns
 compat | - | no gap but those of `*` is known
 consumer | - | no gap but those of `*` is known
 copy | - | no gap but those of `*` is known
@@ -24,7 +26,6 @@ derived | G11 | a FORGET, a BATCH_FORGET or an INTERRUPT says what was counted o
 derived | G17 | a NOTIFY_REPLY has the pages that it counts
 derived | G18 | no other module calls the exported senders
 derived | G20 | of 11 opcodes no kernel was seen to send one
-derived | G29 | what makes an operation return before it sends the request
 end | G1 | on a 32-bit build, a request ends at most once
 end | G7 | a request given up is not read
 end | G25 | the memory of kzalloc is new and all 0

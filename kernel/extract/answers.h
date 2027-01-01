@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "clang/AST/ASTContext.h"
+#include "clang/AST/Expr.h"
 
 namespace dcfs {
 
@@ -24,6 +25,10 @@ std::vector<std::string> WithAnswers(std::string_view kernel,
                                      std::span<clang::ASTContext *const> units,
                                      std::string_view root,
                                      std::vector<std::string> rows);
+
+// Whether `call` hands a request on to whoever gives it to the server: by the
+// pointer of the queue's operations, or by the list that it waits in.
+bool HandsOnARequest(const clang::CallExpr &call);
 
 }  // namespace dcfs
 

@@ -286,7 +286,7 @@ class FlagRunner : private PathRunner {
 
 bool FlagRunner::IsEvent(const CallExpr *absl_nonnull e) const {
   if (event_ == Event::kHandsOn) {
-    return IsBy(e, kSendRequest) || PutsInList(e, "fuse_req.list");
+    return HandsOnARequest(*e);
   }
   if (event_ == Event::kAwaits) {
     std::optional<BitOp> op = FlagOp(e, Context());
@@ -1032,6 +1032,10 @@ std::vector<std::string> Answers::With(std::vector<std::string> rows) {
 }
 
 }  // namespace
+
+bool HandsOnARequest(const CallExpr &call) {
+  return IsBy(&call, kSendRequest) || PutsInList(&call, "fuse_req.list");
+}
 
 std::vector<std::string> WithAnswers(std::string_view kernel,
                                      std::span<clang::ASTContext *const> units,
