@@ -43,11 +43,18 @@ is something:
 
 - `trusts F P` is that P, a function of the file, holds of each call of F: of
   its arguments and then `got`, what it returns. `trusts F` alone is that F is
-  called. Of each it is owed too that it changes nothing that the row reads but
-  what its arguments are for. Who writes the proof has to know each F, and to
-  have each of these proven of it: that list is not here.
+  called. P is a definition and no fact about F: it gives a name to what this
+  one call brought, by constants that nothing else says anything of. So P is not
+  owed. It is owed of F that it keeps no address that it is given, and that it
+  changes nothing that the row reads but what its arguments are for. Who writes
+  the proof has to know each F, and to have both proven of it: that list is not
+  here.
 - `requires P` is that P holds of the parameters: that they are apart from the
-  variables of the claims.
+  variables of the claims, and that an inode that is found is at no address that
+  an error or null has. That is owed of who calls FUNC, and of F.
+
+The variables are `extern const`, so that no call changes them, whatever it
+does. `claims_inode` is not: the kernel writes to an inode that it has found.
 
 | the call | what stands for it |
 |---|---|
