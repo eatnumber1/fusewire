@@ -1,0 +1,7 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+memory fuse_file_put
+memory fuse_release_end
+trusted drops
+trusted of_inode
+trusted sends

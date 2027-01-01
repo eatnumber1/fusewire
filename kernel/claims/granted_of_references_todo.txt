@@ -1,0 +1,8 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+memory INIT_LIST_HEAD
+memory asks_for_none
+memory drops_then
+memory granted_of_references
+memory has_ready
+memory is_alone

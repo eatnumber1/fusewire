@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Proofs about the kernel's own fs/fuse, for any input: what the rows of
-# //kernel/extract:table.txt say of fuse_copy_out_args.
+# //kernel/extract:table.txt say of fuse_copy_out_args, and what those take for
+# granted of fuse_file_put.
 #
-# The claims are a file of the kernel's (fuse_copy_out_args.c, GPL-2.0-only).
-# Only these proofs read it, and its text is in no program.
+# The claims are files of the kernel's (fuse_copy_out_args.c, fuse_file_put.c,
+# GPL-2.0-only). Only these proofs read them, and their text is in no program.
 load("@bedrock//bedrock/equivalence:equivalence.bzl", "property_canary_test", "property_test")
 load("@bedrock//tools:run_program.bzl", "run_program")
 load("@bedrock//tools:style_checks.bzl", "style_findings_here")
@@ -95,13 +96,20 @@ cc_test(
     ],
 )
 
+# Each function with claims, and the source that it is in.
+SOURCES = {
+    "fuse_copy_out_args": "fs/fuse/dev.c",
+    "fuse_file_put": "fs/fuse/file.c",
+}
+
 [
     claimed_source(
-        name = "fuse_copy_out_args_" + release,
+        name = "%s_%s" % (function, release),
         bundle = "//kernel/rows:tree_%s.bundle" % release,
-        claims = "fuse_copy_out_args.c",
-        source = "fs/fuse/dev.c",
+        claims = function + ".c",
+        source = source,
     )
+    for function, source in SOURCES.items()
     for release in RELEASES
 ]
 
@@ -118,122 +126,241 @@ _GOES_ON = _AT_EACH_TURN + [
     "requires fuse_copy_args takes_all",
 ]
 
+_PREPARES = [
+    "requires {claim} args_are_apart",
+    "trusted elsewhere elsewhere_then",
+    "requires elsewhere elsewhere_first",
+    "trusted of_inode of_inode_then",
+    "requires of_inode of_inode_first",
+]
+
+_PUTS = [
+    "trusted drops drops_then",
+    "trusted of_inode of_inode_then",
+    "requires of_inode of_inode_first",
+    "trusted sends",
+]
+
+# What the proofs take for granted holds in a state that a kernel has.
+_GRANTED = ["requires {claim} are_allocations"]
+
+# Each claim, of what function it is, and what else its proof has.
 CLAIMS = {
-    "goes_on_short_of_one": _GOES_ON,
-    "goes_on_short_of_two": _GOES_ON,
-    "goes_on_whole": _GOES_ON,
-    "too_short": _REFUSES,
-    "wrong_length": _REFUSES,
+    "goes_on_short_of_one": ("fuse_copy_out_args", _GOES_ON),
+    "goes_on_short_of_two": ("fuse_copy_out_args", _GOES_ON),
+    "goes_on_whole": ("fuse_copy_out_args", _GOES_ON),
+    "granted_of_a_file_that_is_in_no_list": ("fuse_file_put", _GRANTED),
+    "granted_of_a_file_that_is_in_the_list": ("fuse_file_put", _GRANTED),
+    "granted_of_a_file_that_was_in_the_list": ("fuse_file_put", _GRANTED),
+    "granted_of_a_file_without_an_inode": ("fuse_file_put", _GRANTED),
+    "granted_of_references": ("fuse_file_put", _GRANTED),
+    "makes_ready": ("fuse_file_put", _PREPARES),
+    "sends_what_is_ready": (
+        "fuse_file_put",
+        _PUTS + ["requires sends sends_first"],
+    ),
+    "too_short": ("fuse_copy_out_args", _REFUSES),
+    "wrong_length": ("fuse_copy_out_args", _REFUSES),
 }
 
 _IS_CALLED = "fuse_copy_args is not called as the specification says"
 
+_IS_KEPT = "elsewhere is not called as the specification says"
+
+_IS_READY = "of_inode is not called as the specification says"
+
+_IS_SENT = "sends is not called as the specification says"
+
 _DIFFERS = "the results differ"
 
-# A wrong claim, and what the solver then has a case of.
+# A wrong proof: its claim, of what function that is, what else the proof has,
+# and what the solver then has a case of.
 WRONG = {
-    "goes_on_but_too_short": (_GOES_ON, _DIFFERS),
-    "too_short_but_equal": (_REFUSES, _IS_CALLED),
-    "wrong_length_but_eio": (_REFUSES, _DIFFERS),
-    "wrong_length_but_equal": (_REFUSES, _IS_CALLED),
+    "goes_on_but_too_short": (
+        "goes_on_but_too_short",
+        "fuse_copy_out_args",
+        _GOES_ON,
+        _DIFFERS,
+    ),
+    # As if the next file in the list could be a part of this one's args.
+    "makes_ready_with_any_list": (
+        "makes_ready",
+        "fuse_file_put",
+        [
+            _PREPARES[0],
+            "trusted elsewhere elsewhere_then_any_list",
+        ] + _PREPARES[2:],
+        _IS_KEPT,
+    ),
+    "makes_ready_with_no_input": (
+        "makes_ready_with_no_input",
+        "fuse_file_put",
+        _PREPARES,
+        _DIFFERS,
+    ),
+    # As if the last reference could be dropped before fuse_prepare_release.
+    "sends_what_is_not_ready": (
+        "sends_what_is_ready",
+        "fuse_file_put",
+        ["trusted drops"] + _PUTS[1:] + ["requires sends sends_first"],
+        _IS_READY,
+    ),
+    "sends_with_no_input": (
+        "sends_what_is_ready",
+        "fuse_file_put",
+        _PUTS + ["requires sends sends_with_no_input"],
+        _IS_SENT,
+    ),
+    "too_short_but_equal": (
+        "too_short_but_equal",
+        "fuse_copy_out_args",
+        _REFUSES,
+        _IS_CALLED,
+    ),
+    "wrong_length_but_eio": (
+        "wrong_length_but_eio",
+        "fuse_copy_out_args",
+        _REFUSES,
+        _DIFFERS,
+    ),
+    "wrong_length_but_equal": (
+        "wrong_length_but_equal",
+        "fuse_copy_out_args",
+        _REFUSES,
+        _IS_CALLED,
+    ),
 }
 
 [
     row_spec(
-        name = claim + "_spec",
+        name = name + "_spec",
         claim = claim,
         lines = lines,
     )
-    for claim, lines in CLAIMS.items() + [
-        (claim, lines)
-        for claim, (lines, _) in WRONG.items()
+    for name, claim, lines in [
+        (claim, claim, lines)
+        for claim, (_, lines) in CLAIMS.items()
+    ] + [
+        (name, claim, lines)
+        for name, (claim, _, lines, _) in WRONG.items()
     ]
 ]
 
 # The releases that the proofs are of: the first of each that differ in where a
 # field is that the proofs read. Each other one has the program of one of these,
-# to the letter (same_program_test).
-PROVEN = [
-    "6.18",
-    "6.18.51",
-    "7.2",
-    "7.4",
-]
+# to the letter (the tests same_program_*).
+PROVEN = {
+    "fuse_copy_out_args": [
+        "6.18",
+        "6.18.51",
+        "7.2",
+        "7.4",
+    ],
+    "fuse_file_put": [
+        "6.18",
+        "6.18.3",
+        "6.18.51",
+        "6.19",
+        "7.1",
+        "7.2",
+        "7.3",
+        "7.4",
+    ],
+}
+
+# Where a release has other functions on the way than the rest.
+TODO = {
+    "makes_ready_7.4": "makes_ready_7.4_todo.txt",
+}
 
 [
     property_test(
         name = "%s_%s_test" % (claim, release),
         claim = claim,
-        program = ":fuse_copy_out_args_%s.ll" % release,
+        program = ":%s_%s.ll" % (function, release),
         spec = ":%s_spec.txt" % claim,
-        todo = claim + "_todo.txt",
+        todo = TODO.get(
+            "%s_%s" % (claim, release),
+            claim + "_todo.txt",
+        ),
     )
-    for release in PROVEN
-    for claim in CLAIMS
+    for claim, (function, _) in CLAIMS.items()
+    for release in PROVEN[function]
 ]
 
 [
     property_canary_test(
-        name = "%s_canary_test" % claim,
+        name = "%s_canary_test" % name,
         check = check,
         claim = claim,
-        program = ":fuse_copy_out_args_%s.ll" % PROVEN[0],
-        spec = ":%s_spec.txt" % claim,
+        program = ":%s_%s.ll" % (
+            function,
+            PROVEN[function][0],
+        ),
+        spec = ":%s_spec.txt" % name,
     )
-    for claim, (_, check) in WRONG.items()
+    for name, (claim, function, _, check) in WRONG.items()
 ]
 
 # What the proofs come to in each release.
 [
     run_program(
-        name = "program_" + release,
+        name = "program_%s_%s" % (function, release),
         srcs = [
-            "every_claim.txt",
-            ":fuse_copy_out_args_%s.ll" % release,
+            "every_claim_%s.txt" % function,
+            ":%s_%s.ll" % (function, release),
         ],
         outs = [
-            "program_%s.ll" % release,
-            "program_%s.txt" % release,
+            "program_%s_%s.ll" % (function, release),
+            "program_%s_%s.txt" % (function, release),
         ],
         arguments = [
-            "$(execpath :fuse_copy_out_args_%s.ll)" % release,
-            "$(execpath every_claim.txt)",
-            "$(execpath :program_%s.ll)" % release,
-            "$(execpath :program_%s.txt)" % release,
+            "$(execpath :%s_%s.ll)" % (function, release),
+            "$(execpath every_claim_%s.txt)" % function,
+            "$(execpath :program_%s_%s.ll)" % (function, release),
+            "$(execpath :program_%s_%s.txt)" % (function, release),
         ],
         program = "@bedrock//bedrock/equivalence:cut_main",
     )
+    for function in SOURCES
     for release in RELEASES
 ]
 
-cc_test(
-    name = "same_program_test",
-    size = "small",
-    timeout = "short",
-    srcs = ["same_program_test.cc"],
-    args = [
-        "'--PROGRAMS=%s'" % " ".join([
-            "$(rootpath :program_%s.ll)" % release
+[
+    cc_test(
+        name = "same_program_%s_test" % function,
+        size = "small",
+        timeout = "short",
+        srcs = ["same_program_test.cc"],
+        args = [
+            "--FUNCTION=" + function,
+            "'--PROGRAMS=%s'" % " ".join([
+                "$(rootpath :program_%s_%s.ll)" % (function, release)
+                for release in RELEASES
+            ]),
+            "'--PROVEN=%s'" % " ".join([
+                "$(rootpath :program_%s_%s.ll)" % (function, release)
+                for release in PROVEN[function]
+            ]),
+        ],
+        data = [
+            ":program_%s_%s.ll" % (function, release)
             for release in RELEASES
-        ]),
-        "'--PROVEN=%s'" % " ".join([
-            "$(rootpath :program_%s.ll)" % release
-            for release in PROVEN
-        ]),
-    ],
-    data = [":program_%s.ll" % release for release in RELEASES],
-    deps = [
-        "//fusewire/testonly:test_arguments",
-        "//fusewire/testonly:test_arguments_main",
-        "@absl//absl/container:btree",
-        "@absl//absl/status:status_matchers",
-        "@absl//absl/status:statusor",
-        "@absl//absl/strings",
-        "@bedrock//bedrock/testonly:assert_ok_and_assign",
-        "@bedrock//bedrock/testonly:files",
-        "@googletest//:gtest",
-    ],
-)
+        ],
+        deps = [
+            "//fusewire/testonly:test_arguments",
+            "//fusewire/testonly:test_arguments_main",
+            "@absl//absl/container:btree",
+            "@absl//absl/status:status_matchers",
+            "@absl//absl/status:statusor",
+            "@absl//absl/strings",
+            "@bedrock//bedrock/testonly:assert_ok_and_assign",
+            "@bedrock//bedrock/testonly:files",
+            "@googletest//:gtest",
+        ],
+    )
+    for function in SOURCES
+]
 
 cc_test(
     name = "senders_test",
