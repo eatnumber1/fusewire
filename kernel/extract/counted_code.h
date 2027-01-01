@@ -27,6 +27,23 @@ namespace dcfs {
 bool IsCountCall(std::string_view name);
 // Those that give memory with 0 in it.
 bool IsZeroedAllocation(std::string_view name);
+// The values that `var` is given in `stmts`, those of its function.
+std::vector<const clang::Expr *> GivenTo(
+    const clang::VarDecl *absl_nonnull var,
+    const std::vector<const clang::Stmt *> &stmts);
+// What a pointer comes from.
+struct Sources {
+  // A parameter too: but not NULL, nor new memory known to have 0 in it.
+  std::vector<const clang::Expr *> found = {};
+  // The variables among it that are given a value in another way than by `=`,
+  // as through their address, or that nobody gives one.
+  std::vector<const clang::Expr *> unknown = {};
+};
+
+// What the pointer `e` comes from in `stmts`, those of a function.
+Sources SourcesOf(const clang::Expr *absl_nonnull e,
+                  const std::vector<const clang::Stmt *> &stmts,
+                  const clang::ASTContext &context);
 // The member whose address the first argument of `call` is; null when it is
 // none.
 const clang::MemberExpr *absl_nullable CountIn(
@@ -110,14 +127,10 @@ class CountedCode {
       const absl::flat_hash_set<const clang::Stmt *> &followed) const;
   std::string_view WhyNotField(const clang::FieldDecl *absl_nonnull field,
                                bool followed) const;
-  // The expressions that memory for a struct that holds a reference comes
+  // The expressions that new memory for a struct that holds a reference comes
   // from in `cast`, of `f`, but for one known to have 0 in it.
   std::vector<const clang::Expr *> UnzeroedIn(
       const clang::CastExpr *absl_nonnull cast,
-      const clang::FunctionDecl *absl_nonnull f) const;
-  // The values that `var`, a variable of `f`, is given in it.
-  std::vector<const clang::Expr *> GivenTo(
-      const clang::VarDecl *absl_nonnull var,
       const clang::FunctionDecl *absl_nonnull f) const;
 
   std::string count_;

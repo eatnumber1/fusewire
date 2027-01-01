@@ -1098,6 +1098,46 @@ cc_library(
     ],
 )
 
+# What the fields of a request's own struct may hold (argument_fields.h).
+cc_library(
+    name = "argument_fields_lib",
+    srcs = ["argument_fields.cc"],
+    hdrs = ["argument_fields.h"],
+    tags = ["clang_libraries"],
+    visibility = ["//visibility:private"],
+    deps = [
+        ":counted_code_lib",
+        ":kinds_lib",
+        ":path_runner_lib",
+        ":program_lib",
+        ":written_lib",
+        "//third_party/clang:analysis",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/base:nullability",
+        "@absl//absl/container:btree",
+        "@absl//absl/container:flat_hash_map",
+        "@absl//absl/strings",
+    ],
+)
+
+cc_test(
+    name = "argument_fields_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["argument_fields_test.cc"],
+    tags = ["clang_libraries"],
+    deps = [
+        ":analysis_lib",
+        ":argument_fields_lib",
+        "//third_party/clang:analysis",
+        "//third_party/clang:tooling",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
 # What is put in the header of a request (header_fields.h).
 cc_library(
     name = "header_fields_lib",
@@ -1899,6 +1939,7 @@ cc_binary(
     deps = [
         ":analysis_lib",
         ":answers_lib",
+        ":argument_fields_lib",
         ":bundle_lib",
         ":copies_lib",
         ":copy_whole_lib",

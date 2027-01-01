@@ -98,6 +98,87 @@ bool IsZeroedAllocation(std::string_view name) {
   return name == "kzalloc_noprof" || name == "_kzalloc_noprof";
 }
 
+std::vector<const Expr *> GivenTo(const VarDecl *absl_nonnull var,
+                                  const std::vector<const Stmt *> &stmts) {
+  std::vector<const Expr *> given;
+  if (var->hasInit()) {
+    given.push_back(var->getInit());
+  }
+  for (const Stmt *s : stmts) {
+    const auto *assign = llvm::dyn_cast<clang::BinaryOperator>(s);
+    if (assign != nullptr && assign->getOpcode() == clang::BO_Assign &&
+        LocalIn(assign->getLHS()->IgnoreParens()) == var) {
+      given.push_back(assign->getRHS());
+    }
+  }
+  return given;
+}
+
+namespace {
+
+// Whether `s` may give `var` a value, and is no `=`.
+bool MayChange(const Stmt *absl_nonnull s, const VarDecl *absl_nonnull var) {
+  auto is = [&](const Stmt *absl_nonnull one) {
+    return LocalIn(llvm::cast<Expr>(one)->IgnoreParens()) == var;
+  };
+  if (const auto *unary = llvm::dyn_cast<clang::UnaryOperator>(s)) {
+    return (unary->getOpcode() == clang::UO_AddrOf ||
+            unary->isIncrementDecrementOp()) &&
+           is(unary->getSubExpr());
+  }
+  if (const auto *assign = llvm::dyn_cast<clang::CompoundAssignOperator>(s)) {
+    return is(assign->getLHS());
+  }
+  return llvm::isa<clang::AsmStmt>(s) && absl::c_any_of(s->children(), is);
+}
+
+// Adds `from`, which is `var`, where that has what nobody here gave it, and
+// what it was given to `work`.
+void AddGiven(const Expr *absl_nonnull from, const VarDecl *absl_nonnull var,
+              const std::vector<const Stmt *> &stmts, Sources &sources,
+              std::vector<const Expr *> &work) {
+  std::vector<const Expr *> given = GivenTo(var, stmts);
+  bool is_parameter = llvm::isa<clang::ParmVarDecl>(var);
+  if (is_parameter) {
+    sources.found.push_back(from);
+  }
+  if ((given.empty() && !is_parameter) ||
+      absl::c_any_of(stmts, [&](const Stmt *absl_nonnull s) {
+        return MayChange(s, var);
+      })) {
+    sources.unknown.push_back(from);
+  }
+  absl::c_copy(given, std::back_inserter(work));
+}
+
+}  // namespace
+
+Sources SourcesOf(const Expr *absl_nonnull e,
+                  const std::vector<const Stmt *> &stmts,
+                  const clang::ASTContext &context) {
+  Sources sources;
+  std::vector<const Expr *> work = {e};
+  absl::flat_hash_set<const VarDecl *> seen;
+  while (!work.empty()) {
+    const Expr *from = work.back()->IgnoreParenCasts();
+    work.pop_back();
+    const auto *block = llvm::dyn_cast<clang::StmtExpr>(from);
+    const VarDecl *var = LocalIn(from);
+    const FunctionDecl *callee = CalleeOf(from);
+    if (const Expr *last = block == nullptr ? nullptr : LastOf(block)) {
+      work.push_back(last);
+    } else if (var != nullptr) {
+      if (seen.insert(var).second) {
+        AddGiven(from, var, stmts, sources, work);
+      }
+    } else if ((callee == nullptr || !IsZeroedAllocation(NameOf(callee))) &&
+               ConstantOf(from, context) != 0) {
+      sources.found.push_back(from);
+    }
+  }
+  return sources;
+}
+
 const clang::MemberExpr *absl_nullable CountIn(
     const clang::CallExpr *absl_nonnull call) {
   const Expr *to = AddressedBy(call->getArg(0));
@@ -279,55 +360,24 @@ bool CountedCode::Matters(const Stmt *absl_nonnull s) const {
   return ref != nullptr && NamesRelevant(ref);
 }
 
-std::vector<const Expr *> CountedCode::GivenTo(
-    const VarDecl *absl_nonnull var, const FunctionDecl *absl_nonnull f) const {
-  std::vector<const Expr *> given;
-  if (var->hasInit()) {
-    given.push_back(var->getInit());
-  }
-  for (const Stmt *s : StatementsOf(f)) {
-    const auto *assign = llvm::dyn_cast<clang::BinaryOperator>(s);
-    if (assign != nullptr && assign->getOpcode() == clang::BO_Assign &&
-        LocalIn(assign->getLHS()->IgnoreParens()) == var) {
-      given.push_back(assign->getRHS());
-    }
-  }
-  return given;
-}
-
 std::vector<const Expr *> CountedCode::UnzeroedIn(
     const clang::CastExpr *absl_nonnull cast,
     const FunctionDecl *absl_nonnull f) const {
-  std::vector<const Expr *> found;
-  std::vector<const Expr *> work;
+  Sources sources;
   if (cast->getCastKind() == clang::CK_BitCast &&
       cast->getSubExpr()->getType()->isVoidPointerType() &&
       MayHoldReference(cast->getType()->getPointeeType())) {
-    work.push_back(cast->getSubExpr());
+    sources =
+        SourcesOf(cast->getSubExpr(), StatementsOf(f), f->getASTContext());
   }
-  absl::flat_hash_set<const VarDecl *> seen;
-  while (!work.empty()) {
-    const Expr *e = work.back()->IgnoreParenCasts();
-    work.pop_back();
-    const auto *block = llvm::dyn_cast<clang::StmtExpr>(e);
-    const VarDecl *var = LocalIn(e);
-    const FunctionDecl *callee = CalleeOf(e);
-    if (block != nullptr && LastOf(block) != nullptr) {
-      work.push_back(LastOf(block));
-    } else if (var != nullptr) {
-      // A parameter is no new memory, whatever else it is given.
-      if (seen.insert(var).second) {
-        absl::c_copy(GivenTo(var, f), std::back_inserter(work));
-      }
-    } else if (!llvm::isa<clang::MemberExpr, clang::BinaryOperator,
-                          clang::UnaryOperator>(e) &&
-               (callee == nullptr || !IsZeroedAllocation(NameOf(callee))) &&
-               ConstantOf(e, f->getASTContext()) != 0) {
-      // Not a field or container_of's, which are no new memory, nor NULL.
-      found.push_back(e);
-    }
-  }
-  return found;
+  // A parameter, a field and container_of's are no new memory.
+  std::erase_if(sources.found, [](const Expr *absl_nonnull from) {
+    return llvm::isa<clang::MemberExpr, clang::BinaryOperator,
+                     clang::UnaryOperator>(from) ||
+           LocalIn(from) != nullptr;
+  });
+  absl::c_copy(sources.unknown, std::back_inserter(sources.found));
+  return sources.found;
 }
 
 // Whether two of a struct of `type` would have one reference: it holds one, or
