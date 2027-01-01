@@ -115,6 +115,22 @@ TEST_F(KernelHoldsTest, ANodeHasTheTypeThatItWasLastGivenWith) {
 }
 
 // No proof tried: crux-llvm does not run absl::Mutex or Abseil's hash tables.
+TEST_F(KernelHoldsTest, UnseenWritesAreNotedUntilTheLastForget) {
+  holds_.NoteUnseenWrites(kId);
+  holds_.AddLookup(kId, S_IFREG, MakeNode<Node>());
+  EXPECT_FALSE(holds_.MayChangeUnseen(kId)) << "noted of none that was held";
+  holds_.NoteUnseenWrites(kId);
+  // Another node with the number, whose forgets count with the first one's.
+  holds_.AddLookup(kId, S_IFREG, MakeNode<Node>());
+  Forget(kId, 1);
+  EXPECT_TRUE(holds_.MayChangeUnseen(kId));
+  Forget(kId, 1);
+  EXPECT_FALSE(holds_.MayChangeUnseen(kId));
+  holds_.AddLookup(kId, S_IFREG, MakeNode<Node>());
+  EXPECT_FALSE(holds_.MayChangeUnseen(kId));
+}
+
+// No proof tried: crux-llvm does not run absl::Mutex or Abseil's hash tables.
 TEST_F(KernelHoldsTest, AWalkGivesEachNodeWithItsLookups) {
   // chosen: several in each part.
   constexpr uint64_t kNodes = 1000;
