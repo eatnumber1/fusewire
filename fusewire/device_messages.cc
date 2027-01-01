@@ -77,9 +77,13 @@ absl::StatusOr<bool> HasMessage(const bedrock::FileDescriptor &device) {
 }
 
 // Answers a request that should have come to a ring, or its program would wait
-// for ever. `reason` says what is wrong with it.
-void Refuse(const bedrock::FileDescriptor &device,
-            const dcfs::RequestHeader &header, const absl::Status &reason) {
+// for ever. `reason` says what is wrong with it. `on_failure` is told if the
+// program still waits: no reader returns it, since that may be another request,
+// which would only be answered with it (AfterForgets).
+void Refuse(
+    const bedrock::FileDescriptor &device, const dcfs::RequestHeader &header,
+    const absl::Status &reason,
+    const absl::AnyInvocable<void(const absl::Status &) const> &on_failure) {
   LOG(ERROR) << "/dev/fuse gave a message of opcode " << header.opcode
              << ", which is answered EIO if it awaits a reply: " << reason;
   if (!dcfs::AwaitsReply(header.opcode)) return;
@@ -87,8 +91,12 @@ void Refuse(const bedrock::FileDescriptor &device,
       dcfs::EncodeErrorReply(header.unique, dcfs::ReplyError::Of<EIO>());
   std::array<struct iovec, 1> parts = {
       iovec{.iov_base = reply.data(), .iov_len = reply.size()}};
-  bedrock::LogIfFailed(dcfs::WriteFuseDevice(device, parts),
-                       "the answer to a request of /dev/fuse");
+  absl::Status sent = dcfs::WriteFuseDevice(device, parts);
+  // ENOENT: the kernel has no such request any more. It has ended it, as it
+  // does with all when the connection ends. After any other error the request
+  // may be there still, such as ENOMEM for the page that has the answer
+  // (fs/fuse/dev.c:fuse_dev_do_write, Linux v6.18).
+  if (!sent.ok() && bedrock::StatusToErrno(sent) != ENOENT) on_failure(sent);
 }
 
 // Moves the forgets of `lot`, at most kForgetsInOneGo, that are the server's
@@ -162,11 +170,13 @@ struct alignas(ABSL_CACHELINE_SIZE) DeviceMessages::Thread {
 DeviceMessages::DeviceMessages(
     const bedrock::FileDescriptor &device, size_t payload_size,
     RequestServer &server,
-    absl::AnyInvocable<void(uint64_t) const> on_interrupt)
+    absl::AnyInvocable<void(uint64_t) const> on_interrupt,
+    absl::AnyInvocable<void(const absl::Status &) const> on_failure)
     : device_(device),
       size_(payload_size + kHeaderRoom),
       server_(server),
-      on_interrupt_(std::move(on_interrupt)) {}
+      on_interrupt_(std::move(on_interrupt)),
+      on_failure_(std::move(on_failure)) {}
 
 DeviceMessages::~DeviceMessages() = default;
 
@@ -289,7 +299,7 @@ DeviceMessages::Read(Thread &thread) {
   absl::StatusOr<dcfs::DecodedRequest> decoded =
       dcfs::DecodeDeviceMessage(message, dcfs::SessionState::kInitialized);
   if (!decoded.ok()) {
-    Refuse(device_, header, decoded.status());
+    Refuse(device_, header, decoded.status(), on_failure_);
   } else if (const auto *one =
                  std::get_if<dcfs::ForgetRequest>(&decoded->body)) {
     forgets.push_back({.nodeid = header.nodeid, .nlookup = one->nlookup});
@@ -301,7 +311,8 @@ DeviceMessages::Read(Thread &thread) {
     on_interrupt_(interrupt->target);
   } else {
     Refuse(device_, header,
-           bedrock::ErrnoToStatus(EIO, "the request belongs on a ring"));
+           bedrock::ErrnoToStatus(EIO, "the request belongs on a ring"),
+           on_failure_);
   }
   return forgets;
 }

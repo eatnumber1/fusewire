@@ -60,10 +60,10 @@ class RingServer {
   // cannot. All of them outlive this.
   //
   // `on_failure` gets what stopped a queue, a thread's reading of the device,
-  // or the server's Work, after a good Start, while the connection had not
-  // ended. Programs would wait for it for ever, so it ends the connection. It
-  // is called on any of the threads, perhaps on several at once, or while the
-  // connection is already ending: a reply may then get ENOENT.
+  // a reply there, or the server's Work, after a good Start, while the
+  // connection had not ended. Programs would wait for ever, so it ends the
+  // connection. It is called on any of the threads, perhaps on several at once,
+  // or while the connection is already ending: a reply may then get ENOENT.
   RingServer(const bedrock::FileDescriptor &device, dev_t mount,
              PayloadSize payload, RequestServer &server,
              bedrock::BlockingPool &pool,

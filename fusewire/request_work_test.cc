@@ -84,7 +84,9 @@ TEST(RequestWorkTest, AMessageOfManyForgets) {
   header.len = static_cast<uint32_t>(sizeof(header) + message.size());
   header.opcode = FUSE_BATCH_FORGET;
   message.insert(0, Raw(header));
-  DeviceMessages messages(device, message.size(), keeper, [](uint64_t) {});
+  DeviceMessages messages(
+      device, message.size(), keeper, [](uint64_t) {},
+      [](const absl::Status &) {});
   ASSERT_THAT(messages.Open(1), IsOk());
   ASSERT_THAT(bedrock::BackingWrite(kernel, message.data(), message.size()),
               IsOkAndHolds(message.size()));
