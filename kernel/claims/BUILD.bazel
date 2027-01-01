@@ -235,5 +235,22 @@ cc_test(
     ],
 )
 
+cc_test(
+    name = "senders_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["senders_test.cc"],
+    args = ["--TABLE=$(rootpath //kernel/extract:table.txt)"],
+    data = ["//kernel/extract:table.txt"],
+    deps = [
+        "//fusewire/testonly:test_arguments",
+        "//fusewire/testonly:test_arguments_main",
+        "@absl//absl/strings",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest",
+    ],
+)
+
 # Last: it takes the targets declared above it.
 style_findings_here()
