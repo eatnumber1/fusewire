@@ -61,7 +61,7 @@ TEST_F(ConnectionEndTest, AStopAbortsTheConnectionAndStaysPending) {
   ASSERT_OK_AND_ASSIGN(ConnectionAbort ender,
                        ConnectionAbort::OpenIn(fusectl_, kConnection));
   ASSERT_THAT(bedrock::syscalls::eventfd_write(stop_, 1), IsOk());
-  EXPECT_THAT(WaitForEnd(ended_, stop_, ender), IsOk());
+  EXPECT_THAT(WaitForEnd(ended_, stop_, ender), IsOkAndHolds(EndedBy::kStop));
   EXPECT_THAT(bedrock::ReadProcFile(abort_file_), IsOkAndHolds("1"));
   EXPECT_THAT(bedrock::syscalls::poll(stop_, POLLIN, 0), IsOkAndHolds(POLLIN));
 }
@@ -70,7 +70,7 @@ TEST_F(ConnectionEndTest, AnEndedConnectionIsNotAborted) {
   ASSERT_OK_AND_ASSIGN(ConnectionAbort ender,
                        ConnectionAbort::OpenIn(fusectl_, kConnection));
   ASSERT_THAT(bedrock::syscalls::eventfd_write(ended_, 1), IsOk());
-  EXPECT_THAT(WaitForEnd(ended_, stop_, ender), IsOk());
+  EXPECT_THAT(WaitForEnd(ended_, stop_, ender), IsOkAndHolds(EndedBy::kOthers));
   EXPECT_THAT(bedrock::ReadProcFile(abort_file_), IsOkAndHolds(""));
 }
 

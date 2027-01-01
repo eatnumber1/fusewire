@@ -49,9 +49,9 @@ absl::Status ConnectionAbort::Abort() const {
       .status();
 }
 
-absl::Status WaitForEnd(const bedrock::FileDescriptor &ended,
-                        const bedrock::FileDescriptor &stop,
-                        const ConnectionAbort &abort) {
+absl::StatusOr<EndedBy> WaitForEnd(const bedrock::FileDescriptor &ended,
+                                   const bedrock::FileDescriptor &stop,
+                                   const ConnectionAbort &abort) {
   std::array<bedrock::syscalls::PollEntry, 2> fds = {
       {{.fd = ended, .events = POLLIN}, {.fd = stop, .events = POLLIN}}};
   while (true) {
@@ -61,8 +61,9 @@ absl::Status WaitForEnd(const bedrock::FileDescriptor &ended,
     // A signal with a handler that interrupts, such as SIGPIPE's.
     if (bedrock::StatusToErrno(ready.status()) != EINTR) return ready.status();
   }
-  if (fds[0].revents != 0) return absl::OkStatus();
-  return abort.Abort();
+  if (fds[0].revents != 0) return EndedBy::kOthers;
+  RETURN_IF_ERROR(abort.Abort());
+  return EndedBy::kStop;
 }
 
 }  // namespace fusewire

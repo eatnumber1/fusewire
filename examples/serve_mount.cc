@@ -114,7 +114,8 @@ absl::Status ServeMount(
       fusewire::Connection::Start(device, mount.mountpoint, choose, server,
                                   *pool));
   RETURN_IF_ERROR(on_served());
-  return connection->Serve(stop);
+  // Whatever ended it, Unmount looks whether the mount is still there.
+  return connection->Serve(stop).status();
 }
 
 }  // namespace examples
