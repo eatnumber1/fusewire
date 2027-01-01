@@ -54,6 +54,7 @@ void *memset(void *dst, int c, size_t n);
 void *ERR_PTR(long error);
 long PTR_ERR(const void *ptr);
 bool IS_ERR(const void *ptr);
+int PTR_ERR_OR_ZERO(const void *ptr);
 # 1 "include/linux/printk.h"
 int _printk(const char *fmt, ...);
 # 1 "include/linux/slab.h"
@@ -1631,6 +1632,103 @@ void fills(struct folio **folios, struct folio *folio, int *n) {
   return *kCode;
 }
 
+// Code that does nothing to what is sent, in the shapes that C has for it. A
+// path that took one of them for more would refuse it.
+constexpr std::string_view kConditions = R"(
+struct folio_ops { int (*ask_of)(struct folio *folio); };
+unsigned long most;
+extern _Bool flags_of[2];
+int conditions(struct folio *folio, struct folio **folios, int n,
+               struct folio_ops *ops, struct fuse_io_args *ia,
+               struct fuse_io_args *to) {
+  typedef int here;
+  static struct folio still = { 1 };
+  struct folio a, b = { 2 };
+  here sum = still.idx + b.idx;
+  unsigned long least = n, other = ask_size();
+  a.idx = 0;
+  if (folio) sum++;
+  if ((const struct folio *)folio) sum++;
+  if ((long)n) sum++;
+  if ((char)n) sum++;
+  if (ops->ask_of(folio)) sum++;
+  if (flags_of[1]) sum++;
+  if (folios[1]) sum++;
+  if (most < other) sum++;
+  if (least < most) sum++;
+  if (ask_size() < least) sum++;
+  if (n < sum) sum++;
+  if (least < other) sum++;
+  if (n == sum) sum++;
+  if (0 == n) sum++;
+  if (((unsigned long)folio & 1) == 0) sum++;
+  if (((char)(ask() ? -512 : -4)) < 0) sum++;
+  sum += ({ ask(); while (ask()) sum++; sum; });
+  ({ if (ask()) sum++; });
+  switch (n) {
+    case 1: sum = 2; break;
+    case 2: sum = 3; break;
+    case 3: sum = 4; break;
+  }
+  to->next = ia;
+  if (!to->next) sum++;
+  return (ask(), ask()) && sum + a.idx;
+})";
+
+constexpr std::string_view kCalls = R"(
+struct polled { struct fuse_io_args *ia; struct rb_node node; refcount_t refs; };
+static int plain(int n) { return n + 1; }
+static void say(const char *what, ...) { (void)what; }
+static struct folio by_value(struct folio folio) { folio.idx++; return folio; }
+static void apply(int (*f)(int)) { f(1); }
+static long error_of(struct fuse_chan *fch) {
+  struct fuse_req *req = fuse_get_req(fch, 0);
+  long err = PTR_ERR_OR_ZERO(req);
+  if (!err) fuse_put_request(req);
+  return err;
+}
+extern refcount_t of_all;
+void calls(struct fuse_chan *fch, struct rb_node *node, refcount_t *refs,
+           struct folio *folio, struct folio f, int *idx, unsigned long *bits) {
+  int (*named)(int) = plain;
+  struct polled *by_node = container_of(node, struct polled, node);
+  struct polled *by_count = container_of(refs, struct polled, refs);
+  struct folio *by_idx = container_of(idx, struct folio, idx);
+  if (by_node->ia && by_count->ia) say("%d", by_idx->idx, folio);
+  apply(named);
+  apply(plain);
+  f = by_value(f);
+  error_of(fch);
+  if (IS_ERR(folio) || IS_ERR((void *)0)) ask();
+  if (refcount_dec_and_test(&of_all) || refcount_dec_and_test(refs)) ask();
+  if (test_bit(FR_FINISHED, bits)) ask();
+  kmem_cache_free(fch->cache, folio);
+  rb_erase(node, (void *)0);
+  asm volatile("" : : "r"(-f.idx), "i"(FR_SENT));
+}
+static void __attribute__((used)) by_the_assembler(void) { ask(); })";
+
+constexpr std::string_view kWrites = R"(
+typedef struct { int of; } unnamed_t;
+void writes(struct fuse_io_args *ia, struct folio **folios, unnamed_t *to,
+            char *bytes, int *numbers, const unsigned *from, void *at) {
+  struct fuse_args args = {};
+  struct fuse_io_args *two = fuse_io_alloc();
+  unsigned *number = at;
+  const unsigned *read = at;
+  int room[4];
+  args.force = 0;
+  args.noreply = ask();
+  to[1] = to[0];
+  bytes[1] = 1;
+  numbers[1]++;
+  number[1] = from[1] + read[1];
+  memset(room, 0, sizeof(room));
+  if (!two) return;
+  two->next = two;
+  ia->next = two;
+})";
+
 // What is added before fuse_retrieve, and what is refused of it.
 struct AddedCode {
   std::string_view code;
@@ -2346,6 +2444,9 @@ INSTANTIATE_TEST_SUITE_P(
             .reason = "loses arguments of its stack that a request points to"},
            // Those of a file are kept with no flag set.
            {.code = kPutsSync},
+           {.code = kConditions},
+           {.code = kCalls},
+           {.code = kWrites},
            // What is written there is no flag.
            {.code = PutsSyncAndFills()},
            // The text of an assertion, as in container_of, has no type.
