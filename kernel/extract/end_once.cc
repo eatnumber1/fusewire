@@ -48,7 +48,8 @@ std::vector<std::string> EndOnceRows(std::string_view kernel,
   EndGate gate = CheckEndUses(prog, outside, types);
   EndRuns runs;
   if (gate.finished.has_value()) {
-    runs = RunEnds(prog, outside, types, CountsOf(prior_rows), *gate.finished);
+    runs = RunEnds(prog, outside, types, CountsOf(prior_rows), *gate.finished,
+                   gate.error_calls);
   } else {
     gate.refusals.insert({"fs/fuse", "FR_FINISHED is not used"});
   }

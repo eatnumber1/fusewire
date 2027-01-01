@@ -12,6 +12,8 @@
 
 #include "absl/container/btree_map.h"
 #include "absl/container/btree_set.h"
+#include "absl/container/flat_hash_set.h"
+#include "clang/AST/Expr.h"
 #include "kernel/extract/program.h"
 #include "kernel/extract/syntax_gate.h"
 
@@ -26,10 +28,11 @@ struct EndRuns {
 };
 
 // `counted` are the counts of references, as `fuse_file.count`, and `finished`
-// is the number of FR_FINISHED.
+// is the number of FR_FINISHED. `error_calls` are those of EndGate.
 EndRuns RunEnds(const FuseProgram &ours, const FuseProgram &outside,
                 const TrackedTypes &types,
-                const absl::btree_set<std::string> &counted, int64_t finished);
+                const absl::btree_set<std::string> &counted, int64_t finished,
+                const absl::flat_hash_set<const clang::CallExpr *> &error_calls);
 
 }  // namespace dcfs
 

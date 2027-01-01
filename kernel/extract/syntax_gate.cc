@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
+#include <limits>
 #include <optional>
 #include <span>
 #include <string>
@@ -935,6 +936,7 @@ class GateRunner {
       parents_[fp.get()] = std::move(parents.parent);
       CollectContainersOfParts(*fp);
     }
+    FindSizedParameters();
     FollowParts();
     CheckGlobals();
     for (const auto &fp : prog_.functions()) {
@@ -1602,7 +1604,79 @@ class GateRunner {
            prog_.FileOf(field).starts_with("fs/fuse/");
   }
 
-  // Whether `use` gives the address `e` of a part to one of `sized_parameters`,
+  using SizedParameter = SyntaxGateConfig::SizedParameter;
+
+  std::optional<SizedParameter> SizedOf(const FunctionDecl &callee) const {
+    if (auto it = config_.sized_parameters.find(NameOf(&callee));
+        it != config_.sized_parameters.end()) {
+      return it->second;
+    }
+    auto it = sized_.find(prog_.Ours(&callee));
+    return it == sized_.end() ? std::nullopt : std::optional(it->second);
+  }
+
+  // Whether `f` only gives its parameter `at` on, each time to a parameter of
+  // SizedOf and with `size`, which it never changes, for the size.
+  bool OnlyGivesOnWithSize(const FuseFunction &f, SizedParameter own) const {
+    const VarDecl *at = f.decl->getParamDecl(own.at);
+    const VarDecl *size = f.decl->getParamDecl(own.size);
+    const ParentMap &parent = parents_.at(&f);
+    bool gives = false;
+    for (const Stmt *s : f.stmts) {
+      const auto *ref = llvm::dyn_cast<DeclRefExpr>(s);
+      const VarDecl *named = ref == nullptr ? nullptr : NamedVariable(ref);
+      if (named != at && named != size) {
+        continue;
+      }
+      const Stmt *up = parent.at(ref);
+      while (llvm::isa<clang::ParenExpr>(up)) {
+        up = parent.at(up);
+      }
+      const auto *read = llvm::dyn_cast<CastExpr>(up);
+      if (read == nullptr || read->getCastKind() != clang::CK_LValueToRValue) {
+        return false;
+      }
+      if (named == size) {
+        continue;
+      }
+      const auto *call = llvm::dyn_cast<CallExpr>(ParentPast(ref, parent));
+      const FunctionDecl *callee = call == nullptr ? nullptr : CalleeOf(call);
+      std::optional<SizedParameter> to =
+          callee == nullptr ? std::nullopt : SizedOf(*callee);
+      if (!to.has_value() ||
+          call->getNumArgs() <= std::max(to->at, to->size) ||
+          call->getArg(to->at)->IgnoreParenCasts() != ref ||
+          NamedVariable(call->getArg(to->size)) != size) {
+        return false;
+      }
+      gives = true;
+    }
+    return gives;
+  }
+
+  // Finds the functions of fs/fuse that copy no more of what a parameter of
+  // theirs points to than another one says, as `sized_parameters` do.
+  void FindSizedParameters() {
+    if (config_.sized_parameters.empty()) {
+      return;
+    }
+    for (size_t before = sized_.size() + 1; before != sized_.size();) {
+      before = sized_.size();
+      for (const auto &f : prog_.functions()) {
+        for (unsigned at = 0; at < f->decl->getNumParams(); ++at) {
+          for (unsigned size = 0; size < f->decl->getNumParams(); ++size) {
+            if (f->decl->getParamDecl(at)->getType()->isPointerType() &&
+                f->decl->getParamDecl(size)->getType()->isIntegerType() &&
+                OnlyGivesOnWithSize(*f, {.at = at, .size = size})) {
+              sized_[f.get()] = {.at = at, .size = size};
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // Whether `use` gives the address `e` of a part to a parameter of SizedOf,
   // with a size that the part has.
   bool IsGivenWithItsSize(const ValueUse &use,
                           const Expr *absl_nonnull e) const {
@@ -1611,15 +1685,14 @@ class GateRunner {
     if (callee == nullptr || !e->getType()->isPointerType()) {
       return false;
     }
-    auto sized = config_.sized_parameters.find(NameOf(callee));
-    if (sized == config_.sized_parameters.end() ||
-        call->getNumArgs() <= std::max(sized->second.at, sized->second.size) ||
-        call->getArg(sized->second.at) != use.value) {
+    std::optional<SizedParameter> sized = SizedOf(*callee);
+    if (!sized.has_value() ||
+        call->getNumArgs() <= std::max(sized->at, sized->size) ||
+        call->getArg(sized->at) != use.value) {
       return false;
     }
     const ASTContext &ctx = callee->getASTContext();
-    std::optional<int64_t> size =
-        ConstantOf(call->getArg(sized->second.size), ctx);
+    std::optional<int64_t> size = ConstantOf(call->getArg(sized->size), ctx);
     return size.has_value() &&
            *size <= SizeOf(e->getType()->getPointeeType(), ctx);
   }
@@ -2252,6 +2325,10 @@ class GateRunner {
         GivesOnlyAnError(call, NameOf(callee), cctx, parent)) {
       return true;
     }
+    if (config_.errors_followed && NameOf(callee) == "PTR_ERR") {
+      res_.error_calls.insert(call);
+      return true;
+    }
     Refuse(cctx.where, absl::StrCat(NameOf(callee),
                                     " may give a tracked object on",
                                     LocationText(call, cctx.ctx)));
@@ -2559,6 +2636,19 @@ class GateRunner {
     return true;
   }
 
+  // Whether the memset `call` writes no further than the end of what its first
+  // argument points to, by the type that it has before any cast.
+  bool StaysInPart(const CallExpr *absl_nonnull call,
+                   const ASTContext &ctx) const {
+    const Expr *to = call->getArg(0)->IgnoreParenCasts();
+    return config_.allow_zero_memset_of_parts &&
+           to->getType()->isPointerType() && !types_.IsTracked(to->getType()) &&
+           !IsVoidPtrType(to->getType()) &&
+           ConstantOf(call->getArg(2), ctx)
+                   .value_or(std::numeric_limits<int64_t>::max()) <=
+               SizeOf(to->getType()->getPointeeType(), ctx);
+  }
+
   bool CheckExtCallStmt(const CallExpr *absl_nonnull call,
                         const FunctionDecl *absl_nonnull callee,
                         const CheckContext &cctx) {
@@ -2571,9 +2661,11 @@ class GateRunner {
     if (IsMemsetName(name)) {
       bool ok = call->getNumArgs() >= kMemsetMinArgs &&
                 ConstantOf(call->getArg(1), cctx.ctx) == 0 &&
-                (types_.InfoOfType(call->getArg(0)->IgnoreParenCasts()->getType())
-                     .mask() &
-                 config_.allow_zero_memset_roots) != 0;
+                ((types_.InfoOfType(
+                            call->getArg(0)->IgnoreParenCasts()->getType())
+                      .mask() &
+                  config_.allow_zero_memset_roots) != 0 ||
+                 StaysInPart(call, cctx.ctx));
       if (!ok) {
         Refuse(cctx.where, absl::StrCat("disallowed memset on tracked object",
                                         LocationText(call, cctx.ctx)));
@@ -2648,6 +2740,10 @@ class GateRunner {
           types_.InfoOfType(m->getBase()->getType()).has_cb_table &&
           (!m->getBase()->getType()->isPointerType() ||
            m->getBase()->getType()->getPointeeType().isConstQualified())) {
+        return true;
+      }
+      if (m != nullptr &&
+          config_.calls_followed.contains(NameOfField(FieldOf(m)))) {
         return true;
       }
       if (config_.allow_typed_external_roots != 0 &&
@@ -3200,6 +3296,8 @@ class GateRunner {
   const TrackedTypes &types_;
   const SyntaxGateConfig &config_;
   SyntaxGateResult res_;
+  // What FindSizedParameters finds.
+  absl::flat_hash_map<const FuseFunction *, SizedParameter> sized_;
   absl::flat_hash_map<std::string, absl::flat_hash_set<const FuseFunction *>>
       opaque_readers_;
   absl::flat_hash_set<std::string> tracked_stored_slots_;

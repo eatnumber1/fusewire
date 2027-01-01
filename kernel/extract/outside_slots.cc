@@ -47,9 +47,9 @@ using ParentMap = absl::flat_hash_map<const Stmt *, const Stmt *>;
 
 class OutsideSlots {
  public:
-  OutsideSlots(const FuseProgram &outside,
+  OutsideSlots(const FuseProgram &outside, const TrackedTypes &types,
                const absl::flat_hash_set<std::string> &filled)
-      : outside_(outside), filled_(filled) {
+      : outside_(outside), types_(types), filled_(filled) {
     for (const std::string &slot : filled) {
       carriers_.insert(slot.substr(0, slot.find('.')));
     }
@@ -320,6 +320,14 @@ class OutsideSlots {
     return it == given_.end() ? Given{.others = true} : it->second;
   }
 
+  // Whether fs/fuse gives `a` as a struct that is not tracked: what becomes of
+  // that is not asked, but in a slot.
+  bool IsOfOthers(const Expr *absl_nonnull a) const {
+    QualType type = a->IgnoreParenCasts()->getType();
+    return type->isPointerType() && type->getPointeeType()->isRecordType() &&
+           !types_.IsTracked(type);
+  }
+
   // Follows `call`, of `f`: whether a parameter may have more for it.
   bool FollowCall(const CallExpr *absl_nonnull call, const FuseFunction &f,
                   const FunctionDecl &callee, bool by_ours) {
@@ -334,6 +342,8 @@ class OutsideSlots {
       if (!by_ours) {
         // A copy: Add may move what it is of.
         more |= Add(param, Given(GivenIn(a, ctx)));
+      } else if (IsOfOthers(a)) {
+        more |= Add(param, {.others = true});
       } else if (!IsNullExpr(a, ctx)) {
         more |= Add(param, {.ours = {param}});
       }
@@ -720,6 +730,7 @@ class OutsideSlots {
   }
 
   const FuseProgram &outside_;
+  const TrackedTypes &types_;
   const absl::flat_hash_set<std::string> &filled_;
   // The structs with a slot of `filled_`, and those with one of these in them.
   absl::flat_hash_set<std::string> carriers_;
@@ -809,8 +820,8 @@ absl::flat_hash_set<std::string> FilledSlots(const SyntaxGateResult &gate,
 
 absl::btree_set<std::string> OutsideSlotRefusals(
     const FuseProgram &ours, const FuseProgram &outside,
-    const absl::flat_hash_set<std::string> &filled) {
-  return OutsideSlots(outside, filled).Refusals(ours);
+    const TrackedTypes &types, const absl::flat_hash_set<std::string> &filled) {
+  return OutsideSlots(outside, types, filled).Refusals(ours);
 }
 
 SyntaxGateResult RunGateWithOutside(const FuseProgram &ours,
@@ -830,7 +841,7 @@ SyntaxGateResult RunGateWithOutside(const FuseProgram &ours,
   }
   SyntaxGateResult gate = RunSyntaxGate(ours, types, config);
   gate.refusals.merge(
-      OutsideSlotRefusals(ours, outside, FilledSlots(gate, types)));
+      OutsideSlotRefusals(ours, outside, types, FilledSlots(gate, types)));
   return gate;
 }
 

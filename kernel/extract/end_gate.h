@@ -13,7 +13,9 @@
 #include <utility>
 
 #include "absl/container/btree_set.h"
+#include "absl/container/flat_hash_set.h"
 #include "clang/AST/ASTContext.h"
+#include "clang/AST/Expr.h"
 #include "kernel/extract/program.h"
 #include "kernel/extract/syntax_gate.h"
 
@@ -33,6 +35,8 @@ struct EndGate {
   std::optional<int64_t> finished = std::nullopt;
   absl::btree_set<std::string> callers_of_end = {};
   bool attaches = false;  // whether a function sets fuse_req.args
+  // The calls of PTR_ERR that no path may reach with an object.
+  absl::flat_hash_set<const clang::CallExpr *> error_calls = {};
 };
 
 // `outside` are the functions of fs/iomap.

@@ -264,6 +264,12 @@ struct SyntaxGateConfig {
     unsigned size = 0;
   };
   absl::flat_hash_map<std::string, SizedParameter> sized_parameters = {};
+  // `RECORD.FIELD`, pointers to functions: the caller follows each call through
+  // them, and runs each function that is stored there.
+  absl::flat_hash_set<std::string> calls_followed = {};
+  // Whether the caller asks of each of SyntaxGateResult::error_calls that it
+  // is only reached with an error.
+  bool errors_followed = false;
   // Macros, of whose functions and variables nothing is asked: that they only
   // read what they are given is taken for granted.
   absl::flat_hash_set<std::string> macros_that_read = {};
@@ -278,6 +284,8 @@ struct SyntaxGateConfig {
   // Bitmask of roots: a struct that holds one, or a pointer to one, is allowed
   // in `memset(p, 0, SIZE)`.
   uint32_t allow_zero_memset_roots = 0;
+  // Allow it, too, of a part of an object that holds none, up to its end.
+  bool allow_zero_memset_of_parts = false;
   // Allow `cond ? a : b` where both arms have the same tracked pointer type.
   bool allow_same_type_ternary = false;
   // Allow `offsetof(T, m)` on tracked records.
@@ -308,6 +316,8 @@ struct SyntaxGateResult {
   absl::btree_map<std::string, absl::btree_set<std::string>> opaque_reads = {};
   // Recorded opaque slot stores across `fs/fuse`.
   std::vector<OpaqueStoreRecord> opaque_stores = {};
+  // The calls of PTR_ERR that would give an object on, were they given one.
+  absl::flat_hash_set<const clang::CallExpr *> error_calls = {};
 };
 
 // Runs the refuse-by-default syntax gate over every file-scope global variable
