@@ -37,8 +37,14 @@ struct Rule {
   auto operator<=>(const Rule &other) const = default;
 };
 
-constexpr std::string_view kRefusal = "then returns -EINVAL | else goes on";
-constexpr std::string_view kIsGone = "then returns -ENOENT | else goes on";
+// Each says too that the request's `end` may refuse once the write has taken
+// the answer: the proof is of the write alone, and harness_reply.cc says that.
+constexpr std::string_view kRefusal =
+    "then returns -EINVAL | else goes on, and what fuse_args.end calls may "
+    "refuse too";
+constexpr std::string_view kIsGone =
+    "then returns -ENOENT | else goes on, and what fuse_args.end calls may "
+    "refuse too";
 // Where a condition is of a notification, which is no answer; of any answer;
 // and of one that is not to an INTERRUPT.
 constexpr std::string_view kOfNotifications = "`!oh.unique`";
@@ -52,17 +58,24 @@ constexpr std::string_view kOfRequests =
 constexpr auto kOthers = std::to_array<Rule>({
     // Whether the connection is still there, and whether the unique is that of
     // a request: harness_reply.cc names the unique among what it trusts.
-    {.condition = "!fpq->connected", .where = kOfRequests, .ends = kIsGone},
+    {.condition = "!fpq->connected",
+     .where = kOfRequests,
+     .ends = "then returns -ENOENT, and what fuse_args.end calls may refuse "
+             "too | else goes on, and what fuse_args.end calls may refuse "
+             "too"},
     {.condition = "!req", .where = kOfAnswers, .ends = kIsGone},
     {.condition = "fpq->connected",
      .where = kOfAnswers,
-     .ends = "then goes on | else returns -ENOENT"},
+     .ends = "then goes on, and what fuse_args.end calls may refuse too | else "
+             "returns -ENOENT"},
     // Of an answer with an error, that it is the header alone: harness_reply.cc
     // holds that by a type.
     {.condition = "nbytes != sizeof(oh)",
      .where = "`oh.error`, not `!oh.unique`, not `oh.unique & "
               "FUSE_INT_REQ_BIT`, which is `oh.unique & (1ULL << 0)`",
-     .ends = "then returns -EINVAL or -ENOENT | else goes on"},
+     .ends = "then returns -EINVAL or -ENOENT, and what fuse_args.end calls "
+             "may refuse too | else goes on, and what fuse_args.end calls may "
+             "refuse too"},
     // Of the answers to an INTERRUPT alone. fusewire answers none
     // (AwaitsReply).
     {.condition = "nbytes != sizeof(struct fuse_out_header)",
@@ -73,7 +86,9 @@ constexpr auto kOthers = std::to_array<Rule>({
     // taken.
     {.condition = "oh.error",
      .where = kOfRequests,
-     .ends = "then returns -EINVAL or -ENOENT or 0 or goes on | else goes on"},
+     .ends = "then returns -EINVAL or -ENOENT or 0 or goes on, and what "
+             "fuse_args.end calls may refuse too | else goes on, and what "
+             "fuse_args.end calls may refuse too"},
 });
 
 // What `rest` has before the first `end`, which are both taken from it.

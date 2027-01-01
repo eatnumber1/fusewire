@@ -36,9 +36,10 @@ struct Mark {
     kConnectionFailed,
     kConnectionAborted,
     kGivesAnError,  // to a function that ends a request
+    kByPointer,     // or not: nobody says which of many functions it calls
   };
   Kind kind;
-  // The inode, as a row names it, or who is given which error.
+  // The inode, as a row names it, or who is given which error, or the pointer.
   std::string of = {};
   // Which of its function's parameters the inode is, if one.
   std::optional<unsigned> parameter = {};
@@ -216,6 +217,8 @@ class Paths {
   const AllPaths &all_;
   const clang::ASTContext &context_;
   bool returns_nothing_;
+  // What it runs only when the program was killed: no abort there refuses.
+  absl::flat_hash_set<const clang::Stmt *> killed_;
   // Clang builds one for every function of C it can read (CFG.cpp, badCFG).
   absl_nonnull std::unique_ptr<clang::CFG> cfg_;
   // Works each block out when it is asked first.
@@ -247,18 +250,31 @@ class AllPaths {
   Outcome MarksWhere(const clang::FunctionDecl *absl_nullable callee,
                      absl::optional_ref<const Asked> asked) const;
   // What a call by a pointer, `called`, may do: what the functions of its type
-  // lead to that fs/fuse has the address of, when those are few.
+  // lead to that fs/fuse has the address of, when those are few; else only that
+  // it may do something, where one of them may.
   Marks MayByPointer(const clang::Expr &called) const;
 
  private:
-  Marks LedTo(const FuseFunction &f) const;
+  using Functions = absl::flat_hash_set<const FuseFunction *>;
+  // Adds to `pointed_` what `stmts` have the address of.
+  void AddPointed(const std::vector<const clang::Stmt *> &stmts);
+  // Those that `called` may call; null for none of fs/fuse's.
+  const Functions *absl_nullable PointedBy(const clang::Expr &called) const;
+  // `from` and what they lead to, also by a pointer that may be to `most`
+  // functions.
+  Functions LedToBy(const Functions &from, size_t most) const;
+  // What a call of too many to follow may do, as MayByPointer.
+  Marks MayByMany(const clang::Expr &called) const;
+  // What these may do.
+  Marks LedTo(const Functions &from) const;
 
   const FuseProgram &program_;
   const ErrorNames &errors_;
   // The functions that fs/fuse has the address of, by their type: a type of
   // one unit is not that of another.
-  absl::flat_hash_map<std::string, absl::flat_hash_set<const FuseFunction *>>
-      pointed_;
+  absl::flat_hash_map<std::string, Functions> pointed_;
+  // The types of too many of them to follow, one of which may refuse.
+  absl::flat_hash_set<std::string> many_refuse_;
   // Null for one that is waiting for those it calls.
   absl::flat_hash_map<const FuseFunction *, std::unique_ptr<Paths>> made_;
 };
