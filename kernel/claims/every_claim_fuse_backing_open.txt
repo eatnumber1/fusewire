@@ -1,0 +1,8 @@
+# All that the proofs about fuse_backing_open come to, but for what the
+# stand-ins stand for: same_program_test compares it.
+# shrink-only: no
+true every_claim
+trusted allocates allocates_then
+trusted any_memory
+trusted elsewhere elsewhere_then
+trusted gives_id gives_id_then

@@ -1,0 +1,26 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment file_inode
+alignment fuse_backing_open
+alignment fuse_backing_open_file
+changes_only allocates
+changes_only any_memory
+changes_only gives_id
+memory asks_capable
+memory backing_open_asks_for_admin
+memory class_found_destructor
+memory file_inode
+memory finds
+memory fuse_backing_free
+memory fuse_backing_id_alloc
+memory fuse_backing_new
+memory fuse_backing_open
+memory fuse_backing_open_file
+memory makes
+memory publishes
+outside kfree
+requires backing_open_asks_for_admin is_asked
+trusted allocates
+trusted any_memory
+trusted elsewhere
+trusted gives_id
