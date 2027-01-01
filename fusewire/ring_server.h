@@ -7,9 +7,12 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <vector>
 
+#include "absl/base/attributes.h"
+#include "absl/base/nullability.h"
 #include "absl/base/thread_annotations.h"
 #include "absl/functional/function_ref.h"
 #include "absl/status/status.h"
@@ -65,15 +68,7 @@ class RingServer {
              PayloadSize payload, RequestServer &server,
              bedrock::BlockingPool &pool,
              absl::FunctionRef<void(const absl::Status &)> on_failure
-             [[clang::lifetimebound]])
-      : device_(device),
-        mount_(mount),
-        payload_(payload),
-        messages_(device, payload.bytes, server,
-                  [this](uint64_t unique) { Interrupt(unique); }),
-        server_(server),
-        pool_(pool),
-        on_failure_(on_failure) {}
+             [[clang::lifetimebound]]);
   RingServer(const RingServer &) = delete;
   RingServer &operator=(const RingServer &) = delete;
   RingServer(RingServer &&) = delete;
@@ -82,7 +77,7 @@ class RingServer {
   // the kernel can end the command of a slot. So the connection has ended, or
   // is about to, also after a Start that failed. The coroutines that still
   // answer requests are then cancelled.
-  ~RingServer() = default;
+  ~RingServer();
 
   // Starts the threads of `plan`, once, and returns when the kernel has a slot
   // for each queue: it then sends requests. Otherwise the first failure. The
@@ -107,25 +102,41 @@ class RingServer {
   // thread it is, and does nothing when none does. Only that thread is woken.
   // The kernel's own interrupts come here. From any thread, and it does not
   // wait for the coroutine.
-  void Interrupt(uint64_t unique) ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_);
+  // Not in line, because work.txt names it.
+  ABSL_ATTRIBUTE_NOINLINE void Interrupt(uint64_t unique)
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_);
 
  private:
+  // One of the kernel's queues, which the threads that serve it share.
+  class Queue;
   // What one thread serves with.
   class Lane;
+  // Which thread one is.
+  struct Place {
+    // Its number in messages_.
+    size_t number = 0;
+    // The one it stays on.
+    int cpu = 0;
+    // How many threads serve `queues`.
+    size_t threads = 1;
+    // Its number among those.
+    size_t of_queue = 0;
+    std::vector<Queue *absl_nonnull> queues = {};
+  };
 
   // Makes what `threads` threads use.
   absl::Status Open(size_t threads);
-  // Starts a thread that serves `queues`, which stay until Started has said how
-  // that went. `number` is its number in messages_, and `cpu` the one it stays
-  // on.
-  absl::Status StartThread(std::span<const uint16_t> queues, size_t number,
-                           int cpu) ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_);
+  absl::Status StartThread(const Place &place)
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_);
+  // Starts the threads of each of `places` but the first, which runs. Nobody
+  // misses one that can't start, and the log says so.
+  void StartOthers(std::span<Place> places)
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_);
   // Waits until each thread has started or failed to: the first failure. If
   // there is none, the server's Work begins.
   absl::Status WaitForStart() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_);
   // What a thread does. Says once, by Started, how its start went.
-  void Run(std::span<const uint16_t> queues, size_t number, int cpu)
-      ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_);
+  void Run(const Place &place) ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_);
   void Started(const absl::Status &status)
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_);
   // Has each thread look for requests that wait, now that OwnFile is there.
@@ -160,6 +171,8 @@ class RingServer {
   // that of own_file_ waits for requests that the end fails. It takes mutex_,
   // which nobody who joins it holds.
   OwnFile own_file_;
+  // Set by Start, before the threads that use them.
+  std::vector<absl_nonnull std::unique_ptr<Queue>> queues_;
   // Last: they use the members above until they are joined.
   std::vector<bedrock::Thread> threads_;
 };
