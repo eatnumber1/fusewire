@@ -693,9 +693,12 @@ class PollProgram {
   std::optional<bedrock::Thread> thread_;
 };
 
-absl::StatusOr<dcfs::InitChoice> GrantNothingMore(
+// Lookups and reads of one directory may come at once, and nothing more.
+absl::StatusOr<dcfs::InitChoice> GrantParallelDirops(
     const dcfs::InitOffer &offer) {
-  return dcfs::InitChoice{.grants = dcfs::InitGrants(offer), .limits = {}};
+  dcfs::InitGrants grants(offer);
+  grants.Grant(dcfs::InitFlag::kParallelDirops);
+  return dcfs::InitChoice{.grants = grants, .limits = {}};
 }
 
 // The same, but a write may have `max_write` bytes. Keeps the flags that the
@@ -703,7 +706,9 @@ absl::StatusOr<dcfs::InitChoice> GrantNothingMore(
 struct OfferSeen {
   absl::StatusOr<dcfs::InitChoice> operator()(const dcfs::InitOffer &offer) {
     flags = offer.flags;
-    return dcfs::InitChoice{.grants = dcfs::InitGrants(offer),
+    dcfs::InitGrants grants(offer);
+    grants.Grant(dcfs::InitFlag::kParallelDirops);
+    return dcfs::InitChoice{.grants = grants,
                             .limits = {.max_write = max_write}};
   }
   // Whether the kernel can give a request's pages to the server.
@@ -751,8 +756,8 @@ class RingConnectionTest : public ::testing::Test {
 
   absl::Status StartConnection() {
     ASSIGN_OR_RETURN(connection_,
-                     Connection::Start(device_, mountpoint_, &GrantNothingMore,
-                                       files_, *pool_));
+                     Connection::Start(device_, mountpoint_,
+                                       &GrantParallelDirops, files_, *pool_));
     return absl::OkStatus();
   }
 

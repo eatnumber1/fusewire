@@ -116,6 +116,7 @@ auto SizeIs(size_t bytes, bool exact) {
                Field("exact", &PayloadSize::exact, exact));
 }
 
+// FUSE_PARALLEL_DIROPS, which was offered and not chosen, is not granted.
 TEST_F(AnswerInitTest, GrantsTheRingWithWhatTheFileSystemChose) {
   constexpr uint16_t kPages = 256;
   Offer(kMinor, kOffered);
@@ -127,9 +128,9 @@ TEST_F(AnswerInitTest, GrantsTheRingWithWhatTheFileSystemChose) {
   EXPECT_EQ(reply.header.error, 0);
   EXPECT_EQ(reply.header.len, sizeof(reply));
   EXPECT_EQ(reply.body.max_pages, kPages);
-  EXPECT_EQ(reply.body.flags | uint64_t{reply.body.flags2} << kHighBits,
-            FUSE_INIT_EXT | FUSE_MAX_PAGES | FUSE_ASYNC_READ |
-                FUSE_PARALLEL_DIROPS | FUSE_OVER_IO_URING);
+  EXPECT_EQ(
+      reply.body.flags | uint64_t{reply.body.flags2} << kHighBits,
+      FUSE_INIT_EXT | FUSE_MAX_PAGES | FUSE_ASYNC_READ | FUSE_OVER_IO_URING);
 }
 
 // The kernel refuses a slot below FUSE_MIN_READ_BUFFER, and one below the pages

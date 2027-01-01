@@ -65,7 +65,9 @@ struct stat GreetingAttr() {
 Hello::Hello() : root_(RootAttr()), greeting_(GreetingAttr()) {}
 
 absl::StatusOr<dcfs::InitChoice> Hello::Init(const dcfs::InitOffer &offer) {
-  return dcfs::InitChoice{.grants = dcfs::InitGrants(offer),
+  dcfs::InitGrants grants(offer);
+  grants.Grant(dcfs::InitFlag::kParallelDirops);
+  return dcfs::InitChoice{.grants = grants,
                           .limits = {.max_readahead = offer.max_readahead}};
 }
 
