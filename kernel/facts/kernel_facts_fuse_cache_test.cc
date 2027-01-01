@@ -569,6 +569,10 @@ TEST(FusePresentNameFactsTest, EintrAndEnoentMakeTheKernelAskAgain) {
 // retry_estale), under which the kernel drops the name it has as absent and
 // asks for it (fs/fuse/dir.c:fuse_dentry_revalidate). The error of that LOOKUP
 // is what the program gets, and the kernel keeps nothing of the name.
+//
+// So is a call that only looks (fs/namei.c: filename_lookup): a LOOKUP that is
+// answered ESTALE is sent once more, and the second answer is what the program
+// gets, ESTALE too.
 TEST(FuseAbsentNameFactsTest, EstaleMakesTheKernelAskOnceMoreAndGiveThatError) {
   ASSERT_OK_AND_ASSIGN(std::unique_ptr<RawFuse> fuse,
                        RawFuse::Mount("absent_estale", {.dcfs_policy = true}));
@@ -650,6 +654,27 @@ TEST(FuseAbsentNameFactsTest, EstaleMakesTheKernelAskOnceMoreAndGiveThatError) {
     EXPECT_THAT(fuse->Serve(look), IsOk());
     EXPECT_THAT(Asked(*fuse, after), ElementsAre("LOOKUP"));
   }
+
+  // The kernel has nothing of this name, not even that it is absent.
+  fuse->ReuseNode(kOtherFile, /*generation=*/1, "looked_up");
+  auto look_up = [&] { return SizeOf(fuse->In("looked_up")).status(); };
+  auto refuse = [&](const RequestHeader &lookup) {
+    fuse->Fail(lookup.unique, ReplyError::Of<ESTALE>());
+    return true;
+  };
+  fuse->OnNext(FUSE_LOOKUP, [&](const RequestHeader &lookup) {
+    fuse->OnNext(FUSE_LOOKUP, refuse);
+    return refuse(lookup);
+  });
+  size_t before = fuse->LogSize();
+  absl::Status seen = fuse->Serve(look_up);
+  EXPECT_EQ(StatusToErrno(seen), ESTALE) << seen;
+  EXPECT_THAT(Asked(*fuse, before), ElementsAre("LOOKUP", "LOOKUP"));
+
+  fuse->OnNext(FUSE_LOOKUP, refuse);
+  before = fuse->LogSize();
+  EXPECT_THAT(fuse->Serve(look_up), IsOk());
+  EXPECT_THAT(Asked(*fuse, before), ElementsAre("LOOKUP", "LOOKUP"));
 }
 
 // The repeated call walks to the name again, and on its way asks of the
