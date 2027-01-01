@@ -2,6 +2,7 @@
 #include "examples/loopback/source_calls.h"
 
 #include <fcntl.h>
+#include <linux/capability.h>
 #include <linux/openat2.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
@@ -44,12 +45,20 @@ using ::dcfs::RequestHeader;
 // Runs `create` with the caller's umask, user and group, so that what it makes
 // belongs to the caller. The kernel has checked the caller's permission already
 // (default_permissions), so the capabilities that a change of the user takes
-// away are taken back. All of this is of the thread alone: each thread of the
-// pool has a umask of its own.
+// away are taken back; but for CAP_FSETID with `kill_suidgid`, without which
+// the source's kernel takes setuid and setgid from a file that `create`
+// empties. All of this is of the thread alone: each thread of the pool has a
+// umask of its own.
 template <typename Create>
-auto AsCaller(const RequestHeader &caller, mode_t umask, Create create)
-    -> decltype(create()) {
+auto AsCaller(const RequestHeader &caller, mode_t umask, bool kill_suidgid,
+              Create create) -> decltype(create()) {
   ASSIGN_OR_RETURN(syscalls::CapabilitySets sets, syscalls::capget());
+  // The change back to root's user gives CAP_FSETID back only to who had
+  // another one.
+  absl::Cleanup restore_sets = [&sets, kill_suidgid] {
+    if (!kill_suidgid) return;
+    bedrock::LogIfFailed(syscalls::capset(sets), "root's capabilities");
+  };
   // Left to the source's file system, which applies it only where there is no
   // default ACL.
   syscalls::umask(umask);
@@ -61,7 +70,9 @@ auto AsCaller(const RequestHeader &caller, mode_t umask, Create create)
   absl::Cleanup restore_user = [] {
     bedrock::LogIfFailed(syscalls::setfsuid(0), "root's user for file access");
   };
-  RETURN_IF_ERROR(syscalls::capset(sets));
+  syscalls::CapabilitySets for_create = sets;
+  if (kill_suidgid) for_create.effective.Remove(CAP_FSETID);
+  RETURN_IF_ERROR(syscalls::capset(for_create));
   return create();
 }
 
@@ -69,11 +80,12 @@ auto AsCaller(const RequestHeader &caller, mode_t umask, Create create)
 // `name` then the directory itself).
 absl::StatusOr<NewFile> Create(SourceNodes &nodes, const RequestHeader &caller,
                                const SourceNode &parent, std::string_view name,
-                               int flags, mode_t mode, mode_t umask) {
-  ASSIGN_OR_RETURN(FileDescriptor file, AsCaller(caller, umask, [&] {
-                     return syscalls::openat(parent.fd(), name,
-                                             flags | O_NOFOLLOW, mode);
-                   }));
+                               int flags, mode_t mode, mode_t umask,
+                               bool kill_suidgid) {
+  ASSIGN_OR_RETURN(
+      FileDescriptor file, AsCaller(caller, umask, kill_suidgid, [&] {
+        return syscalls::openat(parent.fd(), name, flags | O_NOFOLLOW, mode);
+      }));
   ASSIGN_OR_RETURN(FileDescriptor object,
                    syscalls::open(ProcFdPath(file), O_PATH | O_CLOEXEC));
   ASSIGN_OR_RETURN(Entry entry, nodes.Enter(std::move(object)));
@@ -119,7 +131,7 @@ absl::StatusOr<Entry> MakeDirectory(SourceNodes &nodes,
                                     const RequestHeader &caller,
                                     const SourceNode &parent,
                                     const dcfs::MkdirRequest &request) {
-  RETURN_IF_ERROR(AsCaller(caller, request.umask, [&] {
+  RETURN_IF_ERROR(AsCaller(caller, request.umask, /*kill_suidgid=*/false, [&] {
     return syscalls::mkdirat(parent.fd(), request.name, request.mode);
   }));
   return LookUpName(nodes, parent, request.name);
@@ -128,7 +140,7 @@ absl::StatusOr<Entry> MakeDirectory(SourceNodes &nodes,
 absl::StatusOr<Entry> MakeNode(SourceNodes &nodes, const RequestHeader &caller,
                                const SourceNode &parent,
                                const dcfs::MknodRequest &request) {
-  RETURN_IF_ERROR(AsCaller(caller, request.umask, [&] {
+  RETURN_IF_ERROR(AsCaller(caller, request.umask, /*kill_suidgid=*/false, [&] {
     return syscalls::mknodat(parent.fd(), request.name, request.mode,
                              request.rdev);
   }));
@@ -139,7 +151,7 @@ absl::StatusOr<Entry> MakeSymlink(SourceNodes &nodes,
                                   const RequestHeader &caller,
                                   const SourceNode &parent,
                                   const dcfs::SymlinkRequest &request) {
-  RETURN_IF_ERROR(AsCaller(caller, /*umask=*/0, [&] {
+  RETURN_IF_ERROR(AsCaller(caller, /*umask=*/0, /*kill_suidgid=*/false, [&] {
     return syscalls::symlinkat(request.target, parent.fd(), request.name);
   }));
   return LookUpName(nodes, parent, request.name);
@@ -151,7 +163,7 @@ absl::StatusOr<NewFile> CreateFile(SourceNodes &nodes,
                                    const dcfs::CreateRequest &request) {
   return Create(nodes, caller, parent, request.name,
                 SourceFlags(request.flags) | O_CREAT, request.mode,
-                request.umask);
+                request.umask, request.kill_suidgid);
 }
 
 absl::StatusOr<NewFile> CreateFile(SourceNodes &nodes,
@@ -160,7 +172,7 @@ absl::StatusOr<NewFile> CreateFile(SourceNodes &nodes,
                                    const dcfs::TmpfileRequest &request) {
   return Create(nodes, caller, parent, ".",
                 SourceFlags(request.flags) | O_TMPFILE, request.mode,
-                request.umask);
+                request.umask, /*kill_suidgid=*/false);
 }
 
 absl::StatusOr<struct stat> ChangeAttributes(
