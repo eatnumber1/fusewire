@@ -2,6 +2,7 @@
 #include "kernel/extract/end_unproved.h"
 
 #include <array>
+#include <cstddef>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -26,25 +27,32 @@ constexpr auto kDoes =
         {"frees", Handling::kFrees},
     });
 
+// What a line has.
+constexpr size_t kName = 0;
+constexpr size_t kDoesIt = 1;
+constexpr size_t kHeader = 2;
+constexpr size_t kType = 3;
+constexpr size_t kProof = 4;
+constexpr size_t kFields = 5;
+
 }  // namespace
 
 absl::StatusOr<UnprovedFacts> ParseUnproved(std::string_view list) {
-  constexpr size_t kFields = 5;
   UnprovedFacts facts{.text = std::make_unique<const std::string>(list)};
   for (std::string_view line : absl::StrSplit(*facts.text, '\n')) {
     if (line.empty() || line.starts_with('#')) {
       continue;
     }
     std::vector<std::string_view> fields = absl::StrSplit(line, " | ");
-    if (fields.size() != kFields || fields[4].empty()) {
+    if (fields.size() != kFields || fields[kProof].empty()) {
       return InvalidArgumentErrorBuilder() << "no unproved fact: " << line;
     }
-    KernelFunction function = {.name = fields[0],
-                               .header = fields[2],
-                               .type = fields[3],
+    KernelFunction function = {.name = fields[kName],
+                               .header = fields[kHeader],
+                               .type = fields[kType],
                                .does = Handling::kReads,
                                .clause = "is taken to, without a proof"};
-    std::string_view does = fields[1];
+    std::string_view does = fields[kDoesIt];
     unsigned argument = 0;
     if (const auto *known = absl::c_find_if(
             kDoes, [&](const auto &each) { return each.first == does; });

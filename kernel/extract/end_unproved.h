@@ -12,6 +12,7 @@
 #include <utility>
 #include <vector>
 
+#include "absl/base/nullability.h"
 #include "absl/status/statusor.h"
 #include "kernel/extract/kernel_functions.h"
 
@@ -19,7 +20,7 @@ namespace dcfs {
 
 struct UnprovedFacts {
   // What the others point into.
-  std::unique_ptr<const std::string> text = {};
+  absl_nullable std::unique_ptr<const std::string> text = {};
   // Functions outside fs/fuse, and what they do with what they are given.
   std::vector<KernelFunction> functions = {};
   // Functions that return an error, or at most their argument of that number.

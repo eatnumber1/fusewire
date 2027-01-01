@@ -15,7 +15,8 @@ namespace dcfs {
 
 inline constexpr std::string_view kSteadyField = "fuse_io_priv.async";
 
-// Whether `type` is the struct of kSteadyField, or points to one.
+// Whether `type` is the struct of kSteadyField, or points to one. A null type,
+// as of the text of an assertion, does not.
 bool LeadsToSteady(clang::QualType type);
 
 // Whether fs/fuse uses kSteadyField by its name alone, to load it or to store

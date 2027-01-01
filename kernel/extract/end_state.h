@@ -71,6 +71,7 @@ struct EndObject {
   Flight flight = Flight::kMaybe;
   bool attached = false;  // to a request that this path alone has
   bool kept = false;  // by a request that nothing names any more
+  bool held = false;  // by one that a caller of this function names
   bool lost = false;  // with a request that nobody has any more, never sent
   // Each flag in it was 0 at first, and this path set none but these, by
   // `RECORD.FIELD`.

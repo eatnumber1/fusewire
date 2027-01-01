@@ -11,6 +11,7 @@
 #include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
 #include "clang/AST/ASTContext.h"
+#include "kernel/extract/end_excused.h"
 #include "kernel/extract/end_gate.h"
 #include "kernel/extract/end_runner.h"
 #include "kernel/extract/end_unproved.h"
@@ -70,6 +71,7 @@ std::vector<std::string> EndOnceRows(std::string_view kernel,
         {"fs/fuse", "no function attaches arguments to a request"});
   }
   gate.refusals.merge(runs.refusals);
+  ExcuseSyncInit(kernel, prog, gate.refusals);
   std::vector<std::string> rows;
   absl::btree_set<std::string> refused;
   for (const auto &[where, why] : gate.refusals) {
