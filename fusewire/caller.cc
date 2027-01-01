@@ -218,6 +218,19 @@ bool Caller::IsShownAProgram(const ProcDir &proc) const {
   return kernel_thread.ok() && !*kernel_thread;
 }
 
+bool Caller::IsShownKilled(const ProcDir &proc) const {
+  std::optional<pid_t> pid = Pid();
+  // ReadCredentials() has logged this.
+  if (!pid.has_value()) return false;
+  absl::StatusOr<bool> killed = proc.HasADeadlySignal(*pid);
+  if (killed.ok()) return *killed;
+  // Rate limited: one per question while it lasts.
+  LOG_EVERY_N_SEC(WARNING, 60)
+      << "pid " << *pid << ": its signals are not shown (" << killed.status()
+      << "); taken as not killed";
+  return false;
+}
+
 bool Caller::IsShownWithout(const ProcDir &proc_dir, int capability,
                             uid_t file_uid, gid_t file_gid) const {
   std::optional<pid_t> pid = Pid();

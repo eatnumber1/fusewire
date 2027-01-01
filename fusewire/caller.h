@@ -89,6 +89,17 @@ class Caller {
   // kernel thread, as nfsd's are. False where it cannot say.
   bool IsShownAProgram(const dcfs::ProcDir &proc) const;
 
+  // Whether `proc` shows that a signal ends the caller's program once the
+  // request is answered (ProcDir::HasADeadlySignal): what tells a cancellation
+  // that nobody waits behind from one by a signal that the program handles.
+  // Each call reads /proc again. The kernel sends one INTERRUPT for a request,
+  // at the first signal, so a deadly one that follows is seen only by asking.
+  // Ask until the reply: the thread cannot leave its request before that. False
+  // where `proc` cannot say, as for a caller outside the daemon's pid
+  // namespace.
+  // Pinned: KernelFactsFuseInterruptTest.ADeadlySignalAfterAHarmlessOneQueuesNothingNew
+  bool IsShownKilled(const dcfs::ProcDir &proc) const;
+
   // Whether `proc` shows that the caller holds `capability` nowhere that counts
   // over an inode of owner `file_uid` and group `file_gid`: not in the daemon's
   // user namespace, nor in one of its own that maps them (for CAP_FOWNER, the
