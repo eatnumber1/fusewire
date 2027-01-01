@@ -2163,7 +2163,8 @@ void HoldSent(const EndState &state, const std::vector<int> &given,
 }
 
 // Whether `call` is not followed, as it is given nothing that a path knows but
-// cells. Those it may change.
+// cells. Those it may change. It is where it makes a size of one that is known
+// by a cell, as the least of two.
 bool Walk::PassesOver(const CallExpr &call, const FuseFunction &callee,
                       const std::vector<EndValue> &args, EndState &state) {
   auto is_cell = [&](const EndValue &v) {
@@ -2173,7 +2174,13 @@ bool Walk::PassesOver(const CallExpr &call, const FuseFunction &callee,
     return (v.Is(Kind::kObject) && !is_cell(v)) || v.Is(Kind::kTable) ||
            v.Is(Kind::kFunction);
   });
-  if (!IsOfTrace(callee) && (is_given || runner_.Touches(callee))) {
+  bool is_of_size =
+      IsSizeType(call.getType(), context_) &&
+      absl::c_any_of(args, [](const EndValue &v) {
+        return IsNatural(v) && Plain(v) != v;
+      });
+  if (!IsOfTrace(callee) &&
+      (is_given || is_of_size || runner_.Touches(callee))) {
     return false;
   }
   for (const EndValue &v : args) {
