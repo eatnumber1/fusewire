@@ -400,7 +400,8 @@ LineKind KindOfLine(std::string_view line,
   for (std::string_view known :
        {" consumer modelled: ", " consumer copies nothing", " header ",
         " compat unconditional", " copy#", " copy: ", " reply#", " rule ",
-        " counted ", " ring fs/", " whole fs/", " read fs/", " awaits fs/",
+        " counted ", " end fs/", " ring fs/", " whole fs/", " read fs/",
+        " awaits fs/",
         " interrupts fs/", " value ", " lookup fs/", " forget fs/", " open fs/",
         " release fs/", " enosys ", " init ", " locks fs/"}) {
     if (absl::StrContains(line, known)) {
