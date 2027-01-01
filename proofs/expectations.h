@@ -47,62 +47,70 @@ constexpr size_t kSetxattrFlagsAt = sizeof(uint32_t);
 template <typename... T>
 void Used(const T &...) {}
 
-inline void NameEveryField(const fuse_init_in &fields) {
+// The fields of a struct that no request holds because each kernel leaves them
+// 0: what NameEveryField of the struct returns, for `check` to hold to what the
+// kernels say (zero_fields.h). The names are the struct's own, so a renamed
+// field breaks the build.
+template <auto... fields>
+struct LeftOutAsZero {};
+
+inline auto NameEveryField(const fuse_init_in &fields) {
   const auto &[major, minor, max_readahead, flags, flags2, dropped_unused] =
-      fields;  // dropped_unused: reserved, zero from the kernel
+      fields;  // dropped_unused: reserved
   Used(major, minor, max_readahead, flags, flags2, dropped_unused);
-  Used(fields.unused);  // by name: a renamed field breaks the build
+  return LeftOutAsZero<&fuse_init_in::unused>{};
 }
 inline void NameEveryField(const fuse_forget_in &fields) {
   const auto &[nlookup] = fields;
   Used(nlookup);
 }
-inline void NameEveryField(const fuse_batch_forget_in &fields) {
+inline auto NameEveryField(const fuse_batch_forget_in &fields) {
   const auto &[count, dropped_dummy] = fields;  // dropped_dummy: padding
   Used(count, dropped_dummy);
-  Used(fields.dummy);
+  return LeftOutAsZero<&fuse_batch_forget_in::dummy>{};
 }
 inline void NameEveryField(const fuse_interrupt_in &fields) {
   const auto &[unique] = fields;
   Used(unique);
 }
-inline void NameEveryField(const fuse_getattr_in &fields) {
+inline auto NameEveryField(const fuse_getattr_in &fields) {
   const auto &[getattr_flags, dropped_dummy, fh] = fields;  // dummy: padding
   Used(getattr_flags, dropped_dummy, fh);
-  Used(fields.dummy);
+  return LeftOutAsZero<&fuse_getattr_in::dummy>{};
 }
-inline void NameEveryField(const fuse_statx_in &fields) {
+inline auto NameEveryField(const fuse_statx_in &fields) {
   // reserved: padding.
   const auto &[getattr_flags, dropped_reserved, fh, sx_flags, sx_mask] = fields;
   Used(getattr_flags, dropped_reserved, fh, sx_flags, sx_mask);
-  Used(fields.reserved);
+  return LeftOutAsZero<&fuse_statx_in::reserved>{};
 }
 // dropped_lock_owner: whose locks do not refuse a truncate, where others'
 // would: only mandatory locks do, and Linux has none since 5.15 (fs/locks.c).
-// The paddings and unused are unused.
-inline void NameEveryField(const fuse_setattr_in &fields) {
+inline auto NameEveryField(const fuse_setattr_in &fields) {
   const auto &[valid, dropped_padding, fh, size, dropped_lock_owner, atime,
                mtime, ctime, atimensec, mtimensec, ctimensec, mode,
                dropped_unused4, uid, gid, dropped_unused5] = fields;
   Used(valid, dropped_padding, fh, size, dropped_lock_owner, atime, mtime,
        ctime, atimensec, mtimensec, ctimensec, mode, dropped_unused4, uid, gid,
        dropped_unused5);
-  Used(fields.padding, fields.lock_owner, fields.unused4, fields.unused5);
+  Used(fields.lock_owner);
+  return LeftOutAsZero<&fuse_setattr_in::padding, &fuse_setattr_in::unused4,
+                       &fuse_setattr_in::unused5>{};
 }
-inline void NameEveryField(const fuse_syncfs_in &fields) {
+inline auto NameEveryField(const fuse_syncfs_in &fields) {
   const auto &[dropped_padding] = fields;
   Used(dropped_padding);
-  Used(fields.padding);
+  return LeftOutAsZero<&fuse_syncfs_in::padding>{};
 }
-inline void NameEveryField(const fuse_access_in &fields) {
+inline auto NameEveryField(const fuse_access_in &fields) {
   const auto &[mask, dropped_padding] = fields;  // padding
   Used(mask, dropped_padding);
-  Used(fields.padding);
+  return LeftOutAsZero<&fuse_access_in::padding>{};
 }
-inline void NameEveryField(const fuse_mknod_in &fields) {
+inline auto NameEveryField(const fuse_mknod_in &fields) {
   const auto &[mode, rdev, umask, dropped_padding] = fields;  // padding
   Used(mode, rdev, umask, dropped_padding);
-  Used(fields.padding);
+  return LeftOutAsZero<&fuse_mknod_in::padding>{};
 }
 inline void NameEveryField(const fuse_mkdir_in &fields) {
   const auto &[mode, umask] = fields;
@@ -112,16 +120,19 @@ inline void NameEveryField(const fuse_rename_in &fields) {
   const auto &[newdir] = fields;
   Used(newdir);
 }
-inline void NameEveryField(const fuse_rename2_in &fields) {
+inline auto NameEveryField(const fuse_rename2_in &fields) {
   const auto &[newdir, flags, dropped_padding] = fields;  // padding
   Used(newdir, flags, dropped_padding);
-  Used(fields.padding);
+  return LeftOutAsZero<&fuse_rename2_in::padding>{};
 }
 inline void NameEveryField(const fuse_link_in &fields) {
   const auto &[oldnodeid] = fields;
   Used(oldnodeid);
 }
-// dropped_open_flags: the file is new, so nothing is truncated.
+// dropped_open_flags: FUSE_OPEN_KILL_SUIDGID, set where O_TRUNC may empty a
+// file that came to be there since the kernel found its name absent. A file
+// system that opens it as the caller needs no word of it: its own kernel then
+// takes the setuid and setgid bits. CreateRequest does not tell another one.
 inline void NameEveryField(const fuse_create_in &fields) {
   const auto &[flags, mode, umask, dropped_open_flags] = fields;
   Used(flags, mode, umask, dropped_open_flags);
@@ -138,12 +149,13 @@ inline void NameEveryField(const fuse_open_in &fields) {
 // as SETATTR's. Of READDIR and
 // READDIRPLUS `flags` is dropped too: a directory's open flags change no
 // reading of it, fusewire has them from OPENDIR (READ reads it).
-inline void NameEveryField(const fuse_read_in &fields) {
+inline auto NameEveryField(const fuse_read_in &fields) {
   const auto &[fh, offset, size, dropped_read_flags, dropped_lock_owner, flags,
                dropped_padding] = fields;
   Used(fh, offset, size, dropped_read_flags, dropped_lock_owner, flags,
        dropped_padding);
-  Used(fields.read_flags, fields.lock_owner, fields.padding);
+  Used(fields.read_flags, fields.lock_owner);
+  return LeftOutAsZero<&fuse_read_in::padding>{};
 }
 // Of RELEASEDIR `release_flags` and `lock_owner` are dropped: the one the
 // kernel sets is of an flock(2) the server keeps, and lock_owner is that
@@ -154,68 +166,73 @@ inline void NameEveryField(const fuse_release_in &fields) {
   const auto &[fh, flags, release_flags, lock_owner] = fields;
   Used(fh, flags, release_flags, lock_owner);
 }
-inline void NameEveryField(const fuse_fsync_in &fields) {
+inline auto NameEveryField(const fuse_fsync_in &fields) {
   const auto &[fh, fsync_flags, dropped_padding] = fields;  // padding
   Used(fh, fsync_flags, dropped_padding);
-  Used(fields.padding);
+  return LeftOutAsZero<&fuse_fsync_in::padding>{};
 }
 inline void NameEveryField(const fuse_file_lock &fields) {
   const auto &[start, end, type, pid] = fields;
   Used(start, end, type, pid);
 }
-inline void NameEveryField(const fuse_lk_in &fields) {
+inline auto NameEveryField(const fuse_lk_in &fields) {
   const auto &[fh, owner, lk, lk_flags, dropped_padding] = fields;  // padding
   Used(fh, owner, lk, lk_flags, dropped_padding);
-  Used(fields.padding);
+  return LeftOutAsZero<&fuse_lk_in::padding>{};
 }
 inline void NameEveryField(const fuse_poll_in &fields) {
   const auto &[fh, kh, flags, events] = fields;
   Used(fh, kh, flags, events);
 }
-inline void NameEveryField(const fuse_flush_in &fields) {
+inline auto NameEveryField(const fuse_flush_in &fields) {
   const auto &[fh, dropped_unused, dropped_padding, lock_owner] = fields;
   Used(fh, dropped_unused, dropped_padding, lock_owner);
-  Used(fields.unused, fields.padding);
+  return LeftOutAsZero<&fuse_flush_in::unused, &fuse_flush_in::padding>{};
 }
 // dropped_lock_owner: as SETATTR's.
-inline void NameEveryField(const fuse_write_in &fields) {
+inline auto NameEveryField(const fuse_write_in &fields) {
   const auto &[fh, offset, size, write_flags, dropped_lock_owner, flags,
                dropped_padding] = fields;
   Used(fh, offset, size, write_flags, dropped_lock_owner, flags,
        dropped_padding);
-  Used(fields.lock_owner, fields.padding);
+  Used(fields.lock_owner);
+  return LeftOutAsZero<&fuse_write_in::padding>{};
 }
 inline void NameEveryField(const fuse_ioctl_in &fields) {
   const auto &[fh, flags, cmd, arg, in_size, out_size] = fields;
   Used(fh, flags, cmd, arg, in_size, out_size);
 }
-inline void NameEveryField(const fuse_fallocate_in &fields) {
+inline auto NameEveryField(const fuse_fallocate_in &fields) {
   const auto &[fh, offset, length, mode, dropped_padding] = fields;  // padding
   Used(fh, offset, length, mode, dropped_padding);
-  Used(fields.padding);
+  return LeftOutAsZero<&fuse_fallocate_in::padding>{};
 }
-inline void NameEveryField(const fuse_lseek_in &fields) {
+inline auto NameEveryField(const fuse_lseek_in &fields) {
   const auto &[fh, offset, whence, dropped_padding] = fields;  // padding
   Used(fh, offset, whence, dropped_padding);
-  Used(fields.padding);
+  return LeftOutAsZero<&fuse_lseek_in::padding>{};
 }
 inline void NameEveryField(const fuse_copy_file_range_in &fields) {
   const auto &[fh_in, off_in, nodeid_out, fh_out, off_out, len, flags] = fields;
   Used(fh_in, off_in, nodeid_out, fh_out, off_out, len, flags);
 }
-inline void NameEveryField(const fuse_getxattr_in &fields) {
+inline auto NameEveryField(const fuse_getxattr_in &fields) {
   const auto &[size, dropped_padding] = fields;  // padding
   Used(size, dropped_padding);
-  Used(fields.padding);
+  return LeftOutAsZero<&fuse_getxattr_in::padding>{};
 }
 
 // The bytes of `bytes` at `offset` as a T. A UAPI struct is read whole, with
 // every field named above.
-template <typename T>
-T At(std::span<const char> bytes, size_t offset) {
+template <typename T, typename Checker>
+T At(Checker check, std::span<const char> bytes, size_t offset) {
   T value = Load<T>(bytes.subspan(offset));
   if constexpr (requires { NameEveryField(value); }) {
-    NameEveryField(value);
+    if constexpr (std::is_void_v<decltype(NameEveryField(value))>) {
+      NameEveryField(value);
+    } else {
+      check.EachIsZero(NameEveryField(value));
+    }
   }
   return value;
 }
@@ -256,7 +273,7 @@ void CheckOp(Checker check, OpTag<FUSE_INIT>, const RequestBody &body,
   check(r != nullptr, "type");
   const auto &[offer] = *r;
   const auto &[major, minor, max_readahead, flags] = offer;
-  auto in = At<fuse_init_in>(args, layout[0].offset);
+  auto in = At<fuse_init_in>(check, args, layout[0].offset);
   uint64_t joined = in.flags;
   if ((in.flags & FUSE_INIT_EXT) != 0) {
     joined |= static_cast<uint64_t>(in.flags2) << kFlags2Shift;
@@ -280,7 +297,7 @@ void CheckOp(Checker check, OpTag<FUSE_FORGET>, const RequestBody &body,
   const auto *r = std::get_if<ForgetRequest>(&body);
   check(r != nullptr, "type");
   const auto &[nlookup] = *r;
-  check(nlookup == At<fuse_forget_in>(args, layout[0].offset).nlookup,
+  check(nlookup == At<fuse_forget_in>(check, args, layout[0].offset).nlookup,
         "nlookup");
 }
 
@@ -290,9 +307,9 @@ void CheckOp(Checker check, OpTag<FUSE_BATCH_FORGET>, const RequestBody &body,
   const auto *r = std::get_if<BatchForgetRequest>(&body);
   check(r != nullptr, "type");
   const auto &[forgets] = *r;
-  check(
-      forgets.size() == At<fuse_batch_forget_in>(args, layout[0].offset).count,
-      "count");
+  check(forgets.size() ==
+            At<fuse_batch_forget_in>(check, args, layout[0].offset).count,
+        "count");
   check(forgets.size() * sizeof(fuse_forget_one) == layout[1].size, "count");
   // Each byte of the array where the wire has it, and so each field: a
   // ForgetOne is laid out as the wire's struct. (By bytes, not by fields, for
@@ -316,7 +333,7 @@ void CheckOp(Checker check, OpTag<FUSE_INTERRUPT>, const RequestBody &body,
   const auto *r = std::get_if<InterruptRequest>(&body);
   check(r != nullptr, "type");
   const auto &[target] = *r;
-  check(target == At<fuse_interrupt_in>(args, layout[0].offset).unique,
+  check(target == At<fuse_interrupt_in>(check, args, layout[0].offset).unique,
         "target");
 }
 
@@ -326,7 +343,7 @@ void CheckOp(Checker check, OpTag<FUSE_GETATTR>, const RequestBody &body,
   const auto *r = std::get_if<GetattrRequest>(&body);
   check(r != nullptr, "type");
   const auto &[fh] = *r;
-  auto in = At<fuse_getattr_in>(args, layout[0].offset);
+  auto in = At<fuse_getattr_in>(check, args, layout[0].offset);
   check(fh.has_value() == ((in.getattr_flags & FUSE_GETATTR_FH) != 0),
         "fh present");
   if (fh.has_value()) check(*fh == in.fh, "fh");
@@ -338,7 +355,7 @@ void CheckOp(Checker check, OpTag<FUSE_STATX>, const RequestBody &body,
   const auto *r = std::get_if<StatxRequest>(&body);
   check(r != nullptr, "type");
   const auto &[fh, flags, mask] = *r;
-  auto in = At<fuse_statx_in>(args, layout[0].offset);
+  auto in = At<fuse_statx_in>(check, args, layout[0].offset);
   check(fh.has_value() == ((in.getattr_flags & FUSE_GETATTR_FH) != 0),
         "fh present");
   if (fh.has_value()) check(*fh == in.fh, "fh");
@@ -362,7 +379,7 @@ void CheckOp(Checker check, OpTag<FUSE_SETATTR>, const RequestBody &body,
                mtimensec, ctime, ctimensec] = *r;
   const auto &[c_mode, c_uid, c_gid, c_size, c_atime, c_mtime, c_atime_now,
                c_mtime_now, c_ctime, c_kill_suidgid, c_unnamed_bits] = changes;
-  auto in = At<fuse_setattr_in>(args, layout[0].offset);
+  auto in = At<fuse_setattr_in>(check, args, layout[0].offset);
   check(c_mode == ((in.valid & FATTR_MODE) != 0), "changes.mode");
   check(c_uid == ((in.valid & FATTR_UID) != 0), "changes.uid");
   check(c_gid == ((in.valid & FATTR_GID) != 0), "changes.gid");
@@ -408,8 +425,9 @@ void CheckOp(Checker check, OpTag<FUSE_STATFS>, const RequestBody &body,
 
 template <typename Checker>
 void CheckOp(Checker check, OpTag<FUSE_SYNCFS>, const RequestBody &body,
-             std::span<const char>, const RowLayout &) {
+             std::span<const char> args, const RowLayout &layout) {
   static_assert(std::is_empty_v<SyncfsRequest>);
+  At<fuse_syncfs_in>(check, args, layout[0].offset);
   check(std::holds_alternative<SyncfsRequest>(body), "type");
 }
 
@@ -419,7 +437,7 @@ void CheckOp(Checker check, OpTag<FUSE_ACCESS>, const RequestBody &body,
   const auto *r = std::get_if<AccessRequest>(&body);
   check(r != nullptr, "type");
   const auto &[mask] = *r;
-  check(mask == At<fuse_access_in>(args, layout[0].offset).mask, "mask");
+  check(mask == At<fuse_access_in>(check, args, layout[0].offset).mask, "mask");
 }
 
 template <typename Checker>
@@ -474,7 +492,7 @@ void CheckOp(Checker check, OpTag<FUSE_MKNOD>, const RequestBody &body,
   const auto *r = std::get_if<MknodRequest>(&body);
   check(r != nullptr, "type");
   const auto &[name, mode, rdev, umask] = *r;
-  auto in = At<fuse_mknod_in>(args, layout[0].offset);
+  auto in = At<fuse_mknod_in>(check, args, layout[0].offset);
   check(mode == in.mode, "mode");
   check(rdev == in.rdev, "rdev");
   check(umask == in.umask, "umask");
@@ -487,7 +505,7 @@ void CheckOp(Checker check, OpTag<FUSE_MKDIR>, const RequestBody &body,
   const auto *r = std::get_if<MkdirRequest>(&body);
   check(r != nullptr, "type");
   const auto &[name, mode, umask] = *r;
-  auto in = At<fuse_mkdir_in>(args, layout[0].offset);
+  auto in = At<fuse_mkdir_in>(check, args, layout[0].offset);
   check(mode == in.mode, "mode");
   check(umask == in.umask, "umask");
   CheckName(check, name, args, layout[1], "name");
@@ -499,7 +517,8 @@ void CheckOp(Checker check, OpTag<FUSE_RENAME>, const RequestBody &body,
   const auto *r = std::get_if<RenameRequest>(&body);
   check(r != nullptr, "type");
   const auto &[newdir, flags, oldname, newname] = *r;
-  check(newdir == At<fuse_rename_in>(args, layout[0].offset).newdir, "newdir");
+  check(newdir == At<fuse_rename_in>(check, args, layout[0].offset).newdir,
+        "newdir");
   check(flags == 0, "flags");
   CheckName(check, oldname, args, layout[1], "oldname");
   CheckName(check, newname, args, layout[2], "newname");
@@ -511,7 +530,7 @@ void CheckOp(Checker check, OpTag<FUSE_RENAME2>, const RequestBody &body,
   const auto *r = std::get_if<RenameRequest>(&body);
   check(r != nullptr, "type");
   const auto &[newdir, flags, oldname, newname] = *r;
-  auto in = At<fuse_rename2_in>(args, layout[0].offset);
+  auto in = At<fuse_rename2_in>(check, args, layout[0].offset);
   check(newdir == in.newdir, "newdir");
   check(flags == in.flags, "flags");
   CheckName(check, oldname, args, layout[1], "oldname");
@@ -524,7 +543,7 @@ void CheckOp(Checker check, OpTag<FUSE_LINK>, const RequestBody &body,
   const auto *r = std::get_if<LinkRequest>(&body);
   check(r != nullptr, "type");
   const auto &[oldnodeid, newname] = *r;
-  check(oldnodeid == At<fuse_link_in>(args, layout[0].offset).oldnodeid,
+  check(oldnodeid == At<fuse_link_in>(check, args, layout[0].offset).oldnodeid,
         "oldnodeid");
   CheckName(check, newname, args, layout[1], "newname");
 }
@@ -535,7 +554,7 @@ void CheckOp(Checker check, OpTag<FUSE_CREATE>, const RequestBody &body,
   const auto *r = std::get_if<CreateRequest>(&body);
   check(r != nullptr, "type");
   const auto &[name, flags, mode, umask] = *r;
-  auto in = At<fuse_create_in>(args, layout[0].offset);
+  auto in = At<fuse_create_in>(check, args, layout[0].offset);
   check(flags == in.flags, "flags");
   check(mode == in.mode, "mode");
   check(umask == in.umask, "umask");
@@ -549,7 +568,7 @@ void CheckOp(Checker check, OpTag<FUSE_TMPFILE>, const RequestBody &body,
   const auto *r = std::get_if<TmpfileRequest>(&body);
   check(r != nullptr, "type");
   const auto &[flags, mode, umask] = *r;
-  auto in = At<fuse_create_in>(args, layout[0].offset);
+  auto in = At<fuse_create_in>(check, args, layout[0].offset);
   check(flags == in.flags, "flags");
   check(mode == in.mode, "mode");
   check(umask == in.umask, "umask");
@@ -561,7 +580,8 @@ void CheckOp(Checker check, OpTag<FUSE_OPEN>, const RequestBody &body,
   const auto *r = std::get_if<OpenRequest>(&body);
   check(r != nullptr, "type");
   const auto &[flags] = *r;
-  check(flags == At<fuse_open_in>(args, layout[0].offset).flags, "flags");
+  check(flags == At<fuse_open_in>(check, args, layout[0].offset).flags,
+        "flags");
 }
 
 template <typename Checker>
@@ -570,7 +590,8 @@ void CheckOp(Checker check, OpTag<FUSE_OPENDIR>, const RequestBody &body,
   const auto *r = std::get_if<OpendirRequest>(&body);
   check(r != nullptr, "type");
   const auto &[flags] = *r;
-  check(flags == At<fuse_open_in>(args, layout[0].offset).flags, "flags");
+  check(flags == At<fuse_open_in>(check, args, layout[0].offset).flags,
+        "flags");
 }
 
 template <typename Checker>
@@ -579,7 +600,7 @@ void CheckOp(Checker check, OpTag<FUSE_READ>, const RequestBody &body,
   const auto *r = std::get_if<ReadRequest>(&body);
   check(r != nullptr, "type");
   const auto &[fh, offset, size, flags] = *r;
-  auto in = At<fuse_read_in>(args, layout[0].offset);
+  auto in = At<fuse_read_in>(check, args, layout[0].offset);
   check(fh == in.fh, "fh");
   check(offset == in.offset, "offset");
   check(size == in.size, "size");
@@ -592,7 +613,7 @@ void CheckOp(Checker check, OpTag<FUSE_READDIR>, const RequestBody &body,
   const auto *r = std::get_if<ReaddirRequest>(&body);
   check(r != nullptr, "type");
   const auto &[fh, offset, size] = *r;
-  auto in = At<fuse_read_in>(args, layout[0].offset);
+  auto in = At<fuse_read_in>(check, args, layout[0].offset);
   check(fh == in.fh, "fh");
   check(offset == in.offset, "offset");
   check(size == in.size, "size");
@@ -604,7 +625,7 @@ void CheckOp(Checker check, OpTag<FUSE_READDIRPLUS>, const RequestBody &body,
   const auto *r = std::get_if<ReaddirplusRequest>(&body);
   check(r != nullptr, "type");
   const auto &[fh, offset, size] = *r;
-  auto in = At<fuse_read_in>(args, layout[0].offset);
+  auto in = At<fuse_read_in>(check, args, layout[0].offset);
   check(fh == in.fh, "fh");
   check(offset == in.offset, "offset");
   check(size == in.size, "size");
@@ -616,7 +637,7 @@ void CheckOp(Checker check, OpTag<FUSE_RELEASE>, const RequestBody &body,
   const auto *r = std::get_if<ReleaseRequest>(&body);
   check(r != nullptr, "type");
   const auto &[fh, flags, flush, flock_unlock, lock_owner] = *r;
-  auto in = At<fuse_release_in>(args, layout[0].offset);
+  auto in = At<fuse_release_in>(check, args, layout[0].offset);
   check(fh == in.fh, "fh");
   check(flags == in.flags, "flags");
   check(flush == ((in.release_flags & FUSE_RELEASE_FLUSH) != 0), "flush");
@@ -631,7 +652,7 @@ void CheckOp(Checker check, OpTag<FUSE_RELEASEDIR>, const RequestBody &body,
   const auto *r = std::get_if<ReleasedirRequest>(&body);
   check(r != nullptr, "type");
   const auto &[fh, flags] = *r;
-  auto in = At<fuse_release_in>(args, layout[0].offset);
+  auto in = At<fuse_release_in>(check, args, layout[0].offset);
   check(fh == in.fh, "fh");
   check(flags == in.flags, "flags");
 }
@@ -642,7 +663,7 @@ void CheckOp(Checker check, OpTag<FUSE_FSYNC>, const RequestBody &body,
   const auto *r = std::get_if<FsyncRequest>(&body);
   check(r != nullptr, "type");
   const auto &[fh, datasync] = *r;
-  auto in = At<fuse_fsync_in>(args, layout[0].offset);
+  auto in = At<fuse_fsync_in>(check, args, layout[0].offset);
   check(fh == in.fh, "fh");
   check(datasync == ((in.fsync_flags & FUSE_FSYNC_FDATASYNC) != 0), "datasync");
 }
@@ -653,7 +674,7 @@ void CheckOp(Checker check, OpTag<FUSE_FSYNCDIR>, const RequestBody &body,
   const auto *r = std::get_if<FsyncdirRequest>(&body);
   check(r != nullptr, "type");
   const auto &[fh, datasync] = *r;
-  auto in = At<fuse_fsync_in>(args, layout[0].offset);
+  auto in = At<fuse_fsync_in>(check, args, layout[0].offset);
   check(fh == in.fh, "fh");
   check(datasync == ((in.fsync_flags & FUSE_FSYNC_FDATASYNC) != 0), "datasync");
 }
@@ -673,7 +694,7 @@ void CheckOp(Checker check, OpTag<FUSE_GETLK>, const RequestBody &body,
   const auto *r = std::get_if<GetlkRequest>(&body);
   check(r != nullptr, "type");
   const auto &[fh, owner, lock] = *r;
-  auto in = At<fuse_lk_in>(args, layout[0].offset);
+  auto in = At<fuse_lk_in>(check, args, layout[0].offset);
   check(fh == in.fh, "fh");
   check(owner == in.owner, "owner");
   CheckLock(check, lock, in.lk);
@@ -695,13 +716,13 @@ void CheckSetlk(Checker check, const RequestBody &body, const fuse_lk_in &in,
 template <typename Checker>
 void CheckOp(Checker check, OpTag<FUSE_SETLK>, const RequestBody &body,
              std::span<const char> args, const RowLayout &layout) {
-  CheckSetlk(check, body, At<fuse_lk_in>(args, layout[0].offset), false);
+  CheckSetlk(check, body, At<fuse_lk_in>(check, args, layout[0].offset), false);
 }
 
 template <typename Checker>
 void CheckOp(Checker check, OpTag<FUSE_SETLKW>, const RequestBody &body,
              std::span<const char> args, const RowLayout &layout) {
-  CheckSetlk(check, body, At<fuse_lk_in>(args, layout[0].offset), true);
+  CheckSetlk(check, body, At<fuse_lk_in>(check, args, layout[0].offset), true);
 }
 
 template <typename Checker>
@@ -710,7 +731,7 @@ void CheckOp(Checker check, OpTag<FUSE_POLL>, const RequestBody &body,
   const auto *r = std::get_if<PollRequest>(&body);
   check(r != nullptr, "type");
   const auto &[fh, kernel_handle, events, waits] = *r;
-  auto in = At<fuse_poll_in>(args, layout[0].offset);
+  auto in = At<fuse_poll_in>(check, args, layout[0].offset);
   check(fh == in.fh, "fh");
   check(kernel_handle == in.kh, "kernel_handle");
   check(events == in.events, "events");
@@ -723,7 +744,7 @@ void CheckOp(Checker check, OpTag<FUSE_FLUSH>, const RequestBody &body,
   const auto *r = std::get_if<FlushRequest>(&body);
   check(r != nullptr, "type");
   const auto &[fh, lock_owner] = *r;
-  auto in = At<fuse_flush_in>(args, layout[0].offset);
+  auto in = At<fuse_flush_in>(check, args, layout[0].offset);
   check(fh == in.fh, "fh");
   check(lock_owner == in.lock_owner, "lock_owner");
 }
@@ -734,7 +755,7 @@ void CheckOp(Checker check, OpTag<FUSE_WRITE>, const RequestBody &body,
   const auto *r = std::get_if<WriteRequest>(&body);
   check(r != nullptr, "type");
   const auto &[fh, offset, data, flags, cache, kill_suidgid] = *r;
-  auto in = At<fuse_write_in>(args, layout[0].offset);
+  auto in = At<fuse_write_in>(check, args, layout[0].offset);
   check(fh == in.fh, "fh");
   check(offset == in.offset, "offset");
   check(flags == in.flags, "flags");
@@ -751,7 +772,7 @@ void CheckOp(Checker check, OpTag<FUSE_IOCTL>, const RequestBody &body,
   const auto *r = std::get_if<FuseIoctlRequest>(&body);
   check(r != nullptr, "type");
   const auto &[fh, flags, cmd, arg, in_bytes, out_size] = *r;
-  auto in = At<fuse_ioctl_in>(args, layout[0].offset);
+  auto in = At<fuse_ioctl_in>(check, args, layout[0].offset);
   check(fh == in.fh, "fh");
   check(flags == in.flags, "flags");
   check(cmd == in.cmd, "cmd");
@@ -767,7 +788,7 @@ void CheckOp(Checker check, OpTag<FUSE_FALLOCATE>, const RequestBody &body,
   const auto *r = std::get_if<FallocateRequest>(&body);
   check(r != nullptr, "type");
   const auto &[fh, offset, length, mode] = *r;
-  auto in = At<fuse_fallocate_in>(args, layout[0].offset);
+  auto in = At<fuse_fallocate_in>(check, args, layout[0].offset);
   check(fh == in.fh, "fh");
   check(offset == in.offset, "offset");
   check(length == in.length, "length");
@@ -780,7 +801,7 @@ void CheckOp(Checker check, OpTag<FUSE_LSEEK>, const RequestBody &body,
   const auto *r = std::get_if<LseekRequest>(&body);
   check(r != nullptr, "type");
   const auto &[fh, offset, whence] = *r;
-  auto in = At<fuse_lseek_in>(args, layout[0].offset);
+  auto in = At<fuse_lseek_in>(check, args, layout[0].offset);
   check(fh == in.fh, "fh");
   check(std::bit_cast<uint64_t>(offset) == std::bit_cast<uint64_t>(in.offset),
         "offset");
@@ -793,7 +814,8 @@ void CheckOp(Checker check, OpTag<FUSE_GETXATTR>, const RequestBody &body,
   const auto *r = std::get_if<GetxattrRequest>(&body);
   check(r != nullptr, "type");
   const auto &[name, size] = *r;
-  check(size == At<fuse_getxattr_in>(args, layout[0].offset).size, "size");
+  check(size == At<fuse_getxattr_in>(check, args, layout[0].offset).size,
+        "size");
   CheckName(check, name, args, layout[1], "name");
 }
 
@@ -803,7 +825,8 @@ void CheckOp(Checker check, OpTag<FUSE_LISTXATTR>, const RequestBody &body,
   const auto *r = std::get_if<ListxattrRequest>(&body);
   check(r != nullptr, "type");
   const auto &[size] = *r;
-  check(size == At<fuse_getxattr_in>(args, layout[0].offset).size, "size");
+  check(size == At<fuse_getxattr_in>(check, args, layout[0].offset).size,
+        "size");
 }
 
 template <typename Checker>
@@ -812,7 +835,7 @@ void CheckOp(Checker check, OpTag<FUSE_SETXATTR>, const RequestBody &body,
   const auto *r = std::get_if<SetxattrRequest>(&body);
   check(r != nullptr, "type");
   const auto &[name, value, flags] = *r;
-  check(flags == At<uint32_t>(args, layout[0].offset + kSetxattrFlagsAt),
+  check(flags == At<uint32_t>(check, args, layout[0].offset + kSetxattrFlagsAt),
         "flags");
   CheckName(check, name, args, layout[1], "name");
   check(value.data() == Where(args, layout[2].offset), "value");
@@ -830,7 +853,7 @@ void CheckCopy(Checker check, bool wide, const RequestBody &body,
   check(r != nullptr, "type");
   const auto &[fh_in, off_in, nodeid_out, fh_out, off_out, length, flags,
                width] = *r;
-  auto in = At<fuse_copy_file_range_in>(args, layout[0].offset);
+  auto in = At<fuse_copy_file_range_in>(check, args, layout[0].offset);
   check(fh_in == in.fh_in, "fh_in");
   check(std::bit_cast<uint64_t>(off_in) == std::bit_cast<uint64_t>(in.off_in),
         "off_in");
