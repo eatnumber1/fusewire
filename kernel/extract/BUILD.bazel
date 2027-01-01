@@ -795,6 +795,7 @@ cc_test(
         ":end_once_lib",
         "//third_party/clang:analysis",
         "//third_party/clang:tooling",
+        "@absl//absl/base:nullability",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
         "@googletest//:gtest",
