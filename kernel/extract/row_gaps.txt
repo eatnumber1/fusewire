@@ -1,0 +1,62 @@
+# What is not shown of the rows of table.txt, by the kind of row: whoever makes
+# an assumption of a proof, or a stand-in for a kernel, from a row owes what the
+# lines of its kind say.
+#   KIND | GAP | WORDS
+#   KIND | - | no gap but those of `*` is known
+# KIND is the word that says what a row is (`reply` of `reply#3`), or `*` for
+# what is owed of every kind, and GAP the gap's id in the ledger of the
+# extractor. A gap that is closed leaves here with the change that closes it.
+# It may grow: a gap that is found has to be said here, and a check that stood in
+# the way of that would only keep it unsaid.
+# shrink-only: no
+* | G12 | what a row says of x86-64 holds for another configuration than the one that is read
+* | G23 | a later kernel that does otherwise in what the kind takes for granted is noticed
+awaits | G6 | an INTERRUPT comes only for a request that is not answered yet
+compat | - | no gap but those of `*` is known
+consumer | - | no gap but those of `*` is known
+copy | - | no gap but those of `*` is known
+counted | G8 | the VFS releases each handle once
+counted | G22 | the count comes to its end
+counted | G25 | the memory of kzalloc is new and all 0
+derived | G6 | where interrupt=may, an INTERRUPT comes only for a request that is not answered yet
+derived | G9 | the arguments do not change while the server reads them
+derived | G11 | a FORGET, a BATCH_FORGET or an INTERRUPT says what was counted or interrupted
+derived | G17 | a NOTIFY_REPLY has the pages that it counts
+derived | G18 | no other module calls the exported senders
+derived | G20 | of 11 opcodes no kernel was seen to send one
+derived | G29 | what makes an operation return before it sends the request
+end | G1 | on a 32-bit build, a request ends at most once
+end | G7 | a request given up is not read
+end | G25 | the memory of kzalloc is new and all 0
+enosys | G16 | a bit of the connection that no function sets is 0
+field | G9 | the field does not change while the server reads it
+field | G24 | which request has the struct, where several have one
+field | G24 | what a struct that `has no rows` holds
+field | G25 | the memory of kzalloc is new and all 0
+forget | G11 | a FORGET gives back what was counted
+header | G9 | the header does not change while the server reads it
+init | G16 | a bit of the connection that no function sets is 0, and it has one mount
+interrupts | G6 | an INTERRUPT comes only for a request that is not answered yet
+locks | G12 | another configuration has no more rows: arm64 has 3 more
+locks | G13 | a caller holds no other lock
+locks | G21 | the kernel waits for no folio that the server's own request has locked
+lookup | G16 | a bit of the connection that no function sets is 0
+op | - | no gap but those of `*` is known
+open | G8 | the VFS releases each handle once
+open | G16 | nobody else stores in a fuse_file
+open | G22 | the count of a handle comes to its end
+read | G7 | a request given up is not read, and none is read twice
+read | G9 | the request does not change while it is copied
+read | G10 | a read by splice gives the whole request
+release | G8 | the VFS releases each handle once
+release | G22 | no request has the handle after its release
+reply | G4 | a condition that is in reply_conditions.txt refuses nothing
+reply | G5 | what code outside fs/fuse refuses
+reply | G14 | with for=?, whose answer it is about
+reply | G15 | what the program gets, which is not what a function returns
+ring | G9 | the request does not change while it is copied
+rule | G5 | what code outside fs/fuse refuses: a person read it
+stores | G24 | a condition of the path to the store that is not of an `if` around it
+value | - | no gap but those of `*` is known
+whole | G10 | a read or an answer by splice is whole
+whole | G25 | the memory of kzalloc is new and all 0
