@@ -355,7 +355,7 @@ std::optional<std::string> LookedUp(const FuseFunction &f,
 
 // The rows of the FORGETs that `f` sends.
 void AddForgets(std::string_view kernel, const FuseFunction &f,
-                const FuseProgram &program, const ErrorNames &errors,
+                const FuseProgram &program, AllPaths &paths,
                 std::vector<std::string> &rows) {
   const ASTContext &context = f.decl->getASTContext();
   if (HasStoreOf(f, "fuse_forget_one.nlookup") &&
@@ -375,7 +375,7 @@ void AddForgets(std::string_view kernel, const FuseFunction &f,
       continue;  // the row of `callee` is a refusal
     }
     absl::btree_set<std::string> asked;
-    for (const Expr *each : Paths(f, errors).Deciding(call)) {
+    for (const Expr *each : paths.Of(f).Deciding(call)) {
       asked.insert(WrittenAs(*each, context));
     }
     rows.push_back(absl::StrCat(
@@ -389,8 +389,8 @@ void AddForgets(std::string_view kernel, const FuseFunction &f,
 // inodes that it looks up itself, and the FORGETs that it sends.
 void AddOthers(std::string_view kernel, const FuseFunction &f,
                const ReplyFunctions &known, const Askers &askers,
-               const ErrorNames &errors, std::vector<std::string> &rows) {
-  AddForgets(kernel, f, known.program(), errors, rows);
+               AllPaths &paths, std::vector<std::string> &rows) {
+  AddForgets(kernel, f, known.program(), paths, rows);
   std::optional<std::string> looked = LookedUp(f, known.program());
   if (!looked.has_value()) {
     if (HasStoreOf(f, "fuse_inode.nlookup") && !StartsOnly(f, askers)) {
@@ -440,9 +440,10 @@ std::vector<std::string> LookupRows(std::string_view kernel,
     rows.push_back(ReplyRow(kernel, *f, known, askers));
   }
   ErrorNames errors(units);
+  AllPaths paths(program, errors);
   for (const auto &f : program.functions()) {
     if (known.Matters(*f) && !run.contains(f.get())) {
-      AddOthers(kernel, *f, known, askers, errors, rows);
+      AddOthers(kernel, *f, known, askers, paths, rows);
     }
   }
   absl::c_sort(rows);

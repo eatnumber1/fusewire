@@ -493,6 +493,76 @@ TEST(RepliesTest, AnInodeIsBadOnEveryPath) {
   }
 }
 
+// A function that fs/fuse calls refuses for its caller, on the side of a
+// condition that says so, and where it is only called: inode.c's
+// fuse_change_attributes_i and fuse_size_change_allowed (v7.4). No proof: what
+// the analysis makes of C has no model to prove against. None tried.
+TEST(RepliesTest, WhatACalledFunctionRefusesIsAnEnd) {
+  constexpr std::string_view kOthers =
+      "struct conn { int conn_error; }; extern struct conn *conn;"
+      "extern void end(struct inode *inode, long pos);"
+      "_Bool allowed(struct inode *inode) {"
+      " if (!raw()) return 1; fuse_make_bad(inode); return 0; }"
+      "int either(struct inode *inode) {"
+      " if (raw()) return raw(); fuse_make_bad(inode); return 0; }"
+      "int first(struct inode *inode) {"
+      " if (raw()) { fuse_make_bad(inode); return 0; } return raw(); }"
+      "int both(struct inode *inode) {"
+      " if (raw()) { fuse_make_bad(inode); return 0; }"
+      " fuse_make_bad(inode); return raw(); }"
+      "void breaks(void) { conn->conn_error = 1; }"
+      "void fails(struct inode *inode) { end(inode, -5); }"
+      "void bad(struct inode *inode);"
+      "void again(struct inode *inode, int n) {"
+      " if (n) again(inode, n - 1); bad(inode); }"
+      "void bad(struct inode *inode) { allowed(inode); fuse_make_bad(inode); }"
+      "void f(struct inode *inode, struct fuse_entry_out *o) {";
+  auto rows = [&](std::string_view body) {
+    return RowsOf(absl::StrCat(kOthers, body, " raw(); }"));
+  };
+  constexpr std::string_view kIsBad =
+      " | then goes on, and the inode is bad | else goes on";
+  struct Case {
+    std::string_view asks;
+    std::string_view then;
+    std::string_view ends = {};
+  };
+  Case cases[] = {
+      {.asks = "o->nodeid && !allowed(inode)", .then = "return;"},
+      {.asks = "o->nodeid && __builtin_expect(!!(!allowed(inode)), 0)",
+       .then = "return;"},
+      {.asks = "o->nodeid", .then = "bad(inode);"},
+      {.asks = "o->nodeid", .then = "again(inode, 3);"},
+      {.asks = "o->nodeid", .then = "both(inode);"},
+      {.asks = "o->nodeid",
+       .then = "{ if (allowed(inode)) fuse_make_bad(inode); }"},
+      {.asks = "o->nodeid",
+       .then = "breaks();",
+       .ends = " | then goes on, and the connection has an error | else goes "
+               "on"},
+  };
+  for (const Case &one : cases) {
+    EXPECT_THAT(rows(absl::StrCat("if (", one.asks, ") ", one.then)),
+                IsOkAndHolds(ElementsAre(
+                    Row(absl::StrCat("f reply#1 if `", one.asks, "`",
+                                     one.ends.empty() ? kIsBad : one.ends)))))
+        << one.asks << one.then;
+  }
+  // It may have refused, or has not; and what it gives another is its own.
+  for (Case one :
+       {Case{.asks = "o->nodeid", .then = "allowed(inode);"},
+        Case{.asks = "o->nodeid && allowed(inode)", .then = "return;"},
+        Case{.asks = "o->nodeid && either(inode)", .then = "return;"},
+        Case{.asks = "o->nodeid && !either(inode)", .then = "return;"},
+        Case{.asks = "o->nodeid", .then = "first(inode);"},
+        Case{.asks = "o->nodeid", .then = "fails(inode);"}}) {
+    EXPECT_THAT(
+        rows(absl::StrCat("if (", one.asks, ") ", one.then)),
+        IsOkAndHolds(ElementsAre(Row(absl::StrCat("f asks `", one.asks, "`")))))
+        << one.asks << one.then;
+  }
+}
+
 // One that returns nothing refuses by the error that it gives another, as
 // file.c's fuse_aio_complete_req does; and by the connection's: inode.c's
 // process_init_reply.

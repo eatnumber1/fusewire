@@ -5,7 +5,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
-#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -17,7 +16,6 @@
 #include "absl/base/nullability.h"
 #include "absl/container/btree_map.h"
 #include "absl/container/btree_set.h"
-#include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
 #include "absl/strings/match.h"
 #include "absl/strings/numbers.h"
@@ -165,34 +163,15 @@ std::vector<const Expr *> StoredIn(const Stmt *absl_nonnull s) {
   return in;
 }
 
-// The conditions that decide whether each statement of a program is run.
-class Decisions {
- public:
-  explicit Decisions(const ErrorNames &errors) : errors_(errors) {}
-
-  std::vector<const Expr *> Of(const FuseFunction &f,
-                               const Stmt *absl_nonnull s) {
-    std::unique_ptr<Paths> &paths = paths_[&f];
-    if (paths == nullptr) {
-      paths = std::make_unique<Paths>(f, errors_);
-    }
-    return paths->DecidingAll(s);
-  }
-
- private:
-  const ErrorNames &errors_;
-  absl::flat_hash_map<const FuseFunction *, std::unique_ptr<Paths>> paths_;
-};
-
 // Of a function and those that it calls, all that may change what some fields
 // have at its end. What is left out changes no more than how many paths there
 // are to run: where it was wrongly, paths differ and nothing says why, which
 // is refused.
 class Slice {
  public:
-  Slice(const FuseProgram &program, Decisions &decisions,
-        const FuseFunction &root, Names fields)
-      : program_(program), decisions_(decisions), names_(std::move(fields)) {
+  Slice(const FuseProgram &program, AllPaths &paths, const FuseFunction &root,
+        Names fields)
+      : program_(program), paths_(paths), names_(std::move(fields)) {
     for (const FuseFunction *f : program.LedToBy(root)) {
       reached_.push_back(f);
     }
@@ -318,7 +297,7 @@ class Slice {
 
   // Whether `s`, of `f`, is run matters.
   void WantRun(const FuseFunction &f, const Stmt *absl_nonnull s) {
-    for (const Expr *condition : decisions_.Of(f, s)) {
+    for (const Expr *condition : paths_.Of(f).DecidingAll(s)) {
       Want(condition);
     }
   }
@@ -395,7 +374,7 @@ class Slice {
   }
 
   const FuseProgram &program_;
-  Decisions &decisions_;
+  AllPaths &paths_;
   std::vector<const FuseFunction *> reached_;
   absl::flat_hash_set<const Stmt *> parts_;
   Names names_;
@@ -845,7 +824,7 @@ class InitTable {
  public:
   InitTable(std::string_view kernel, const FuseProgram &program,
             const ErrorNames &errors)
-      : kernel_(kernel), program_(program), decisions_(errors) {}
+      : kernel_(kernel), program_(program), paths_(program, errors) {}
 
   std::vector<std::string> Rows() {
     for (const auto &f : program_.functions()) {
@@ -889,7 +868,7 @@ class InitTable {
 
   std::string kernel_;
   const FuseProgram &program_;
-  Decisions decisions_;
+  AllPaths paths_;
   std::vector<std::string> rows_;
   Names offered_;
 };
@@ -919,7 +898,7 @@ absl::btree_set<std::pair<int64_t, std::string>> InitTable::FlagsOf(
 
 std::vector<PathLog> InitTable::LogsOf(const FuseFunction &f,
                                        const Names &fields) {
-  Slice slice(program_, decisions_, f, fields);
+  Slice slice(program_, paths_, f, fields);
   InitRunner runner(slice, program_);
   runner.Follow(f);
   if (!runner.why().empty()) {

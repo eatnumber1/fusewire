@@ -43,10 +43,13 @@ struct Outcome {
   bool Refuses() const;
 };
 
+class AllPaths;
+
 // The paths of one function, and what each comes to.
 class Paths {
  public:
-  Paths(const FuseFunction &f, const ErrorNames &errors);
+  // `all` has those of the functions that `f` calls.
+  Paths(const FuseFunction &f, const ErrorNames &errors, const AllPaths &all);
 
   const ErrorNames &errors() const { return errors_; }
 
@@ -84,6 +87,11 @@ class Paths {
   std::vector<Side> Around(const clang::Stmt *absl_nonnull branch,
                            const clang::Expr *absl_nonnull asks,
                            bool past = false) const;
+
+  // What each path did to refuse an answer that its caller has too, of those
+  // that may return what is not 0 when it `holds`, or 0 when it does not; of
+  // all for none.
+  absl::btree_set<std::string> MarksWhere(std::optional<bool> holds) const;
 
  private:
   // The constants that a value may be; empty where it may be anything.
@@ -125,6 +133,7 @@ class Paths {
   void Assign(const clang::BinaryOperator &assign, State &state) const;
   void Declare(const clang::DeclStmt &declared, State &state) const;
   void Call(const clang::CallExpr &call, State &state) const;
+  void Ask(const clang::CFGBlock &block, bool holds, State &state) const;
   void Step(const clang::Stmt *absl_nonnull s, State &state,
             std::vector<End> &ends) const;
   bool MayGo(const clang::CFGBlock &from, unsigned edge,
@@ -151,6 +160,7 @@ class Paths {
   bool IsPast(const clang::CFGBlock &block, const clang::CFGBlock &to) const;
 
   const ErrorNames &errors_;
+  const AllPaths &all_;
   const clang::ASTContext &context_;
   bool returns_nothing_;
   // Clang builds one for every function of C it can read (CFG.cpp, badCFG).
@@ -162,6 +172,33 @@ class Paths {
   // The variables that something but an assignment may change.
   absl::flat_hash_set<const clang::VarDecl *> changed_;
   Run whole_;
+};
+
+// The paths of each function of a kernel, made when they are asked for.
+class AllPaths {
+ public:
+  AllPaths(const FuseProgram &program, const ErrorNames &errors)
+      : program_(program), errors_(errors) {}
+  ~AllPaths() = default;
+  // Each Paths has a reference to it.
+  AllPaths(const AllPaths &) = delete;
+  AllPaths &operator=(const AllPaths &) = delete;
+  AllPaths(AllPaths &&) = delete;
+  AllPaths &operator=(AllPaths &&) = delete;
+
+  const Paths &Of(const FuseFunction &f);
+
+  // Paths::MarksWhere of `callee`; empty for a function outside fs/fuse, and
+  // for one that is not made yet, as it calls itself.
+  absl::btree_set<std::string> MarksWhere(
+      const clang::FunctionDecl *absl_nullable callee,
+      std::optional<bool> holds) const;
+
+ private:
+  const FuseProgram &program_;
+  const ErrorNames &errors_;
+  // Null for one that is waiting for those it calls.
+  absl::flat_hash_map<const FuseFunction *, std::unique_ptr<Paths>> made_;
 };
 
 }  // namespace dcfs
