@@ -205,6 +205,8 @@ class RingSlot {
   std::optional<co::syscalls::RegisteredBuffer> pages() const;
 
  private:
+  friend struct RingSlotPeer;  // The proof reads what this keeps.
+
   // Writes the entry of the command that Fetch submits. It may be called more
   // than once for one command, and writes the same each time.
   struct Prepare {

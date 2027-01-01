@@ -24,6 +24,7 @@ takes_none Chosen(...) answer
 # What it is offered is const.
 changes_only Chosen(...) 0
 keeps_none Chosen(...)
+requires bedrock::UnforkedMemory::OfSize(...) IsWhatAReadNeeds
 trusted bedrock::UnforkedMemory::OfSize(...)
 takes_none bedrock::UnforkedMemory::OfSize(...) answer
 keeps_none bedrock::UnforkedMemory::OfSize(...)

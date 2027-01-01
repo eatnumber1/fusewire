@@ -1,0 +1,7 @@
+# Of slot_answered.cc: a slot's first command registers it, and each later one
+# gives the kernel its reply.
+# shrink-only: no
+true TheNextCommandCommitsTheSlotsRequest
+requires TheNextCommandCommitsTheSlotsRequest IsRegisteredWith
+true TheFirstCommandRegistersTheSlot
+requires TheFirstCommandRegistersTheSlot IsNotRegistered

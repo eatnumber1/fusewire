@@ -2,6 +2,10 @@
 // What refused.txt proves of Refuse: that the request is answered, once, or the
 // connection is told to end. A claim has one request, and its right to an
 // answer is of the address of its device.
+//
+// Which requests wait is asked of the product's own AwaitsReply, so an opcode
+// that it has wrong is not found here. It is held to the kernels' rows by
+// //fusewire:decoder_check_test, ARequestAwaitsAReplyWhenItsRowSaysSo.
 #include <bits/types/struct_iovec.h>
 #include <linux/fuse.h>
 
@@ -32,7 +36,7 @@ bool MayStillWait(const uintptr_t *absl_nonnull returned,
                   uint64_t awaited);
 bool SaysEnoent(const uintptr_t *absl_nonnull status, int error);
 bool AreThere(const bedrock::FileDescriptor *absl_nullable device,
-              const absl::Status *absl_nullable reason);
+              const absl::Status *absl_nullable reason, uint64_t awaited);
 bool ReturnsItsLog(const void *absl_nonnull log, const void *absl_nonnull what,
                    const void *absl_nullable returned);
 bool ARefusedRequestIsAnsweredOrTheConnectionEnds(
@@ -40,8 +44,20 @@ bool ARefusedRequestIsAnsweredOrTheConnectionEnds(
     const absl::Status *absl_nonnull reason, uint32_t opcode, uint64_t awaited);
 }
 
+namespace {
+
+bool IsOfARequest(uint64_t unique) {
+  constexpr uint64_t kOfAnInterrupt = 1;  // fs/fuse: FUSE_INT_REQ_BIT
+  return unique != 0 && (unique & kOfAnInterrupt) == 0;
+}
+
+}  // namespace
+
 // After a write of `parts` to the device, which returned `returned`.
 // `awaited` is that of the claim, by its name: Refuse has nothing named so.
+// Owed in //kernel/claims, fuse_dev_do_write.c: that the kernel has ended the
+// request where it took such a reply (taken_answer_has_ended_its_request), and
+// where it says ENOENT (answer_to_none_has_ended_it_or_finds_none).
 bool MayStillWait(const uintptr_t *absl_nonnull returned,
                   const void *absl_nonnull /*given*/,
                   const struct iovec *absl_nonnull parts, size_t count,
@@ -50,17 +66,20 @@ bool MayStillWait(const uintptr_t *absl_nonnull returned,
   bool is_ok = *returned == 1;
   if (!is_ok && *returned != status_of_enoent) return true;
   const auto *header = static_cast<const fuse_out_header *>(parts->iov_base);
-  return count != 1 || parts->iov_len != sizeof(*header) ||
-         header->unique != awaited || header->len != sizeof(*header) ||
-         header->error != -EIO;
+  return !IsOfARequest(awaited) || count != 1 ||
+         parts->iov_len != sizeof(*header) || header->unique != awaited ||
+         header->len != sizeof(*header) || header->error != -EIO;
 }
 
+// The id too is the kernel's: fuse_get_unique_locked counts up by 2 from 0.
+// A write for 0 is a notification, and one for an odd id an interrupt's reply:
+// both succeed and end no request (fuse_dev_do_write, Linux v6.18).
 bool AreThere(const bedrock::FileDescriptor *absl_nullable device,
-              const absl::Status *absl_nullable reason) {
+              const absl::Status *absl_nullable reason, uint64_t awaited) {
   auto is_at_a_multiple = [](const void *absl_nullable place, size_t of) {
     return std::bit_cast<uintptr_t>(place) % of == 0;
   };
-  return device != nullptr && reason != nullptr &&
+  return device != nullptr && reason != nullptr && IsOfARequest(awaited) &&
          is_at_a_multiple(device, alignof(bedrock::FileDescriptor)) &&
          is_at_a_multiple(reason, alignof(absl::Status));
 }

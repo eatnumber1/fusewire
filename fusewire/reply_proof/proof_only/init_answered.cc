@@ -43,6 +43,7 @@ bool ReadsTheInit(const absl::StatusOr<size_t> *absl_nonnull returned,
                   const void *absl_nonnull device,
                   const bedrock::UnforkedMemory *absl_nonnull buffer);
 bool IsTheInit(std::span<const char> message, dcfs::SessionState state);
+bool IsWhatAReadNeeds(size_t size);
 bool IsTheOneThatWaits(
     const absl::StatusOr<dcfs::DecodedRequest> *absl_nonnull returned,
     const char *absl_nullable message, size_t size, int state);
@@ -66,10 +67,17 @@ bool IsAtAMultiple(const void *absl_nullable place, size_t of) {
   return std::bit_cast<uintptr_t>(place) % of == 0;
 }
 
+// As in refused.cc.
+bool IsOfARequest(uint64_t unique) {
+  constexpr uint64_t kOfAnInterrupt = 1;  // fs/fuse: FUSE_INT_REQ_BIT
+  return unique != 0 && (unique & kOfAnInterrupt) == 0;
+}
+
 }  // namespace
 
 // After a write of `parts` to the device, which returned `returned`. After an
 // error the caller ends the connection, also if the INIT has ended already.
+// What the kernel does with one that it took is owed as in refused.cc.
 bool IsNotAnswered(const uintptr_t *absl_nonnull returned,
                    const void *absl_nonnull /*given*/,
                    const ReplyParts *absl_nonnull parts, size_t count) {
@@ -80,7 +88,8 @@ bool IsNotAnswered(const uintptr_t *absl_nonnull returned,
   const auto *body = static_cast<const fuse_init_out *>(parts->body.iov_base);
   return count != 2 || parts->header.iov_len != sizeof(*header) ||
          parts->body.iov_len != sizeof(fuse_init_out) ||
-         header->unique != id_of_init || header->error != 0 ||
+         !IsOfARequest(id_of_init) || header->unique != id_of_init ||
+         header->error != 0 ||
          header->len != sizeof(*header) + sizeof(fuse_init_out) ||
          body->major != FUSE_KERNEL_VERSION;
 }
@@ -90,7 +99,7 @@ namespace {
 bool HasTheId(std::span<const char> message) {
   const auto *header = static_cast<const fuse_in_header *>(
       static_cast<const void *>(message.data()));
-  return header->unique == id_of_init;
+  return header->unique == id_of_init && IsOfARequest(id_of_init);
 }
 
 }  // namespace
@@ -111,6 +120,9 @@ bool IsTheInit(std::span<const char> message, dcfs::SessionState state) {
   return state == dcfs::SessionState::kAwaitingInit &&
          message.size() >= sizeof(fuse_in_header) && HasTheId(message);
 }
+
+// source: fs/fuse/dev.c:fuse_dev_do_read, Linux v6.18, refuses a read of less.
+bool IsWhatAReadNeeds(size_t size) { return size == FUSE_MIN_READ_BUFFER; }
 
 // The decoder gives the id as it is.
 bool IsTheOneThatWaits(

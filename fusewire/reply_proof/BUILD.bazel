@@ -120,13 +120,123 @@ property_mutants_test(
         "if.end54 6: 262144 is one more",
         "if.end54 8: 2199023255552 is one more",
         "if.end54 9: the branch goes the other way",
-        # The size of the buffer, of which the decoder gets what was read, and
-        # of a payload, which is returned.
-        "entry 50: 8192 is one more",
+        # The size of the whole buffer, of which the decoder gets what was read.
         "if.end13 13: the store is left out",
+        # What is returned: init_answer_test.cc,
+        # GrantsTheRingWithWhatTheFileSystemChose, fails for it.
         "cleanup.cont 3: the store is left out",
+        # A byte more of what has 16, which nothing reads.
         "cleanup.cont 4: 9 is one more",
     ],
     program = ":init_answered_text.ll",
     spec = "proof_only/init_answered.txt",
+)
+
+cc_library(
+    name = "slot_answered",
+    srcs = ["proof_only/slot_answered.cc"],
+    deps = [
+        "//fusewire:linux_uapi_fuse",
+        "//fusewire:payload_pool",
+        "//fusewire:ring_slot",
+        "@absl//absl/base:nullability",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:syscalls",
+        "@liburing",
+        "@ringwork//ringwork:io",
+    ],
+)
+
+program_text(
+    name = "slot_answered_text",
+    dep = ":slot_answered",
+)
+
+property_test(
+    name = "slot_replies_test",
+    program = ":slot_answered_text.ll",
+    spec = "proof_only/slot_replies.txt",
+    todo = "proof_only/slot_replies_todo.txt",
+)
+
+property_test(
+    name = "slot_fetched_test",
+    program = ":slot_answered_text.ll",
+    spec = "proof_only/slot_fetched.txt",
+    todo = "proof_only/slot_fetched_todo.txt",
+)
+
+property_test(
+    name = "slot_commits_test",
+    program = ":slot_answered_text.ll",
+    spec = "proof_only/slot_commits.txt",
+    todo = "proof_only/slot_commits_todo.txt",
+)
+
+# As above: the slot loses a request, or answers it twice or as another.
+property_mutants_test(
+    name = "take_reply_mutants_test",
+    function = "_ZN8fusewire8RingSlot9TakeReplyEv",
+    program = ":slot_answered_text.ll",
+    spec = "proof_only/slot_replies.txt",
+)
+
+property_mutants_test(
+    name = "put_reply_header_mutants_test",
+    function = "_ZN8fusewire8RingSlot14PutReplyHeaderEim",
+    program = ":slot_answered_text.ll",
+    spec = "proof_only/slot_replies.txt",
+)
+
+property_mutants_test(
+    name = "finished_mutants_test",
+    function = "_ZN8fusewire8RingSlot8FinishedEi",
+    program = ":slot_answered_text.ll",
+    spec = "proof_only/slot_fetched.txt",
+)
+
+property_mutants_test(
+    name = "take_request_mutants_test",
+    function = "_ZN8fusewire8RingSlot11TakeRequestEv",
+    program = ":slot_answered_text.ll",
+    spec = "proof_only/slot_fetched.txt",
+)
+
+property_mutants_test(
+    name = "prepare_entry_mutants_test",
+    function = "_ZN8fusewire8RingSlot12PrepareEntryERN2co9RingEntryE",
+    program = ":slot_answered_text.ll",
+    spec = "proof_only/slot_commits.txt",
+)
+
+cc_library(
+    name = "id_kept",
+    srcs = ["proof_only/id_kept.cc"],
+    deps = [
+        "//fusewire:fuse_wire",
+        "//fusewire:linux_uapi_fuse",
+        "@absl//absl/base:nullability",
+        "@absl//absl/status:statusor",
+    ],
+)
+
+program_text(
+    name = "id_kept_text",
+    dep = ":id_kept",
+)
+
+property_test(
+    name = "id_decoded_test",
+    program = ":id_kept_text.ll",
+    spec = "proof_only/id_decoded.txt",
+    todo = "proof_only/id_decoded_todo.txt",
+)
+
+property_test(
+    name = "id_moved_test",
+    program = ":id_kept_text.ll",
+    spec = "proof_only/id_moved.txt",
+    todo = "proof_only/id_moved_todo.txt",
 )
