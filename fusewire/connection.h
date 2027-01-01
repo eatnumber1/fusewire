@@ -33,7 +33,7 @@ namespace fusewire {
 //                    Connection::Start(device, mountpoint, choose, server,
 //                                      pool));
 //   ... shows the mount to other programs ...
-//   return connection->Serve(stop);
+//   ASSIGN_OR_RETURN(EndedBy ended_by, connection->Serve(stop));
 //
 // A program that uses the mount before Start has returned waits, and gets an
 // error if Start fails. So the mount is best made where no other program sees
@@ -68,8 +68,9 @@ class Connection {
   // readable, which this does not read, or because a thread or the server's
   // Work failed. The mount stays, as it does after the destructor. Then waits
   // for the threads, as the destructor does. The result is the first failure,
-  // of a thread or of the wait.
-  absl::Status Serve(const bedrock::FileDescriptor &stop)
+  // of a thread or of the wait, and without one what ended the connection.
+  // Another call returns the same at once.
+  absl::StatusOr<EndedBy> Serve(const bedrock::FileDescriptor &stop)
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_);
 
  private:
@@ -84,6 +85,8 @@ class Connection {
   const ConnectionAbort abort_;
   absl::Mutex mutex_;
   absl::Status failure_ ABSL_GUARDED_BY(mutex_);
+  // What Serve found, if nothing failed.
+  EndedBy ended_by_ = EndedBy::kStop;
   // A RingServer keeps a reference to it.
   struct OnFailure {
     void operator()(const absl::Status &failure) const {

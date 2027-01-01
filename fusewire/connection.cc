@@ -86,17 +86,21 @@ void Connection::End() const {
   bedrock::LogIfFailed(abort_.Abort(), "the end of a FUSE connection");
 }
 
-absl::Status Connection::Serve(const bedrock::FileDescriptor &stop) {
+absl::StatusOr<EndedBy> Connection::Serve(const bedrock::FileDescriptor &stop) {
   if (threads_.has_value()) {
-    if (absl::Status ended = WaitForEnd(threads_->ended(), stop, abort_);
-        !ended.ok()) {
+    absl::StatusOr<EndedBy> ended =
+        WaitForEnd(threads_->ended(), stop, abort_);
+    if (ended.ok()) {
+      ended_by_ = *ended;
+    } else {
       // The threads wait for the end, which has not come.
-      Fail(ended);
+      Fail(ended.status());
     }
     threads_.reset();
   }
   absl::MutexLock lock(mutex_);
-  return failure_;
+  RETURN_IF_ERROR(failure_);
+  return ended_by_;
 }
 
 void Connection::Fail(const absl::Status &failure) {

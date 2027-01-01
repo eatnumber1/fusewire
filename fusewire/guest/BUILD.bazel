@@ -31,6 +31,7 @@ ring_guest_test(
         ":ring_mount",
         "//fusewire:backing_file",
         "//fusewire:connection",
+        "//fusewire:connection_end",
         "//fusewire:fuse_device",
         "//fusewire:fuse_wire",
         "//fusewire:init_answer",
