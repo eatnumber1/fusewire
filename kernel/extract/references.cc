@@ -86,6 +86,18 @@ void GiveAway(Base &b) {
   b.holds = false;
 }
 
+// The memory `b` was given to one that could not send it: it is who gave it's
+// again, with the reference that may be in it.
+void TakeBack(Base &b) {
+  b.given = false;
+  b.holds = !b.allocated || b.may_hold;
+}
+
+// Whether `v` is memory with a reference that nobody else has.
+bool IsHolding(const State &s, const Val &v) {
+  return v.kind == Kind::kPointer && s.bases.at(v.base).holds;
+}
+
 // Whether `file`, where it is known, is opened from here on.
 void SetOpened(State &s, const Val &file, bool opened) {
   if (file.kind == Kind::kPointer) {
@@ -173,7 +185,9 @@ class Follower : private PathRunner {
 
   Outcomes Call(State s, const CallExpr *absl_nonnull e) override;
   void Assembly(State &s, const std::vector<Val> &given) override {
-    if (absl::c_any_of(given, [&](const Val &v) { return Carries(s, v); })) {
+    if (absl::c_any_of(given, [&](const Val &v) {
+          return Carries(s, v) || IsHolding(s, v);
+        })) {
       Refuse("it gives a reference to assembly");
     }
     CallOther(s, given);
@@ -188,6 +202,8 @@ class Follower : private PathRunner {
                      const clang::MemberExpr *absl_nonnull count,
                      const CallExpr *absl_nonnull e);
   Outcomes FinishOpen(State s, const std::vector<Val> &arguments);
+  Outcomes CallSend(State s, const FunctionDecl &callee,
+                    const std::vector<Val> &arguments);
   Outcomes Drop(State s, int object);
   Val CallOther(State &s, const std::vector<Val> &arguments);
   void Free(State &s, const Val &v, const Expr *absl_nonnull given);
@@ -242,8 +258,8 @@ bool Follower::IsHeld(const Val &v) {
 
 // Whether `v`, which a variable of a function has, is what must be followed.
 bool Follower::IsCarried(const State &s, const Val &v) {
-  return IsHeld(v) || (v.kind == Kind::kPointer &&
-                       s.bases.at(v.base).first + s.bases.at(v.base).taken > 0);
+  return IsHeld(v) ||
+         (v.kind == Kind::kPointer && State::IsLeft(s.bases.at(v.base)));
 }
 
 // Whether who is given `v` must be followed: it leads to a variable of a
@@ -701,6 +717,27 @@ Val Follower::CallOther(State &s, const std::vector<Val> &arguments) {
   return s.New();
 }
 
+// A request is sent in the background: who sends it has its memory where that
+// returns 0, and only there (end_once.h).
+Follower::Outcomes Follower::CallSend(State s, const FunctionDecl &callee,
+                                      const std::vector<Val> &arguments) {
+  CallOther(s, arguments);
+  State failed = s;
+  for (unsigned i = 0; i < callee.getNumParams(); ++i) {
+    if (IsRecord(callee.getParamDecl(i)->getType(), "fuse_args")) {
+      if (arguments[i].kind != Kind::kPointer) {
+        Refuse("it sends a request that is not followed");
+        return {};
+      }
+      TakeBack(failed.bases.at(arguments[i].base));
+    }
+  }
+  Outcomes out;
+  out.push_back({.state = std::move(s), .returned = Val::Int(0)});
+  out.push_back({.state = std::move(failed), .returned = Val::NonZero()});
+  return out;
+}
+
 // The value of a call of `name`, one of linux/err.h's of a pointer; nothing
 // when it is none.
 std::optional<Val> ErrorCall(const State &s, std::string_view name,
@@ -732,6 +769,9 @@ std::optional<Follower::Outcomes> Follower::CallKnown(
   };
   if (name == "__builtin_expect") {
     return one(arguments[0]);
+  }
+  if (name == kSendsInBackground) {
+    return CallSend(std::move(s), callee, arguments);
   }
   if (!prog_.IsKnown(callee)) {
     return std::nullopt;
@@ -771,6 +811,13 @@ void MayHold(State &s, const std::vector<Val> &arguments) {
   }
 }
 
+// The name of `f`, for a refusal.
+std::string NameOrNot(const FunctionDecl *absl_nullable f) {
+  const FunctionDecl *known = f;
+  return known == nullptr ? "a function that is not known"
+                          : std::string(NameOf(known));
+}
+
 Follower::Outcomes Follower::Call(State s, const CallExpr *absl_nonnull e) {
   std::vector<Val> arguments;
   absl::c_transform(e->arguments(), std::back_inserter(arguments),
@@ -792,16 +839,19 @@ Follower::Outcomes Follower::Call(State s, const CallExpr *absl_nonnull e) {
       return v.kind == Kind::kPointer && v.base == d.cell.first;
     });
   });
-  if (body != nullptr && (carries || frees || IsHeld(body) ||
+  bool holds =
+      absl::c_any_of(arguments, [&](const Val &v) { return IsHolding(s, v); });
+  if (body != nullptr && (carries || frees || holds || IsHeld(body) ||
                           (code_.IsRelevant(body) && StatusOf(body).gave))) {
     return Run(body, arguments, std::move(s));
   }
   if (carries) {
     Refuse(absl::StrCat(
         "it gives a function or a reference that is not its own matter to ",
-        callee == nullptr ? "a function that is not known"
-                          : std::string(NameOf(callee)),
-        ", whose source is not here"));
+        NameOrNot(callee), ", whose source is not here"));
+  } else if (holds) {
+    Refuse(absl::StrCat("it gives memory with a reference to ",
+                        NameOrNot(callee), ", whose source is not here"));
   }
   Val returned = CallOther(s, arguments);
   if (code_.IsRelevant(body)) {

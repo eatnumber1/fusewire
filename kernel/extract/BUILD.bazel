@@ -1249,6 +1249,7 @@ cc_library(
         ":references_lib",
         ":table_lib",
         "//third_party/clang:analysis",
+        "@absl//absl/algorithm:container",
         "@absl//absl/base:nullability",
         "@absl//absl/strings",
     ],

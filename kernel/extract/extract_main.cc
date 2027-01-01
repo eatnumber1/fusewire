@@ -389,6 +389,8 @@ absl::StatusOr<std::vector<std::string>> Run(const Flags &flags) {
         std::move(end_once)}) {
     rows.insert(rows.end(), more.begin(), more.end());
   }
+  std::vector<std::string> not_shown = dcfs::SendsNotShown(flags.kernel, rows);
+  rows.insert(rows.end(), not_shown.begin(), not_shown.end());
   rows = dcfs::WithAnswers(flags.kernel, contexts, kRoot, std::move(rows));
   RETURN_IF_ERROR(dcfs::AllDerived(flags.kernel, rows));
   ASSIGN_OR_RETURN(std::vector<std::string> opcode_rows,

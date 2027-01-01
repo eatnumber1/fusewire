@@ -6,10 +6,12 @@
 #include <string_view>
 #include <vector>
 
+#include "absl/algorithm/container.h"
 #include "absl/base/nullability.h"
 #include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_join.h"
+#include "absl/strings/strip.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/Decl.h"
 #include "clang/AST/Expr.h"
@@ -96,6 +98,29 @@ std::vector<std::string> Counted(std::string_view kernel,
   }
   rows.insert(rows.end(), more.begin(), more.end());
   return rows;
+}
+
+std::vector<std::string> SendsNotShown(std::string_view kernel,
+                                       std::span<const std::string> rows) {
+  std::string end = absl::StrCat(kernel, " end ");
+  std::string never = absl::StrCat(":", kSendsInBackground,
+                                   " | at most once; never when it fails");
+  if (absl::c_any_of(rows, [&](std::string_view row) {
+        return absl::StartsWith(row, end) && absl::EndsWith(row, never);
+      })) {
+    return {};
+  }
+  std::string counted = absl::StrCat(kernel, " counted ");
+  std::vector<std::string> found;
+  for (std::string_view row : rows) {
+    if (absl::ConsumePrefix(&row, counted)) {
+      found.push_back(absl::StrCat(
+          kernel, " ", row.substr(0, row.find(' ')),
+          " not derived: the references it counts: that ", kSendsInBackground,
+          " never runs `end` where it fails is not derived"));
+    }
+  }
+  return found;
 }
 
 }  // namespace dcfs
