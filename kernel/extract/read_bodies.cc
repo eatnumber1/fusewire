@@ -7,6 +7,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "absl/algorithm/container.h"
@@ -117,11 +118,11 @@ std::optional<Subtraction> SubtractionIn(const Stmt *absl_nonnull last) {
   if (less == nullptr || less->getOpcode() != clang::BO_Sub) {
     return std::nullopt;
   }
+  // In C the first component is a field, and a block that has the value of a
+  // pointer ends in one.
   const auto *offset = llvm::dyn_cast<clang::OffsetOfExpr>(
       less->getRHS()->IgnoreParenImpCasts());
   if (offset == nullptr || offset->getNumComponents() != 1 ||
-      offset->getComponent(0).getKind() != clang::OffsetOfNode::Field ||
-      !cast->getType()->isPointerType() ||
       !Same(offset->getTypeSourceInfo()->getType(),
             cast->getType()->getPointeeType())) {
     return std::nullopt;
@@ -141,8 +142,7 @@ std::optional<const Expr *absl_nullable> DeclaredAs(
   const Expr *init = nullptr;
   for (const clang::Decl *d : declared->decls()) {
     const auto *variable = llvm::dyn_cast<VarDecl>(d);
-    if (variable != nullptr && variable == from &&
-        variable->getInit() != nullptr) {
+    if (variable != nullptr && variable == from) {
       init = variable->getInit();
     } else if (!llvm::isa<clang::StaticAssertDecl>(d)) {
       return std::nullopt;
@@ -159,8 +159,8 @@ Container ContainerIn(const Expr *absl_nullable e) {
     return {};
   }
   std::vector<const Stmt *absl_nonnull> parts = PartsOf(block->getSubStmt());
-  std::optional<Subtraction> less =
-      parts.empty() ? std::nullopt : SubtractionIn(parts.back());
+  // It has the value of its last part.
+  std::optional<Subtraction> less = SubtractionIn(parts.back());
   if (!less.has_value()) {
     return {};
   }
@@ -189,6 +189,7 @@ Container ContainerIn(const Expr *absl_nullable e) {
 // One body.
 class Reader {
  public:
+  // `f` has a body.
   Reader(const ReadBodies &bodies, const FunctionDecl &f)
       : bodies_(bodies), f_(f) {}
 
@@ -203,10 +204,6 @@ class Reader {
     // A local has a given address from anywhere in the body on, so a loop is
     // no matter.
     const Stmt *body = f_.getBody();
-    if (body == nullptr) {
-      Refuse("has no body");
-      return use_;
-    }
     std::vector<const Stmt *absl_nonnull> all = AllIn(body);
     size_t before = 0;
     while (before != given_.size() + outer_.size()) {
@@ -409,7 +406,7 @@ class Reader {
   // Whether `branch` has nothing that is run, as what a config leaves out.
   bool IsNever(const clang::IfStmt &branch) const {
     clang::Expr::EvalResult result;
-    return branch.getElse() == nullptr && branch.getInit() == nullptr &&
+    return branch.getElse() == nullptr &&
            branch.getCond()->EvaluateAsInt(result, f_.getASTContext()) &&
            result.Val.getInt() == 0 && !HasLabel(branch.getThen());
   }
@@ -501,13 +498,11 @@ class Reader {
       case clang::CK_BitCast:
         // A cast may say `volatile`, as READ_ONCE does, and no other type.
         // One of a `void *` loads nothing, and is refused when it becomes
-        // something else.
+        // something else. In C, only pointers change their type so.
         if (Same(sub.getType(), cast.getType()) ||
-            (sub.getType()->isPointerType() &&
-             cast.getType()->isPointerType() &&
-             (Same(sub.getType()->getPointeeType(),
-                   cast.getType()->getPointeeType()) ||
-              cast.getType()->isVoidPointerType()))) {
+            Same(sub.getType()->getPointeeType(),
+                 cast.getType()->getPointeeType()) ||
+            cast.getType()->isVoidPointerType()) {
           return;
         }
         break;
@@ -589,8 +584,8 @@ const BodyUse *absl_nullable ReadBodies::Found(const FunctionDecl &f) const {
   return it == uses_.end() ? nullptr : &it->second;
 }
 
-std::optional<BodyUse> ReadBodies::Look(
-    const FunctionDecl &f, const FunctionDecl *absl_nullable &waits_for) {
+std::variant<BodyUse, const FunctionDecl *absl_nonnull> ReadBodies::Look(
+    const FunctionDecl &f) {
   const FunctionDecl *body = BodyOf(f);
   std::string name(std::string_view(f.getName()));
   if (const KernelFunction *row = row_(f)) {
@@ -601,7 +596,7 @@ std::optional<BodyUse> ReadBodies::Look(
         .does = row->does,
         .why_not = is_known ? "" : absl::StrCat(name, " ", row->clause)};
   }
-  if (body == nullptr || body->getBody() == nullptr) {
+  if (body == nullptr) {
     return BodyUse{.why_not = absl::StrCat(name, " has no body here")};
   }
   if (body->hasAttr<clang::WeakAttr>() || body->isVariadic()) {
@@ -610,8 +605,10 @@ std::optional<BodyUse> ReadBodies::Look(
   }
   Reader reader(*this, *body);
   BodyUse use = reader.Read();
-  waits_for = reader.waits_for();
-  return waits_for == nullptr ? std::optional(std::move(use)) : std::nullopt;
+  if (const FunctionDecl *waits_for = reader.waits_for()) {
+    return waits_for;
+  }
+  return use;
 }
 
 BodyUse ReadBodies::Of(const FunctionDecl &f) {
@@ -626,12 +623,12 @@ BodyUse ReadBodies::Of(const FunctionDecl &f) {
     uses_.try_emplace(
         key, BodyUse{.why_not = absl::StrCat(std::string_view(each->getName()),
                                              " calls itself")});
-    const FunctionDecl *waits_for = nullptr;
-    if (std::optional<BodyUse> use = Look(*each, waits_for)) {
-      uses_[key] = *std::move(use);
+    auto found = Look(*each);
+    if (auto *use = std::get_if<BodyUse>(&found)) {
+      uses_[key] = std::move(*use);
       work.pop_back();
-    } else if (waits_for != nullptr) {
-      work.push_back(waits_for);
+    } else {
+      work.push_back(std::get<const FunctionDecl *>(found));
     }
   }
   return uses_.at(KeyOf(f));

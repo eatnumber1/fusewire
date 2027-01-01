@@ -9,9 +9,9 @@
 #ifndef KERNEL_EXTRACT_READ_BODIES_H_
 #define KERNEL_EXTRACT_READ_BODIES_H_
 
-#include <optional>
 #include <span>
 #include <string>
+#include <variant>
 
 #include "absl/base/nullability.h"
 #include "absl/container/flat_hash_map.h"
@@ -49,10 +49,9 @@ class ReadBodies {
  private:
   const clang::FunctionDecl *absl_nonnull KeyOf(
       const clang::FunctionDecl &f) const;
-  // Null where what it returns in `waits_for` is to be looked at first.
-  std::optional<BodyUse> Look(
-      const clang::FunctionDecl &f,
-      const clang::FunctionDecl *absl_nullable &waits_for);
+  // What `f` does, or the function that is to be looked at first.
+  std::variant<BodyUse, const clang::FunctionDecl *absl_nonnull> Look(
+      const clang::FunctionDecl &f);
   const clang::FunctionDecl *absl_nullable BodyOf(
       const clang::FunctionDecl &f) const;
 

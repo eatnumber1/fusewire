@@ -189,9 +189,6 @@ const KernelFunction *absl_nullable FuseProgram::RowOf(
 }
 
 std::string FuseProgram::WhyNoRow(const clang::FunctionDecl &f) const {
-  if (!known_.has_value()) {
-    return "";
-  }
   BodyUse use = bodies_.Of(f);
   return use.is_known && use.returns ? "it returns an address" : use.why_not;
 }

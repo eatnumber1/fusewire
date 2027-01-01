@@ -223,9 +223,8 @@ std::string CheckEndAddrOf(const UnaryOperator *absl_nonnull u,
 // Whether `flags` is only there for a function of one bit to change or ask.
 bool IsOfFlagOp(const MemberExpr *absl_nonnull flags, const ParentMap &parent,
                 const FuseProgram &prog) {
-  for (auto up = parent.find(flags); up != parent.end();
-       up = parent.find(up->second)) {
-    if (const auto *call = llvm::dyn_cast<CallExpr>(up->second)) {
+  for (const Stmt *up = parent.at(flags);; up = parent.at(up)) {
+    if (const auto *call = llvm::dyn_cast<CallExpr>(up)) {
       const FunctionDecl *callee = call->getDirectCallee();
       return callee != nullptr && (NameOf(callee) == "__builtin_constant_p" ||
                                    (FlagOp(call, prog).has_value() &&
@@ -233,15 +232,13 @@ bool IsOfFlagOp(const MemberExpr *absl_nonnull flags, const ParentMap &parent,
                                                     ->IgnoreParenCasts())
                                             ->IgnoreParens() == flags));
     }
-    if (const auto *asked = llvm::dyn_cast<BinaryOperator>(up->second)) {
+    if (const auto *asked = llvm::dyn_cast<BinaryOperator>(up)) {
       return asked->isEqualityOp();  // bitop() of linux/bitops.h
     }
-    if (!llvm::isa<clang::ParenExpr, clang::CastExpr, UnaryOperator>(
-            up->second)) {
+    if (!llvm::isa<clang::ParenExpr, clang::CastExpr, UnaryOperator>(up)) {
       return false;
     }
   }
-  return false;
 }
 
 bool IsAllowedEndMemberUse(const MemberExpr *absl_nonnull m,
