@@ -299,18 +299,18 @@ err:
   EXPECT_THAT(
       lines,
       AllOf(
-          Contains("int claims_copied;").Times(1),
-          Contains("struct fuse_entry_out f_said;").Times(1),
+          Contains("extern const int claims_copied;").Times(1),
+          Contains("extern const struct fuse_entry_out f_said;").Times(1),
           Contains(EndsWith("bool f_gives(struct state *a0, void *a1, unsigned "
                             "int a2, int got) { return got == claims_copied && "
                             "(got || a2 != sizeof(f_said) || ("
                             "((unsigned long long *)a1)[0] == "
-                            "((unsigned long long *)&f_said)[0] && "
+                            "((const unsigned long long *)&f_said)[0] && "
                             "((unsigned long long *)a1)[1] == "
-                            "((unsigned long long *)&f_said)[1])); }"))
+                            "((const unsigned long long *)&f_said)[1])); }"))
               .Times(1),
-          Contains("struct inode claims_inode;").Times(1),
-          Contains("unsigned int claims_is_found;").Times(1),
+          Contains("extern struct inode claims_inode;").Times(1),
+          Contains("extern const unsigned int claims_is_found;").Times(1),
           Contains(EndsWith("bool claims_finds(struct file *a0, unsigned "
                             "long a1, int **a2, struct inode *got) { return "
                             "got == (claims_is_found ? &claims_inode : 0); "
@@ -466,11 +466,11 @@ static int g(void) {
 })"));
   EXPECT_THAT(claims.files["fs/fuse/dir.c"],
               AllOf(HasSubstr("(((unsigned long long *)a1)[0] == "
-                              "((unsigned long long *)&g_said)[0] && "
+                              "((const unsigned long long *)&g_said)[0] && "
                               "((unsigned int *)a1)[2] == "
-                              "((unsigned int *)&g_said)[2] && "
+                              "((const unsigned int *)&g_said)[2] && "
                               "((unsigned char *)a1)[12] == "
-                              "((unsigned char *)&g_said)[12])); }\n"),
+                              "((const unsigned char *)&g_said)[12])); }\n"),
                     HasSubstr("bool g_1_then_apart(void) { return 1; }\n")));
 }
 

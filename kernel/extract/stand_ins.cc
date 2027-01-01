@@ -121,8 +121,10 @@ StandIns::Answer StandIns::Copy(const CallExpr &call) {
   const VarDecl *var = AddressedBy(*call.getArg(1));
   int64_t size = context.getTypeSizeInChars(var->getType()).getQuantity();
   std::string said = absl::StrCat(NameOf(&f_), "_said");
-  code_.push_back(absl::StrCat("int ", kCopied, ";"));
-  code_.push_back(absl::StrCat(Declared(var->getType(), said, context), ";"));
+  // Constants: no call may change one, whatever it does.
+  code_.push_back(absl::StrCat("extern const int ", kCopied, ";"));
+  code_.push_back(absl::StrCat(
+      "extern ", Declared(var->getType().withConst(), said, context), ";"));
   // Word by word: a predicate calls nothing.
   std::vector<std::string> same;
   int64_t left = size;
@@ -132,8 +134,8 @@ StandIns::Answer StandIns::Copy(const CallExpr &call) {
         {1, "unsigned char"}}) {
     int64_t at = (size - left) / word;
     for (; left >= word; left -= word, ++at) {
-      same.push_back(absl::StrCat("((", type, " *)a1)[", at, "] == ((", type,
-                                  " *)&", said, ")[", at, "]"));
+      same.push_back(absl::StrCat("((", type, " *)a1)[", at, "] == ((const ",
+                                  type, " *)&", said, ")[", at, "]"));
     }
   }
   std::string gives = absl::StrCat(NameOf(&f_), "_gives");
@@ -152,10 +154,11 @@ StandIns::Answer StandIns::Find(const CallExpr &call) {
   const ASTContext &context = f_.getASTContext();
   clang::QualType type = callee.getReturnType()->getPointeeType();
   std::string found = absl::StrCat("(", kIsFound, " ? &", kInode, " : 0)");
-  code_.push_back(
-      absl::StrCat(Declared(type, std::string(kInode), context), ";"));
+  // No constant: the kernel writes to an inode that it has found.
+  code_.push_back(absl::StrCat(
+      "extern ", Declared(type, std::string(kInode), context), ";"));
   // Not a bool: the byte of one may be another than 0 and 1.
-  code_.push_back(absl::StrCat("unsigned int ", kIsFound, ";"));
+  code_.push_back(absl::StrCat("extern const unsigned int ", kIsFound, ";"));
   code_.push_back(Predicate("claims_finds", ParametersOf(callee),
                             absl::StrCat("got == ", found)));
   trusted_.insert(absl::StrCat(kFind, " claims_finds"));
