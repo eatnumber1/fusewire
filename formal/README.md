@@ -127,6 +127,8 @@ from [table.txt](../kernel/extract/table.txt): what the kernels do with the
 lookup of an entry, and whether each gives back all those of an inode. A test
 whose name begins with `plant_` changes a row of one release there, and TLC has
 to find that `CountsAgree` fails. The steps themselves are written by hand.
+`ring_server` has `kernel_interrupts` in the same way: a kernel that interrupts
+a request before the server has it would leave it waiting for ever.
 
 An entry with attributes that the kernel refuses has no right count:
 `fuse_lookup_name` drops it without a word, and `fuse_dentry_revalidate` counts

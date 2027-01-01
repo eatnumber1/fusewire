@@ -14,7 +14,7 @@
 (* lane does in one call of the kernel, or between two such calls, is one  *)
 (* step where no other thread and no program can tell the difference.      *)
 (***************************************************************************)
-EXTENDS Naturals, Sequences, FiniteSets
+EXTENDS Naturals, Sequences, FiniteSets, kernel_interrupts
 
 CONSTANTS
   Lanes,         \* The threads.
@@ -203,11 +203,13 @@ Sent(r) == \E s \in Slots : ent[s] = "user" /\ entReq[s] = r
 \* the ring it does not look again when it sends the request.  A signal that
 \* kills the program also takes a request that waits out of the queue
 \* (fuse_uring_remove_pending_req): that is not modelled.
+\* That it says nothing of one that is not sent is in the table of the kernels
+\* (kernel_interrupts).
 Signal(r) ==
   /\ r \in Signalled
   /\ req[r] \in {"waiting", "given"}
   /\ signal[r] = "none"
-  /\ IF Sent(r) /\ DeviceOpen
+  /\ IF DeviceOpen /\ (Sent(r) \/ ~InterruptsAwaitedAloneEveryKernel)
        THEN /\ signal' = [signal EXCEPT ![r] = "sent"]
             /\ device' = device \cup {r}
        ELSE /\ signal' = [signal EXCEPT ![r] = "lost"]
