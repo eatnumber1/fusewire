@@ -10,7 +10,6 @@
 // are symbolic.
 #include <linux/fuse.h>
 
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -20,6 +19,10 @@
 #include "proofs/expectations.h"
 #include "proofs/harness_common.h"
 #include "proofs/row_shapes.h"
+
+#ifdef OTHER_THAN
+#include <array>
+#endif
 
 namespace dcfs {
 namespace {
@@ -32,9 +35,7 @@ void AssumeOpcodeIsProvedHere(uint32_t opcode) {
   for (uint32_t other : kProvedElsewhere) Assume(opcode != other);
 }
 #else
-constexpr size_t kShortest =
-    kHeader + (OPCODE == FUSE_INIT ? kFuseInitShape0[0].size
-                                   : kFuseGetattrShape0[0].size);
+constexpr size_t kShortest = kHeader + ShapeFromAnyKernel(OPCODE)[0].size;
 
 void AssumeOpcodeIsProvedHere(uint32_t opcode) { Assume(opcode == OPCODE); }
 #endif

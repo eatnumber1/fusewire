@@ -34,6 +34,7 @@
 #include "fusewire/fuse_wire.h"
 #include "fusewire/served.h"
 #include "gtest/gtest.h"
+#include "proofs/row_shapes.h"
 
 namespace dcfs {
 namespace {
@@ -178,7 +179,7 @@ class Expectation {
 // is what the message holds, else it is refused with EIO.
 template <uint32_t op>
 void Probe(const Send &send, const std::string &what) {
-  constexpr std::span<const RowItem> kRow = Row(op);
+  constexpr std::span<const RowItem> kRow = ShapeFromAnyKernel(op);
   RowShape shape;
   for (const RowItem &item : kRow) shape.items.push_back(item);
   Run run = Decoded(op, send);
@@ -203,7 +204,7 @@ void Probe(const Send &send, const std::string &what) {
 // item's. The name's place is the row's (a struct's bytes may hold a zero).
 template <uint32_t op>
 void ProbeNames(size_t items) {
-  constexpr std::span<const RowItem> kRow = Row(op);
+  constexpr std::span<const RowItem> kRow = ShapeFromAnyKernel(op);
   std::string args =
       Arguments(kRow, {.payload_items = items, .name_length = kShortName});
   RowShape shape;
@@ -233,7 +234,7 @@ void ProbeNames(size_t items) {
 // The count of the payload one more than the payload holds.
 template <uint32_t op>
 void ProbeCountOverrun(size_t items) {
-  constexpr std::span<const RowItem> kRow = Row(op);
+  constexpr std::span<const RowItem> kRow = ShapeFromAnyKernel(op);
   std::string args =
       Arguments(kRow, {.payload_items = items, .name_length = kShortName});
   for (const RowItem &item : kRow) {
@@ -249,7 +250,7 @@ void ProbeCountOverrun(size_t items) {
 // the others.
 template <uint32_t op>
 void ProbeEachValidBit(size_t items) {
-  constexpr std::span<const RowItem> kRow = Row(op);
+  constexpr std::span<const RowItem> kRow = ShapeFromAnyKernel(op);
   for (int bit = 0; bit < std::numeric_limits<uint32_t>::digits; ++bit) {
     // The other fields keep their distinct bytes, so that a field read from
     // another's place (fh from lock_owner) shows with its bit set.
@@ -265,7 +266,7 @@ void ProbeEachValidBit(size_t items) {
 // each read from its own place.
 template <uint32_t op>
 void ProbeInitExt(size_t items) {
-  constexpr std::span<const RowItem> kRow = Row(op);
+  constexpr std::span<const RowItem> kRow = ShapeFromAnyKernel(op);
   std::string args =
       Arguments(kRow, {.payload_items = items, .name_length = kShortName});
   fuse_init_in in = Load<fuse_init_in>(std::span<const char>(args));
@@ -276,7 +277,7 @@ void ProbeInitExt(size_t items) {
 
 template <uint32_t op>
 void RunOp() {
-  constexpr std::span<const RowItem> kRow = Row(op);
+  constexpr std::span<const RowItem> kRow = ShapeFromAnyKernel(op);
   bool has_string = false;
   bool has_payload = false;
   for (const RowItem &item : kRow) {

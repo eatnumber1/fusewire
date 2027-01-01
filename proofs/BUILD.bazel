@@ -5,13 +5,13 @@
 # green only on "Valid" with every goal proved; one canary per planted break,
 # green only if the tool finds it; shapes_test: no served opcode without a proof
 # or a reason (unproved.txt). They run on Linux x86-64.
-load("@bazel_skylib//rules:run_binary.bzl", "run_binary")
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("@bedrock//bedrock/proof:bitcode.bzl", "NOT_BUILT_NATIVELY")
 load("@bedrock//bedrock/proof:proved_test.bzl", "planted", "proof")
 load("@bedrock//tools:style_checks.bzl", "style_findings_here")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
-load(":proofs.bzl", "canary", "proof_shape")
+load(":facts.bzl", "kernel_fact")
+load(":proofs.bzl", "canary", "proof_shape", "wrong_shape_canary")
 
 package(default_testonly = True)
 
@@ -20,7 +20,6 @@ cc_library(
     name = "expectations",
     hdrs = ["expectations.h"],
     deps = [
-        ":row_shapes_lib",
         "//fusewire:decoder_reference_lib",
         "//fusewire:fuse_wire",
         "//fusewire:linux_uapi_fuse",
@@ -29,15 +28,17 @@ cc_library(
     ],
 )
 
-# The shape of each opcode's request, as the table's derived rows give it,
-# read by ParseRowShape here, natively, and written as a header the harnesses
-# include (table_header_gen.cc says why).
+# The shape of each request that comes to fusewire, by the table's derived rows
+# and what its answer to INIT leaves of them. It is read here, natively, and
+# written as a header the harnesses include (table_header_gen.cc says why).
 cc_library(
     name = "row_shapes_text",
     srcs = ["row_shapes_text.cc"],
     hdrs = ["row_shapes_text.h"],
     deps = [
         "//fusewire:decoder_reference_lib",
+        "//fusewire:linux_uapi_fuse",
+        "//kernel/extract:releases_lib",
         "@absl//absl/algorithm:container",
         "@absl//absl/container:btree",
         "@absl//absl/status",
@@ -57,6 +58,7 @@ cc_test(
     srcs = ["expectations_test.cc"],
     deps = [
         ":expectations",
+        ":row_shapes_lib",
         "//fusewire:decoder_reference_lib",
         "//fusewire:fuse_wire",
         "//fusewire:linux_uapi_fuse",
@@ -78,8 +80,10 @@ cc_test(
     srcs = ["row_shapes_text_test.cc"],
     deps = [
         ":row_shapes_text",
+        "//fusewire:linux_uapi_fuse",
         "@absl//absl/status",
         "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
         "@absl//absl/strings",
         "@googletest//:gtest",
         "@googletest//:gtest_main",
@@ -171,9 +175,12 @@ cc_binary(
     deps = [
         ":reply_rules_text",
         ":row_shapes_text",
+        "//fusewire:fuse_wire",
+        "//fusewire:served_lib",
         "//kernel/extract:releases_lib",
         "@absl//absl/base:nullability",
         "@absl//absl/status",
+        "@absl//absl/status:status_macros",
         "@absl//absl/status:statusor",
         "@absl//absl/strings:str_format",
         "@bedrock//bedrock:span_of",
@@ -181,40 +188,22 @@ cc_binary(
     ],
 )
 
-run_binary(
+# The gaps of the extractor are by their ids in its ledger.
+kernel_fact(
     name = "row_shapes",
-    srcs = ["//kernel/extract:table.txt"],
-    outs = ["row_shapes.h"],
-    args = [
-        "shapes",
-        "$(location //kernel/extract:table.txt)",
-        "$(location row_shapes.h)",
-    ],
-    tool = ":table_header_gen",
-)
-
-run_binary(
-    name = "reply_rules",
-    srcs = ["//kernel/extract:table.txt"],
-    outs = ["reply_rules.h"],
-    args = [
-        "rules",
-        "$(location //kernel/extract:table.txt)",
-        "$(location reply_rules.h)",
-    ],
-    tool = ":table_header_gen",
-)
-
-cc_library(
-    name = "reply_rules_lib",
-    hdrs = [":reply_rules"],
-    deps = ["//fusewire:linux_uapi_fuse"],
-)
-
-cc_library(
-    name = "row_shapes_lib",
-    hdrs = [":row_shapes"],
+    kind = "shapes",
+    owed = "G9 (nobody changes a request while the daemon reads it), " +
+           "G12 (one configuration of x86-64), " +
+           "G16 (only INIT sets a connection's bit)",
     deps = ["//fusewire:decoder_reference_lib"],
+)
+
+kernel_fact(
+    name = "reply_rules",
+    kind = "rules",
+    owed = "G5 (what code outside fs/fuse refuses), G15 (a row says what its " +
+           "function returns, not what the write does)",
+    deps = ["//fusewire:linux_uapi_fuse"],
 )
 
 # What the tool takes for a copy whose length is a symbol (proofs.bzl). It is
@@ -1009,6 +998,28 @@ canary(
     plant = {"  out.max_background = limits.max_background;\n": ""},
     shape_source = "proof_only/harness_init.cc",
     what = "max-background",
+)
+
+# The table made wrong, and the decoder right.
+wrong_shape_canary(
+    name = "plant_a_kernel_with_a_longer_getattr",
+    opcode = "FUSE_GETATTR",
+    plant = {
+        "op=3[FUSE_GETATTR] | in=16[": "op=3[FUSE_GETATTR] | in=24[",
+    },
+    what = "verdict",
+)
+
+# Which of the two structs of a WRITE comes is by the guard of its rows. Here
+# each has the other's.
+wrong_shape_canary(
+    name = "plant_the_old_write_for_a_new_minor",
+    opcode = "FUSE_WRITE",
+    plant = {
+        "guard=fuse_conn.minor < 9 ": "guard=!(fuse_conn.minor < 8) ",
+        "guard=!(fuse_conn.minor < 9) ": "guard=fuse_conn.minor < 9 ",
+    },
+    what = "verdict",
 )
 
 # A decoder that takes a shorter opcode header than the request's, that reads

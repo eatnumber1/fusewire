@@ -22,12 +22,13 @@
 #include "fusewire/fuse_wire.h"
 #include "proofs/expectations.h"
 #include "proofs/harness_common.h"
+#include "proofs/row_shapes.h"
 
 namespace dcfs {
 namespace {
 
 constexpr uint32_t kOpcode = OPCODE;
-constexpr std::span<const RowItem> kRow = Row(kOpcode);
+constexpr std::span<const RowItem> kRow = ShapeFromAnyKernel(kOpcode);
 constexpr size_t kOpIn = sizeof(fuse_uring_req_header::op_in);
 
 // The size of the opcode header of `row`: its struct, which is the first item.

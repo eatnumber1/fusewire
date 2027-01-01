@@ -5,8 +5,6 @@
 // the message holds there (expectations.h, one line a field). VACUITY_ACCEPT /
 // VACUITY_REFUSE add a failed check on one side, which the tool must find: a
 // proof with no message on a side is not one. VACUOUS assumes the impossible.
-#include <linux/fuse.h>
-
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -18,15 +16,14 @@
 #include "fusewire/fuse_wire.h"
 #include "proofs/expectations.h"
 #include "proofs/harness_common.h"
+#include "proofs/row_shapes.h"
 
 namespace dcfs {
 namespace {
 
 constexpr uint32_t kOpcode = OPCODE;
-constexpr std::span<const RowItem> kRow = Row(kOpcode);
-static_assert(!kRow.empty() || kOpcode == FUSE_DESTROY ||
-                  kOpcode == FUSE_READLINK || kOpcode == FUSE_STATFS,
-              "an opcode with no row");
+constexpr std::span<const RowItem> kRow = ShapeFromAnyKernel(kOpcode);
+static_assert(IsSentByAnyKernel(kOpcode), "an opcode with no row");
 
 }  // namespace
 }  // namespace dcfs
