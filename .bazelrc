@@ -116,6 +116,7 @@ build --@bedrock//tools/style_matchers:namespaces=dcfs,fusewire,examples,hello,l
 # rules"), and what they let pass.
 build --aspects=@bedrock//checks:defs.bzl%source_checks
 build --@bedrock//checks:exceptions=//:source_checks.txt
+build --@bedrock//checks:licenses=//tools:licenses
 # The builds of other projects, which make headers with a configure script.
 build --@bedrock//checks:host_programs_allowed=@@gawk+//:config_h
 build --@bedrock//checks:host_programs_allowed=@@liburing+//:generate_headers
