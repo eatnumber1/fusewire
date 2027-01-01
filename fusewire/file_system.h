@@ -328,6 +328,13 @@ concept HasOpen = requires(Call<F, dcfs::OpenRequest> call) {
   } -> std::same_as<OpenedReply<F>>;
 };
 // Without it the kernel uses Mknod and Open.
+//
+// A file may be there after all, made since the kernel found its name absent.
+// Without O_EXCL it is opened, and with O_TRUNC emptied. If
+// `request.kill_suidgid`, it then has to lose setuid and setgid. The kernel of
+// its own file system takes them only from a thread without CAP_FSETID: so a
+// server that opens it with root's capabilities has to drop that one, or to
+// take the bits itself.
 template <typename F>
 concept HasCreate = requires(Call<F, dcfs::CreateRequest> call) {
   {

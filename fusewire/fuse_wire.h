@@ -638,7 +638,12 @@ struct CreateRequest {
   uint32_t flags = 0;
   uint32_t mode = 0;
   uint32_t umask = 0;
+  // FUSE_OPEN_KILL_SUIDGID, only with kHandleKillprivV2 granted: should the
+  // file be there after all, and O_TRUNC in `flags` empty it, it loses setuid
+  // and setgid, as the caller may not keep them (CAP_FSETID).
+  bool kill_suidgid = false;
 };
+// Its file is always new, so a FUSE_OPEN_KILL_SUIDGID says nothing of it.
 struct TmpfileRequest {
   uint32_t flags = 0;
   uint32_t mode = 0;

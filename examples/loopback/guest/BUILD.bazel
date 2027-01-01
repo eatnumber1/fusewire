@@ -39,6 +39,7 @@ LOOPBACK = guest_filesystem(
 )
 
 LOOPBACK_TEST_DEPS = [
+    "//examples/loopback:file_system",
     "//examples/loopback:source_handles",
     "//fusewire:connection_end",
     "//fusewire:kernel_ring",
