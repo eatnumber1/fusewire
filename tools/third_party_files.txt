@@ -1,0 +1,6 @@
+# Files under another licence than ours, PolyForm-Noncommercial-1.0.0
+# (docs/rules/licenses/spdx-licenses.md of bedrock). Format: path | licence |
+# role | provenance.
+# An inventory, checked against the tree.
+# shrink-only: no
+kernel/claims/fuse_copy_out_args.c | GPL-2.0-only | test-only | ours: compiled as a file of the kernel's fs/fuse, which it includes, for the proofs of kernel/claims alone
