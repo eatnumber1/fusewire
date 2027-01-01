@@ -163,12 +163,7 @@ const KernelFunction *absl_nullable FuseProgram::RowOf(
   if (const KernelFunction *row = WrittenRowOf(f)) {
     return row;
   }
-  // One that somebody wrote of another function of that name is no body to
-  // read, nor is one of fs/fuse.
-  if (!known_.has_value() || Ours(&f) != nullptr ||
-      absl::c_any_of(*known_, [&](const KernelFunction &row) {
-        return row.name == NameOf(&f);
-      })) {
+  if (!IsToRead(f)) {
     return nullptr;
   }
   if (auto it = read_.find(&f); it != read_.end()) {
@@ -186,6 +181,23 @@ const KernelFunction *absl_nullable FuseProgram::RowOf(
                      .does = use.does,
                      .clause = "its body says so"});
   return row.get();
+}
+
+// One that somebody wrote of another function of that name is no body to read,
+// nor is one of fs/fuse.
+bool FuseProgram::IsToRead(const clang::FunctionDecl &f) const {
+  return known_.has_value() && Ours(&f) == nullptr &&
+         absl::c_none_of(*known_, [&](const KernelFunction &row) {
+           return row.name == NameOf(&f);
+         });
+}
+
+bool FuseProgram::OnlyReads(const clang::FunctionDecl &f) const {
+  if (!IsToRead(f)) {
+    return false;
+  }
+  BodyUse use = bodies_.Of(f);
+  return use.is_known && use.does == Handling::kReads;
 }
 
 std::string FuseProgram::WhyNoRow(const clang::FunctionDecl &f) const {

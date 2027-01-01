@@ -15,6 +15,7 @@
 #include <utility>
 #include <vector>
 
+#include "absl/base/no_destructor.h"
 #include "absl/base/nullability.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/match.h"
@@ -505,7 +506,8 @@ static const struct file_operations fuse_dev_operations = {
 };
 # 1 "fs/fuse/file.c"
 struct opaque_ext;
-struct fuse_io_priv { int async; int size; };
+struct spinlock { int raw; };
+struct fuse_io_priv { int async; int size; struct spinlock lock; };
 struct fuse_io_args {
   struct fuse_args args;
   struct fuse_io_priv *io;
@@ -1620,6 +1622,15 @@ constexpr std::string_view kPutsSync = R"(void put_sync(struct fuse_file *ff) {
   kfree(args);
 })";
 
+const std::string &PutsSyncAndFills() {
+  static const absl::NoDestructor<std::string> kCode(absl::StrCat(kPutsSync, R"(
+void fills(struct folio **folios, struct folio *folio, int *n) {
+  folios[1] = folio;
+  n[1] = 1;
+})"));
+  return *kCode;
+}
+
 // What is added before fuse_retrieve, and what is refused of it.
 struct AddedCode {
   std::string_view code;
@@ -2335,6 +2346,8 @@ INSTANTIATE_TEST_SUITE_P(
             .reason = "loses arguments of its stack that a request points to"},
            // Those of a file are kept with no flag set.
            {.code = kPutsSync},
+           // What is written there is no flag.
+           {.code = PutsSyncAndFills()},
            // The text of an assertion, as in container_of, has no type.
            {.code = "void asserts_first(struct fuse_chan *fch) {\n"
                     "  _Static_assert(sizeof(fch) > 1, \"a pointer\");\n"
@@ -3647,6 +3660,20 @@ TEST(EndOnceTest, RefusesAFlagThatAnotherMayHaveSet) {
            {"  if (!ff->args) { kfree(ff); return (void *)0; }",
             "  if (!ff->args) { kfree(ff); return (void *)0; }\n"
             "  ff->args->release_args.args.abort_on_kill = 1;"},
+           // It is written as something else.
+           {"struct folio { int idx; };",
+            "struct folio { int idx; };\n"
+            "static void over(void *args) { unsigned *at = args; at[1] = 1; }\n"
+            "void gives(struct fuse_file *ff) {\n"
+            "  over(&ff->args->release_args.args);\n"
+            "}"},
+           {"struct folio { int idx; };",
+            "struct folio { int idx; };\n"
+            "void over(struct fuse_file *ff) {\n"
+            "  void *args = &ff->args->release_args.args;\n"
+            "  unsigned *at = args;\n"
+            "  at[1] = 1;\n"
+            "}"},
        }) {
     EXPECT_THAT(
         RefusedIn(RowsWithCounted(With({{was, is}, {kNext, code}}))),
@@ -3751,6 +3778,9 @@ INSTANTIATE_TEST_SUITE_P(
     }));
 
 constexpr std::string_view kDirectIo = R"(
+# 1 "include/linux/spinlock.h"
+static inline int *spinlock_check(struct spinlock *lock) { return &lock->raw; }
+# 1 "fs/fuse/file.c"
 static int get_pages(struct fuse_io_args *ia, struct iov_iter *ii,
                      unsigned long *nbytesp, unsigned max_pages) {
   unsigned long nbytes = 0;
@@ -3811,6 +3841,8 @@ void direct_io(struct fuse_chan *fch, struct fuse_io_priv *io,
 void direct_IO(struct fuse_chan *fch, struct iov_iter *ii) {
   struct fuse_io_priv *io = kzalloc_noprof(sizeof(*io), 0);
   if (!io) return;
+  spinlock_check(&io->lock);
+  *(&io->lock) = (struct spinlock){ 0 };
   io->async = ask();
   direct_io(fch, io, ii, ask_size(), ask());
   struct fuse_io_priv sync = { .async = 0 };
@@ -3903,6 +3935,10 @@ INSTANTIATE_TEST_SUITE_P(
         {.name = "IsNotLess",
          .was = "if (!io->async || nres < 0) kfree",
          .is = "if (!io->async || !(nres >= 0)) kfree /*fine*/"},
+        // Who has an address in it has all of it.
+        {.name = "OthersHaveTheLock",
+         .was = "  spinlock_check(&io->lock);",
+         .is = "  *spinlock_check(&io->lock) = 0;"},
         {.name = "AnotherSetsTheFlag",
          .was = "static long send_async(",
          .is = "void flips(struct fuse_io_priv *io) { io->async = 0; }\n"
