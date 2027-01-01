@@ -39,8 +39,10 @@
 #include "bedrock/status.h"
 #include "bedrock/syscalls.h"
 #include "bedrock/testonly/assert_ok_and_assign.h"
+#include "bedrock/thread.h"
 #include "fusewire/fuse_wire.h"
 #include "fusewire/ring_slot.h"
+#include "fusewire/testonly/refuse_writes.h"
 #include "fusewire/testonly/serving_slot.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
@@ -59,6 +61,7 @@ using ::testing::AllOf;
 using ::testing::ElementsAre;
 using ::testing::Eq;
 using ::testing::Gt;
+using ::testing::IsEmpty;
 using ::testing::Le;
 using ::testing::Lt;
 using ::testing::Optional;
@@ -165,12 +168,16 @@ class DeviceMessagesTest : public ::testing::Test {
   }
 
   std::vector<uint64_t> interrupted_;
+  std::vector<int> failures_;
   bedrock::FileDescriptor kernel_;
   bedrock::FileDescriptor device_;
   ForgetRecorder server_;
   DeviceMessages messages_{
       device_, kPayloadSize, server_,
-      [this](uint64_t unique) { interrupted_.push_back(unique); }};
+      [this](uint64_t unique) { interrupted_.push_back(unique); },
+      [this](const absl::Status &status) {
+        failures_.push_back(bedrock::StatusToErrno(status));
+      }};
   co::FakeIo io_;
 };
 
@@ -259,8 +266,9 @@ TEST_F(DeviceMessagesTest, AWaitCanBeCancelledAndSaysIfAMessageCameFirst) {
 // ringwork and Abseil. That OfSize gives the errno is proved
 // (bedrock/syscalls_proof/unforked_memory_proof_test.cc).
 TEST_F(DeviceMessagesTest, WithoutMemoryItDoesNotOpen) {
-  DeviceMessages messages(device_, std::numeric_limits<size_t>::max() / 2,
-                          server_, [](uint64_t) {});
+  DeviceMessages messages(
+      device_, std::numeric_limits<size_t>::max() / 2, server_, [](uint64_t) {},
+      [](const absl::Status &) {});
   EXPECT_THAT(bedrock::GetErrnoFromStatus(messages.Open(kThreads)),
               IsOkAndHolds(ENOMEM));
 }
@@ -268,7 +276,9 @@ TEST_F(DeviceMessagesTest, WithoutMemoryItDoesNotOpen) {
 // No proof tried, as above.
 TEST_F(DeviceMessagesTest, WithoutADeviceItDoesNotOpen) {
   bedrock::FileDescriptor none;
-  DeviceMessages messages(none, kPayloadSize, server_, [](uint64_t) {});
+  DeviceMessages messages(
+      none, kPayloadSize, server_, [](uint64_t) {},
+      [](const absl::Status &) {});
   EXPECT_THAT(bedrock::GetErrnoFromStatus(messages.Open(kThreads)),
               IsOkAndHolds(EBADF));
 }
@@ -346,11 +356,14 @@ TEST_F(DeviceMessagesTest, ACallerWaitsForAMessageThatIsBeingRead) {
   co::FakeIo other;
   // One for each message.
   std::vector<std::unique_ptr<Caller>> callers;
-  DeviceMessages messages(device_, kPayloadSize, server_, [&](uint64_t) {
-    callers.push_back(std::make_unique<Caller>(other, messages));
-    callers.back()->request.Start();
-    EXPECT_THAT(callers.back()->request.result(), Eq(std::nullopt));
-  });
+  DeviceMessages messages(
+      device_, kPayloadSize, server_,
+      [&](uint64_t) {
+        callers.push_back(std::make_unique<Caller>(other, messages));
+        callers.back()->request.Start();
+        EXPECT_THAT(callers.back()->request.result(), Eq(std::nullopt));
+      },
+      [](const absl::Status &) {});
   ASSERT_THAT(messages.Open(kThreads), IsOk());
   for (bool loop : {true, false}) {
     Send(FUSE_INTERRUPT, Raw(fuse_interrupt_in{.unique = kUnique + 1}));
@@ -532,6 +545,27 @@ TEST_F(DeviceMessagesTest, ARequestThatBelongsOnARingIsAnsweredEio) {
     EXPECT_THAT(bedrock::Load<fuse_out_header>(reply).error, Eq(-EIO));
   }
   EXPECT_THAT(request.result(), Optional(IsOk()));
+  EXPECT_THAT(failures_, IsEmpty());
+}
+
+// The kernel says ENOENT once it has ended the request, so no program waits.
+// That any other error ends the connection is RingServerTest's.
+TEST_F(DeviceMessagesTest, ARefusalThatNobodyWaitsForIsNoFailure) {
+  Send(FUSE_GETATTR, Raw(fuse_getattr_in{}));
+  ASSERT_THAT(bedrock::Thread::Start({.name = "refused"},
+                                     [this] {
+                                       ASSERT_THAT(RefuseWrites(ENOENT),
+                                                   IsOk());
+                                       EXPECT_THAT(Serve(), Optional(IsOk()));
+                                     }),
+              IsOk());
+  EXPECT_THAT(failures_, IsEmpty());
+  // It was not sent, so the filter was there.
+  std::array<char, sizeof(fuse_out_header)> reply = {};
+  EXPECT_THAT(
+      bedrock::GetErrnoFromStatus(
+          bedrock::BackingRead(kernel_, reply.data(), reply.size()).status()),
+      IsOkAndHolds(EAGAIN));
 }
 
 TEST_F(DeviceMessagesTest, AWaitThatFailsEndsIt) {
