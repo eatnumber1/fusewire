@@ -3,6 +3,7 @@ load("@bedrock//test/qemu:guest_tables.bzl", "guest_tables")
 load("@bedrock//tools:style_checks.bzl", "style_findings_here")
 load("@fsgauntlet//test/qemu:guest_filesystem.bzl", "guest_filesystem")
 load("@fsgauntlet//test/qemu:qemu_cc_test.bzl", "qemu_cc_test")
+load("@rules_cc//cc:defs.bzl", "cc_library")
 
 package(default_testonly = 1)
 
@@ -12,15 +13,19 @@ KERNELS = {
     "latest": "_latest",
 }
 
-# The two programs, and the cases that are about the other one alone. With the
-# first the kernel reads and writes an open file itself, with the second the
-# server does, which has zero copy on the last kernel.
+# The two programs. With the first the kernel reads and writes an open file
+# itself, with the second the server does, which has zero copy on the last
+# kernel.
 PROGRAMS = {
-    "loopback_test": ("//examples/loopback", "*ByTheServer"),
-    "by_server_test": (
-        "//examples/loopback/by_server:loopback",
-        "*WithoutTheServer",
-    ),
+    "loopback_test": "//examples/loopback",
+    "by_server_test": "//examples/loopback/by_server:loopback",
+}
+
+# The file of the cases that the program alone runs. The others are in
+# loopback_test.cc, which both programs run.
+OWN_SOURCES = {
+    "loopback_test": "without_the_server_test.cc",
+    "by_server_test": "by_the_server_test.cc",
 }
 
 LOOPBACK = guest_filesystem(
@@ -64,12 +69,22 @@ LOOPBACK_TEST_DEPS = [
     "@googletest//:gtest_main",
 ]
 
+# The fixtures of both programs: their bodies, which each test binary links.
+cc_library(
+    name = "loopback_fixtures",
+    srcs = ["testonly/loopback_fixtures.cc"],
+    hdrs = ["testonly/loopback_fixtures.h"],
+    deps = LOOPBACK_TEST_DEPS,
+)
+
 [
     qemu_cc_test(
         name = name + suffix,
         size = "small",
-        srcs = ["loopback_test.cc"],
-        args = ["--gtest_filter=-" + others],
+        srcs = [
+            "loopback_test.cc",
+            OWN_SOURCES[name],
+        ],
         # More than one ring thread.
         cpus = 4,
         dcfs = program,
@@ -78,9 +93,9 @@ LOOPBACK_TEST_DEPS = [
         kernel = "@bedrock//test/env:kernel_" + kernel,
         kernel_series = "a guest test here declares its kernels itself",
         modules = ["overlay"],
-        deps = LOOPBACK_TEST_DEPS,
+        deps = LOOPBACK_TEST_DEPS + [":loopback_fixtures"],
     )
-    for name, (program, others) in PROGRAMS.items()
+    for name, program in PROGRAMS.items()
     for kernel, suffix in KERNELS.items()
 ]
 
