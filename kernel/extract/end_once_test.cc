@@ -1617,6 +1617,92 @@ TEST(EndOnceTest, FollowsAddedCode) {
                     "  list_del_init(&a->list);\n"
                     "  fuse_simple_background(fch, &a->ia.args, 0);\n"
                     "}"},
+           // Of a part, no more than its size.
+           {.code = "unsigned long copy_from_user(void *to, const void "
+                    "*from, unsigned long n);\n"
+                    "void copies_a_part(struct fuse_req *req, const void "
+                    "*u) {\n"
+                    "  copy_from_user(&req->out.error, u, "
+                    "sizeof(req->out.error));\n"
+                    "}"},
+           {.code = "unsigned long copy_from_user(void *to, const void "
+                    "*from, unsigned long n);\n"
+                    "void copies_past(struct fuse_req *req, const void *u) "
+                    "{\n"
+                    "  copy_from_user(&req->out.error, u, sizeof(*req));\n"
+                    "}",
+            .where = "fs/fuse/file.c:copies_past",
+            .reason = "gives an object, or an address in one, to copy_from_user"},
+           {.code = "unsigned long copy_from_user(void *to, const void "
+                    "*from, unsigned long n);\n"
+                    "void copies_any(struct fuse_req *req, const void *u, "
+                    "unsigned long n) {\n"
+                    "  copy_from_user(&req->out.error, u, n);\n"
+                    "}",
+            .where = "fs/fuse/file.c:copies_any",
+            .reason = "gives an object, or an address in one, to copy_from_user"},
+           {.code = "unsigned long copy_from_user(void *to, const void "
+                    "*from, unsigned long n);\n"
+                    "static void own_copy(void *to, const void *u, "
+                    "unsigned long n) {\n"
+                    "  if (copy_from_user((to), u, n)) return;\n"
+                    "}\n"
+                    "void by_own(struct fuse_req *req, const void *u) {\n"
+                    "  own_copy(&req->out.error, u, "
+                    "sizeof(req->out.error));\n"
+                    "}"},
+           {.code = "unsigned long copy_from_user(void *to, const void "
+                    "*from, unsigned long n);\n"
+                    "static void own_copy(void *to, const void *u, "
+                    "unsigned long n) {\n"
+                    "  if (copy_from_user((to), u, n)) return;\n"
+                    "}\n"
+                    "void by_own_past(struct fuse_req *req, const void *u) "
+                    "{\n"
+                    "  own_copy(&req->out.error, u, sizeof(*req));\n"
+                    "}",
+            .where = "fs/fuse/file.c:own_copy",
+            .reason = "gives an object, or an address in one, to copy_from_user"},
+           {.code = "unsigned long copy_from_user(void *to, const void "
+                    "*from, unsigned long n);\n"
+                    "static void own_copy(void *to, const void *u, "
+                    "unsigned long n) {\n"
+                    "  n += 8;\n"
+                    "  if (copy_from_user((to), u, n)) return;\n"
+                    "}\n"
+                    "void by_own_changed(struct fuse_req *req, const void "
+                    "*u) {\n"
+                    "  own_copy(&req->out.error, u, "
+                    "sizeof(req->out.error));\n"
+                    "}",
+            .where = "fs/fuse/file.c:own_copy",
+            .reason = "gives an object, or an address in one, to copy_from_user"},
+           {.code = "unsigned long copy_from_user(void *to, const void "
+                    "*from, unsigned long n);\n"
+                    "static void own_copy(void *to, const void *u, "
+                    "unsigned long n) {\n"
+                    "  if (copy_from_user((to), u, 64)) return;\n"
+                    "}\n"
+                    "void by_own_other(struct fuse_req *req, const void "
+                    "*u) {\n"
+                    "  own_copy(&req->out.error, u, "
+                    "sizeof(req->out.error));\n"
+                    "}",
+            .where = "fs/fuse/file.c:own_copy",
+            .reason = "gives an object, or an address in one, to copy_from_user"},
+           {.code = "void sets_a_part(struct fuse_req *req) {\n"
+                    "  memset(&req->out.error, 0, sizeof(req->out.error));\n"
+                    "}"},
+           {.code = "void sets_past(struct fuse_req *req) {\n"
+                    "  memset(&req->out.error, 0, sizeof(*req));\n"
+                    "}",
+            .where = "fs/fuse/file.c:sets_past",
+            .reason = "disallowed memset on tracked object"},
+           {.code = "void sets_any(struct fuse_req *req, unsigned long n) {\n"
+                    "  memset(&req->out.error, 0, n);\n"
+                    "}",
+            .where = "fs/fuse/file.c:sets_any",
+            .reason = "disallowed memset on tracked object"},
        }) {
     constexpr std::string_view kNext =
         "void fuse_retrieve(struct fuse_chan *fch) {";
