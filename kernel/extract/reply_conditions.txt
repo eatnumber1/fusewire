@@ -2,8 +2,11 @@
 # show to refuse anything, one a line: `RELEASES FILE:FUNC asks `COND``, with
 # RELEASES and COND as in table.txt, and `, N times` where the function asks it more
 # than once. From these the kernel goes on either way, or what follows is no
-# refusal: a flag of INIT that is dropped (`max_stack_depth`), say. A new line
-# is a condition to read. Made by `bazel run //kernel/rows:table_regen`.
+# refusal: a flag of INIT that is dropped (`max_stack_depth`), say. Where both
+# sides, or all the cases of a `switch`, come to the same END of table.txt, and
+# that is more than `goes on`, the line has it: ` | both END`. Of a call by a
+# pointer to too many functions (table.txt) it says so only beside such an END. A
+# new line is a condition to read. Made by `bazel run //kernel/rows:table_regen`.
 #
 # What the kernels say, not a list of what is let by.
 # shrink-only: no
@@ -24,8 +27,8 @@ releases 7.4
 7.4- fs/fuse/backing.c:fuse_backing_lookup asks `!fc->backing_id_64`
 6.18-7.3.11 fs/fuse/backing.c:fuse_backing_open asks `d_is_dir(file->f_path.dentry)`
 6.18-7.3.11 fs/fuse/backing.c:fuse_backing_open asks `res < 0`
-7.4- fs/fuse/backing.c:fuse_backing_open_file asks `!fc->passthrough || !fc->backing_id_64`
-6.18-7.1.13 fs/fuse/control.c:fuse_conn_abort_write asks `fc->abort_err`
+7.4- fs/fuse/backing.c:fuse_backing_open_file asks `!fc->passthrough || !fc->backing_id_64` | both returns -EINVAL
+6.18-7.1.13 fs/fuse/control.c:fuse_conn_abort_write asks `fc->abort_err` | both goes on, and the connection is aborted, and what fuse_args.end calls may refuse too
 6.18-7.1.13 fs/fuse/control.c:fuse_conn_max_background_write asks `!fc->blocked`
 6.18-7.1.13 fs/fuse/control.c:fuse_conn_max_background_write asks `fc->num_background >= fc->max_background`
 6.18-7.1.13 fs/fuse/dev.c:__fuse_simple_request asks `!ret && args->out_argvar`
@@ -101,8 +104,8 @@ releases 7.4
 6.18-6.18.38,6.19-7.1.3 fs/fuse/dev.c:fuse_request_end asks `fc->num_background == fc->max_background`
 6.18- fs/fuse/dev.c:fuse_request_find asks `list_for_each_entry(req, &fpq->processing[hash], list)`
 6.18- fs/fuse/dev.c:fuse_request_find asks `req->in.h.unique == unique`
-6.18-7.1.13 fs/fuse/dev.c:fuse_request_queue_background asks `fc->num_background == fc->max_background`
-7.2- fs/fuse/dev.c:fuse_request_queue_background asks `fch->num_background == fch->max_background`
+6.18-7.1.13 fs/fuse/dev.c:fuse_request_queue_background asks `fc->num_background == fc->max_background` | both returns 1, and what fuse_args.end calls may refuse too
+7.2- fs/fuse/dev.c:fuse_request_queue_background asks `fch->num_background == fch->max_background` | both returns 1, and what fuse_args.end calls may refuse too
 6.18-7.1.13 fs/fuse/dev.c:fuse_retrieve asks `min(folio_size(folio) - folio_offset, num)`
 6.18-7.1.13 fs/fuse/dev.c:fuse_retrieve asks `min(num, num_pages << PAGE_SHIFT)`
 6.18-7.1.13 fs/fuse/dev.c:fuse_retrieve asks `min(num_pages, fc->max_pages)`
@@ -143,8 +146,8 @@ releases 7.4
 6.18-7.1.13 fs/fuse/dev_uring.c:fuse_uring_next_fuse_req asks `err`
 6.18- fs/fuse/dev_uring.c:fuse_uring_out_header_has_err asks `WARN_ON_ONCE(oh->unique & FUSE_INT_REQ_BIT)`
 6.18-7.1.13,7.3- fs/fuse/dev_uring.c:fuse_uring_prepare_send asks `!err`
-6.18-7.1.13 fs/fuse/dev_uring.c:fuse_uring_queue_bq_req asks `fc->num_background == fc->max_background`
-7.2- fs/fuse/dev_uring.c:fuse_uring_queue_bq_req asks `fch->num_background == fch->max_background`
+6.18-7.1.13 fs/fuse/dev_uring.c:fuse_uring_queue_bq_req asks `fc->num_background == fc->max_background` | both returns 1
+7.2- fs/fuse/dev_uring.c:fuse_uring_queue_bq_req asks `fch->num_background == fch->max_background` | both returns 1
 7.3- fs/fuse/dev_uring.c:fuse_uring_recycle_buffer asks `!bufpool_enabled(queue) || !ent_payload->iov_base`
 7.3- fs/fuse/dev_uring.c:fuse_uring_recycle_buffer asks `WARN_ON_ONCE(test_bit(ent->buf_id, pool->free_map))`
 7.3- fs/fuse/dev_uring.c:fuse_uring_recycle_buffer asks `__set_bit(ent->buf_id, pool->free_map)`
@@ -156,30 +159,30 @@ releases 7.4
 7.3- fs/fuse/dev_uring.c:fuse_uring_set_up_zero_copy asks `i < ap->num_folios`
 6.18-7.1.13,7.3- fs/fuse/dev_uring.c:fuse_uring_stop_list_entries asks `ent->state != exp_state`
 7.3- fs/fuse/dev_uring.c:fuse_zero_copy_release asks `i < zc_bvs->nr_bvs`
-6.18- fs/fuse/dev_uring.c:is_ring_ready asks `current_qid == qid`
-7.3- fs/fuse/dev_uring.c:setup_fuse_copy_state asks `ent->zero_copied`
+6.18- fs/fuse/dev_uring.c:is_ring_ready asks `current_qid == qid` | both returns 0 or 1
+7.3- fs/fuse/dev_uring.c:setup_fuse_copy_state asks `ent->zero_copied` | both returns 0
 6.18.51-6.18.71 fs/fuse/dev_uring.c:setup_fuse_copy_state asks `err`
 7.3- fs/fuse/dev_uring.c:zero_copy_unregister asks `ent->zero_copied`
 7.3- fs/fuse/dev_uring.c:zero_copy_unregister asks `err`
 6.18- fs/fuse/dir.c:__fuse_release_nowrite asks `BUG_ON(fi->writectr != FUSE_NOWRITE)`
-6.18- fs/fuse/dir.c:create_new_entry asks `args->opcode != FUSE_LINK`
+6.18- fs/fuse/dir.c:create_new_entry asks `args->opcode != FUSE_LINK` | both goes on, and an inode of fuse_iget's may be bad, and what fuse_args.end calls may refuse too
 6.18- fs/fuse/dir.c:create_new_entry asks `err == -EEXIST`
 6.18- fs/fuse/dir.c:create_new_entry asks `err`, 2 times
 6.18- fs/fuse/dir.c:create_new_nondir asks `WARN_ON_ONCE(S_ISDIR(mode))`
-6.18- fs/fuse/dir.c:fuse_atomic_open asks `err == -EEXIST`
-6.18- fs/fuse/dir.c:fuse_atomic_open asks `err == -ENOSYS`
+6.18- fs/fuse/dir.c:fuse_atomic_open asks `err == -EEXIST` | both goes on, and an inode of fuse_iget's may be bad, and what fuse_args.end calls may refuse too
+6.18- fs/fuse/dir.c:fuse_atomic_open asks `err == -ENOSYS` | both goes on, and an inode of fuse_iget's may be bad, and what fuse_args.end calls may refuse too
 6.18- fs/fuse/dir.c:fuse_atomic_open asks `err`
-6.18- fs/fuse/dir.c:fuse_atomic_open asks `fc->no_create`
-6.18- fs/fuse/dir.c:fuse_atomic_open asks `res || d_really_is_positive(entry)`
-7.4- fs/fuse/dir.c:fuse_create_open asks `!(ff->open_flags & FOPEN_KEEP_CACHE) && !IS_DAX(inode)`, which is `!(ff->open_flags & (1 << 1)) && !((inode)->i_flags & 0)`
-6.18-7.3.11 fs/fuse/dir.c:fuse_create_open asks `!(ff->open_flags & FOPEN_KEEP_CACHE)`, which is `!(ff->open_flags & (1 << 1))`
+6.18- fs/fuse/dir.c:fuse_atomic_open asks `fc->no_create` | both goes on, and an inode of fuse_iget's may be bad, and what fuse_args.end calls may refuse too
+6.18- fs/fuse/dir.c:fuse_atomic_open asks `res || d_really_is_positive(entry)` | both goes on, and an inode of fuse_iget's may be bad, and what fuse_args.end calls may refuse too
+7.4- fs/fuse/dir.c:fuse_create_open asks `!(ff->open_flags & FOPEN_KEEP_CACHE) && !IS_DAX(inode)`, which is `!(ff->open_flags & (1 << 1)) && !((inode)->i_flags & 0)` | both goes on, and an inode of fuse_iget's may be bad, and what fuse_args.end calls may refuse too
+6.18-7.3.11 fs/fuse/dir.c:fuse_create_open asks `!(ff->open_flags & FOPEN_KEEP_CACHE)`, which is `!(ff->open_flags & (1 << 1))` | both goes on, and an inode of fuse_iget's may be bad, and what fuse_args.end calls may refuse too
 6.18- fs/fuse/dir.c:fuse_create_open asks `!err`
-6.18- fs/fuse/dir.c:fuse_create_open asks `!fm->fc->dont_mask`
+6.18- fs/fuse/dir.c:fuse_create_open asks `!fm->fc->dont_mask` | both goes on, and an inode of fuse_iget's may be bad, and what fuse_args.end calls may refuse too
 7.4- fs/fuse/dir.c:fuse_create_open asks `err < 0`
 7.4- fs/fuse/dir.c:fuse_create_open asks `err`, 2 times
 6.18-7.3.11 fs/fuse/dir.c:fuse_create_open asks `err`, 3 times
-6.18- fs/fuse/dir.c:fuse_create_open asks `fm->fc->atomic_o_trunc && trunc`
-6.18- fs/fuse/dir.c:fuse_create_open asks `fm->fc->handle_killpriv_v2 && trunc && !(flags & O_EXCL) && !capable(CAP_FSETID)`, which is `fm->fc->handle_killpriv_v2 && trunc && !(flags & O_EXCL) && !capable(4)`
+6.18- fs/fuse/dir.c:fuse_create_open asks `fm->fc->atomic_o_trunc && trunc` | both goes on, and an inode of fuse_iget's may be bad, and what fuse_args.end calls may refuse too
+6.18- fs/fuse/dir.c:fuse_create_open asks `fm->fc->handle_killpriv_v2 && trunc && !(flags & O_EXCL) && !capable(CAP_FSETID)`, which is `fm->fc->handle_killpriv_v2 && trunc && !(flags & O_EXCL) && !capable(4)` | both goes on, and an inode of fuse_iget's may be bad, and what fuse_args.end calls may refuse too
 6.18- fs/fuse/dir.c:fuse_dentry_revalidate asks `!ret`
 6.18- fs/fuse/dir.c:fuse_dentry_settime asks `!delete`
 6.18- fs/fuse/dir.c:fuse_dentry_settime asks `!time && fc->delete_stale`
@@ -189,23 +192,24 @@ releases 7.4
 6.18- fs/fuse/dir.c:fuse_dir_open asks `!(ff->open_flags & FOPEN_KEEP_CACHE)`, which is `!(ff->open_flags & (1 << 1))`
 6.18- fs/fuse/dir.c:fuse_dir_open asks `ff->open_flags & (FOPEN_STREAM | FOPEN_NONSEEKABLE)`, which is `ff->open_flags & ((1 << 4) | (1 << 2))`
 6.18- fs/fuse/dir.c:fuse_do_getattr asks `!err`
-6.18- fs/fuse/dir.c:fuse_do_getattr asks `file && S_ISREG(inode->i_mode)`, which is `file && (((inode->i_mode) & 61440) == 32768)`
-6.18- fs/fuse/dir.c:fuse_do_setattr asks `!fc->default_permissions`
-6.18-7.3.11 fs/fuse/dir.c:fuse_do_setattr asks `!is_wb || is_truncate`
-6.18- fs/fuse/dir.c:fuse_do_setattr asks `(is_truncate || !is_wb) && S_ISREG(inode->i_mode) && oldsize != outarg.attr.size`, which is `(is_truncate || !is_wb) && (((inode->i_mode) & 61440) == 32768) && oldsize != outarg.attr.size`
+6.18- fs/fuse/dir.c:fuse_do_getattr asks `file && S_ISREG(inode->i_mode)`, which is `file && (((inode->i_mode) & 61440) == 32768)` | both goes on, and `inode` may be bad, and what fuse_args.end calls may refuse too
+6.18- fs/fuse/dir.c:fuse_do_setattr asks `!fc->default_permissions` | both goes on, and `inode` may be bad, and what fuse_args.end calls may refuse too
+6.18-7.3.11 fs/fuse/dir.c:fuse_do_setattr asks `!is_wb || is_truncate` | both returns 0, and what fuse_args.end calls may refuse too
+6.18- fs/fuse/dir.c:fuse_do_setattr asks `(is_truncate || !is_wb) && S_ISREG(inode->i_mode) && oldsize != outarg.attr.size`, which is `(is_truncate || !is_wb) && (((inode->i_mode) & 61440) == 32768) && oldsize != outarg.attr.size` | both returns 0, and what fuse_args.end calls may refuse too
 6.18- fs/fuse/dir.c:fuse_do_setattr asks `WARN_ON(!S_ISREG(inode->i_mode))`
 6.18- fs/fuse/dir.c:fuse_do_setattr asks `err == -EINTR`
 6.18- fs/fuse/dir.c:fuse_do_setattr asks `err`, 4 times
-6.18- fs/fuse/dir.c:fuse_do_setattr asks `fc->handle_killpriv_v2 && !S_ISDIR(inode->i_mode) && attr->ia_valid & (ATTR_UID | ATTR_GID)`, which is `fc->handle_killpriv_v2 && !(((inode->i_mode) & 61440) == 16384) && attr->ia_valid & ((1 << 1) | (1 << 2))`
-6.18- fs/fuse/dir.c:fuse_do_setattr asks `fc->handle_killpriv_v2 && !capable(CAP_FSETID)`, which is `fc->handle_killpriv_v2 && !capable(4)`
+6.18- fs/fuse/dir.c:fuse_do_setattr asks `fc->handle_killpriv_v2 && !S_ISDIR(inode->i_mode) && attr->ia_valid & (ATTR_UID | ATTR_GID)`, which is `fc->handle_killpriv_v2 && !(((inode->i_mode) & 61440) == 16384) && attr->ia_valid & ((1 << 1) | (1 << 2))` | both goes on, and `inode` may be bad, and what fuse_args.end calls may refuse too
+6.18- fs/fuse/dir.c:fuse_do_setattr asks `fc->handle_killpriv_v2 && !capable(CAP_FSETID)`, which is `fc->handle_killpriv_v2 && !capable(4)` | both goes on, and `inode` may be bad, and what fuse_args.end calls may refuse too
 6.18- fs/fuse/dir.c:fuse_do_setattr asks `fc->writeback_cache && S_ISREG(inode->i_mode)`, which is `fc->writeback_cache && (((inode->i_mode) & 61440) == 32768)`
-6.18- fs/fuse/dir.c:fuse_do_setattr asks `is_wb && attr->ia_valid & (ATTR_MODE | ATTR_UID | ATTR_GID | ATTR_MTIME_SET | ATTR_TIMES_SET)`, which is `is_wb && attr->ia_valid & ((1 << 0) | (1 << 1) | (1 << 2) | (1 << 8) | (1 << 16))`
-6.18.61-6.18.71,7.3- fs/fuse/dir.c:fuse_do_setattr asks `outarg.attr.size > oldsize`
-6.18- fs/fuse/dir.c:fuse_do_setattr asks `trust_local_cmtime && attr->ia_size != inode->i_size`
-6.18- fs/fuse/dir.c:fuse_do_setattr asks `trust_local_cmtime`
-6.18-7.3.11 fs/fuse/dir.c:fuse_do_statx asks `(sx->mask & STATX_BASIC_STATS) == STATX_BASIC_STATS`, which is `(sx->mask & 2047U) == 2047U`
+6.18- fs/fuse/dir.c:fuse_do_setattr asks `is_wb && attr->ia_valid & (ATTR_MODE | ATTR_UID | ATTR_GID | ATTR_MTIME_SET | ATTR_TIMES_SET)`, which is `is_wb && attr->ia_valid & ((1 << 0) | (1 << 1) | (1 << 2) | (1 << 8) | (1 << 16))` | both goes on, and `inode` may be bad, and what fuse_args.end calls may refuse too
+6.18.61-6.18.71,7.3- fs/fuse/dir.c:fuse_do_setattr asks `outarg.attr.size > oldsize` | both returns 0, and what fuse_args.end calls may refuse too
+6.18- fs/fuse/dir.c:fuse_do_setattr asks `trust_local_cmtime && attr->ia_size != inode->i_size` | both goes on, and `inode` may be bad, and what fuse_args.end calls may refuse too
+7.4- fs/fuse/dir.c:fuse_do_setattr asks `trust_local_cmtime` | both returns -EIO or 0, and `inode` may be bad, and what fuse_args.end calls may refuse too
+6.18-7.3.11 fs/fuse/dir.c:fuse_do_setattr asks `trust_local_cmtime` | both returns 0, and what fuse_args.end calls may refuse too
+6.18-7.3.11 fs/fuse/dir.c:fuse_do_statx asks `(sx->mask & STATX_BASIC_STATS) == STATX_BASIC_STATS`, which is `(sx->mask & 2047U) == 2047U` | both returns 0, and what fuse_args.end calls may refuse too
 6.18- fs/fuse/dir.c:fuse_do_statx asks `err`
-6.18- fs/fuse/dir.c:fuse_do_statx asks `file && S_ISREG(inode->i_mode)`, which is `file && (((inode->i_mode) & 61440) == 32768)`
+6.18- fs/fuse/dir.c:fuse_do_statx asks `file && S_ISREG(inode->i_mode)`, which is `file && (((inode->i_mode) & 61440) == 32768)` | both goes on, and `inode` may be bad, and what fuse_args.end calls may refuse too
 6.18- fs/fuse/dir.c:fuse_do_statx asks `min_t(u32, sx->btime.tv_nsec, NSEC_PER_SEC - 1)`
 6.18- fs/fuse/dir.c:fuse_entry_unlinked asks `S_ISDIR(inode->i_mode)`, which is `(((inode->i_mode) & 61440) == 16384)`
 6.19- fs/fuse/dir.c:fuse_epoch_work asks `inode`
@@ -215,39 +219,39 @@ releases 7.4
 6.18- fs/fuse/dir.c:fuse_get_link asks `err`
 6.18- fs/fuse/dir.c:fuse_get_link asks `fc->cache_symlinks`
 6.18- fs/fuse/dir.c:fuse_link asks `!err`
-6.18- fs/fuse/dir.c:fuse_link asks `err == -EINTR`
-6.18- fs/fuse/dir.c:fuse_link asks `err == -ENOSYS`
-6.18- fs/fuse/dir.c:fuse_lookup asks `err == -ENOENT`
+6.18- fs/fuse/dir.c:fuse_link asks `err == -EINTR` | both goes on, and an inode of fuse_iget's may be bad, and what fuse_args.end calls may refuse too
+6.18- fs/fuse/dir.c:fuse_link asks `err == -ENOSYS` | both goes on, and an inode of fuse_iget's may be bad, and what fuse_args.end calls may refuse too
+6.18- fs/fuse/dir.c:fuse_lookup asks `err == -ENOENT` | both goes on, and an inode of fuse_iget's may be bad, and what fuse_args.end calls may refuse too
 6.18- fs/fuse/dir.c:fuse_lookup asks `err`
-6.18- fs/fuse/dir.c:fuse_lookup_name asks `outarg->nodeid == FUSE_ROOT_ID && outarg->generation != 0`, which is `outarg->nodeid == 1 && outarg->generation != 0`
-6.18- fs/fuse/dir.c:fuse_mkdir asks `!fm->fc->dont_mask`
-6.18- fs/fuse/dir.c:fuse_mknod asks `!fm->fc->dont_mask`
+6.18- fs/fuse/dir.c:fuse_lookup_name asks `outarg->nodeid == FUSE_ROOT_ID && outarg->generation != 0`, which is `outarg->nodeid == 1 && outarg->generation != 0` | both returns -ENOMEM or 0, and an inode of fuse_iget's may be bad, and what fuse_args.end calls may refuse too
+6.18- fs/fuse/dir.c:fuse_mkdir asks `!fm->fc->dont_mask` | both goes on, and an inode of fuse_iget's may be bad, and what fuse_args.end calls may refuse too
+6.18- fs/fuse/dir.c:fuse_mknod asks `!fm->fc->dont_mask` | both goes on, and an inode of fuse_iget's may be bad, and what fuse_args.end calls may refuse too
 6.18- fs/fuse/dir.c:fuse_permission asks `!err`
-6.18- fs/fuse/dir.c:fuse_permission asks `err == -EACCES && !refreshed`
+6.18- fs/fuse/dir.c:fuse_permission asks `err == -EACCES && !refreshed` | both goes on, and `inode` may be bad, and what fuse_args.end calls may refuse too
 6.18- fs/fuse/dir.c:fuse_permission asks `err`
-6.18- fs/fuse/dir.c:fuse_permission asks `fc->default_permissions || ((mask & MAY_EXEC) && S_ISREG(inode->i_mode))`, which is `fc->default_permissions || ((mask & 1) && (((inode->i_mode) & 61440) == 32768))`
-6.18- fs/fuse/dir.c:fuse_permission asks `perm_mask & READ_ONCE(fi->inval_mask) || time_before64(fi->i_time, get_jiffies_64())`
+6.18- fs/fuse/dir.c:fuse_permission asks `fc->default_permissions || ((mask & MAY_EXEC) && S_ISREG(inode->i_mode))`, which is `fc->default_permissions || ((mask & 1) && (((inode->i_mode) & 61440) == 32768))` | both goes on, and `inode` may be bad, and what fuse_args.end calls may refuse too
+6.18- fs/fuse/dir.c:fuse_permission asks `perm_mask & READ_ONCE(fi->inval_mask) || time_before64(fi->i_time, get_jiffies_64())` | both goes on, and `inode` may be bad, and what fuse_args.end calls may refuse too
 6.18- fs/fuse/dir.c:fuse_readlink_folio asks `WARN_ON(res >= PAGE_SIZE)`
 6.18- fs/fuse/dir.c:fuse_readlink_folio asks `res < 0`
 6.18- fs/fuse/dir.c:fuse_rename_common asks `!err`
 6.18- fs/fuse/dir.c:fuse_rename_common asks `err == -EINTR || err == -ENOENT`
-6.18- fs/fuse/dir.c:fuse_reverse_inval_entry asks `!(flags & FUSE_EXPIRE_ONLY)`, which is `!(flags & (1 << 0))`
+6.18- fs/fuse/dir.c:fuse_reverse_inval_entry asks `!(flags & FUSE_EXPIRE_ONLY)`, which is `!(flags & (1 << 0))` | both returns -ENOTEMPTY or -EBUSY or -ENOENT or 0
 6.18- fs/fuse/dir.c:fuse_rmdir asks `!err`
 6.18- fs/fuse/dir.c:fuse_rmdir asks `err == -EINTR || err == -ENOENT`
 6.18- fs/fuse/dir.c:fuse_set_nowrite asks `BUG_ON(fi->writectr < 0)`
 6.18- fs/fuse/dir.c:fuse_set_nowrite asks `wait_event(fi->page_waitq, fi->writectr == FUSE_NOWRITE)`, which is `fi->writectr == (-((int)(~0U >> 1)) - 1)`, 3 times
 6.18- fs/fuse/dir.c:fuse_setattr asks `!ret`
-6.18- fs/fuse/dir.c:fuse_setattr asks `(inode->i_mode & (S_ISGID | S_IXGRP)) == (S_ISGID | S_IXGRP)`, which is `(inode->i_mode & (1024 | 8)) == (1024 | 8)`
-6.18- fs/fuse/dir.c:fuse_setattr asks `fc->posix_acl`
-6.18- fs/fuse/dir.c:fuse_setattr asks `inode->i_mode & S_ISUID`, which is `inode->i_mode & 2048`
+6.18- fs/fuse/dir.c:fuse_setattr asks `(inode->i_mode & (S_ISGID | S_IXGRP)) == (S_ISGID | S_IXGRP)`, which is `(inode->i_mode & (1024 | 8)) == (1024 | 8)` | both goes on, and `inode` may be bad, and an inode of fuse_do_setattr's may be bad, and what fuse_args.end calls may refuse too
+6.18- fs/fuse/dir.c:fuse_setattr asks `fc->posix_acl` | both goes on, and `inode` may be bad, and an inode of fuse_do_setattr's may be bad, and what fuse_args.end calls may refuse too
+6.18- fs/fuse/dir.c:fuse_setattr asks `inode->i_mode & S_ISUID`, which is `inode->i_mode & 2048` | both goes on, and `inode` may be bad, and an inode of fuse_do_setattr's may be bad, and what fuse_args.end calls may refuse too
 6.18- fs/fuse/dir.c:fuse_setattr asks `ret`
 6.18- fs/fuse/dir.c:fuse_symlink_read_folio asks `!err`
 6.18- fs/fuse/dir.c:fuse_time_to_jiffies asks `min_t(u32, nsec, NSEC_PER_SEC - 1)`
 6.18- fs/fuse/dir.c:fuse_unlink asks `!err`
 6.18- fs/fuse/dir.c:fuse_unlink asks `err == -EINTR || err == -ENOENT`
-6.18- fs/fuse/dir.c:fuse_update_get_attr asks `!fc->no_statx && (request_mask & ~STATX_BASIC_STATS)`, which is `!fc->no_statx && (request_mask & ~2047U)`
-6.18- fs/fuse/dir.c:fuse_update_get_attr asks `err == -ENOSYS`
-6.18- fs/fuse/dir.c:fuse_update_get_attr asks `fc->no_statx`
+6.18- fs/fuse/dir.c:fuse_update_get_attr asks `!fc->no_statx && (request_mask & ~STATX_BASIC_STATS)`, which is `!fc->no_statx && (request_mask & ~2047U)` | both goes on, and `inode` may be bad, and what fuse_args.end calls may refuse too
+6.18- fs/fuse/dir.c:fuse_update_get_attr asks `err == -ENOSYS` | both goes on, and `inode` may be bad, and what fuse_args.end calls may refuse too
+6.18- fs/fuse/dir.c:fuse_update_get_attr asks `fc->no_statx` | both goes on, and `inode` may be bad, and what fuse_args.end calls may refuse too
 6.18- fs/fuse/dir.c:fuse_update_get_attr asks `time_before64(fi->i_time, get_jiffies_64())`
 6.18- fs/fuse/dir.c:get_create_ext asks `!err && ext.size`
 6.18- fs/fuse/dir.c:get_create_ext asks `!err && fc->create_supp_group`
@@ -256,9 +260,9 @@ releases 7.4
 6.18- fs/fuse/dir.c:iattr_to_fattr asks `(ivalid & ATTR_CTIME) && trust_local_cmtime`, which is `(ivalid & (1 << 6)) && trust_local_cmtime`
 7.4- fs/fuse/ext_map.c:fuse_ext_map_destroy asks `i < fb->nr_extents`
 7.4- fs/fuse/ext_map.c:fuse_ext_map_finish asks `ext[0].start == 0`
-7.4- fs/fuse/ext_map.c:fuse_ext_map_finish asks `ext[i].start != ext[i - 1].end || ext[i].end - ext[i].start != len`
+7.4- fs/fuse/ext_map.c:fuse_ext_map_finish asks `ext[i].start != ext[i - 1].end || ext[i].end - ext[i].start != len` | both returns -EINVAL or -EIO or 0
 7.4- fs/fuse/ext_map.c:fuse_ext_map_finish asks `i < n`
-7.4- fs/fuse/ext_map.c:fuse_ext_map_finish asks `uniform`
+7.4- fs/fuse/ext_map.c:fuse_ext_map_finish asks `uniform` | both returns 0
 7.4- fs/fuse/ext_map.c:fuse_ext_map_iomap_begin asks `WARN_ON(fie->backing->type != FUSE_BACKING_DAXDEV)`
 7.4- fs/fuse/ext_map.c:fuse_ext_map_is_dax asks `WARN_ON(fb->type != FUSE_BACKING_EXTMAP || !fb->nr_extents)`
 7.4- fs/fuse/ext_map.c:fuse_ext_map_populate asks `i < arg->num_extents`
@@ -274,9 +278,9 @@ releases 7.4
 6.18.63-6.18.71,7.3.4- fs/fuse/file.c:__fuse_copy_file_range asks `fc->no_copy_file_range_64`
 6.18-6.18.62,6.19-7.3.3 fs/fuse/file.c:__fuse_copy_file_range asks `fc->no_copy_file_range_64`, 2 times
 6.18- fs/fuse/file.c:__fuse_copy_file_range asks `is_unstable`, 2 times
-7.3.10- fs/fuse/file.c:__fuse_direct_IO asks `(iov_iter_rw(iter) == WRITE) && async && !inode->i_sb->s_dio_done_wq`, which is `(iov_iter_rw(iter) == 1) && async && !inode->i_sb->s_dio_done_wq`
-6.18.69-6.18.71,7.3.10- fs/fuse/file.c:__fuse_direct_IO asks `io->async && !io->write && offset + count > i_size`
-6.18.69-6.18.71,7.3.10- fs/fuse/file.c:__fuse_direct_IO asks `io->async && io->blocking`
+7.3.10- fs/fuse/file.c:__fuse_direct_IO asks `(iov_iter_rw(iter) == WRITE) && async && !inode->i_sb->s_dio_done_wq`, which is `(iov_iter_rw(iter) == 1) && async && !inode->i_sb->s_dio_done_wq` | both goes on, and an inode of fuse_do_setattr's may be bad, and what fuse_args.end calls may refuse too
+6.18.69-6.18.71,7.3.10- fs/fuse/file.c:__fuse_direct_IO asks `io->async && !io->write && offset + count > i_size` | both goes on, and an inode of fuse_do_setattr's may be bad, and what fuse_args.end calls may refuse too
+6.18.69-6.18.71,7.3.10- fs/fuse/file.c:__fuse_direct_IO asks `io->async && io->blocking` | both goes on, and an inode of fuse_do_setattr's may be bad, and what fuse_args.end calls may refuse too
 6.18.69-6.18.71 fs/fuse/file.c:__fuse_direct_IO asks `ret < 0`
 7.3.10- fs/fuse/file.c:__fuse_direct_IO asks `ret < 0`, 2 times
 6.18- fs/fuse/file.c:fuse_aio_complete asks `err`
@@ -290,16 +294,16 @@ releases 7.4
 6.18- fs/fuse/file.c:fuse_bmap asks `err == -ENOSYS`
 6.18- fs/fuse/file.c:fuse_bmap asks `err`
 6.18- fs/fuse/file.c:fuse_cache_read_iter asks `err`
-6.18- fs/fuse/file.c:fuse_cache_write_iter asks `!fc->handle_killpriv_v2 || !setattr_should_drop_suidgid(idmap, file_inode(file))`
-6.18- fs/fuse/file.c:fuse_cache_write_iter asks `err <= 0`
+6.18- fs/fuse/file.c:fuse_cache_write_iter asks `!fc->handle_killpriv_v2 || !setattr_should_drop_suidgid(idmap, file_inode(file))` | both goes on, and `mapping->host` may be bad, and what fuse_args.end calls may refuse too
+6.18- fs/fuse/file.c:fuse_cache_write_iter asks `err <= 0` | both goes on, and `mapping->host` may be bad, and what fuse_args.end calls may refuse too
 6.18- fs/fuse/file.c:fuse_cache_write_iter asks `err`, 2 times
-6.18- fs/fuse/file.c:fuse_cache_write_iter asks `written < 0 || !iov_iter_count(from)`
-6.18- fs/fuse/file.c:fuse_cache_write_iter asks `written > 0`
+6.18- fs/fuse/file.c:fuse_cache_write_iter asks `written < 0 || !iov_iter_count(from)` | both goes on, and `mapping->host` may be bad, and what fuse_args.end calls may refuse too
+6.18- fs/fuse/file.c:fuse_cache_write_iter asks `written > 0` | both goes on, and `mapping->host` may be bad, and what fuse_args.end calls may refuse too
 6.18- fs/fuse/file.c:fuse_cache_write_iter asks `written`
 6.18- fs/fuse/file.c:fuse_copy_file_range asks `ret == -EOPNOTSUPP || ret == -EXDEV`
-7.2-7.3.9 fs/fuse/file.c:fuse_direct_IO asks `(iov_iter_rw(iter) == WRITE) && async && !inode->i_sb->s_dio_done_wq`, which is `(iov_iter_rw(iter) == 1) && async && !inode->i_sb->s_dio_done_wq`
-6.18-6.18.68,6.19-7.3.9 fs/fuse/file.c:fuse_direct_IO asks `io->async && !io->write && offset + count > i_size`
-6.18-6.18.68,6.19-7.3.9 fs/fuse/file.c:fuse_direct_IO asks `io->async && io->blocking`
+7.2-7.3.9 fs/fuse/file.c:fuse_direct_IO asks `(iov_iter_rw(iter) == WRITE) && async && !inode->i_sb->s_dio_done_wq`, which is `(iov_iter_rw(iter) == 1) && async && !inode->i_sb->s_dio_done_wq` | both goes on, and an inode of fuse_do_setattr's may be bad, and what fuse_args.end calls may refuse too
+6.18-6.18.68,6.19-7.3.9 fs/fuse/file.c:fuse_direct_IO asks `io->async && !io->write && offset + count > i_size` | both goes on, and an inode of fuse_do_setattr's may be bad, and what fuse_args.end calls may refuse too
+6.18-6.18.68,6.19-7.3.9 fs/fuse/file.c:fuse_direct_IO asks `io->async && io->blocking` | both goes on, and an inode of fuse_do_setattr's may be bad, and what fuse_args.end calls may refuse too
 6.18-6.18.68,6.19-7.1.13 fs/fuse/file.c:fuse_direct_IO asks `ret < 0`
 7.2-7.3.9 fs/fuse/file.c:fuse_direct_IO asks `ret < 0`, 2 times
 6.18-7.3.11 fs/fuse/file.c:fuse_direct_io asks `!cuse && filemap_range_has_writeback(mapping, pos, (pos + count - 1))`
@@ -316,7 +320,7 @@ releases 7.4
 6.18.3-7.1.13 fs/fuse/file.c:fuse_direct_io asks `res > 0 && write && fopen_direct_io`
 6.18-7.3.11 fs/fuse/file.c:fuse_direct_io asks `res > 0`, 2 times
 6.18-7.3.11 fs/fuse/file.c:fuse_direct_io asks `res`, 2 times
-7.2- fs/fuse/file.c:fuse_direct_write_iter asks `res > 0 && mapping->nrpages`
+7.2- fs/fuse/file.c:fuse_direct_write_iter asks `res > 0 && mapping->nrpages` | both goes on, and an inode of fuse_do_setattr's may be bad, and what fuse_args.end calls may refuse too
 7.4- fs/fuse/file.c:fuse_do_direct_io asks `!cuse && filemap_range_has_writeback(mapping, pos, (pos + count - 1))`
 7.4- fs/fuse/file.c:fuse_do_direct_io asks `!io->async || nres < 0`
 7.4- fs/fuse/file.c:fuse_do_direct_io asks `WARN_ON(nres > nbytes)`
@@ -332,8 +336,8 @@ releases 7.4
 6.18-7.3.3 fs/fuse/file.c:fuse_do_readfolio asks `pos + (desc.length - 1) == LLONG_MAX`, which is `pos + (desc.length - 1) == ((long long)(~0ULL >> 1))`
 7.4- fs/fuse/file.c:fuse_do_readfolio asks `pos + (len - 1) == LLONG_MAX`, which is `pos + (len - 1) == ((long long)(~0ULL >> 1))`
 6.18- fs/fuse/file.c:fuse_do_readfolio asks `res < 0`
-6.18-7.3.3 fs/fuse/file.c:fuse_do_readfolio asks `res < desc.length`
-7.3.4- fs/fuse/file.c:fuse_do_readfolio asks `res < len`
+6.18-7.3.3 fs/fuse/file.c:fuse_do_readfolio asks `res < desc.length` | both returns 0, and what fuse_args.end calls may refuse too
+7.3.4- fs/fuse/file.c:fuse_do_readfolio asks `res < len` | both returns 0, and what fuse_args.end calls may refuse too
 6.18- fs/fuse/file.c:fuse_file_alloc asks `release`
 7.4- fs/fuse/file.c:fuse_file_fadvise asks `fuse_is_passthrough(ff)`
 6.18- fs/fuse/file.c:fuse_file_fallocate asks `err`, 5 times
@@ -364,9 +368,9 @@ releases 7.4
 6.18- fs/fuse/file.c:fuse_fill_write_pages asks `tmp == folio_size(folio)`
 6.18-7.1.13 fs/fuse/file.c:fuse_find_polled_node asks `kh < ff->kh`
 6.18-7.1.13 fs/fuse/file.c:fuse_find_polled_node asks `kh > ff->kh`
-6.18- fs/fuse/file.c:fuse_finish_open asks `(file->f_mode & FMODE_WRITE) && fc->writeback_cache`, which is `(file->f_mode & ((fmode_t)(1 << 1))) && fc->writeback_cache`
-6.18- fs/fuse/file.c:fuse_finish_open asks `ff->open_flags & FOPEN_NONSEEKABLE`, which is `ff->open_flags & (1 << 2)`
-6.18- fs/fuse/file.c:fuse_finish_open asks `ff->open_flags & FOPEN_STREAM`, which is `ff->open_flags & (1 << 4)`
+6.18- fs/fuse/file.c:fuse_finish_open asks `(file->f_mode & FMODE_WRITE) && fc->writeback_cache`, which is `(file->f_mode & ((fmode_t)(1 << 1))) && fc->writeback_cache` | both returns 0
+6.18- fs/fuse/file.c:fuse_finish_open asks `ff->open_flags & FOPEN_NONSEEKABLE`, which is `ff->open_flags & (1 << 2)` | both returns 0
+6.18- fs/fuse/file.c:fuse_finish_open asks `ff->open_flags & FOPEN_STREAM`, which is `ff->open_flags & (1 << 4)` | both returns 0
 6.18- fs/fuse/file.c:fuse_flush asks `!err && fm->fc->writeback_cache`
 6.18- fs/fuse/file.c:fuse_flush asks `err`, 2 times
 6.18- fs/fuse/file.c:fuse_flush_writepages asks `fi->writectr >= 0 && !list_empty(&fi->queued_writes)`
@@ -393,7 +397,7 @@ releases 7.4
 6.18.39-6.18.71,7.1.4- fs/fuse/file.c:fuse_iomap_writeback_submit asks `WARN_ON(!data->wpa->ia.ap.num_folios)`
 6.18- fs/fuse/file.c:fuse_lseek asks `!err`
 6.18- fs/fuse/file.c:fuse_lseek asks `err`
-6.18- fs/fuse/file.c:fuse_lseek asks `fm->fc->no_lseek`
+6.18- fs/fuse/file.c:fuse_lseek asks `fm->fc->no_lseek` | both goes on, and `inode` may be bad, and what fuse_args.end calls may refuse too
 7.4- fs/fuse/file.c:fuse_open asks `!(ff->open_flags & FOPEN_KEEP_CACHE) && !IS_DAX(inode)`, which is `!(ff->open_flags & (1 << 1)) && !((inode)->i_flags & 0)`
 6.18-7.3.11 fs/fuse/file.c:fuse_open asks `!(ff->open_flags & FOPEN_KEEP_CACHE)`, which is `!(ff->open_flags & (1 << 1))`
 6.18- fs/fuse/file.c:fuse_open asks `(file->f_flags & O_TRUNC) && fc->atomic_o_trunc`
@@ -427,7 +431,7 @@ releases 7.4
 6.18-6.18.71 fs/fuse/file.c:fuse_readpages_end asks `!err`
 6.18.39-6.18.71,7.1.4- fs/fuse/file.c:fuse_readpages_end asks `WARN_ON_ONCE(!ap->num_folios)`
 6.18.39-6.18.71,7.1.4- fs/fuse/file.c:fuse_readpages_end asks `i < ap->num_folios`
-6.18- fs/fuse/file.c:fuse_release asks `fc->writeback_cache`
+6.18- fs/fuse/file.c:fuse_release asks `fc->writeback_cache` | both returns 0, and what fuse_args.end calls may refuse too
 6.18.39-6.18.71,7.1.4- fs/fuse/file.c:fuse_release_user_pages asks `i < ap->num_folios`
 6.18- fs/fuse/file.c:fuse_release_user_pages asks `nres > 0 && ap->args.invalidate_vmap`
 6.18- fs/fuse/file.c:fuse_send_open asks `!fm->fc->atomic_o_trunc`
@@ -483,13 +487,13 @@ releases 7.4
 6.18- fs/fuse/inode.c:fuse_evict_inode asks `S_ISREG(inode->i_mode) && !fuse_is_bad(inode)`, which is `(((inode->i_mode) & 61440) == 32768) && !fuse_is_bad(inode)`
 6.18- fs/fuse/inode.c:fuse_evict_inode asks `WARN_ON(fi->iocachectr != 0)`
 6.18- fs/fuse/inode.c:fuse_evict_inode asks `fi->nlookup`
-6.18- fs/fuse/inode.c:fuse_get_dentry asks `!IS_ERR(entry) && get_node_id(inode) != FUSE_ROOT_ID`, which is `!IS_ERR(entry) && get_node_id(inode) != 1`
-6.18- fs/fuse/inode.c:fuse_get_parent asks `!IS_ERR(parent) && get_node_id(inode) != FUSE_ROOT_ID`, which is `!IS_ERR(parent) && get_node_id(inode) != 1`
+6.18- fs/fuse/inode.c:fuse_get_dentry asks `!IS_ERR(entry) && get_node_id(inode) != FUSE_ROOT_ID`, which is `!IS_ERR(entry) && get_node_id(inode) != 1` | both goes on, and an inode of fuse_iget's may be bad, and what fuse_args.end calls may refuse too
+6.18- fs/fuse/inode.c:fuse_get_parent asks `!IS_ERR(parent) && get_node_id(inode) != FUSE_ROOT_ID`, which is `!IS_ERR(parent) && get_node_id(inode) != 1` | both goes on, and an inode of fuse_iget's may be bad, and what fuse_args.end calls may refuse too
 6.18- fs/fuse/inode.c:fuse_get_parent asks `err`
-7.3.11- fs/fuse/inode.c:fuse_get_root_inode asks `inode`
-6.18- fs/fuse/inode.c:fuse_iget asks `!fc->writeback_cache || !S_ISREG(attr->mode)`, which is `!fc->writeback_cache || !(((attr->mode) & 61440) == 32768)`
-7.4- fs/fuse/inode.c:fuse_iget asks `fc->auto_submounts && (attr->flags & FUSE_ATTR_SUBMOUNT) && S_ISDIR(attr->mode)`, which is `fc->auto_submounts && (attr->flags & (1 << 0)) && (((attr->mode) & 61440) == 16384)`
-6.18- fs/fuse/inode.c:fuse_iget asks `inode != d_inode(sb->s_root)`
+7.3.11- fs/fuse/inode.c:fuse_get_root_inode asks `inode` | both goes on, and an inode of fuse_iget's may be bad
+6.18- fs/fuse/inode.c:fuse_iget asks `!fc->writeback_cache || !S_ISREG(attr->mode)`, which is `!fc->writeback_cache || !(((attr->mode) & 61440) == 32768)` | both goes on, and `inode` may be bad
+7.4- fs/fuse/inode.c:fuse_iget asks `fc->auto_submounts && (attr->flags & FUSE_ATTR_SUBMOUNT) && S_ISDIR(attr->mode)`, which is `fc->auto_submounts && (attr->flags & (1 << 0)) && (((attr->mode) & 61440) == 16384)` | both goes on, and `inode` may be bad
+6.18- fs/fuse/inode.c:fuse_iget asks `inode != d_inode(sb->s_root)` | both goes on, and `inode` is bad
 6.18- fs/fuse/inode.c:fuse_ilookup asks `inode`
 6.18- fs/fuse/inode.c:fuse_init_inode asks `!fc->posix_acl`
 7.4- fs/fuse/inode.c:fuse_init_inode asks `IS_ENABLED(CONFIG_FS_DAX) && !fc->is_virtiofs && (attr->flags & FUSE_ATTR_DAX)`, which is `0 && !fc->is_virtiofs && (attr->flags & (1 << 1))`
@@ -497,13 +501,13 @@ releases 7.4
 6.18- fs/fuse/inode.c:fuse_init_inode asks `S_ISDIR(inode->i_mode)`, which is `(((inode->i_mode) & 61440) == 16384)`
 6.18- fs/fuse/inode.c:fuse_init_inode asks `S_ISLNK(inode->i_mode)`, which is `(((inode->i_mode) & 61440) == 40960)`
 6.18- fs/fuse/inode.c:fuse_init_inode asks `S_ISREG(inode->i_mode)`, which is `(((inode->i_mode) & 61440) == 32768)`
-6.18- fs/fuse/inode.c:fuse_reverse_inval_inode asks `len <= 0`
-7.4- fs/fuse/inode.c:fuse_reverse_inval_inode asks `offset >= 0 && !FUSE_IS_EXTMAP_DAX(inode)`
-6.18-7.3.11 fs/fuse/inode.c:fuse_reverse_inval_inode asks `offset >= 0`
+6.18- fs/fuse/inode.c:fuse_reverse_inval_inode asks `len <= 0` | both returns 0
+7.4- fs/fuse/inode.c:fuse_reverse_inval_inode asks `offset >= 0 && !FUSE_IS_EXTMAP_DAX(inode)` | both returns 0
+6.18-7.3.11 fs/fuse/inode.c:fuse_reverse_inval_inode asks `offset >= 0` | both returns 0
 6.18- fs/fuse/inode.c:fuse_send_destroy asks `fm->fc->conn_init`
 6.18- fs/fuse/inode.c:fuse_send_init asks `!err`
-6.18- fs/fuse/inode.c:fuse_send_init asks `err > 0`
-6.18- fs/fuse/inode.c:fuse_show_options asks `fc->default_permissions`
+6.18- fs/fuse/inode.c:fuse_send_init asks `err > 0` | both returns -ENOTCONN or 0, and the connection may have an error, and what fuse_args.end calls may refuse too
+6.18- fs/fuse/inode.c:fuse_show_options asks `fc->default_permissions` | both returns 0
 6.18- fs/fuse/inode.c:fuse_statfs asks `!err`
 6.18- fs/fuse/inode.c:fuse_try_prune_one_inode asks `!inode`
 6.18-7.1.13 fs/fuse/inode.c:init_server_timeout asks `!timeout && !fuse_max_req_timeout && !fuse_default_req_timeout`
@@ -517,47 +521,47 @@ releases 7.4
 6.18- fs/fuse/inode.c:process_init_limits asks `arg->congestion_threshold`
 6.18- fs/fuse/inode.c:process_init_limits asks `arg->max_background`
 6.18- fs/fuse/inode.c:process_init_limits asks `arg->minor < 13`
-6.18- fs/fuse/inode.c:process_init_reply asks `!(flags & FUSE_FLOCK_LOCKS)`, which is `!(flags & (1 << 10))`
-6.18- fs/fuse/inode.c:process_init_reply asks `!(flags & FUSE_POSIX_LOCKS)`, which is `!(flags & (1 << 1))`, 2 times
-6.18- fs/fuse/inode.c:process_init_reply asks `(flags & FUSE_POSIX_ACL)`, which is `(flags & (1 << 20))`
-7.4- fs/fuse/inode.c:process_init_reply asks `IS_ENABLED(CONFIG_FUSE_PASSTHROUGH) && !fm->fc->is_virtiofs && (flags & (FUSE_PASSTHROUGH | FUSE_PASSTHROUGH_V2)) && arg->max_stack_depth > 0 && arg->max_stack_depth <= FILESYSTEM_MAX_STACK_DEPTH && !(flags & FUSE_WRITEBACK_CACHE)`, which is `1 && !fm->fc->is_virtiofs && (flags & ((1ULL << 37) | (1ULL << 45))) && arg->max_stack_depth > 0 && arg->max_stack_depth <= 2 && !(flags & (1 << 16))`
-6.18-7.3.11 fs/fuse/inode.c:process_init_reply asks `IS_ENABLED(CONFIG_FUSE_PASSTHROUGH) && (flags & FUSE_PASSTHROUGH) && arg->max_stack_depth > 0 && arg->max_stack_depth <= FILESYSTEM_MAX_STACK_DEPTH && !(flags & FUSE_WRITEBACK_CACHE)`, which is `1 && (flags & (1ULL << 37)) && arg->max_stack_depth > 0 && arg->max_stack_depth <= 2 && !(flags & (1 << 16))`
-6.18- fs/fuse/inode.c:process_init_reply asks `arg->minor < 5`
-6.18- fs/fuse/inode.c:process_init_reply asks `arg->minor >= 17`
-6.18- fs/fuse/inode.c:process_init_reply asks `arg->minor >= 9`
-6.18- fs/fuse/inode.c:process_init_reply asks `arg->time_gran && arg->time_gran <= 1000000000`
-6.18- fs/fuse/inode.c:process_init_reply asks `fc->max_pages > 1`
-6.18- fs/fuse/inode.c:process_init_reply asks `flags & FUSE_ABORT_ERROR`, which is `flags & (1 << 21)`
-6.18- fs/fuse/inode.c:process_init_reply asks `flags & FUSE_ASYNC_DIO`, which is `flags & (1 << 15)`
-6.18- fs/fuse/inode.c:process_init_reply asks `flags & FUSE_ASYNC_READ`, which is `flags & (1 << 0)`
-6.18- fs/fuse/inode.c:process_init_reply asks `flags & FUSE_ATOMIC_O_TRUNC`, which is `flags & (1 << 3)`
-6.18- fs/fuse/inode.c:process_init_reply asks `flags & FUSE_AUTO_INVAL_DATA`, which is `flags & (1 << 12)`
-6.18- fs/fuse/inode.c:process_init_reply asks `flags & FUSE_BIG_WRITES`, which is `flags & (1 << 5)`
-6.18- fs/fuse/inode.c:process_init_reply asks `flags & FUSE_CACHE_SYMLINKS`, which is `flags & (1 << 23)`
-6.18- fs/fuse/inode.c:process_init_reply asks `flags & FUSE_CREATE_SUPP_GROUP`, which is `flags & (1ULL << 34)`
-6.18- fs/fuse/inode.c:process_init_reply asks `flags & FUSE_DIRECT_IO_ALLOW_MMAP`, which is `flags & (1ULL << 36)`
-6.18- fs/fuse/inode.c:process_init_reply asks `flags & FUSE_DONT_MASK`, which is `flags & (1 << 6)`
-6.18- fs/fuse/inode.c:process_init_reply asks `flags & FUSE_DO_READDIRPLUS`, which is `flags & (1 << 13)`
-6.18- fs/fuse/inode.c:process_init_reply asks `flags & FUSE_EXPLICIT_INVAL_DATA`, which is `flags & (1 << 25)`
-6.18- fs/fuse/inode.c:process_init_reply asks `flags & FUSE_EXPORT_SUPPORT`, which is `flags & (1 << 4)`
-6.18- fs/fuse/inode.c:process_init_reply asks `flags & FUSE_HANDLE_KILLPRIV_V2`, which is `flags & (1 << 28)`
-6.18- fs/fuse/inode.c:process_init_reply asks `flags & FUSE_HANDLE_KILLPRIV`, which is `flags & (1 << 19)`
+6.18- fs/fuse/inode.c:process_init_reply asks `!(flags & FUSE_FLOCK_LOCKS)`, which is `!(flags & (1 << 10))` | both goes on, and the connection may have an error
+6.18- fs/fuse/inode.c:process_init_reply asks `!(flags & FUSE_POSIX_LOCKS)`, which is `!(flags & (1 << 1))`, 2 times | both goes on, and the connection may have an error
+6.18- fs/fuse/inode.c:process_init_reply asks `(flags & FUSE_POSIX_ACL)`, which is `(flags & (1 << 20))` | both goes on, and the connection may have an error
+7.4- fs/fuse/inode.c:process_init_reply asks `IS_ENABLED(CONFIG_FUSE_PASSTHROUGH) && !fm->fc->is_virtiofs && (flags & (FUSE_PASSTHROUGH | FUSE_PASSTHROUGH_V2)) && arg->max_stack_depth > 0 && arg->max_stack_depth <= FILESYSTEM_MAX_STACK_DEPTH && !(flags & FUSE_WRITEBACK_CACHE)`, which is `1 && !fm->fc->is_virtiofs && (flags & ((1ULL << 37) | (1ULL << 45))) && arg->max_stack_depth > 0 && arg->max_stack_depth <= 2 && !(flags & (1 << 16))` | both goes on, and the connection may have an error
+6.18-7.3.11 fs/fuse/inode.c:process_init_reply asks `IS_ENABLED(CONFIG_FUSE_PASSTHROUGH) && (flags & FUSE_PASSTHROUGH) && arg->max_stack_depth > 0 && arg->max_stack_depth <= FILESYSTEM_MAX_STACK_DEPTH && !(flags & FUSE_WRITEBACK_CACHE)`, which is `1 && (flags & (1ULL << 37)) && arg->max_stack_depth > 0 && arg->max_stack_depth <= 2 && !(flags & (1 << 16))` | both goes on, and the connection may have an error
+6.18- fs/fuse/inode.c:process_init_reply asks `arg->minor < 5` | both goes on, and the connection may have an error
+6.18- fs/fuse/inode.c:process_init_reply asks `arg->minor >= 17` | both goes on, and the connection may have an error
+6.18- fs/fuse/inode.c:process_init_reply asks `arg->minor >= 9` | both goes on, and the connection may have an error
+6.18- fs/fuse/inode.c:process_init_reply asks `arg->time_gran && arg->time_gran <= 1000000000` | both goes on, and the connection may have an error
+6.18- fs/fuse/inode.c:process_init_reply asks `fc->max_pages > 1` | both goes on, and the connection may have an error
+6.18- fs/fuse/inode.c:process_init_reply asks `flags & FUSE_ABORT_ERROR`, which is `flags & (1 << 21)` | both goes on, and the connection may have an error
+6.18- fs/fuse/inode.c:process_init_reply asks `flags & FUSE_ASYNC_DIO`, which is `flags & (1 << 15)` | both goes on, and the connection may have an error
+6.18- fs/fuse/inode.c:process_init_reply asks `flags & FUSE_ASYNC_READ`, which is `flags & (1 << 0)` | both goes on, and the connection may have an error
+6.18- fs/fuse/inode.c:process_init_reply asks `flags & FUSE_ATOMIC_O_TRUNC`, which is `flags & (1 << 3)` | both goes on, and the connection may have an error
+6.18- fs/fuse/inode.c:process_init_reply asks `flags & FUSE_AUTO_INVAL_DATA`, which is `flags & (1 << 12)` | both goes on, and the connection may have an error
+6.18- fs/fuse/inode.c:process_init_reply asks `flags & FUSE_BIG_WRITES`, which is `flags & (1 << 5)` | both goes on, and the connection may have an error
+6.18- fs/fuse/inode.c:process_init_reply asks `flags & FUSE_CACHE_SYMLINKS`, which is `flags & (1 << 23)` | both goes on, and the connection may have an error
+6.18- fs/fuse/inode.c:process_init_reply asks `flags & FUSE_CREATE_SUPP_GROUP`, which is `flags & (1ULL << 34)` | both goes on, and the connection may have an error
+6.18- fs/fuse/inode.c:process_init_reply asks `flags & FUSE_DIRECT_IO_ALLOW_MMAP`, which is `flags & (1ULL << 36)` | both goes on, and the connection may have an error
+6.18- fs/fuse/inode.c:process_init_reply asks `flags & FUSE_DONT_MASK`, which is `flags & (1 << 6)` | both goes on, and the connection may have an error
+6.18- fs/fuse/inode.c:process_init_reply asks `flags & FUSE_DO_READDIRPLUS`, which is `flags & (1 << 13)` | both goes on, and the connection may have an error
+6.18- fs/fuse/inode.c:process_init_reply asks `flags & FUSE_EXPLICIT_INVAL_DATA`, which is `flags & (1 << 25)` | both goes on, and the connection may have an error
+6.18- fs/fuse/inode.c:process_init_reply asks `flags & FUSE_EXPORT_SUPPORT`, which is `flags & (1 << 4)` | both goes on, and the connection may have an error
+6.18- fs/fuse/inode.c:process_init_reply asks `flags & FUSE_HANDLE_KILLPRIV_V2`, which is `flags & (1 << 28)` | both goes on, and the connection may have an error
+6.18- fs/fuse/inode.c:process_init_reply asks `flags & FUSE_HANDLE_KILLPRIV`, which is `flags & (1 << 19)` | both goes on, and the connection may have an error
 6.18-7.3.11 fs/fuse/inode.c:process_init_reply asks `flags & FUSE_HAS_INODE_DAX`, which is `flags & (1ULL << 33)`
-6.18- fs/fuse/inode.c:process_init_reply asks `flags & FUSE_INIT_EXT`, which is `flags & (1 << 30)`
+6.18- fs/fuse/inode.c:process_init_reply asks `flags & FUSE_INIT_EXT`, which is `flags & (1 << 30)` | both goes on, and the connection may have an error
 6.18-7.3.11 fs/fuse/inode.c:process_init_reply asks `flags & FUSE_MAP_ALIGNMENT && !fuse_dax_check_alignment(fc, arg->map_alignment)`, which is `flags & (1 << 26) && !fuse_dax_check_alignment(fc, arg->map_alignment)`
 7.4- fs/fuse/inode.c:process_init_reply asks `flags & FUSE_MAP_ALIGNMENT && !fuse_vdax_check_alignment(fc, arg->map_alignment)`, which is `flags & (1 << 26) && !fuse_vdax_check_alignment(fc, arg->map_alignment)`
-6.18- fs/fuse/inode.c:process_init_reply asks `flags & FUSE_MAX_PAGES`, which is `flags & (1 << 22)`
-6.18- fs/fuse/inode.c:process_init_reply asks `flags & FUSE_NO_EXPORT_SUPPORT`, which is `flags & (1ULL << 38)`
-6.18- fs/fuse/inode.c:process_init_reply asks `flags & FUSE_OVER_IO_URING && fuse_uring_enabled()`, which is `flags & (1ULL << 41) && fuse_uring_enabled()`
-6.18- fs/fuse/inode.c:process_init_reply asks `flags & FUSE_PARALLEL_DIROPS`, which is `flags & (1 << 18)`
-7.4- fs/fuse/inode.c:process_init_reply asks `flags & FUSE_PASSTHROUGH_V2`, which is `flags & (1ULL << 45)`
-6.18- fs/fuse/inode.c:process_init_reply asks `flags & FUSE_READDIRPLUS_AUTO`, which is `flags & (1 << 14)`
-6.18- fs/fuse/inode.c:process_init_reply asks `flags & FUSE_REQUEST_TIMEOUT`, which is `flags & (1ULL << 42)`
-6.18- fs/fuse/inode.c:process_init_reply asks `flags & FUSE_SECURITY_CTX`, which is `flags & (1ULL << 32)`
-6.18- fs/fuse/inode.c:process_init_reply asks `flags & FUSE_SETXATTR_EXT`, which is `flags & (1 << 29)`
-6.18- fs/fuse/inode.c:process_init_reply asks `flags & FUSE_WRITEBACK_CACHE`, which is `flags & (1 << 16)`
+6.18- fs/fuse/inode.c:process_init_reply asks `flags & FUSE_MAX_PAGES`, which is `flags & (1 << 22)` | both goes on, and the connection may have an error
+6.18- fs/fuse/inode.c:process_init_reply asks `flags & FUSE_NO_EXPORT_SUPPORT`, which is `flags & (1ULL << 38)` | both goes on, and the connection may have an error
+6.18- fs/fuse/inode.c:process_init_reply asks `flags & FUSE_OVER_IO_URING && fuse_uring_enabled()`, which is `flags & (1ULL << 41) && fuse_uring_enabled()` | both goes on, and the connection may have an error
+6.18- fs/fuse/inode.c:process_init_reply asks `flags & FUSE_PARALLEL_DIROPS`, which is `flags & (1 << 18)` | both goes on, and the connection may have an error
+7.4- fs/fuse/inode.c:process_init_reply asks `flags & FUSE_PASSTHROUGH_V2`, which is `flags & (1ULL << 45)` | both goes on, and the connection may have an error
+6.18- fs/fuse/inode.c:process_init_reply asks `flags & FUSE_READDIRPLUS_AUTO`, which is `flags & (1 << 14)` | both goes on, and the connection may have an error
+6.18- fs/fuse/inode.c:process_init_reply asks `flags & FUSE_REQUEST_TIMEOUT`, which is `flags & (1ULL << 42)` | both goes on, and the connection may have an error
+6.18- fs/fuse/inode.c:process_init_reply asks `flags & FUSE_SECURITY_CTX`, which is `flags & (1ULL << 32)` | both goes on, and the connection may have an error
+6.18- fs/fuse/inode.c:process_init_reply asks `flags & FUSE_SETXATTR_EXT`, which is `flags & (1 << 29)` | both goes on, and the connection may have an error
+6.18- fs/fuse/inode.c:process_init_reply asks `flags & FUSE_WRITEBACK_CACHE`, which is `flags & (1 << 16)` | both goes on, and the connection may have an error
 7.4- fs/fuse/inode.c:process_init_reply asks `fuse_conn_vdax(fc) && (flags & FUSE_HAS_INODE_DAX)`, which is `fuse_conn_vdax(fc) && (flags & (1ULL << 33))`
-7.4- fs/fuse/inode.c:process_init_reply asks `fuse_syncfs_enable(fc, flags)`
+7.4- fs/fuse/inode.c:process_init_reply asks `fuse_syncfs_enable(fc, flags)` | both goes on, and the connection may have an error
 6.18- fs/fuse/inode.c:process_init_reply asks `max_t(unsigned, 4096, fc->max_write)`
 6.18- fs/fuse/inode.c:process_init_reply asks `min(fm->sb->s_bdi->ra_pages, ra_pages)`
 6.18- fs/fuse/inode.c:process_init_reply asks `min_t(unsigned int, fc->max_pages_limit, max_t(unsigned int, arg->max_pages, 1))`
@@ -583,16 +587,20 @@ releases 7.4
 6.18- fs/fuse/ioctl.c:fuse_send_ioctl asks `ret >= 0 && outarg->result == -ENOSYS`
 6.18- fs/fuse/ioctl.c:fuse_verify_ioctl_iov asks `n < count`
 6.18- fs/fuse/iomode.c:fuse_file_cached_io_open asks `WARN_ON(ff->iomode == IOM_UNCACHED)`
-6.18- fs/fuse/iomode.c:fuse_file_cached_io_open asks `ff->iomode == IOM_NONE`
-6.18- fs/fuse/iomode.c:fuse_file_cached_io_open asks `fi->iocachectr == 0`
+6.18-7.3.9 fs/fuse/iomode.c:fuse_file_cached_io_open asks `ff->iomode == IOM_NONE` | both returns 0
+7.3.10- fs/fuse/iomode.c:fuse_file_cached_io_open asks `ff->iomode == IOM_NONE` | both returns 1
+6.18-7.3.9 fs/fuse/iomode.c:fuse_file_cached_io_open asks `fi->iocachectr == 0` | both returns 0
+7.3.10- fs/fuse/iomode.c:fuse_file_cached_io_open asks `fi->iocachectr == 0` | both returns 1
 6.18- fs/fuse/iomode.c:fuse_file_cached_io_open asks `fuse_is_io_cache_wait(fi)`
-6.18- fs/fuse/iomode.c:fuse_file_cached_io_open asks `wait_event(fi->direct_io_waitq, !fuse_is_io_cache_wait(fi))`, which is `!fuse_is_io_cache_wait(fi)`, 3 times
+6.18-7.3.9 fs/fuse/iomode.c:fuse_file_cached_io_open asks `wait_event(fi->direct_io_waitq, !fuse_is_io_cache_wait(fi))`, which is `!fuse_is_io_cache_wait(fi)`, 3 times | both returns -ETXTBSY or 0
+7.3.10- fs/fuse/iomode.c:fuse_file_cached_io_open asks `wait_event(fi->direct_io_waitq, !fuse_is_io_cache_wait(fi))`, which is `!fuse_is_io_cache_wait(fi)`, 3 times | both returns 0 or 1
 6.18- fs/fuse/iomode.c:fuse_file_cached_io_release asks `WARN_ON(ff->iomode != IOM_CACHED)`
 6.18- fs/fuse/iomode.c:fuse_file_cached_io_release asks `WARN_ON(fi->iocachectr <= 0)`
 6.18- fs/fuse/iomode.c:fuse_file_cached_io_release asks `fi->iocachectr == 0`
-6.18- fs/fuse/iomode.c:fuse_file_io_open asks `!(ff->open_flags & FOPEN_DIRECT_IO)`, which is `!(ff->open_flags & (1 << 0))`
+7.3.10- fs/fuse/iomode.c:fuse_file_io_open asks `!(ff->open_flags & FOPEN_DIRECT_IO)`, which is `!(ff->open_flags & (1 << 0))`
+6.18-7.3.9 fs/fuse/iomode.c:fuse_file_io_open asks `!(ff->open_flags & FOPEN_DIRECT_IO)`, which is `!(ff->open_flags & (1 << 0))` | both returns -EIO or 0
 7.4- fs/fuse/iomode.c:fuse_file_io_open asks `!(ff->open_flags & FOPEN_PASSTHROUGH)`, which is `!(ff->open_flags & (1 << 7))`
-6.18-7.3.9 fs/fuse/iomode.c:fuse_file_io_open asks `ff->open_flags & FOPEN_PASSTHROUGH`, which is `ff->open_flags & (1 << 7)`
+6.18-7.3.9 fs/fuse/iomode.c:fuse_file_io_open asks `ff->open_flags & FOPEN_PASSTHROUGH`, which is `ff->open_flags & (1 << 7)` | both returns -EIO or 0
 6.18- fs/fuse/iomode.c:fuse_file_io_release asks `ff->iomode`
 7.4- fs/fuse/iomode.c:fuse_file_passthrough_open asks `!fc->backing_id_64`
 6.18- fs/fuse/iomode.c:fuse_file_uncached_io_open asks `WARN_ON(ff->iomode != IOM_NONE)`
@@ -600,7 +608,7 @@ releases 7.4
 6.18- fs/fuse/iomode.c:fuse_inode_uncached_io_end asks `!fi->iocachectr`
 6.18- fs/fuse/iomode.c:fuse_inode_uncached_io_end asks `WARN_ON(fi->iocachectr >= 0)`
 6.18- fs/fuse/iomode.c:fuse_inode_uncached_io_start asks `WARN_ON_ONCE(oldfb != NULL)`
-6.18- fs/fuse/iomode.c:fuse_inode_uncached_io_start asks `fb && !oldfb`
+6.18- fs/fuse/iomode.c:fuse_inode_uncached_io_start asks `fb && !oldfb` | both returns 0
 7.4- fs/fuse/notify.c:fuse_notify_map asks `!ext`
 7.2- fs/fuse/notify.c:fuse_notify_prune asks `i < num`
 7.2- fs/fuse/notify.c:fuse_notify_prune asks `min(batch, outarg.count)`
@@ -618,7 +626,7 @@ releases 7.4
 7.2- fs/fuse/notify.c:fuse_retrieve asks `num && ap->num_folios < num_pages`
 7.2- fs/fuse/notify.c:fuse_retrieve asks `num > file_size - pos`
 7.2- fs/fuse/notify.c:fuse_retrieve asks `pos > file_size`
-7.4- fs/fuse/passthrough.c:fuse_passthrough_open asks `fb->type == FUSE_BACKING_EXTMAP`
+7.4- fs/fuse/passthrough.c:fuse_passthrough_open asks `fb->type == FUSE_BACKING_EXTMAP` | both returns -EIO or 0
 7.2- fs/fuse/poll.c:fuse_file_poll asks `!err`
 7.2- fs/fuse/poll.c:fuse_find_polled_node asks `kh < ff->kh`
 7.2- fs/fuse/poll.c:fuse_find_polled_node asks `kh > ff->kh`
@@ -630,11 +638,11 @@ releases 7.4
 6.18- fs/fuse/readdir.c:fuse_add_dirent_to_cache asks `offset + reclen > PAGE_SIZE`
 6.18- fs/fuse/readdir.c:fuse_add_dirent_to_cache asks `offset`
 6.18.25-6.18.71,7.0.2- fs/fuse/readdir.c:fuse_add_dirent_to_cache asks `reclen > PAGE_SIZE`
-6.18-7.3.11 fs/fuse/readdir.c:fuse_direntplus_link asks `!dentry`
-6.18-6.18.66,6.19-7.3.7 fs/fuse/readdir.c:fuse_direntplus_link asks `!inode`
-6.18- fs/fuse/readdir.c:fuse_direntplus_link asks `fc->readdirplus_auto`
-6.18- fs/fuse/readdir.c:fuse_direntplus_link asks `inode && get_node_id(inode) != o->nodeid`
-6.18- fs/fuse/readdir.c:fuse_direntplus_link asks `name.name[0] == '.'`
+6.18-7.3.11 fs/fuse/readdir.c:fuse_direntplus_link asks `!dentry` | both goes on, and `inode` may be bad, and an inode of fuse_iget's may be bad
+6.18-6.18.66,6.19-7.3.7 fs/fuse/readdir.c:fuse_direntplus_link asks `!inode` | both goes on, and `inode` may be bad, and an inode of fuse_iget's may be bad
+6.18- fs/fuse/readdir.c:fuse_direntplus_link asks `fc->readdirplus_auto` | both returns 0, and `inode` may be bad, and an inode of fuse_iget's may be bad
+6.18- fs/fuse/readdir.c:fuse_direntplus_link asks `inode && get_node_id(inode) != o->nodeid` | both goes on, and `inode` may be bad, and an inode of fuse_iget's may be bad
+6.18- fs/fuse/readdir.c:fuse_direntplus_link asks `name.name[0] == '.'` | both goes on, and `inode` may be bad, and an inode of fuse_iget's may be bad
 6.18- fs/fuse/readdir.c:fuse_emit asks `ff->open_flags & FOPEN_CACHE_DIR`, which is `ff->open_flags & (1 << 3)`
 6.18- fs/fuse/readdir.c:fuse_parse_cache asks `WARN_ON(dirent->namelen > FUSE_NAME_MAX)`
 6.18- fs/fuse/readdir.c:fuse_parse_cache asks `WARN_ON(memchr(dirent->name, '/', dirent->namelen) != NULL)`
@@ -645,19 +653,19 @@ releases 7.4
 6.18.69-6.18.71,7.3.10- fs/fuse/readdir.c:fuse_readdir_alloc_buf asks `nr_alloc < nr_min`
 6.18.39-6.18.71,7.1.4- fs/fuse/readdir.c:fuse_readdir_alloc_buf asks `nr_alloc < nr_pages`
 6.18- fs/fuse/readdir.c:fuse_readdir_cache_end asks `fi->rdc.pos != pos`
-6.18- fs/fuse/readdir.c:fuse_readdir_cached asks `!ctx->pos && !fi->rdc.size`
-7.4- fs/fuse/readdir.c:fuse_readdir_cached asks `!folio`
-6.18-7.3.11 fs/fuse/readdir.c:fuse_readdir_cached asks `!page`
+6.18- fs/fuse/readdir.c:fuse_readdir_cached asks `!ctx->pos && !fi->rdc.size` | both returns 1, and `inode` may be bad, and what fuse_args.end calls may refuse too
+7.4- fs/fuse/readdir.c:fuse_readdir_cached asks `!folio` | both returns -EIO or 0 or 1, and `inode` may be bad, and what fuse_args.end calls may refuse too
+6.18-7.3.11 fs/fuse/readdir.c:fuse_readdir_cached asks `!page` | both returns -EIO or 0 or 1, and `inode` may be bad, and what fuse_args.end calls may refuse too
 6.18- fs/fuse/readdir.c:fuse_readdir_cached asks `WARN_ON(fi->rdc.size < ff->readdir.cache_off)`
 6.18- fs/fuse/readdir.c:fuse_readdir_cached asks `err`
-6.18- fs/fuse/readdir.c:fuse_readdir_cached asks `ff->readdir.pos != ctx->pos`
-6.18- fs/fuse/readdir.c:fuse_readdir_cached asks `ff->readdir.pos == 0`
-6.18- fs/fuse/readdir.c:fuse_readdir_cached asks `ff->readdir.version != fi->rdc.version`, 2 times
-6.18- fs/fuse/readdir.c:fuse_readdir_cached asks `fi->rdc.version == ff->readdir.version`
-7.4- fs/fuse/readdir.c:fuse_readdir_cached asks `folio && !folio_test_uptodate(folio)`
-6.18- fs/fuse/readdir.c:fuse_readdir_cached asks `index == (fi->rdc.size >> PAGE_SHIFT)`
-7.2- fs/fuse/readdir.c:fuse_readdir_cached asks `inode_peek_iversion(inode) != fi->rdc.iversion || !timespec64_equal(&fi->rdc.mtime, &mtime) || fi->rdc.epoch != atomic_read(&fc->epoch)`
-6.18-7.3.11 fs/fuse/readdir.c:fuse_readdir_cached asks `page && !PageUptodate(page)`
+6.18- fs/fuse/readdir.c:fuse_readdir_cached asks `ff->readdir.pos != ctx->pos` | both goes on, and `inode` may be bad, and what fuse_args.end calls may refuse too
+6.18- fs/fuse/readdir.c:fuse_readdir_cached asks `ff->readdir.pos == 0` | both returns -EIO or 0 or 1, and `inode` may be bad, and what fuse_args.end calls may refuse too
+6.18- fs/fuse/readdir.c:fuse_readdir_cached asks `ff->readdir.version != fi->rdc.version`, 2 times | both returns -EIO or 0 or 1, and `inode` may be bad, and what fuse_args.end calls may refuse too
+6.18- fs/fuse/readdir.c:fuse_readdir_cached asks `fi->rdc.version == ff->readdir.version` | both returns -EIO or 0 or 1, and `inode` may be bad, and what fuse_args.end calls may refuse too
+7.4- fs/fuse/readdir.c:fuse_readdir_cached asks `folio && !folio_test_uptodate(folio)` | both returns -EIO or 0 or 1, and `inode` may be bad, and what fuse_args.end calls may refuse too
+6.18- fs/fuse/readdir.c:fuse_readdir_cached asks `index == (fi->rdc.size >> PAGE_SHIFT)` | both returns -EIO or 0 or 1, and `inode` may be bad, and what fuse_args.end calls may refuse too
+7.2- fs/fuse/readdir.c:fuse_readdir_cached asks `inode_peek_iversion(inode) != fi->rdc.iversion || !timespec64_equal(&fi->rdc.mtime, &mtime) || fi->rdc.epoch != atomic_read(&fc->epoch)` | both returns -EIO or 0 or 1, and `inode` may be bad, and what fuse_args.end calls may refuse too
+6.18-7.3.11 fs/fuse/readdir.c:fuse_readdir_cached asks `page && !PageUptodate(page)` | both returns -EIO or 0 or 1, and `inode` may be bad, and what fuse_args.end calls may refuse too
 6.18- fs/fuse/readdir.c:fuse_readdir_uncached asks `!res`
 6.18-6.18.68,6.19-7.3.9 fs/fuse/readdir.c:fuse_readdir_uncached asks `clamp((unsigned int) ctx->count, PAGE_SIZE, fc->max_pages << PAGE_SHIFT)`
 6.18.69-6.18.71,7.3.10- fs/fuse/readdir.c:fuse_readdir_uncached asks `clamp((unsigned int) ctx->count, minsize, fc->max_pages << PAGE_SHIFT)`

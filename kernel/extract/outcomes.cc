@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <string>
@@ -21,11 +22,13 @@
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_split.h"
 #include "absl/types/optional_ref.h"
+#include "clang/AST/ASTContext.h"
 #include "clang/AST/Decl.h"
 #include "clang/AST/Expr.h"
 #include "clang/AST/OperationKinds.h"
 #include "clang/AST/Stmt.h"
 #include "clang/Analysis/CFG.h"
+#include "kernel/extract/path_body.h"
 #include "kernel/extract/program.h"
 #include "kernel/extract/written.h"
 #include "llvm/ADT/STLExtras.h"
@@ -34,6 +37,7 @@
 namespace dcfs {
 namespace {
 
+using clang::ASTContext;
 using clang::Expr;
 using clang::Stmt;
 using clang::VarDecl;
@@ -102,10 +106,69 @@ std::optional<Mark::Kind> RefusalBy(const Stmt *absl_nonnull s) {
              : std::nullopt;
 }
 
-// Who waits for an answer: it aborts the connection when the program is killed
-// before there is one (from 6.18.25 and 7.0.2 on), which refuses none. By
-// another name each row of a function that sends a request would say that.
-constexpr std::string_view kWaits = "request_wait_answer";
+// Whether `s` is `if (!VAR) return;`.
+bool LeavesWithout(const VarDecl *absl_nonnull var, const Stmt &s) {
+  const auto *asks = llvm::dyn_cast<clang::IfStmt>(&s);
+  if (asks == nullptr || asks->getElse() != nullptr) {
+    return false;
+  }
+  const Stmt *then = asks->getThen();
+  if (const auto *body = llvm::dyn_cast<clang::CompoundStmt>(then);
+      body != nullptr && body->size() == 1) {
+    then = body->body_front();
+  }
+  Signed at = PastSigns(asks->getCond());
+  return llvm::isa<clang::ReturnStmt>(then) && NamedVariable(at.e) == var &&
+         at.signs == std::vector{clang::UO_LNot};
+}
+
+// The variable that `s` keeps in how a wait ended that a signal which kills the
+// program ends too, which is 0 where none did; null for anything else.
+const VarDecl *absl_nullable KeepsKill(const Stmt &s,
+                                       const ASTContext &context) {
+  const auto *assign = llvm::dyn_cast<clang::BinaryOperator>(&s);
+  return assign != nullptr && assign->getOpcode() == clang::BO_Assign &&
+                 absl::StartsWith(WrittenAs(*assign->getRHS(), context),
+                                  "`wait_event_killable(")
+             ? NamedVariable(assign->getLHS())
+             : nullptr;
+}
+
+// Adds to `all` what `body` runs only when the program was killed as it waited:
+//   VAR = wait_event_killable(...); if (!VAR) return; ...
+// but from a label on, where a path may come that did not wait.
+void AddKilled(const clang::CompoundStmt &body, const ASTContext &context,
+               absl::flat_hash_set<const Stmt *> &all) {
+  const VarDecl *kept = nullptr;
+  bool is_killed = false;
+  for (const Stmt *s : body.body()) {
+    if (!is_killed) {
+      is_killed = kept != nullptr && LeavesWithout(kept, *s);
+      kept = KeepsKill(*s, context);
+      continue;
+    }
+    Statements parts;
+    parts.TraverseStmt(const_cast<Stmt *>(s));
+    if (absl::c_any_of(parts.all, [](const Stmt *absl_nonnull part) {
+          return llvm::isa<clang::LabelStmt, clang::SwitchCase>(part);
+        })) {
+      return;
+    }
+    all.insert(parts.all.begin(), parts.all.end());
+  }
+}
+
+// What `f` runs only when the program was killed as it waited for an answer: an
+// abort there refuses none, as there is none yet.
+absl::flat_hash_set<const Stmt *> KilledIn(const FuseFunction &f) {
+  absl::flat_hash_set<const Stmt *> all;
+  for (const Stmt *s : f.stmts) {
+    if (const auto *body = llvm::dyn_cast<clang::CompoundStmt>(s)) {
+      AddKilled(*body, f.decl->getASTContext(), all);
+    }
+  }
+  return all;
+}
 
 // An inode that only `f` knows.
 std::string InodeOf(const clang::FunctionDecl &f) {
@@ -127,6 +190,37 @@ Marks InBoth(const Marks &a, const Marks &b) {
   Marks both;
   absl::c_set_intersection(a, b, std::inserter(both, both.end()));
   return both;
+}
+
+// What `f` may do by itself.
+Marks RefusalsIn(const FuseFunction &f) {
+  absl::flat_hash_set<const Stmt *> killed = KilledIn(f);
+  Marks all;
+  for (const Stmt *s : f.stmts) {
+    std::optional<Mark::Kind> refuses = RefusalBy(s);
+    if (refuses.has_value() && !killed.contains(s)) {
+      all.insert(
+          {.kind = *refuses,
+           .of = refuses == Mark::Kind::kBadInode ? InodeOf(*f.decl) : ""});
+    }
+  }
+  return all;
+}
+
+// More functions than these are what some field is given for each sort of
+// request, as fuse_args.end is, and not one of them is for the request at hand.
+constexpr size_t kFew = 4;
+
+// What `s` calls that is no function by its name; null for none.
+const Expr *absl_nullable CalledByPointer(const Stmt *absl_nonnull s) {
+  const auto *call = llvm::dyn_cast<clang::CallExpr>(s);
+  return call == nullptr || CalleeOf(s) != nullptr ? nullptr
+                                                   : call->getCallee();
+}
+
+// The type of what `called`, a pointer, calls.
+std::string PointedType(const Expr &called) {
+  return called.getType()->getPointeeType().getCanonicalType().getAsString();
 }
 
 // What `a` and `b` have the same of.
@@ -214,6 +308,9 @@ std::optional<bool> SideTo(const clang::CFGBlock &decides,
 }  // namespace
 
 std::string Mark::Text(bool may) const {
+  if (kind == Kind::kByPointer) {
+    return absl::StrCat("what ", of, " calls may refuse too");
+  }
   if (kind == Kind::kBadInode) {
     return absl::StrCat(of, may ? " may be bad" : " is bad");
   }
@@ -263,6 +360,7 @@ Paths::Paths(const FuseFunction &f, const ErrorNames &errors,
       all_(all),
       context_(f.decl->getASTContext()),
       returns_nothing_(f.decl->getReturnType()->isVoidType()),
+      killed_(KilledIn(f)),
       cfg_(CfgOf(*f.decl)),
       depends_(cfg_.get()) {
   for (clang::CFGBlock *block : *cfg_) {
@@ -524,7 +622,8 @@ Outcome Paths::MarksOf(const clang::CallExpr &call,
 // fuse_make_bad's callers refuse an answer by it; and a function that returns
 // nothing does by the error that it gives another.
 void Paths::Call(const clang::CallExpr &call, State &state) const {
-  if (std::optional<Mark::Kind> refuses = RefusalBy(&call)) {
+  if (std::optional<Mark::Kind> refuses = RefusalBy(&call);
+      refuses.has_value() && !killed_.contains(&call)) {
     state.marks.insert(refuses == Mark::Kind::kBadInode
                            ? BadInode(call.getArg(0))
                            : Mark{.kind = *refuses});
@@ -819,62 +918,102 @@ Outcome Paths::MarksWhere(absl::optional_ref<const Asked> asked) const {
   return did;
 }
 
+void AllPaths::AddPointed(const std::vector<const Stmt *> &stmts) {
+  absl::flat_hash_set<const Stmt *> called;
+  // A call comes before what it calls.
+  for (const Stmt *s : stmts) {
+    if (const auto *call = llvm::dyn_cast<clang::CallExpr>(s)) {
+      called.insert(call->getCallee()->IgnoreParenImpCasts());
+    }
+    const auto *names = llvm::dyn_cast<clang::DeclRefExpr>(s);
+    const FuseFunction *ours =
+        names == nullptr || called.contains(names)
+            ? nullptr
+            : program_.Ours(
+                  llvm::dyn_cast<clang::FunctionDecl>(names->getDecl()));
+    if (ours != nullptr) {
+      pointed_[ours->decl->getType().getCanonicalType().getAsString()].insert(
+          ours);
+    }
+  }
+}
+
 AllPaths::AllPaths(const FuseProgram &program, const ErrorNames &errors)
     : program_(program), errors_(errors) {
-  auto add = [&](const std::vector<const Stmt *> &stmts) {
-    absl::flat_hash_set<const Stmt *> called;
-    // A call comes before what it calls.
-    for (const Stmt *s : stmts) {
-      if (const auto *call = llvm::dyn_cast<clang::CallExpr>(s)) {
-        called.insert(call->getCallee()->IgnoreParenImpCasts());
-      }
-      const auto *names = llvm::dyn_cast<clang::DeclRefExpr>(s);
-      const FuseFunction *ours =
-          names == nullptr || called.contains(names)
-              ? nullptr
-              : program.Ours(
-                    llvm::dyn_cast<clang::FunctionDecl>(names->getDecl()));
-      if (ours != nullptr) {
-        pointed_[ours->decl->getType().getCanonicalType().getAsString()].insert(
-            ours);
-      }
-    }
-  };
   for (const auto &f : program.functions()) {
-    add(f->stmts);
+    AddPointed(f->stmts);
   }
   for (const VarDecl *var : program.variables()) {
     Statements parts;
     parts.TraverseStmt(const_cast<Expr *>(var->getInit()));
-    add(parts.all);
+    AddPointed(parts.all);
   }
+  for (const auto &[type, all] : pointed_) {
+    if (all.size() > kFew &&
+        absl::c_any_of(
+            LedToBy(all, /*most=*/std::numeric_limits<size_t>::max()),
+            [](const FuseFunction *absl_nonnull led) {
+              return !RefusalsIn(*led).empty();
+            })) {
+      many_refuse_.insert(type);
+    }
+  }
+}
+
+const AllPaths::Functions *absl_nullable AllPaths::PointedBy(
+    const Expr &called) const {
+  auto it = pointed_.find(PointedType(called));
+  return it == pointed_.end() ? nullptr : &it->second;
+}
+
+AllPaths::Functions AllPaths::LedToBy(const Functions &from,
+                                      size_t most) const {
+  Functions led;
+  std::vector<const FuseFunction *> work(from.begin(), from.end());
+  while (!work.empty()) {
+    const FuseFunction *one = work.back();
+    work.pop_back();
+    if (!led.insert(one).second) {
+      continue;
+    }
+    for (const Stmt *s : one->stmts) {
+      if (const FuseFunction *ours = program_.Ours(CalleeOf(s))) {
+        work.push_back(ours);
+      }
+      const Expr *called = CalledByPointer(s);
+      const Functions *all = called == nullptr ? nullptr : PointedBy(*called);
+      if (all != nullptr && all->size() <= most) {
+        work.insert(work.end(), all->begin(), all->end());
+      }
+    }
+  }
+  return led;
+}
+
+Marks AllPaths::MayByMany(const Expr &called) const {
+  std::string type = PointedType(called);
+  if (!many_refuse_.contains(type)) {
+    return {};
+  }
+  std::string field = NameOfLvalue(called.IgnoreParenImpCasts());
+  return {{.kind = Mark::Kind::kByPointer,
+           .of = field.empty() ? absl::StrCat("a pointer to ", type) : field}};
 }
 
 Marks AllPaths::MayByPointer(const Expr &called) const {
-  // More than these are what some field is given for each sort of request, as
-  // fuse_args.end is, and not one of them is for the request at hand.
-  constexpr size_t kFew = 4;
-  auto it = pointed_.find(
-      called.getType()->getPointeeType().getCanonicalType().getAsString());
-  Marks may;
-  if (it != pointed_.end() && it->second.size() <= kFew) {
-    for (const FuseFunction *one : it->second) {
-      may.merge(LedTo(*one));
-    }
-  }
-  return may;
+  const Functions *all = PointedBy(called);
+  return all != nullptr && all->size() <= kFew ? LedTo(*all)
+                                               : MayByMany(called);
 }
 
-// What `f`, and what it leads to, may do.
-Marks AllPaths::LedTo(const FuseFunction &f) const {
+Marks AllPaths::LedTo(const Functions &from) const {
   Marks may;
-  for (const FuseFunction *led : program_.LedToBy(f)) {
+  for (const FuseFunction *led : LedToBy(from, kFew)) {
+    AddAll(RefusalsIn(*led), may);
     for (const Stmt *s : led->stmts) {
-      if (std::optional<Mark::Kind> refuses = RefusalBy(s);
-          refuses.has_value() && NameOf(led->decl) != kWaits) {
-        may.insert({.kind = *refuses,
-                    .of = refuses == Mark::Kind::kBadInode ? InodeOf(*led->decl)
-                                                           : ""});
+      // What few lead to is there already.
+      if (const Expr *called = CalledByPointer(s)) {
+        AddAll(MayByMany(*called), may);
       }
     }
   }
@@ -908,10 +1047,10 @@ Outcome AllPaths::MarksWhere(const clang::FunctionDecl *absl_nullable callee,
                              absl::optional_ref<const Asked> asked) const {
   const FuseFunction *ours = program_.Ours(callee);
   auto it = made_.find(ours);
-  if (it == made_.end() || NameOf(ours->decl) == kWaits) {
+  if (it == made_.end()) {
     return {};
   }
-  return it->second == nullptr ? Outcome{.may = LedTo(*ours)}
+  return it->second == nullptr ? Outcome{.may = LedTo({ours})}
                                : it->second->MarksWhere(asked);
 }
 

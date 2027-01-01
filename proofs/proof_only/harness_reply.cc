@@ -4,10 +4,10 @@
 // body of any size that `len` can hold: no kernel's fuse_dev_do_write refuses
 // it, by the kernel's own conditions (reply_rules.h, from the table), and it
 // says that errno, or ERANGE for one a kernel would refuse, or EOPNOTSUPP for
-// ENOSYS, at which a kernel would ask for the op no more. It is the header
-// alone: whether the body has the size the request asked for,
-// fuse_copy_out_args judges next, and no proof here does. What is assumed and
-// what is trusted, main() says.
+// ENOSYS, at which a kernel would ask for the op no more. No proof here says
+// what comes after: whether the body has the size that the request asked for
+// (fuse_copy_out_args), or what the request's `end` refuses (fuse_args.end, a
+// pointer to one of many). main() says what is assumed and what is trusted.
 #include <linux/fuse.h>
 
 #include <algorithm>

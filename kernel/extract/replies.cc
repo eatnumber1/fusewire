@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #include "kernel/extract/replies.h"
 
+#include <array>
 #include <cerrno>
 #include <cstddef>
 #include <cstdint>
@@ -20,11 +21,13 @@
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_join.h"
+#include "bedrock/status.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/Decl.h"
 #include "clang/AST/Expr.h"
 #include "clang/AST/OperationKinds.h"
 #include "clang/AST/Stmt.h"
+#include "clang/AST/Type.h"
 #include "kernel/extract/askers.h"
 #include "kernel/extract/claims.h"
 #include "kernel/extract/opcodes.h"
@@ -70,6 +73,20 @@ Outcome Plain(Outcome outcome) {
     outcome.returns.clear();
   }
   return outcome;
+}
+
+// Takes from `outcome` what it says of a pointer whose functions are too many
+// to follow: that tells no side from another, as nobody says what they do.
+Marks TakePointers(Outcome &outcome) {
+  Marks taken;
+  absl::erase_if(outcome.may, [&](const Mark &mark) {
+    bool is_pointer = mark.kind == Mark::Kind::kByPointer;
+    if (is_pointer) {
+      taken.insert(mark);
+    }
+    return is_pointer;
+  });
+  return taken;
 }
 
 absl::btree_set<int64_t> ErrorsOf(const Outcome &outcome) {
@@ -151,14 +168,29 @@ const Expr *absl_nullable PredicateOf(const Stmt *absl_nonnull s,
 struct Condition {
   std::string text = {};
   std::string ends = {};  // ` | then END | else END`; empty for the same
+  // ` | both END`, when that is more than `goes on`.
+  std::string both = {};
 };
 
-// `X` | A: END | B: END | else: END, the ends of a `switch`; empty when they
-// are all the same.
-std::string EndsOf(const clang::SwitchStmt &choice, const Paths &paths,
-                   const ASTContext &context) {
+// ` | both END` of sides that each come to `end`, and that may do what is not
+// said of `pointers`; empty where the function goes on and does nothing else
+// that is known (reply_conditions.txt says that of all of its rows).
+std::string BothOf(Outcome end, Marks pointers, const ErrorNames &errors) {
+  end = Plain(std::move(end));
+  if (end == Outcome{.goes_on = true}) {
+    return "";
+  }
+  end.may.merge(pointers);
+  return absl::StrCat(" | both ", TextOf(end, errors));
+}
+
+// Gives `found` ` | A: END | B: END | else: END`, the ends of a `switch`.
+void AddEnds(const clang::SwitchStmt &choice, const Paths &paths,
+             const ASTContext &context, Condition &found) {
   std::vector<std::pair<Outcome, std::vector<std::string>>> ends;
-  for (const Paths::Way &way : paths.AfterEach(choice)) {
+  Marks pointers;
+  for (Paths::Way &way : paths.AfterEach(choice)) {
+    pointers.merge(TakePointers(way.outcome));
     auto same = absl::c_find_if(
         ends, [&](const auto &end) { return end.first == way.outcome; });
     if (same == ends.end()) {
@@ -167,15 +199,16 @@ std::string EndsOf(const clang::SwitchStmt &choice, const Paths &paths,
     same->second.push_back(
         way.of == nullptr ? "else" : WrittenAs(*way.of->getLHS(), context));
   }
-  if (ends.size() < 2) {
-    return "";
+  if (ends.size() == 1) {
+    found.both = BothOf(std::move(ends.front().first), std::move(pointers),
+                        paths.errors());
+    return;
   }
-  std::string text;
-  for (const auto &[outcome, cases] : ends) {
-    absl::StrAppend(&text, " | ", absl::StrJoin(cases, ", "), ": ",
+  for (auto &[outcome, cases] : ends) {
+    outcome.may.insert(pointers.begin(), pointers.end());
+    absl::StrAppend(&found.ends, " | ", absl::StrJoin(cases, ", "), ": ",
                     TextOf(outcome, paths.errors()));
   }
-  return text;
 }
 
 // Whether `f` makes `v` of numbers that the daemon wrote alone, and by no call;
@@ -250,16 +283,36 @@ std::string SidesOf(const Stmt *absl_nonnull s, const Expr *absl_nonnull asks,
                     const Paths &paths, bool refuses) {
   std::optional<Outcome> then = paths.After(*s, true);
   std::optional<Outcome> otherwise = paths.After(*s, false);
-  if (!then.has_value() || !otherwise.has_value() ||
-      (AsksForAPointer(asks) &&
+  if (!then.has_value() || !otherwise.has_value()) {
+    return "";
+  }
+  Marks by_then = TakePointers(*then);
+  Marks by_otherwise = TakePointers(*otherwise);
+  if ((AsksForAPointer(asks) &&
        ((LacksMemory(*then) && !otherwise->MayRefuse()) ||
         (LacksMemory(*otherwise) && !then->MayRefuse()))) ||
       (refuses && !then->MayRefuse() && !otherwise->MayRefuse()) ||
       !Differ(*then, *otherwise)) {
     return "";
   }
+  then->may.merge(by_then);
+  otherwise->may.merge(by_otherwise);
   return absl::StrCat(" | then ", TextOf(*then, paths.errors()), " | else ",
                       TextOf(*otherwise, paths.errors()));
+}
+
+// ` | both END`, for what both sides of `s` come to; empty where they differ.
+std::string SameSides(const Stmt *absl_nonnull s, const Paths &paths) {
+  std::optional<Outcome> then = paths.After(*s, true);
+  std::optional<Outcome> otherwise = paths.After(*s, false);
+  if (!then.has_value() || !otherwise.has_value()) {
+    return "";
+  }
+  Marks pointers = TakePointers(*then);
+  pointers.merge(TakePointers(*otherwise));
+  return Plain(*then) == Plain(*otherwise)
+             ? BothOf(*std::move(then), std::move(pointers), paths.errors())
+             : "";
 }
 
 // ` where `X`, not `Y``: the conditions on an answer that decide at once
@@ -323,7 +376,7 @@ std::optional<Condition> ConditionAt(const Stmt *absl_nonnull s,
   const ASTContext &context = f.decl->getASTContext();
   Condition found = {.text = WrittenAs(*condition, context)};
   if (const auto *choice = llvm::dyn_cast<clang::SwitchStmt>(s)) {
-    found.ends = EndsOf(*choice, paths, context);
+    AddEnds(*choice, paths, context, found);
     return found;
   }
   if (!llvm::isa<clang::IfStmt, clang::ConditionalOperator>(s) ||
@@ -331,7 +384,9 @@ std::optional<Condition> ConditionAt(const Stmt *absl_nonnull s,
     return found;
   }
   found.ends = SidesOf(s, condition, paths, /*refuses=*/false);
-  if (!found.ends.empty()) {
+  if (found.ends.empty()) {
+    found.both = SameSides(s, paths);
+  } else {
     absl::StrAppend(&found.text, WhereOf(s, condition, f, said));
   }
   return found;
@@ -346,13 +401,21 @@ std::optional<Condition> ConditionOn(const Stmt *absl_nonnull s,
                                : ConditionUnder(s, f, said, paths);
 }
 
-// Whether `s` calls a function of `program` that only says whether something
-// holds, whatever its type is.
+// Whether `s` calls a function that only says whether something holds, whatever
+// its type is, as its code has it.
 bool IsPredicate(const Stmt *absl_nonnull s, const FuseProgram &program) {
-  const FuseFunction *callee = program.Ours(CalleeOf(s));
+  const clang::FunctionDecl *callee = CalleeOf(s);
+  // Another unit may have the code.
+  if (const FuseFunction *ours = program.Ours(callee)) {
+    callee = ours->decl;
+  }
+  Statements parts;
+  if (const Stmt *body = callee == nullptr ? nullptr : callee->getBody()) {
+    parts.TraverseStmt(const_cast<Stmt *>(body));
+  }
   bool any = false;
-  bool all = callee != nullptr;
-  for (const Stmt *each : all ? callee->stmts : std::vector<const Stmt *>{}) {
+  bool all = true;
+  for (const Stmt *each : parts.all) {
     if (const auto *end = llvm::dyn_cast<clang::ReturnStmt>(each)) {
       any = true;
       all = all && end->getRetValue() != nullptr && IsTruth(end->getRetValue());
@@ -361,10 +424,43 @@ bool IsPredicate(const Stmt *absl_nonnull s, const FuseProgram &program) {
   return any && all;
 }
 
+// The functions that return an int, on some architecture, have no code in the
+// units, and are known to give a number or an error, and not whether something
+// holds.
+constexpr auto kGiveNumbers = std::to_array<std::string_view>({
+    "__builtin_clzll",
+    "_printk",
+    "direct_write_fallback",
+    "filemap_write_and_wait_range",
+    "import_ubuf",
+    "invalidate_inode_pages2_range",
+    "io_buffer_register_bvec",
+    "io_buffer_unregister",
+    "iov_iter_extract_pages",
+    "iov_iter_npages",
+    "security_dentry_init_security",
+    "simple_read_from_buffer",
+    "sprintf",
+});
+
+// The function that `e` calls when nobody knows whether it says that something
+// holds; empty for none.
+std::string_view UnknownIn(const Expr &e, const FuseProgram &program) {
+  const clang::FunctionDecl *callee = CalleeOf(&e);
+  return callee != nullptr && program.Ours(callee) == nullptr &&
+                 !callee->hasBody() &&
+                 e.getType()->isSpecificBuiltinType(clang::BuiltinType::Int) &&
+                 !absl::c_contains(kGiveNumbers, NameOf(callee))
+             ? NameOf(callee)
+             : "";
+}
+
 // The conditions of `f` on what the daemon wrote that are kept, or given to
-// another, and so not asked where they are written.
-std::vector<const Expr *> KeptConditions(const FuseFunction &f,
-                                         const Said &said) {
+// another, and so not asked where they are written. `unknown` is given each
+// function that one may call so.
+std::vector<const Expr *> KeptConditions(
+    const FuseFunction &f, const Said &said,
+    absl::btree_set<std::string> &unknown) {
   Statements asked;
   absl::flat_hash_set<const Stmt *> in;
   for (const Stmt *s : f.stmts) {
@@ -385,7 +481,13 @@ std::vector<const Expr *> KeptConditions(const FuseFunction &f,
       continue;
     }
     const auto *e = llvm::cast<Expr>(s);
-    if ((IsTruth(e) || IsPredicate(e, said.program())) && said.Has(e, f)) {
+    if (!said.Has(e, f)) {
+      continue;
+    }
+    if (std::string_view name = UnknownIn(*e, said.program()); !name.empty()) {
+      unknown.emplace(name);
+    }
+    if (IsTruth(e) || IsPredicate(e, said.program())) {
       kept.push_back(e);
       Statements parts;
       parts.TraverseStmt(const_cast<Expr *>(e));
@@ -395,13 +497,26 @@ std::vector<const Expr *> KeptConditions(const FuseFunction &f,
   return kept;
 }
 
-// Adds how often `f`, which `head` names, asks each other condition.
-void AddAsked(std::string_view head,
-              const absl::btree_map<std::string, int> &asked,
+// How often a function asks each condition that has no number, by its text and
+// what both its sides come to.
+using AskedTimes = absl::btree_map<std::pair<std::string, std::string>, int>;
+
+// Counts one of `f`, `condition`, which is `text`; `both` is of Condition.
+void Ask(std::string text, const Expr &condition, std::string both,
+         const FuseFunction &f, AskedTimes &asked) {
+  // The `if` in a WARN_ON asks what it is given again, and refuses nothing.
+  bool is_again = IsInAnothersMacro(condition, f.decl->getASTContext());
+  int &times = asked[{std::move(text), is_again ? "" : std::move(both)}];
+  times = is_again ? 1 : times + 1;
+}
+
+// Adds those of `f`, which `head` names.
+void AddAsked(std::string_view head, const AskedTimes &asked,
               absl::btree_set<std::string> &rows) {
-  for (const auto &[text, times] : asked) {
+  for (const auto &[condition, times] : asked) {
     std::string often = times == 1 ? "" : absl::StrCat(", ", times, " times");
-    rows.insert(absl::StrCat(head, " asks ", text, often));
+    rows.insert(
+        absl::StrCat(head, " asks ", condition.first, often, condition.second));
   }
 }
 
@@ -409,19 +524,14 @@ void AddAsked(std::string_view head,
 // a header has.
 void AddRows(std::string_view kernel, const FuseFunction &f, Said &said,
              const Askers &askers, std::string_view root,
-             absl::btree_set<std::string> &rows, Values &values,
-             Claims &claims) {
+             absl::btree_set<std::string> &rows, Values &values, Claims &claims,
+             absl::btree_set<std::string> &unknown) {
   std::string head = absl::StrCat(kernel, " ", f.where);
   std::string tail =
       absl::StrCat(" | for=", absl::StrJoin(askers.For(f.where), ", "));
   const Paths &paths = said.PathsOf(f);
   size_t rules = 0;
-  absl::btree_map<std::string, int> asked;  // how often each other one is
-  auto ask = [&](const std::string &text, const Expr &condition) {
-    int &times = asked[text];
-    times =
-        IsInAnothersMacro(condition, f.decl->getASTContext()) ? 1 : times + 1;
-  };
+  AskedTimes asked;
   for (const Stmt *s : f.stmts) {
     if (const Expr *value = PredicateOf(s, f, said)) {
       AddValues(*value, f.decl->getASTContext(), values);
@@ -439,16 +549,17 @@ void AddRows(std::string_view kernel, const FuseFunction &f, Said &said,
     }
     AddValues(*ConditionOf(s), f.decl->getASTContext(), values);
     if (condition->ends.empty()) {
-      ask(condition->text, *ConditionOf(s));
+      Ask(condition->text, *ConditionOf(s), condition->both, f, asked);
     } else if (rows.insert(absl::StrCat(head, " reply#", ++rules, " if ",
                                         condition->text, condition->ends, tail))
                    .second) {
       AddClaims(f, rules, *s, paths, said.program(), root, claims);
     }
   }
-  for (const Expr *kept : KeptConditions(f, said)) {
+  for (const Expr *kept : KeptConditions(f, said, unknown)) {
     AddValues(*kept, f.decl->getASTContext(), values);
-    ask(WrittenAs(*kept, f.decl->getASTContext()), *kept);
+    Ask(WrittenAs(*kept, f.decl->getASTContext()), *kept, /*both=*/"", f,
+        asked);
   }
   AddAsked(head, asked, rows);
 }
@@ -470,8 +581,18 @@ absl::StatusOr<Replies> ReplyRows(std::string_view kernel,
   absl::btree_set<std::string> rows;
   Values values;
   Replies replies;
+  absl::btree_set<std::string> unknown;
   for (const auto &f : program.functions()) {
-    AddRows(kernel, *f, said, askers, root, rows, values, replies.claims);
+    AddRows(kernel, *f, said, askers, root, rows, values, replies.claims,
+            unknown);
+  }
+  if (!unknown.empty()) {
+    return FailedPreconditionErrorBuilder()
+           << kernel << ": what fs/fuse makes of the daemon's answer with "
+           << absl::StrJoin(unknown, ", ")
+           << " may be a condition: read whether each returns a number or an "
+              "error, and add it to kGiveNumbers (replies.cc), or whether it "
+              "says that something holds, which needs a row";
   }
   errors.AddNamed(rows, values);
   for (const auto &[name, value] : values) {

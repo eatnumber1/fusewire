@@ -66,7 +66,9 @@ void lock(struct inode *inode);
 int raw(void);
 void fuse_make_bad(struct inode *inode);
 struct state;
-int fuse_copy_one(struct state *cs, void *val, unsigned size);
+int fuse_copy_one(struct state *cs, void *val, unsigned size) {
+  return cs ? 0 : -14;
+}
 void fuse_copy_finish(struct state *cs);
 struct inode *fuse_ilookup(struct file *file, unsigned long nodeid, int **fm);
 static inline struct inode *file_inode(struct file *file) {
@@ -570,7 +572,10 @@ TEST(ClaimsTest, WhatTheEntryDoesNotSayIsRefused) {
       {.before = "int m; if (n) { m = fuse_copy_one(0, &m, 4); "
                  "if (m) return 1; }",
        .asks = "o->nodeid",
-       .why = "calls fuse_copy_one"},
+       .why = "`m` is changed before it"},
+      {.before = "int m; if (n) { m = raw(); if (m) return 1; }",
+       .asks = "o->nodeid",
+       .why = "calls raw"},
       {.before = "int *m = NULL; fuse_ilookup(file, 1, &m);",
        .asks = "o->nodeid && m",
        .why = "`m` is changed before it"},
