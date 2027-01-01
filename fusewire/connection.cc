@@ -9,9 +9,9 @@
 
 #include <cstddef>
 #include <memory>
+#include <span>
 #include <string>
 #include <utility>
-#include <vector>
 
 #include "absl/base/nullability.h"
 #include "absl/functional/function_ref.h"
@@ -35,21 +35,13 @@
 #include "fusewire/ring_threads.h"
 
 namespace fusewire {
-namespace {
-
-// Starts `threads`, as many as fit this machine.
-absl::Status StartHere(RingServer &threads) {
-  ASSIGN_OR_RETURN(std::vector<RingThread> plan, RingThreadsHere());
-  return threads.Start(plan);
-}
-
-}  // namespace
 
 absl::StatusOr<absl_nonnull std::unique_ptr<Connection>> Connection::Start(
     const bedrock::FileDescriptor &device, const std::string &mountpoint,
     absl::FunctionRef<absl::StatusOr<dcfs::InitChoice>(const dcfs::InitOffer &)>
         choose,
-    RequestServer &server, bedrock::BlockingPool &pool) {
+    std::span<const RingThread> plan, RequestServer &server,
+    bedrock::BlockingPool &pool) {
   // AT_STATX_DONT_SYNC sends no request, which nobody would answer yet.
   ASSIGN_OR_RETURN(struct statx root,
                    bedrock::BackingStatx(bedrock::DirFd::Cwd(), mountpoint,
@@ -69,7 +61,7 @@ absl::StatusOr<absl_nonnull std::unique_ptr<Connection>> Connection::Start(
   dev_t mount = makedev(root.stx_dev_major, root.stx_dev_minor);
   connection->threads_.emplace(device, mount, payload, server, pool,
                                connection->on_failure_);
-  RETURN_IF_ERROR(StartHere(*connection->threads_));
+  RETURN_IF_ERROR(connection->threads_->Start(plan));
   // Last, and nothing waits for it: programs may fill the queues before the
   // file is there, which only it could then empty.
   absl::Status started = copy.status();

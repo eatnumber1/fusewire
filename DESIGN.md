@@ -163,8 +163,9 @@ the rest, so the server reads both.
 2. The caller opens `/dev/fuse` and mounts it, best where no other program sees
    the mount yet.
 3. `Connection::Start` finds the connection's number, opens its `abort` file,
-   answers INIT, plans the threads and starts them. It returns when each queue
-   of the kernel has its slots. The kernel holds every request back until then.
+   answers INIT and starts the threads of the caller's plan. It returns when
+   each queue of the kernel has its slots. The kernel holds every request back
+   until then.
 4. The caller shows the mount to others and calls `Connection::Serve`.
 
 A start that fails ends the connection, so no program is left waiting.
@@ -175,7 +176,9 @@ The kernel has one queue for each CPU that the machine can have, and puts a
 request on the queue of the CPU that the program ran on. `PlanRingThreads` makes
 8 threads for each CPU that the process may use, fixed to that CPU, which share
 its queue ([below](#calls-that-block)). The queues of any other CPUs go to one
-thread more on the nearest CPU.
+thread more on the nearest CPU. `OneRingThreadHere` instead plans one thread for
+all queues, for a file system that is written for one thread. Its calls go to
+the shared pool.
 
 A CPU may go offline and come back. The kernel then has its thread run on any
 CPU, and does not undo that. So a thread that wakes on another CPU than its own

@@ -61,6 +61,9 @@ TEST(RingThreadsHereTest, AThreadIsForACpuThatThisThreadMayUse) {
   constexpr size_t kBits = std::numeric_limits<uint64_t>::digits;
   ASSERT_OK_AND_ASSIGN(cpu_set_t before,
                        bedrock::syscalls::sched_getaffinity(0));
+  ASSERT_OK_AND_ASSIGN(int count, PossibleCpus());
+  std::vector<uint16_t> all(static_cast<size_t>(count));
+  absl::c_iota(all, 0);
   std::vector<int> used;
   for (size_t bit = 0; bit < CPU_SETSIZE; ++bit) {
     int cpu = static_cast<int>(bit);
@@ -80,6 +83,9 @@ TEST(RingThreadsHereTest, AThreadIsForACpuThatThisThreadMayUse) {
                 ::testing::Each(::testing::Field(&RingThread::cpu, cpu)));
     EXPECT_THAT(threads,
                 ::testing::Contains(OfItsOwn(static_cast<uint16_t>(cpu))));
+    EXPECT_THAT(
+        OneRingThreadHere(),
+        IsOkAndHolds(ElementsAre(RingThread{.cpu = cpu, .queues = all})));
   }
   EXPECT_THAT(used, Not(::testing::IsEmpty()));
   ASSERT_THAT(bedrock::syscalls::sched_setaffinity(0, before),

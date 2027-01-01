@@ -97,6 +97,7 @@ ring_guest_test(
         "//fusewire:kernel_ring",
         "//fusewire:linux_uapi_fuse",
         "//fusewire:node_ref",
+        "//fusewire:ring_threads",
         "@absl//absl/base:core_headers",
         "@absl//absl/base:nullability",
         "@absl//absl/container:btree",
