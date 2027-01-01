@@ -879,74 +879,10 @@ References Follower::Follow() {
           .refused = {refused_.begin(), refused_.end()}};
 }
 
-// The slots that `f` fills with what a caller gives it as a void *.
-void AddSlotsFilledBy(const FunctionDecl *absl_nonnull f,
-                      SyntaxGateConfig &cfg) {
-  Statements body;
-  body.TraverseStmt(f->getBody());
-  for (const Stmt *s : body.all) {
-    const auto *list = llvm::dyn_cast<clang::InitListExpr>(s);
-    if (list == nullptr || !list->isSemanticForm() ||
-        !list->getType()->isRecordType()) {
-      continue;
-    }
-    for (const auto &[field, value] : FieldsOf(list)) {
-      const auto *param =
-          llvm::dyn_cast_or_null<clang::ParmVarDecl>(NamedVariable(value));
-      if (param != nullptr && IsVoidPtrType(param->getType())) {
-        cfg.slots_filled_by[absl::StrCat(NameOf(f), " ",
-                                         param->getFunctionScopeIndex())] =
-            absl::StrCat(RecordKey(list->getType()->getAsRecordDecl()), ".",
-                         field);
-      }
-    }
-  }
-}
-
-void AddCallerOpaqueSlots(const FunctionDecl *absl_nonnull f,
-                          SyntaxGateConfig &cfg) {
-  for (const clang::ParmVarDecl *p : f->parameters()) {
-    const clang::RecordDecl *r = RecordOf(p->getType());
-    if (r == nullptr || r->getDefinition() == nullptr) {
-      continue;
-    }
-    for (const clang::FieldDecl *fd : r->getDefinition()->fields()) {
-      if (IsVoidPtrType(fd->getType())) {
-        cfg.opaque_slots.insert(NameOfField(fd));
-      }
-    }
-  }
-}
-
-absl::flat_hash_set<std::string_view> DirectCalleesOf(const FuseProgram &prog) {
-  absl::flat_hash_set<std::string_view> names;
-  for (const auto &fp : prog.functions()) {
-    for (const Stmt *s : fp->stmts) {
-      if (const FunctionDecl *cf = CalleeOf(s); cf != nullptr) {
-        names.insert(NameOf(cf));
-      }
-    }
-  }
-  return names;
-}
-
-// The `void *` slots that `gate` saw an object stored in, or a file.
-absl::flat_hash_set<std::string> FilledSlots(const SyntaxGateResult &gate,
-                                             const TrackedTypes &types) {
-  absl::flat_hash_set<std::string> filled;
-  for (const OpaqueStoreRecord &store : gate.opaque_stores) {
-    if (!store.is_null && types.IsTracked(store.rhs_type)) {
-      filled.insert(store.slot);
-    }
-  }
-  return filled;
-}
-
 absl::btree_set<std::string> GateRefusals(
     const FuseProgram &prog, const FuseProgram &outside,
     const clang::FieldDecl *absl_nonnull count,
-    std::span<clang::ASTContext *const> units,
-    std::span<clang::ASTContext *const> callers) {
+    std::span<clang::ASTContext *const> units) {
   std::array<RootTypeSpec, 2> roots = {{
       {.name = std::string(OwnerOf(count)),
        .track_pointers = true,
@@ -955,23 +891,6 @@ absl::btree_set<std::string> GateRefusals(
   }};
   TrackedTypes types = TrackedTypes::Build(units, roots);
   SyntaxGateConfig cfg;
-  absl::flat_hash_set<std::string_view> called = DirectCalleesOf(prog);
-  for (clang::ASTContext *cu : callers) {
-    for (const clang::Decl *d : cu->getTranslationUnitDecl()->decls()) {
-      const auto *f = llvm::dyn_cast<FunctionDecl>(d);
-      if (f == nullptr || !f->doesThisDeclarationHaveABody()) {
-        continue;
-      }
-      if (!prog.FileOf(f).starts_with("fs/iomap/")) {
-        continue;
-      }
-      cfg.caller_defs.insert(f->getName().str());
-      if (f->isExternallyVisible() && called.contains(NameOf(f))) {
-        AddCallerOpaqueSlots(f, cfg);
-        AddSlotsFilledBy(f, cfg);
-      }
-    }
-  }
   cfg.opaque_slots.insert("file.private_data");
   cfg.slot_types_of_others = {"file.private_data fuse_dev"};
   cfg.structs_that_tell = {"fs_parameter"};
@@ -985,10 +904,7 @@ absl::btree_set<std::string> GateRefusals(
   cfg.allow_same_type_ternary = true;
   cfg.allow_checked_stmt_expr = true;
   cfg.allowed_external_calls = {"__builtin_expect"};
-  SyntaxGateResult gate = RunSyntaxGate(prog, types, cfg);
-  gate.refusals.merge(
-      OutsideSlotRefusals(prog, outside, FilledSlots(gate, types)));
-  return std::move(gate.refusals);
+  return RunGateWithOutside(prog, outside, types, std::move(cfg)).refusals;
 }
 
 }  // namespace
@@ -1011,7 +927,7 @@ References FollowReferences(const clang::FieldDecl *absl_nonnull count,
   if (!no_sent_shape) {
     absl::btree_set<std::string> gate =
         GateRefusals(prog, FuseProgram(callers, root, kIomapFiles, known),
-                     count, units, callers);
+                     count, units);
     all.insert(gate.begin(), gate.end());
   }
   out.refused.assign(all.begin(), all.end());

@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+//
+// The facts about the kernel that end_once.h rests on and that the code it reads
+// does not show (end_unproved.txt).
+#ifndef KERNEL_EXTRACT_END_UNPROVED_H_
+#define KERNEL_EXTRACT_END_UNPROVED_H_
+
+#include <memory>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "absl/base/nullability.h"
+#include "absl/status/statusor.h"
+#include "kernel/extract/kernel_functions.h"
+
+namespace dcfs {
+
+struct UnprovedFacts {
+  // What the others point into.
+  absl_nullable std::unique_ptr<const std::string> text = {};
+  // Functions outside fs/fuse, and what they do with what they are given.
+  std::vector<KernelFunction> functions = {};
+  // Functions of fs/fuse that, where they return true, leave their first
+  // argument, a request, to nobody but who calls them.
+  std::vector<KernelFunction> takes_alone = {};
+  // Functions outside fs/fuse that are given the address of a part of a
+  // fuse_io_priv, and change no other part (end_steady.h).
+  std::vector<KernelFunction> keeps_to_part = {};
+};
+
+// The facts of `list`, whose lines are
+//   NAME | DOES | HEADER | TYPE | what its proof must show
+// where DOES is `makes`, `reads`, `frees`, `takes-alone` or `keeps-to-part`. An error for another line.
+absl::StatusOr<UnprovedFacts> ParseUnproved(std::string_view list);
+
+}  // namespace dcfs
+
+#endif  // KERNEL_EXTRACT_END_UNPROVED_H_
