@@ -47,11 +47,7 @@ its name. There are three layers:
 - The rows of `kernel_functions.cc`, and that each is true of every kernel.
 - `test_and_set_bit` and `refcount_dec_and_test` are atomic, and return what
   their names say. An allocator returns memory that nobody else has, or null.
-- Memory that was freed is not used. So nothing is said of a path that frees
-  arguments of which it cannot tell whether they were sent. There is one:
-  `fuse_direct_io` frees them if `!io->async || nres < 0`. That this is when
-  they were not sent, or were answered, is not derived, since it rests on
-  `io->async` staying as it is and on the size being no negative number.
+- Memory that was freed is not used.
 - Code that is not read, as `cuse.c` or `virtio_fs.c`, sets no `end`, calls
   none, and changes no `fuse_req.flags`.
 - A module gives a function of fs/fuse that sends only arguments that nobody has

@@ -1706,11 +1706,6 @@ void Walk::CallOurs(const CallExpr &call, const FuseFunction &callee,
   }
 }
 
-// Whether a caller cannot tell one result from the other.
-bool MayBeSame(const EndValue &one, const EndValue &other) {
-  return one == other || one.Is(Kind::kUnknown) || other.Is(Kind::kUnknown);
-}
-
 void Walk::AfterCall(const CallExpr &call, const EndRun &run,
                      const EndOutcome &outcome, const std::vector<int> &given,
                      const std::vector<EndValue> &args, EndState state,
@@ -1731,12 +1726,6 @@ void Walk::AfterCall(const CallExpr &call, const EndRun &run,
     for (auto &[name, value] : object.fields) {
       value = back(value);
     }
-    object.untold |=
-        i < given.size() && object.flight == Flight::kFlight &&
-        absl::c_any_of(run.outcomes, [&](const auto &other) {
-          return other.second.heap[i].flight != Flight::kFlight &&
-                 MayBeSame(other.second.result, outcome.result);
-        });
     state.heap[static_cast<size_t>(numbers[i])] = std::move(object);
   }
   for (size_t i = 0; i < given.size(); ++i) {
@@ -1877,9 +1866,7 @@ bool Walk::CallSplits(const CallExpr &call, const FunctionDecl &callee,
 
 void Walk::Free(const CallExpr &call, const EndValue &value, EndState &state) {
   EndObject &object = state.At(value);
-  // Where the result does not tell, a condition that is not followed may, as
-  // that of fuse_direct_io (end_once.md).
-  if (object.flight == Flight::kFlight && !object.untold) {
+  if (object.flight == Flight::kFlight) {
     Refuse(&call, "frees object after async send");
   }
   if (auto it = object.fields.find(kArgsOfRequest);
