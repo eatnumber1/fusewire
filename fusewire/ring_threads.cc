@@ -75,6 +75,15 @@ absl::StatusOr<std::vector<RingThread>> RingThreadsHere() {
   return PlanRingThreads(count, allowed);
 }
 
+absl::StatusOr<std::vector<RingThread>> OneRingThreadHere() {
+  ASSIGN_OR_RETURN(int count, PossibleCpus());
+  RingThread thread = {.cpu = bedrock::syscalls::sched_getcpu(), .queues = {}};
+  for (int queue = 0; queue < count; ++queue) {
+    thread.queues.push_back(static_cast<uint16_t>(queue));
+  }
+  return std::vector<RingThread>{std::move(thread)};
+}
+
 absl::StatusOr<int> CountCpus(std::string_view text) {
   int count = 0;
   for (std::string_view range :
