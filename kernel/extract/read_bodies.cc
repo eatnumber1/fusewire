@@ -95,13 +95,6 @@ bool Same(QualType one, QualType other) {
          other.getCanonicalType().getUnqualifiedType();
 }
 
-// container_of: the field that the address is of, in a struct that it makes the
-// address of, and the address.
-struct Container {
-  const clang::FieldDecl *absl_nullable field = nullptr;
-  const Expr *absl_nullable address = nullptr;
-};
-
 // The `(TYPE *)(ADDRESS - offsetof(TYPE, FIELD))` that `last` is.
 struct Subtraction {
   const clang::FieldDecl *absl_nonnull field;
@@ -152,6 +145,8 @@ std::optional<const Expr *absl_nullable> DeclaredAs(
   return init;
 }
 
+}  // namespace
+
 Container ContainerIn(const Expr *absl_nullable e) {
   const auto *block =
       e == nullptr ? nullptr
@@ -187,6 +182,11 @@ Container ContainerIn(const Expr *absl_nullable e) {
   return {.field = less->field, .address = address};
 }
 
+namespace {
+
+constexpr std::string_view kCallsWhatItIsGiven =
+    "gives an address to a function that has no name";
+
 // One body.
 class Reader {
  public:
@@ -214,6 +214,13 @@ class Reader {
       }
     }
     Check(body);
+    if (use_.calls_back.has_value()) {
+      bool is_all = use_.why_not.empty() && use_.does == Handling::kReads;
+      Refuse(kCallsWhatItIsGiven);
+      if (!is_all) {
+        use_.calls_back.reset();
+      }
+    }
     use_.is_known = use_.why_not.empty();
     return use_;
   }
@@ -514,6 +521,39 @@ class Reader {
                         sub.getType().getAsString()));
   }
 
+  // The parameter that `e` loads, where no more is ever done with it.
+  const clang::ParmVarDecl *absl_nullable LoadedParameter(
+      const Expr *absl_nonnull e) const {
+    const auto *param = llvm::dyn_cast_or_null<clang::ParmVarDecl>(
+        LocalNamedBy(e->IgnoreParenCasts()));
+    if (param == nullptr) {
+      return nullptr;
+    }
+    int others = 0;  // the uses that do not load it
+    for (const Stmt *s : AllIn(f_.getBody())) {
+      const auto *ref = llvm::dyn_cast<clang::DeclRefExpr>(s);
+      const auto *cast = llvm::dyn_cast<CastExpr>(s);
+      others += ref != nullptr && ref->getDecl() == param ? 1 : 0;
+      others -= cast != nullptr &&
+                        cast->getCastKind() == clang::CK_LValueToRValue &&
+                        LocalNamedBy(cast->getSubExpr()) == param
+                    ? 1
+                    : 0;
+    }
+    return others == 0 ? param : nullptr;
+  }
+
+  std::optional<CallsBack> CallsBackIn(const CallExpr &call) const {
+    const clang::ParmVarDecl *function = LoadedParameter(call.getCallee());
+    const clang::ParmVarDecl *address =
+        call.getNumArgs() == 1 ? LoadedParameter(call.getArg(0)) : nullptr;
+    if (function == nullptr || address == nullptr) {
+      return std::nullopt;
+    }
+    return CallsBack{.function = function->getFunctionScopeIndex(),
+                     .address = address->getFunctionScopeIndex()};
+  }
+
   void CheckCall(const CallExpr &call) {
     bool is_given = false;
     for (const Expr *arg : call.arguments()) {
@@ -524,7 +564,11 @@ class Reader {
     }
     const FunctionDecl *callee = call.getDirectCallee();
     if (callee == nullptr) {
-      Refuse("gives an address to a function that has no name");
+      std::optional<CallsBack> back = CallsBackIn(call);
+      if (!back.has_value() || use_.calls_back.has_value()) {
+        Refuse(kCallsWhatItIsGiven);
+      }
+      use_.calls_back = back;
       return;
     }
     if (callee->getBuiltinID() == clang::Builtin::BI__builtin_constant_p) {
@@ -560,18 +604,13 @@ std::optional<int64_t> AlwaysIs(const Expr *absl_nonnull e,
   return result.Val.getInt().tryExtValue();
 }
 
-// The local number that `e` is the value of, of the type `type`.
-const VarDecl *absl_nullable LoadedBy(const Expr *absl_nonnull e,
-                                      QualType type) {
+// The local number that `e` is the value of, with no conversion.
+const VarDecl *absl_nullable LoadedBy(const Expr *absl_nonnull e) {
   const auto *load = llvm::dyn_cast<CastExpr>(e->IgnoreParens());
   if (load == nullptr || load->getCastKind() != clang::CK_LValueToRValue) {
     return nullptr;
   }
-  const VarDecl *local = LocalNamedBy(load->getSubExpr());
-  return local != nullptr && local->getType().getCanonicalType() ==
-                                 type.getCanonicalType()
-             ? local
-             : nullptr;
+  return LocalNamedBy(load->getSubExpr());
 }
 
 // Adds to `values` all that `local` of `body` is ever set to. False where that
@@ -667,7 +706,7 @@ std::vector<int64_t> ReadBodies::ReturnsOf(const FunctionDecl &f) const {
       values.push_back(*value);
       continue;
     }
-    const VarDecl *local = LoadedBy(e, body->getReturnType());
+    const VarDecl *local = LoadedBy(e);
     if (local == nullptr || !AddValuesOf(*local, *body, values)) {
       return {};
     }

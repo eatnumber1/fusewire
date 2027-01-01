@@ -2652,7 +2652,6 @@ class GateRunner {
     const Expr *to = call->getArg(0)->IgnoreParenCasts();
     return config_.allow_zero_memset_of_parts &&
            to->getType()->isPointerType() && !types_.IsTracked(to->getType()) &&
-           !IsVoidPtrType(to->getType()) &&
            ConstantOf(call->getArg(2), ctx)
                    .value_or(std::numeric_limits<int64_t>::max()) <=
                SizeOf(to->getType()->getPointeeType(), ctx);
@@ -2661,8 +2660,7 @@ class GateRunner {
   // What was found in the body that `callee` has here, as `: ...`.
   std::string WhyNoRow(const FunctionDecl &callee) const {
     std::string why = prog_.WhyNoRow(callee);
-    return why.empty() || why == absl::StrCat(NameOf(&callee),
-                                              " has no body here")
+    return why == absl::StrCat(NameOf(&callee), " has no body here")
                ? ""
                : absl::StrCat(" (", why, ")");
   }

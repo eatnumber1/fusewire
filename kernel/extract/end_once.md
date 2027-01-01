@@ -42,7 +42,9 @@ three layers:
      have.
    - `fuse_io_priv.async` is the same each time it is asked
      ([end_steady.h](end_steady.h)): fs/fuse sets it only while nobody else has
-     the struct.
+     the struct. Who is given a part of the struct, as `kref_put` and
+     `queue_work` are, may call a function of fs/fuse with that part: one that
+     does no more with it than `container_of` the struct.
    - Of numbers ([end_numbers.h](end_numbers.h)) a path knows whether they are
      negative. What is sent is as long as the bytes that were taken off one
      iterator, so its length is no error.
@@ -69,7 +71,7 @@ Of code outside fs/fuse, by its interface. None of it is work left:
   one named below: locks, atomics, lists and allocators do what they are for. An
   allocator returns memory that nobody else has, or null.
 - Who is given the address of a part of a struct, as a lock or a count in it,
-  changes only that part.
+  changes only that part. A work is given to nobody but its own `func`.
 - The iterator that `read_iter`, `write_iter` or `direct_IO` is given has no more
   bytes than the `ssize_t` that they return can say. Each caller in 6.18 and 7.3
   sees to it: `rw_verify_area` refuses more; `import_iovec`, `import_ubuf`,

@@ -362,6 +362,12 @@ constexpr auto kFunctions = std::to_array<KernelFunction>({
      .does = Handling::kReads,
      .clause = "reads the inode of the file, and writes into the lock the "
                "fields of a conflicting one, or F_UNLCK"},
+    {.name = "queue_work",
+     .header = "include/linux/workqueue.h",
+     .type = "bool (struct workqueue_struct *, struct work_struct *)",
+     .does = Handling::kKeeps,
+     .clause = "keeps the work in a list of the queue until a worker calls the "
+               "work's own func with it"},
     {.name = "rb_erase",
      .header = "include/linux/rbtree.h",
      .type = "void (struct rb_node *, struct rb_root *)",

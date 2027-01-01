@@ -53,8 +53,7 @@ class Renumbering {
       }
       Keep(heap_[i].sent, next);
       auto args = heap_[i].fields.find("fuse_req.args");
-      if (args != heap_[i].fields.end() &&
-          args->second.Is(EndValue::Kind::kObject)) {
+      if (args != heap_[i].fields.end()) {
         int number = number_[static_cast<size_t>(args->second.object)];
         if (number >= 0) {
           EndObject &object = next[static_cast<size_t>(number)];

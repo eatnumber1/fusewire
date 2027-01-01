@@ -111,6 +111,9 @@ class FuseProgram {
   // Whether the body of `f` says that it does no more than read what it is
   // given, or return an address that it found there.
   bool OnlyReads(const clang::FunctionDecl &f) const;
+  // What the body of `f` calls with what it is given, where it does no more than
+  // that and read.
+  std::optional<CallsBack> CallsBackOf(const clang::FunctionDecl &f) const;
   // The call of an allocator, one of a row, whose result is all that `f`
   // returns, as kzalloc's is; null for none.
   const clang::CallExpr *absl_nullable MadeIn(

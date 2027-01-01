@@ -10,6 +10,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "absl/base/nullability.h"
@@ -394,6 +395,7 @@ TEST(ReadBodiesTest, SaysWhichConstantsAreReturned) {
             .code = "unsigned long f(void) { unsigned long r = 0; r = ~0UL;"
                     " return r; }"},
            {.name = "Whatever", .code = "int f(int a) { return a; }"},
+           {.name = "AGlobal", .code = "int g; int f(void) { return g; }"},
            {.name = "ALocalThatStartsAsWhatever",
             .code = "int f(int a) { int r; r = 0; return r; }"},
            {.name = "ALocalThatIsSetToWhatever",
@@ -422,6 +424,69 @@ TEST(ReadBodiesTest, SaysWhichConstantsAreReturned) {
           return nullptr;
         });
     EXPECT_EQ(bodies.ReturnsOf(*f), each.values) << each.name;
+  }
+}
+
+// As kref_put.
+TEST(ReadBodiesTest, SaysWhichParameterItCallsWithAnother) {
+  for (const auto &[code, calls_second_with_first] :
+       std::vector<std::pair<std::string_view, bool>>{
+           {"int f(struct lock *l, void (*g)(struct lock *)) {"
+            " if (l->n) { g(l); return 1; } return 0; }",
+            true},
+           {"void f(struct lock *l, void (*g)(struct lock *)) {"
+            " if (l->n) g(l); else g((l)); }",
+            false},
+           {"void f(struct lock *l, void (*g)(struct lock *)) {"
+            " g(l); l->n = 1; (*g)(l); }",
+            false},
+           {"void f(struct lock *l, struct lock *m,"
+            " void (*g)(struct lock *)) { g(l); g(m); }",
+            false},
+           {"void f(struct lock *l, struct lock *m,"
+            " void (*g)(struct lock *)) { l = m; g(l); }",
+            false},
+           {"void f(struct lock *l, void (*g)(struct lock *),"
+            " void (*h)(struct lock *)) { g = h; g(l); }",
+            false},
+           {"void f(struct lock *l, void (*g)(struct lock *),"
+            " void (*h)(struct lock *)) { g(l); h(l); }",
+            false},
+           {"void f(struct lock *l, void (*g)(struct lock *, int)) {"
+            " g(l, 1); }",
+            false},
+           {"void (*g)(struct lock *); void f(struct lock *l) { g(l); }",
+            false},
+           {"void f(struct head *h, void (*g)(struct head *)) {"
+            " h->more = &h->list; g(h); }",
+            false},
+           {"void f(struct lock *l, void (*g)(struct lock *)) {"
+            " g(l); no_body(l); }",
+            false},
+           {"void f(struct lock *l) { leaf(l); }", false},
+       }) {
+    absl::StatusOr<std::unique_ptr<clang::ASTUnit>> unit =
+        ParseUnit(absl::StrCat(kTypes, code), {"-std=gnu11"}, "x.c");
+    ASSERT_TRUE(unit.ok()) << unit.status();
+    constexpr KernelFunction kLeaf = {.name = "leaf",
+                                      .header = "x.h",
+                                      .type = "",
+                                      .does = Handling::kReads,
+                                      .clause = "reads it"};
+    ReadBodies bodies(
+        [&](const clang::FunctionDecl &g)
+            -> const KernelFunction *absl_nullable {
+          return g.getName() == "leaf" ? &kLeaf : nullptr;
+        });
+    const clang::FunctionDecl *f = FunctionOf(**unit, "f");
+    ASSERT_NE(f, nullptr);
+    BodyUse use = bodies.Of(*f);
+    EXPECT_EQ(use.calls_back.has_value(), calls_second_with_first) << code;
+    if (use.calls_back.has_value()) {
+      EXPECT_EQ(use.calls_back->function, 1) << code;
+      EXPECT_EQ(use.calls_back->address, 0) << code;
+    }
+    EXPECT_EQ(use.is_known, code.ends_with("leaf(l); }")) << code;
   }
 }
 

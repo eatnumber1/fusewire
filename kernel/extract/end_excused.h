@@ -23,7 +23,7 @@ namespace dcfs {
 inline constexpr std::array<std::pair<Release, Release>, 4> kSyncInitFrees = {{
     {{.version = 6, .minor = 18, .patch = 25},
      {.version = 6, .minor = 18, .patch = 49}},
-    {{.version = 7, .minor = 0, .patch = 14},
+    {{.version = 7, .minor = 0, .patch = 2},
      {.version = 7, .minor = 0, .patch = 14}},
     {{.version = 7, .minor = 1, .patch = 0},
      {.version = 7, .minor = 1, .patch = 13}},

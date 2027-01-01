@@ -2,6 +2,7 @@
 #include "kernel/extract/end_steady.h"
 
 #include <iterator>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -20,6 +21,7 @@
 #include "kernel/extract/kernel_functions.h"
 #include "kernel/extract/path_body.h"
 #include "kernel/extract/program.h"
+#include "kernel/extract/read_bodies.h"
 #include "kernel/extract/syntax_gate.h"
 #include "llvm/Support/Casting.h"
 
@@ -77,8 +79,7 @@ bool IsHarmless(const CastExpr &cast, const Uses &uses) {
       CalleeOf(ParentPast(&cast, uses.parents.parent));
   const KernelFunction *row =
       callee == nullptr ? nullptr : uses.prog.RowOf(*callee);
-  return to->isVoidPointerType() && row != nullptr &&
-         row->does != Handling::kWritesOver;
+  return to->isVoidPointerType() && row != nullptr;
 }
 
 bool IsSteadyIn(const Stmt *absl_nonnull s, const Uses &uses) {
@@ -98,48 +99,121 @@ bool IsSteadyIn(const Stmt *absl_nonnull s, const Uses &uses) {
 
 constexpr std::string_view kUnfollowed = "what is not followed";
 
-// Why what `call` does with the address of a part, its argument, is not shown;
-// empty where it is.
-std::string WhyNotKept(const clang::CallExpr &call, const FuseProgram &prog,
+// The field of kStruct that the place `at` is, or is in; null for none.
+const clang::FieldDecl *absl_nullable FieldIn(
+    const clang::Expr *absl_nonnull at) {
+  for (;;) {
+    const clang::MemberExpr *member = MemberOf(at);
+    if (member == nullptr) {
+      return nullptr;
+    }
+    if (OwnerOf(FieldOf(member)) == kStruct) {
+      return FieldOf(member);
+    }
+    const clang::Expr *in = member->getBase()->IgnoreParenCasts();
+    const clang::Expr *pointed = AddressedBy(in);
+    at = pointed == nullptr ? in : pointed;
+  }
+}
+
+// Whether `s`, in a body, is in the container_of that makes the address of
+// `field` that of its struct.
+bool IsInContainerOf(const Stmt *absl_nonnull s, const clang::FieldDecl &field,
+                     const ParentCollector &parents) {
+  const auto &parent = parents.parent;
+  for (auto up = parent.find(s); up != parent.end();
+       up = parent.find(up->second)) {
+    const clang::FieldDecl *of =
+        ContainerIn(llvm::dyn_cast<clang::Expr>(up->second)).field;
+    if (of != nullptr) {
+      return NameOfField(of) == NameOfField(&field);
+    }
+  }
+  return false;
+}
+
+// Whether `function` names one of fs/fuse that does no more with what it is
+// given, the address of `field`, than to find its struct by it.
+bool OnlyFindsStruct(const clang::Expr *absl_nonnull function,
+                     const clang::FieldDecl &field, const FuseProgram &prog) {
+  const auto *ref =
+      llvm::dyn_cast<clang::DeclRefExpr>(function->IgnoreParenCasts());
+  const FuseFunction *f =
+      ref == nullptr
+          ? nullptr
+          : prog.Ours(llvm::dyn_cast<clang::FunctionDecl>(ref->getDecl()));
+  if (f == nullptr) {
+    return false;
+  }
+  ParentCollector parents;
+  parents.TraverseStmt(f->decl->getBody());
+  return absl::c_all_of(f->stmts, [&](const Stmt *absl_nonnull s) {
+    const auto *named = llvm::dyn_cast<clang::DeclRefExpr>(s);
+    return named == nullptr ||
+           !llvm::isa<clang::ParmVarDecl>(named->getDecl()) ||
+           IsInContainerOf(s, field, parents);
+  });
+}
+
+// Whether `callee` calls another argument of `call` with the address `part`,
+// and that is one of OnlyFindsStruct.
+bool GivesBack(const clang::CallExpr &call, const clang::FunctionDecl &callee,
+               const clang::Expr *absl_nonnull part, const FuseProgram &prog) {
+  std::optional<CallsBack> back = prog.CallsBackOf(callee);
+  const clang::Expr *at = AddressedBy(part);
+  const clang::FieldDecl *field = at == nullptr ? nullptr : FieldIn(at);
+  return back.has_value() && field != nullptr &&
+         call.getArg(back->address)->IgnoreParenCasts() == part &&
+         OnlyFindsStruct(call.getArg(back->function), *field, prog);
+}
+
+// Why what `call` does with the address `part` of a part, its argument, is not
+// shown; empty where it is.
+std::string WhyNotKept(const clang::CallExpr &call,
+                       const clang::Expr *absl_nonnull part,
+                       const FuseProgram &prog,
                        std::span<const KernelFunction> keeps_to_part) {
   const clang::FunctionDecl *callee = call.getDirectCallee();
   if (callee == nullptr || prog.Ours(callee) != nullptr) {
     return std::string(kUnfollowed);
   }
-  const KernelFunction *row = prog.RowOf(*callee);
-  if ((row != nullptr && row->does != Handling::kWritesOver) ||
-      prog.OnlyReads(*callee) ||
+  if (prog.RowOf(*callee) != nullptr || prog.OnlyReads(*callee) ||
+      GivesBack(call, *callee, part, prog) ||
       absl::c_any_of(keeps_to_part, [&](const KernelFunction &each) {
         return prog.IsDeclaredAs(*callee, each);
       })) {
     return "";
   }
   return absl::StrCat(NameOf(callee), " of ", prog.FileOf(callee), " as ",
-                      callee->getType().getAsString());
+                      callee->getType().getAsString(), " (",
+                      prog.WhyNoRow(*callee), ")");
 }
 
 // Whether `address` is of something in a struct of kStruct.
 bool IsInSteady(const clang::Expr *absl_nonnull address) {
   const clang::Expr *at = AddressedBy(address);
-  while (at != nullptr) {
-    const clang::MemberExpr *member = MemberOf(at);
-    if (member == nullptr) {
-      return false;
-    }
-    if (OwnerOf(FieldOf(member)) == kStruct) {
-      return true;
-    }
-    const clang::Expr *in = member->getBase()->IgnoreParenCasts();
-    const clang::Expr *pointed = AddressedBy(in);
-    at = pointed == nullptr ? in : pointed;
+  return at != nullptr && FieldIn(at) != nullptr;
+}
+
+// Whether `s` stores a function in a part, as INIT_WORK does, that may do more
+// than OnlyFindsStruct: who has the part may call it with that.
+bool StoresCallback(const Stmt *absl_nonnull s, const FuseProgram &prog) {
+  const auto *assign = llvm::dyn_cast<BinaryOperator>(s);
+  if (assign == nullptr || !assign->isAssignmentOp() ||
+      !assign->getType()->isFunctionPointerType()) {
+    return false;
   }
-  return false;
+  const clang::FieldDecl *field = FieldIn(assign->getLHS()->IgnoreParens());
+  return field != nullptr && !OnlyFindsStruct(assign->getRHS(), *field, prog);
 }
 
 // The same of who has `s`, where that is the address of a part. Who names a
 // part of it again, or what is there, writes that alone.
 std::string WhyGivenAway(const Stmt *absl_nonnull s, const Uses &uses,
                          std::span<const KernelFunction> keeps_to_part) {
+  if (StoresCallback(s, uses.prog)) {
+    return std::string(kUnfollowed);
+  }
   const auto *e = llvm::dyn_cast<clang::Expr>(s);
   if (e == nullptr || e->IgnoreParenCasts() != e || !IsOfPart(e, uses.prog)) {
     return "";
@@ -150,7 +224,7 @@ std::string WhyGivenAway(const Stmt *absl_nonnull s, const Uses &uses,
     user = uses.parents.parent.at(user);
   }
   if (const auto *call = llvm::dyn_cast<clang::CallExpr>(user)) {
-    return WhyNotKept(*call, uses.prog, keeps_to_part);
+    return WhyNotKept(*call, e, uses.prog, keeps_to_part);
   }
   const auto *unary = llvm::dyn_cast<clang::UnaryOperator>(user);
   bool is_kept =

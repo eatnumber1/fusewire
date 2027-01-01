@@ -222,9 +222,14 @@ bool FuseProgram::OnlyReads(const clang::FunctionDecl &f) const {
   return use.is_known && use.does == Handling::kReads;
 }
 
+std::optional<CallsBack> FuseProgram::CallsBackOf(
+    const clang::FunctionDecl &f) const {
+  return bodies_.Of(f).calls_back;
+}
+
 std::string FuseProgram::WhyNoRow(const clang::FunctionDecl &f) const {
   BodyUse use = bodies_.Of(f);
-  return use.is_known && use.returns ? "it returns an address" : use.why_not;
+  return use.is_known ? "it returns an address" : use.why_not;
 }
 
 const KernelFunction *absl_nullable FuseProgram::WrittenRowOf(

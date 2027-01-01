@@ -136,11 +136,15 @@ struct OperandUses {
 // The blocks that run each statement.
 using RunIn = absl::flat_hash_map<const Stmt *, std::vector<const CFGBlock *>>;
 
-// What `block` runs.
+// What `block` runs. The one other element is the cleanup function of a variable
+// (path_body.cc's options), and the gate lets no variable of a tracked type have
+// one (IsCleanupKnown).
 std::vector<const Stmt *absl_nonnull> StatementsIn(const CFGBlock &block) {
   std::vector<const Stmt *absl_nonnull> statements;
   for (const clang::CFGElement &element : block) {
-    statements.push_back(element.castAs<clang::CFGStmt>().getStmt());
+    if (auto s = element.getAs<clang::CFGStmt>()) {
+      statements.push_back(s->getStmt());
+    }
   }
   return statements;
 }
@@ -1796,7 +1800,7 @@ void Walk::ForgetCast(const EndValue &value, QualType to, EndState &state) {
 // was copied there has escaped (ComputeCast).
 void Walk::StoreStruct(const Expr *absl_nonnull at, const EndValue &base,
                        QualType type, EndState &state) {
-  if (type.isNull() || !IsStruct(type) || RecordNameOf(type).empty() ||
+  if (type.isNull() || !IsStruct(type) ||
       runner_.types().IsNonCbTracked(type)) {
     if (MayWriteFlags(state.At(base), type)) {
       ForgetFlags(state.At(base));
@@ -2459,7 +2463,7 @@ void Walk::Free(const CallExpr &call, const EndValue &value, EndState &state) {
     Refuse(&call, "frees arguments that a request points to");
   }
   if (auto it = object.fields.find(kArgsOfRequest);
-      it != object.fields.end() && it->second.Is(Kind::kObject)) {
+      it != object.fields.end()) {
     state.At(it->second).attached = false;
   }
   object.freed = true;
@@ -2592,7 +2596,7 @@ std::vector<EndValue> ResultsOf(const std::vector<int64_t> &constants) {
 // an address that it returns is not used.
 bool Walk::OnlyReads(const CallExpr &call, const FunctionDecl &callee) const {
   if (const KernelFunction *row = runner_.ours().RowOf(callee)) {
-    return row->does == Handling::kReads || row->does == Handling::kGivesOn;
+    return row->does == Handling::kReads;
   }
   return !body_.path->used.contains(&call) &&
          runner_.ours().OnlyReads(callee);

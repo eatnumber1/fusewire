@@ -55,6 +55,7 @@ void *memset(void *dst, int c, size_t n);
 # 1 "include/linux/err.h"
 void *ERR_PTR(long error);
 long PTR_ERR(const void *ptr);
+void *ERR_CAST(const void *ptr);
 bool IS_ERR(const void *ptr);
 int PTR_ERR_OR_ZERO(const void *ptr);
 # 1 "include/linux/printk.h"
@@ -75,6 +76,7 @@ void kfree(const void *p);
 void refcount_set(refcount_t *r, int n);
 void refcount_inc(refcount_t *r);
 bool refcount_dec_and_test(refcount_t *r);
+unsigned refcount_read(const refcount_t *r);
 # 1 "include/linux/list.h"
 void INIT_LIST_HEAD(struct list_head *list);
 void list_add_tail(struct list_head *one, struct list_head *head);
@@ -86,6 +88,47 @@ static inline void list_move_tail(struct list_head *one,
 }
 void list_del_init(struct list_head *one);
 int list_empty(const struct list_head *head);
+static inline struct list_head *same_list(struct list_head *one) { return one; }
+static inline void keep_in(struct list_head *one, struct list_head *head) {
+  head->next = one;
+}
+static inline struct list_head *keep_and_give(struct list_head *one,
+                                              struct list_head *head) {
+  head->next = one;
+  return one;
+}
+static inline void by_asm(struct list_head *one) { __asm__("" : : "r"(one)); }
+# 1 "include/linux/kref.h"
+static inline bool put_ref(refcount_t *refs) {
+  return refcount_dec_and_test(refs);
+}
+struct kref { refcount_t refcount; };
+static inline int kref_put(struct kref *kref, void (*release)(struct kref *kref)) {
+  if (refcount_dec_and_test(&kref->refcount)) {
+    release(kref);
+    return 1;
+  }
+  return 0;
+}
+static inline struct kref *same_ref(struct kref *kref) { return kref; }
+static inline void put_one(struct kref *one, struct kref *two,
+                           void (*release)(struct kref *kref)) {
+  if (refcount_read(&two->refcount)) release(one);
+}
+static inline void put_both(struct kref *one, struct kref *two,
+                            void (*release)(struct kref *kref)) {
+  release(one);
+  release(two);
+}
+static inline void put_other(struct kref *kref, void (*release)(struct kref *kref),
+                             void (*other)(struct kref *kref)) {
+  release = other;
+  release(kref);
+}
+# 1 "include/linux/workqueue.h"
+struct work_struct { void *data; void (*func)(struct work_struct *); };
+struct workqueue_struct;
+bool queue_work(struct workqueue_struct *wq, struct work_struct *work);
 # 1 "include/linux/rbtree.h"
 struct rb_node { struct rb_node *left; };
 struct rb_root { struct rb_node *node; };
@@ -117,6 +160,8 @@ static inline long wait_wide(struct wait_queue_head *wq) {
 })
 # 1 "include/asm-generic/bitops/bits.h"
 void set_bit(long nr, volatile unsigned long *addr);
+# 1 "arch/x86/include/asm/other.h"
+bool ask_two(long nr, const volatile unsigned long *addr);
 # 1 "arch/x86/include/asm/bitops.h"
 void clear_bit(long nr, volatile unsigned long *addr);
 # 1 "include/asm-generic/bitops/bits.h"
@@ -516,7 +561,11 @@ static const struct file_operations fuse_dev_operations = {
 # 1 "fs/fuse/file.c"
 struct opaque_ext;
 struct spinlock { int raw; };
-struct fuse_io_priv { int async; int size; struct spinlock lock; };
+struct fuse_io_priv {
+  struct kref refs; int async; int size; struct spinlock lock;
+  struct work_struct work;
+  void (*release)(struct kref *);
+};
 struct fuse_io_args {
   struct fuse_args args;
   struct fuse_io_priv *io;
@@ -1660,6 +1709,11 @@ int conditions(struct folio *folio, struct folio **folios, int n,
   look(&known);
   look(&small);
   a.idx = c.idx + d.idx;
+  struct { struct { int x; } in; } from = { { 1 } }, into;
+  __typeof__(into.in) *in = &into.in;
+  *in = from.in;
+  *(_Bool *)&a = 1;
+  *(char *)&a = 1;
   if (folio) sum++;
   if ((const struct folio *)folio) sum++;
   if ((long)n) sum++;
@@ -1677,6 +1731,7 @@ int conditions(struct folio *folio, struct folio **folios, int n,
   if (known < other) sum++;
   if (flags_of[0] && n) sum++;
   sum += flags_of[0] && n;
+  sum += flags_of[0] && n && folio;
   if (ia->done) sum++;
   if (n == sum) sum++;
   if (0 == n) sum++;
@@ -1713,7 +1768,11 @@ static int has_args(void) {
   args.force = 1;
   return 1;
 }
-static int first(struct folio folio) { return folio.idx + 1; }
+static int first(struct folio folio) {
+  struct fuse_args args = {};
+  return folio.idx + args.opcode;
+}
+TRACE_EVENT(fuse_count, (const struct fuse_req *req, int *n))
 static long error_of(struct fuse_chan *fch) {
   struct fuse_req *req = fuse_get_req(fch, 0);
   long err = PTR_ERR_OR_ZERO(req);
@@ -1735,6 +1794,9 @@ void calls(struct fuse_chan *fch, struct rb_node *node, refcount_t *refs,
   first(f);
   give_plain(plain);
   give_trace(trace_fuse_request_send);
+  trace_fuse_count((void *)0, idx);
+  if (put_ref(refs)) ask();
+  if (ask_two(1, bits)) ask();
   apply(plain);
   f = by_value(f);
   error_of(fch);
@@ -1803,6 +1865,157 @@ TEST_P(AddedCodeTest, IsFollowed) {
 INSTANTIATE_TEST_SUITE_P(
     Added, AddedCodeTest,
     ::testing::ValuesIn(std::vector<AddedCode>{
+           {.code = R"(static void let_go(int *held) { *held = 0; }
+void holds(void) {
+  int held __attribute__((cleanup(let_go))) = 1;
+  struct fuse_io_args *ia = fuse_io_alloc();
+  if (ia && held) kfree(ia);
+})"},
+           {.code = R"(void error_of_null(void) {
+  struct fuse_io_args *ia = (void *)0;
+  look((void *)PTR_ERR(ia));
+})"},
+           {.code = R"(void keeps_in(struct fuse_writepage_args *wpa, struct list_head *h) {
+  keep_in(&wpa->list, h);
+})"},
+           {.code = R"(void of_any_memory(void) {
+  struct fuse_file *ff = kmalloc_noprof(sizeof(*ff), 0);
+  if (!ff) return;
+  if (ff->args) ask();
+  kfree(ff);
+})"},
+           {.code = R"(void send_itself(struct fuse_chan *fch, struct fuse_args *args) {
+  struct fuse_req *req = fuse_get_req(fch, 0);
+  if (IS_ERR(req)) return;
+  if (ask()) {
+    fuse_put_request(req);
+    return;
+  }
+  req->args = args;
+  fuse_send_one(&fch->iq, req);
+})"},
+           {.code = R"(void bit_of_size(struct fuse_req *req) {
+  if (_test_bit(sizeof(req->flags), &req->flags)) ask();
+})",
+            .where = "fs/fuse/file.c:bit_of_size",
+            .reason = ""},
+           {.code = R"(void opens_as(struct fuse_file *ff, struct fuse_file *other) {
+  ff->args->open_outarg = other->args->open_outarg;
+})"},
+           {.code = R"(void memsets_table(struct fuse_iqueue_ops *ops) { memset(ops, 0, sizeof(*ops)); })",
+            .where = "fs/fuse/file.c:memsets_table",
+            .reason = "disallowed memset on tracked object"},
+           {.code = R"(unsigned long copy_from_user(void *to, const void *from, unsigned long n);
+static void own_copy(void *to, const void *u, unsigned long n) {
+  if (copy_from_user(to, u, n)) return;
+}
+void by_own_from(struct fuse_req *req, void *to) {
+  own_copy(to, &req->out.error, sizeof(req->out.error));
+})",
+            .where = "fs/fuse/file.c:own_copy",
+            .reason = "gives an object, or an address in one, to copy_from_user"},
+           {.code = R"(void jumped_over(struct fuse_chan *fch, int n) {
+  switch (n) {
+    struct fuse_args a;
+    case 1:
+      a.force = 1;
+      fuse_simple_request(fch, &a);
+  }
+})",
+            .where = "fs/fuse/dev.c:fuse_send_one",
+            .reason = "may send more than once"},
+           {.code = R"(void memsets_array(struct fuse_io_args *ia) { memset(ia->arr, 0, sizeof(ia->arr)); })",
+            .where = "fs/fuse/file.c:memsets_array",
+            .reason = "disallowed memset on tracked object"},
+           {.code = R"(void memsets_file(struct fuse_file *ff) { memset(ff, 0, sizeof(*ff)); })"},
+           {.code = R"(void memsets_tail(struct fuse_io_args *ia) { memset(ia->tail, 0, 1); })"},
+           {.code = R"(void *casts_error(struct fuse_io_args *ia) { return ERR_CAST(ia); })",
+            .where = "fs/fuse/file.c:casts_error",
+            .reason = "ERR_CAST may give a tracked object on"},
+           {.code = R"(void keeps_and_gives(struct fuse_writepage_args *wpa, struct list_head *h) {
+  keep_and_give(&wpa->list, h);
+})",
+            .where = "fs/fuse/file.c:keeps_and_gives",
+            .reason = "gives an object, or an address in one, to keep_and_give"},
+           {.code = R"(static void send_alone(struct fuse_chan *fch, struct fuse_args *args) {
+  struct fuse_req *req = fuse_get_req(fch, 0);
+  if (IS_ERR(req)) return;
+  if (ask()) {
+    fuse_put_request(req);
+    return;
+  }
+  req->args = args;
+  fuse_send_one(&fch->iq, req);
+}
+void sends_by_it(struct fuse_chan *fch, struct fuse_args *args) {
+  send_alone(fch, args);
+})"},
+           {.code = R"(void flags_sent(struct fuse_chan *fch) {
+  struct fuse_io_args *ia = fuse_io_alloc();
+  if (!ia) return;
+  ia->args.end = fuse_read_end;
+  if (!fuse_simple_background(fch, &ia->args, 0)) ia->args.force = 1;
+})",
+            .where = "fs/fuse/file.c:flags_sent",
+            .reason = "modifies object after async send"},
+           {.code = R"(void ends_another(struct fuse_req *one, struct fuse_req *two) {
+  if (test_and_set_bit(FR_FINISHED, &one->flags)) return;
+  if (two->args && one->args) one->args->end(one->args, 0);
+  two->args->end(two->args, 0);
+})",
+            .where = "fs/fuse/file.c:ends_another",
+            .reason = "calls end without atomic FR_FINISHED gate"},
+           {.code = R"(static struct fuse_args unknown_args;
+void ends_unknown(struct fuse_io_args *ia) {
+  ia->n = 1;
+  unknown_args.end(&unknown_args, 0);
+  ia->n = 2;
+})",
+            .where = "fs/fuse/file.c:ends_unknown",
+            .reason = "calls end without a known fuse_req"},
+           {.code = R"(void asks_others_bits(struct fuse_io_args *ia) {
+  if (test_bit(FR_FINISHED, (unsigned long *)ia->next)) ask();
+})",
+            .where = "fs/fuse/file.c:asks_others_bits",
+            .reason = "disallowed pointer cast on tracked type"},
+           {.code = R"(void lists_twice(struct fuse_chan *fch, struct list_head *h) {
+  struct fuse_writepage_args *wpa = fuse_writepage_args_setup(fch);
+  if (!wpa) return;
+  list_add_tail(&wpa->list, h);
+  list_add_tail(&wpa->list, h);
+})",
+            .where = "fs/fuse/file.c:lists_twice",
+            .reason = "puts arguments in a list that may be sent already"},
+           {.code = R"(void gives_list(struct fuse_writepage_args *wpa) {
+  look(same_list(&wpa->list));
+})",
+            .where = "fs/fuse/file.c:gives_list",
+            .reason = "gives an object, or an address in one, to same_list of include/linux/list.h as struct list_head *(struct list_head *), which kernel_functions.cc does not have; read its source and add a row (it returns an address)"},
+           {.code = R"(void gives_to_asm(struct fuse_writepage_args *wpa) { by_asm(&wpa->list); })",
+            .where = "fs/fuse/file.c:gives_to_asm",
+            .reason = "gives an object, or an address in one, to by_asm of include/linux/list.h as void (struct list_head *), which kernel_functions.cc does not have; read its source and add a row (by_asm gives an address to assembly)"},
+           {.code = R"(void gives_flags(struct fuse_req *req,
+                 _Bool (*asks)(long, const volatile unsigned long *)) {
+  if (asks(0, &req->flags)) ask();
+})",
+            .where = "fs/fuse/file.c:gives_flags",
+            .reason = ""},
+           {.code = R"(void bit_of_flags(struct fuse_req *req) {
+  if (_test_bit(req->flags, &req->flags)) ask();
+})",
+            .where = "fs/fuse/file.c:bit_of_flags",
+            .reason = ""},
+           {.code = R"(void gives_number(struct fuse_io_args *ia) {
+  if (_test_bit(0, (const volatile unsigned long *)&ia->n)) ask();
+})",
+            .where = "fs/fuse/file.c:gives_number",
+            .reason = "casts"},
+           {.code = R"(void memsets_all(struct fuse_io_args *ia) { memset(ia, 0, 1UL << 20); })",
+            .where = "fs/fuse/file.c:memsets_all",
+            .reason = "mem"},
+           {.code = R"(void writes_number(struct fuse_io_args *ia) { *(int *)ia = 1; })",
+            .where = "fs/fuse/file.c:writes_number",
+            .reason = "disallowed pointer cast on tracked type"},
            {.code = R"(static struct fuse_args still_args;
 void sets_fixed(void) { still_args.force = 1; })",
             .where = "fs/fuse/file.c:sets_fixed",
@@ -1824,9 +2037,11 @@ void sets_fixed(void) { still_args.force = 1; })",
   if (IS_ERR(req)) return;
   req->args = (void *)0;
 })"},
-           {.code = R"(void new_beside_last(struct fuse_file *ff) {
+           {.code = R"(void new_beside_last(struct fuse_file *ff, struct fuse_io_args *of_others) {
   struct fuse_io_args *ia = fuse_io_alloc();
+  of_others->n = 1;
   if (refcount_dec_and_test(&ff->count)) kfree(ff);
+  of_others->n = 2;
   kfree(ia);
 })"},
            {.code = R"(void counts_by_pointer(struct fuse_file *ff) {
@@ -1846,6 +2061,7 @@ void sets_fixed(void) { still_args.force = 1; })",
   refcount_inc(&req->count);
   fuse_send_one(&fch->iq, req);
   fuse_request_end(req);
+  if ((char)prepare_to_wait_event(&req->waitq)) ask();
   while (!test_bit(FR_FINISHED, &req->flags)) ask();
   fuse_put_request(req);
 })"},
@@ -1865,6 +2081,7 @@ static void *__attribute__((section(".discard.addressable")))
   if (!refcount_dec_and_test(&ff->count)) return;
   struct fuse_file *other = all[1];
   other->args->release_args.args.end = fuse_release_end;
+  kfree(ff);
 })",
             .where = "fs/fuse/file.c:twice_last",
             .reason = "sets end"},
@@ -2661,6 +2878,25 @@ void ends_fixed(struct fuse_io_args *ia) {
                     "  fuse_put_request(req);\n"
                     "}",
             .where = "fs/fuse/file.c:takes_none",
+            .reason = "loses arguments of its stack that a request points to"},
+           // One that is declared otherwise is not known to.
+           {.code = "bool fuse_remove_pending_req(struct fuse_req *req, int n) {\n"
+                    "  if (!test_bit(FR_PENDING, &req->flags)) return 0;\n"
+                    "  list_del_init(&req->list);\n"
+                    "  return n;\n"
+                    "}\n"
+                    "void takes_by_other(struct fuse_chan *fch) {\n"
+                    "  struct fuse_args a = {};\n"
+                    "  struct fuse_req *req = fuse_get_req(fch, 0);\n"
+                    "  if (IS_ERR(req)) return;\n"
+                    "  fuse_args_to_req(req, &a);\n"
+                    "  refcount_inc(&req->count);\n"
+                    "  fuse_send_one(&fch->iq, req);\n"
+                    "  if (!fuse_remove_pending_req(req, 1))\n"
+                    "    while (!test_bit(FR_FINISHED, &req->flags)) ask();\n"
+                    "  fuse_put_request(req);\n"
+                    "}",
+            .where = "fs/fuse/file.c:takes_by_other",
             .reason = "loses arguments of its stack that a request points to"},
            // The heap is as the stack: that is the bug of Linux 7.1.3.
            {.code = "void abort_heap(struct fuse_chan *fch) {\n"
@@ -3952,8 +4188,6 @@ $1)";
   }
 }
 
-// What fuse_direct_io does with the arguments it sent: it frees them where
-// nobody else has them, by a number that the kernel keeps from being negative.
 // A path may not take a flag of the arguments of a file for 0.
 TEST(EndOnceTest, RefusesAFlagThatAnotherMayHaveSet) {
   constexpr std::string_view kNext =
@@ -4059,15 +4293,18 @@ TEST(EndOnceTest, ExcusesNoOtherRefusal) {
     std::string_view refused;
   };
   for (const Other &c : std::vector<Other>{
-           {kFrees,
-            "void ends(struct fuse_args *args) { args->end(args, 0); }\n"
+           {.was = kFrees,
+            .is = "void ends(struct fuse_args *args) { args->end(args, 0); }\n"
             "static void process_init_reply(struct",
-            "inode.c:ends not derived: request `end`: calls end without"},
-           {"  kfree(", "  args->end(args, 0);\n  kfree(",
-            "inode.c:process_init_reply not derived: request `end`: calls end "
+            .refused =
+                "inode.c:ends not derived: request `end`: calls end without"},
+           {.was = "  kfree(",
+            .is = "  args->end(args, 0);\n  kfree(",
+            .refused = "inode.c:process_init_reply not derived: request `end`: calls end "
             "without"},
-           {"fuse_send_init", "fuse_other_init",
-            "called by fuse_other_init"},
+           {.was = "fuse_send_init",
+            .is = "fuse_other_init",
+            .refused = "called by fuse_other_init"},
        }) {
     std::string code(kSendInit);
     EXPECT_THAT(code, HasSubstr(c.was));
@@ -4183,6 +4420,18 @@ void direct_io(struct fuse_chan *fch, struct fuse_io_priv *io,
   long nres = send_io(fch, ia, nbytes);
   if (!io->async || nres < 0) kfree(ia);
 }
+static void io_release(struct kref *kref) {
+  kfree(container_of(kref, struct fuse_io_priv, refs));
+}
+static void io_worker(struct work_struct *work) {
+  struct fuse_io_priv *io = container_of(work, struct fuse_io_priv, work);
+  kref_put(&io->refs, io_release);
+}
+static void io_other(struct kref *kref) { kref[1].refcount.refs = 0; }
+static void io_past(struct kref *kref) {
+  struct work_struct *work = (struct work_struct *)kref;
+  kfree(container_of(work, struct fuse_io_priv, work));
+}
 void direct_IO(struct fuse_chan *fch, struct iov_iter *ii) {
   struct fuse_io_priv *io = kzalloc_noprof(sizeof(*io), 0);
   if (!io) return;
@@ -4193,6 +4442,9 @@ void direct_IO(struct fuse_chan *fch, struct iov_iter *ii) {
   *(&io->lock) = (struct spinlock){ 0 };
   io->async = ask();
   direct_io(fch, io, ii, ask_size(), ask());
+  (&io->work)->func = io_worker;
+  queue_work((void *)0, &io->work);
+  kref_put(&io->refs, io_release);
   struct fuse_io_priv sync = { .async = 0 };
   direct_io(fch, &sync, ii, ask_size(), ask());
 }
@@ -4231,6 +4483,21 @@ TEST(EndOnceTest, RefusesAPartThatIsGivenAway) {
            {"  memcpy(&io->lock, fch, 4);\n", "memcpy of"},
            {"  struct spinlock other; lock_it(&other); lock_it(&io->lock);\n",
             ""},
+           {"  kref_put(&io->refs, io_other);\n",
+            "kref_put of include/linux/kref.h as int (struct kref *, void "
+            "(*)(struct kref *)) (kref_put gives an address to a function that "
+            "has no name)"},
+           {"  kref_put(&io->refs, io_past);\n", "kref_put of"},
+           {"  kref_put(&io->refs, io->release);\n", "kref_put of"},
+           {"  kref_put(same_ref(&io->refs), io_release);\n", "kref_put of"},
+           {"  struct kref one = {};\n"
+            "  put_one(&one, &io->refs, io_release);\n",
+            "put_one of"},
+           {"  put_both(&io->refs, &io->refs, io_release);\n", "put_both of"},
+           {"  put_other(&io->refs, io_release, io_other);\n",
+            "put_other of"},
+           {"  io->work.func = (void (*)(struct work_struct *))io_other;\n",
+            "what is not followed"},
            {"  void (*named)(struct spinlock *) = lock_it;\n"
             "  named(&io->lock);\n",
             "what is not followed"},

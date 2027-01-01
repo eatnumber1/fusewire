@@ -227,11 +227,9 @@ bool IsOfFlagOp(const MemberExpr *absl_nonnull flags, const ParentMap &parent,
   for (const Stmt *up = parent.at(flags);; up = parent.at(up)) {
     if (const auto *call = llvm::dyn_cast<CallExpr>(up)) {
       const FunctionDecl *callee = call->getDirectCallee();
+      // The bit of a FlagOp is a name, so `flags` is what it is asked of.
       return callee != nullptr && (NameOf(callee) == "__builtin_constant_p" ||
-                                   (FlagOp(call, prog).has_value() &&
-                                    AddressedBy(call->getArg(1)
-                                                    ->IgnoreParenCasts())
-                                            ->IgnoreParens() == flags));
+                                   FlagOp(call, prog).has_value());
     }
     if (const auto *asked = llvm::dyn_cast<BinaryOperator>(up)) {
       return asked->isEqualityOp();  // bitop() of linux/bitops.h

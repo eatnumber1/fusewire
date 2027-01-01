@@ -9,6 +9,7 @@
 #ifndef KERNEL_EXTRACT_READ_BODIES_H_
 #define KERNEL_EXTRACT_READ_BODIES_H_
 
+#include <optional>
 #include <span>
 #include <string>
 #include <variant>
@@ -18,9 +19,26 @@
 #include "absl/functional/any_invocable.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/Decl.h"
+#include "clang/AST/Expr.h"
 #include "kernel/extract/kernel_functions.h"
 
 namespace dcfs {
+
+// container_of: the field that the address is of, in a struct that it makes the
+// address of, and the address.
+struct Container {
+  const clang::FieldDecl *absl_nullable field = nullptr;
+  const clang::Expr *absl_nullable address = nullptr;
+};
+
+// The container_of that `e` is; no field for none.
+Container ContainerIn(const clang::Expr *absl_nullable e);
+
+// A parameter that is called with another one, in one place, and the other.
+struct CallsBack {
+  unsigned function = 0;
+  unsigned address = 0;
+};
 
 struct BodyUse {
   // Else `does` is kReads or kKeeps.
@@ -29,6 +47,8 @@ struct BodyUse {
   bool returns = false;      // an address, which is one that it was given or
                              // loaded through it
   std::string why_not = {};  // who does what, by the way there
+  // Where that is all that is not known, and the rest only reads.
+  std::optional<CallsBack> calls_back = {};
 };
 
 class ReadBodies {

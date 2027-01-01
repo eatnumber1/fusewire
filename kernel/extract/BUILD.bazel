@@ -764,6 +764,7 @@ cc_library(
         ":kernel_functions_lib",
         ":path_runner_lib",
         ":program_lib",
+        ":read_bodies_lib",
         ":syntax_gate_lib",
         "//third_party/clang:analysis",
         "@absl//absl/algorithm:container",
