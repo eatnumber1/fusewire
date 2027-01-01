@@ -35,6 +35,7 @@ using clang::VarDecl;
 
 constexpr std::string_view kInodeIsBad = "the inode is bad";
 constexpr std::string_view kConnectionFailed = "the connection has an error";
+constexpr std::string_view kIsAborted = "the connection is aborted";
 
 constexpr int64_t kLastErrno = 511;  // what fuse_dev_do_write takes for one
 
@@ -364,6 +365,11 @@ void Paths::Call(const clang::CallExpr &call, State &state) const {
   if (NameOf(callee) == "fuse_make_bad") {
     state.marks.insert(std::string(kInodeIsBad));
   }
+  // Until 7.1, and from 7.2 on.
+  if (NameOf(callee) == "fuse_abort_conn" ||
+      NameOf(callee) == "fuse_chan_abort") {
+    state.marks.insert(std::string(kIsAborted));
+  }
   state.marks.merge(all_.MarksWhere(callee, std::nullopt));
   for (const Expr *argument : call.arguments()) {
     auto known = state.values.find(NamedVariable(argument));
@@ -580,7 +586,7 @@ absl::btree_set<std::string> Paths::MarksWhere(
     }
     absl::btree_set<std::string> marks;
     // What it gives another is no more than what its caller sees it return.
-    for (std::string_view one : {kInodeIsBad, kConnectionFailed}) {
+    for (std::string_view one : {kInodeIsBad, kConnectionFailed, kIsAborted}) {
       if (end.marks.contains(one) &&
           (!common.has_value() || common->contains(one))) {
         marks.insert(std::string(one));

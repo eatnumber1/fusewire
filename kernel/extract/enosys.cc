@@ -591,6 +591,11 @@ class EnosysTable {
              });
     });
   }
+  // What `f` calls after an answer that `asks` says is ENOSYS, that changes a
+  // field of the connection, and which; empty for none. A function that sends a
+  // request has rows of its own.
+  std::string ChangesAfter(const FuseFunction &f,
+                           const BinaryOperator &asks) const;
   // The rows of `f`, which has the comparisons `all`; `opcodes` gets the
   // requests that they ask of.
   std::vector<std::string> RowsOf(const FuseFunction &f,
@@ -775,9 +780,38 @@ std::string EnosysTable::RowOfField(const FuseFunction &f,
                                                absl::StrJoin(lookers, ",")));
 }
 
+std::string EnosysTable::ChangesAfter(const FuseFunction &f,
+                                      const BinaryOperator &asks) const {
+  for (const Stmt *at : ThenOf(f, asks)) {
+    const FuseFunction *callee = program_.Ours(CalleeOf(at));
+    std::vector<const FuseFunction *> work = {callee};
+    absl::flat_hash_set<const FuseFunction *> seen = {nullptr};
+    while (!work.empty()) {
+      const FuseFunction *one = work.back();
+      work.pop_back();
+      if (!seen.insert(one).second || IsAsker(*one)) {
+        continue;
+      }
+      for (const Stmt *s : one->stmts) {
+        if (std::string name = NameStoredIn(s); IsOfConnection(name)) {
+          return absl::StrCat(NameOf(callee->decl),
+                              ", which it calls then, changes `", name, "`");
+        }
+        work.push_back(program_.Ours(CalleeOf(s)));
+      }
+    }
+  }
+  return "";
+}
+
 std::vector<std::string> EnosysTable::RowsOf(
     const FuseFunction &f, std::span<const BinaryOperator *const> all,
     Names &opcodes) const {
+  for (const BinaryOperator *asks : all) {
+    if (std::string what = ChangesAfter(f, *asks); !what.empty()) {
+      return {Refusal(kernel_, f, what)};
+    }
+  }
   EnosysRunner runner(known_, fields_,
                       -EnosysIn(all.front(), f.decl->getASTContext(), errors_));
   runner.Follow(f);

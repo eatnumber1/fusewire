@@ -12,6 +12,8 @@
 
 #include "absl/container/btree_map.h"
 #include "absl/container/btree_set.h"
+#include "absl/container/flat_hash_set.h"
+#include "clang/AST/Stmt.h"
 #include "kernel/extract/opcodes.h"
 #include "kernel/extract/program.h"
 
@@ -56,6 +58,8 @@ class Askers {
   // Adds what `where`, which makes no request, runs for.
   void AddCallers(const std::string &where,
                   absl::btree_set<std::string> &found) const;
+  void AddCases(const clang::SwitchStmt &choice, const FuseProgram &program,
+                absl::flat_hash_set<const clang::Stmt *> &notified);
   void AddCalls(const FuseFunction &f, const FuseProgram &program);
   void AddTables(const FuseProgram &program);
 

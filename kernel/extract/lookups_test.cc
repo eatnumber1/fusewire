@@ -395,6 +395,22 @@ TEST(LookupsTest, AForgetThatItsCallDoesNotSayIsRefused) {
                          "forgets a node that no `nodeid` and `nlookup` say")));
 }
 
+// Nor does a function that a reply is read with say which node it counts, where
+// another calls it that has no reply.
+TEST(LookupsTest, ALookupThatItsCallDoesNotSayIsRefused) {
+  EXPECT_THAT(
+      RowsWith(
+          absl::StrCat(
+              "static void count(struct fuse_inode *fi) { fi->nlookup++; }",
+              kLookup,
+              "void found(struct inode *inode) {"
+              "  fuse_iget(get_fuse_inode(inode)->fc, 1, 0);"
+              "  count(get_fuse_inode(inode)); }"),
+          "err = 0;", "err = 0; count(get_fuse_inode(*inode));"),
+      Contains(HasSubstr("found not derived: which lookups it counts: it calls "
+                         "count, which counts one that no `nodeid` says")));
+}
+
 // What the kernel writes another way is the same.
 TEST(LookupsTest, AnotherWayToWriteItIsTheSame) {
   for (const auto &[code, from, to] :

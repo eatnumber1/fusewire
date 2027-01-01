@@ -34,8 +34,8 @@ struct Outcome {
   // Whether one may return something else, or nothing.
   bool goes_on = false;
   // What each of them does to refuse an answer but return: that the inode is
-  // bad, that the connection has an error, or what a function that ends a
-  // request is given.
+  // bad, that the connection has an error or is aborted, or what a function
+  // that ends a request is given.
   absl::btree_set<std::string> marks = {};
 
   bool operator==(const Outcome &other) const = default;

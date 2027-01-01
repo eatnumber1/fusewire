@@ -510,6 +510,8 @@ TEST(RepliesTest, WhatACalledFunctionRefusesIsAnEnd) {
       "int both(struct inode *inode) {"
       " if (raw()) { fuse_make_bad(inode); return 0; }"
       " fuse_make_bad(inode); return raw(); }"
+      "void fuse_chan_abort(struct conn *c, _Bool why) { raw(); }"
+      "void fuse_abort_conn(struct conn *c) { raw(); }"
       "void breaks(void) { conn->conn_error = 1; }"
       "void fails(struct inode *inode) { end(inode, -5); }"
       "void bad(struct inode *inode);"
@@ -536,6 +538,12 @@ TEST(RepliesTest, WhatACalledFunctionRefusesIsAnEnd) {
       {.asks = "o->nodeid", .then = "both(inode);"},
       {.asks = "o->nodeid",
        .then = "{ if (allowed(inode)) fuse_make_bad(inode); }"},
+      {.asks = "o->nodeid",
+       .then = "fuse_chan_abort(conn, 0);",
+       .ends = " | then goes on, and the connection is aborted | else goes on"},
+      {.asks = "o->nodeid",
+       .then = "fuse_abort_conn(conn);",
+       .ends = " | then goes on, and the connection is aborted | else goes on"},
       {.asks = "o->nodeid",
        .then = "breaks();",
        .ends = " | then goes on, and the connection has an error | else goes "
@@ -1077,24 +1085,32 @@ TEST(RepliesTest, AStructNobodyListedFails) {
 
 // v7.4's fuse_backing_create_in is an ioctl's: the daemon writes it.
 TEST(RepliesTest, AStructThatIsCopiedInIsTheDaemons) {
-  auto rows_with = [](std::string_view name) {
+  auto rows_with = [](std::string_view name,
+                      std::string_view copies = "copy_from_user") {
     return RowsOf(absl::Substitute(
         "\n# 1 \"include/uapi/linux/fuse.h\"\n"
         "struct $0 { int fd; };\n"
         "# 1 \"fs/fuse/dev.c\"\n"
-        "unsigned long copy_from_user(void *to, const void *from, "
-        "unsigned long n);\n"
+        "unsigned long $1(void *to, const void *from, unsigned long n);\n"
         "long fuse_dev_ioctl(void *argp) {\n"
         "  struct $0 map;\n"
-        "  if (copy_from_user(&map, argp, sizeof(map))) return -14;\n"
+        "  if ($1(&map, argp, sizeof(map))) return -14;\n"
         "  return 0;\n}\n",
-        name));
+        name, copies));
   };
   EXPECT_THAT(rows_with("fuse_new_in"),
               StatusIs(absl::StatusCode::kFailedPrecondition,
                        HasSubstr("fuse_dev_ioctl copies a struct fuse_new_in "
                                  "in. Say it")));
   EXPECT_THAT(rows_with("fuse_backing_create_in"), IsOk());
+  // include/linux/uaccess.h has more that do.
+  for (std::string_view copies :
+       {"copy_struct_from_user", "copy_from_user_nofault"}) {
+    EXPECT_THAT(rows_with("fuse_new_in", copies),
+                StatusIs(absl::StatusCode::kFailedPrecondition))
+        << copies;
+  }
+  EXPECT_THAT(rows_with("fuse_new_in", "copy_to_kernel"), IsOk());
 }
 
 }  // namespace

@@ -86,13 +86,14 @@ std::optional<bool> IsWritten(std::string_view name) {
   return absl::EndsWith(name, "_in") ? std::optional(false) : std::nullopt;
 }
 
-// The struct that copy_from_user makes of the user's memory by `s`; null for
-// anything else.
+// The struct that copy_from_user, or another of uaccess.h that copies in to its
+// first argument, makes of the user's memory by `s`; null for anything else.
 const clang::RecordDecl *absl_nullable CopiedIn(const Stmt *absl_nonnull s) {
   const auto *call = llvm::dyn_cast<clang::CallExpr>(s);
   const clang::FunctionDecl *callee = CalleeOf(s);
   if (callee == nullptr || call->getNumArgs() == 0 ||
-      NameOf(callee) != "copy_from_user") {
+      !absl::StartsWith(NameOf(callee), "copy_") ||
+      !absl::StrContains(NameOf(callee), "from_user")) {
     return nullptr;
   }
   return call->getArg(0)
