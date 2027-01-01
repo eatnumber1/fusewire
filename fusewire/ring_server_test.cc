@@ -5,9 +5,14 @@
 #include "fusewire/ring_server.h"
 
 #include <fcntl.h>
+#include <linux/fuse.h>
 #include <sched.h>
+#include <sys/socket.h>
 #include <sys/types.h>
 
+#include <array>
+#include <atomic>
+#include <bit>
 #include <cerrno>
 #include <cstddef>
 #include <cstdint>
@@ -28,17 +33,21 @@
 #include "absl/strings/numbers.h"
 #include "absl/strings/str_cat.h"
 #include "absl/synchronization/mutex.h"
+#include "absl/synchronization/notification.h"
+#include "bedrock/backing_syscalls.h"
 #include "bedrock/blocking_pool.h"
 #include "bedrock/fd.h"
 #include "bedrock/status.h"
 #include "bedrock/syscalls.h"
 #include "bedrock/syscalls_process.h"
 #include "bedrock/testonly/assert_ok_and_assign.h"
+#include "bedrock/thread.h"
 #include "bedrock/whole_file.h"
 #include "fusewire/fuse_wire.h"
 #include "fusewire/init_answer.h"
 #include "fusewire/ring_slot.h"
 #include "fusewire/ring_threads.h"
+#include "fusewire/testonly/refuse_writes.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "ringwork/co.h"
@@ -391,6 +400,80 @@ TEST_F(RingServerTest, AThreadWhoseRingFailsReportsItAndEnds) {
   ASSERT_THAT(BreakRings(), IsOk());
   threads.reset();
   EXPECT_THAT(failures, Contains(EBADF).Times(plan_.size()));
+}
+
+// Holds one request, once it is told to, and has it served after the forgets.
+class RequestHolder final : public RequestServer {
+ public:
+  bool ForgetsFirst(const RingSlot &) const override {
+    if (!hold_.exchange(false)) return false;
+    held_.Notify();
+    go_on_.WaitForNotification();
+    return true;
+  }
+  co::Co<absl::StatusOr<size_t>> Serve(RingSlot &) override {
+    co_return size_t{0};
+  }
+  co::Co<absl::Status> Forget(std::span<const dcfs::ForgetOne>) override {
+    co_return absl::OkStatus();
+  }
+
+  void HoldOne() {
+    hold_ = true;
+    held_.WaitForNotification();
+  }
+  void GoOn() { go_on_.Notify(); }
+
+ private:
+  mutable std::atomic<bool> hold_ = false;
+  mutable absl::Notification held_;
+  absl::Notification go_on_;
+};
+
+// A request that belongs on a ring is refused, and the kernel does not take the
+// refusal. Its program would wait for ever, so the connection has to end, also
+// when it is another request that reads the message.
+// No proof: crux-llvm runs no thread and no kernel. None tried.
+TEST_F(RingServerTest, ARefusalThatIsNotSentIsAFailure) {
+  ASSERT_OK_AND_ASSIGN(bedrock::FileDescriptor device,
+                       bedrock::syscalls::open("/dev/null", O_RDWR));
+  ASSERT_OK_AND_ASSIGN(
+      auto sockets, bedrock::syscalls::socketpair(AF_UNIX, SOCK_SEQPACKET, 0));
+  auto &[kernel, messages] = sockets;
+  ASSERT_THAT(bedrock::syscalls::fcntl<F_SETFL>(messages, O_NONBLOCK), IsOk());
+  // Without its body, so the decoder refuses it.
+  fuse_in_header request = {};
+  request.len = sizeof(request);
+  request.opcode = FUSE_OPEN;
+  request.unique = 2;
+  auto bytes = std::bit_cast<std::array<char, sizeof(request)>>(request);
+  ASSERT_THAT(bedrock::BackingWrite(kernel, bytes.data(), bytes.size()),
+              IsOkAndHolds(bytes.size()));
+  // What reads on after it fails, and does not wait.
+  kernel = bedrock::FileDescriptor();
+
+  absl::Mutex mutex;
+  std::vector<int> failures;
+  auto on_failure = [&](const absl::Status &status) {
+    absl::MutexLock lock(mutex);
+    failures.push_back(bedrock::StatusToErrno(status));
+  };
+  RequestHolder server;
+  // The filter stays on the thread, and on those that the server starts.
+  ASSERT_THAT(bedrock::Thread::Start(
+                  {.name = "start"},
+                  [&] {
+                    ASSERT_THAT(RefuseWrites(ENOMEM), IsOk());
+                    RingServer threads(device, kNoMount, kPayloadSize, server,
+                                       *pool_, on_failure);
+                    ASSERT_THAT(threads.Start(plan_), IsOk());
+                    server.HoldOne();
+                    ASSERT_THAT(bedrock::syscalls::dup2(messages, device),
+                                IsOk());
+                    server.GoOn();
+                  }),
+              IsOk());
+  EXPECT_THAT(failures, Contains(ENOMEM));
 }
 
 TEST_F(RingServerTest, AStartThatTheKernelRefusesFails) {

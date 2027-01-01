@@ -718,8 +718,9 @@ RingServer::RingServer(const bedrock::FileDescriptor &device, dev_t mount,
     : device_(device),
       mount_(mount),
       payload_(payload),
-      messages_(device, payload.bytes, server,
-                [this](uint64_t unique) { Interrupt(unique); }),
+      messages_(
+          device, payload.bytes, server,
+          [this](uint64_t unique) { Interrupt(unique); }, on_failure),
       server_(server),
       pool_(pool),
       on_failure_(on_failure) {}

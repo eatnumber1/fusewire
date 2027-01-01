@@ -24,6 +24,17 @@ cc_library(
 
 # A slot that serves each request it gets with a SlotServer.
 cc_library(
+    name = "refuse_writes",
+    hdrs = ["refuse_writes.h"],
+    visibility = ["//fusewire:__subpackages__"],
+    deps = [
+        "@absl//absl/status",
+        "@absl//absl/status:status_macros",
+        "@bedrock//bedrock/testonly:syscalls_extra",
+    ],
+)
+
+cc_library(
     name = "serving_slot",
     srcs = ["serving_slot.cc"],
     hdrs = ["serving_slot.h"],
