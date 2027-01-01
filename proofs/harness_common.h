@@ -28,6 +28,7 @@
 #include "fusewire/decoder_reference.h"
 #include "fusewire/fuse_wire.h"
 #include "proofs/expectations.h"
+#include "proofs/flag_words.h"
 #include "proofs/zero_fields.h"
 
 namespace dcfs {
@@ -55,6 +56,13 @@ struct Disproof {
   template <auto... fields>
   void EachIsZero(LeftOutAsZero<fields...>) const {
     Check((kIsZeroInEveryKernel<fields> && ...), "left-out");
+  }
+  // No kernel sets a bit of `field` but those of `given` and `dropped`, and a
+  // kernel sets each of `dropped`.
+  template <auto field>
+  void HasTheBits(uint64_t given, uint64_t dropped) const {
+    Check((kBitsOfAnyKernel<field> & ~(given | dropped)) == 0, "unknown-bits");
+    Check((dropped & ~kBitsOfAnyKernel<field>) == 0, "stale-bits");
   }
   // `body` of one index below `count`, which is any of them: what is proved of
   // it is proved of each, without a loop that would have to end.

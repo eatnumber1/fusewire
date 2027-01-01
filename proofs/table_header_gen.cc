@@ -29,6 +29,7 @@
 #include "proofs/dirent_names_text.h"
 #include "proofs/enosys_text.h"
 #include "proofs/fact_gaps.h"
+#include "proofs/flag_words_text.h"
 #include "proofs/init_answer_text.h"
 #include "proofs/interrupts_text.h"
 #include "proofs/kernels.h"
@@ -48,7 +49,7 @@ constexpr size_t kArchitectures = 3;  // after kTable
 constexpr size_t kOutput = 4;         // the last of kArguments
 constexpr auto kKinds = std::to_array<std::string_view>(
     {"shapes", "rules", "names", "enosys", "init", "lookups", "len",
-     "interrupts", "zeros"});
+     "interrupts", "zeros", "flags"});
 constexpr int kBadRow = 1;
 constexpr int kUsage = 2;
 
@@ -73,6 +74,9 @@ absl::StatusOr<std::string> HeaderOf(std::string_view kind,
   if (kind == "interrupts") return dcfs::KernelInterruptsModule(tables);
   if (kind == "len") return dcfs::RequestLenHeader(tables);
   if (kind == "lookups") return dcfs::KernelLookupsModule(tables);
+  if (kind == "flags") {
+    return dcfs::FlagWordsHeader(tables, dcfs::GrantedFlags());
+  }
   if (kind == "zeros") return dcfs::ZeroFieldsHeader(tables);
   return dcfs::ReplyRulesHeader(tables);
 }

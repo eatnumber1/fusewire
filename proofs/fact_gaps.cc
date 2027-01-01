@@ -76,6 +76,7 @@ std::span<const FactRows> EachFactRows() {
       {.kind = "len", .rows = {"header"}},
       {.kind = "interrupts", .rows = {"interrupts"}},
       {.kind = "zeros", .rows = {"field"}},
+      {.kind = "flags", .rows = {"field", "init", "stores"}},
   });
   return *kFacts;
 }

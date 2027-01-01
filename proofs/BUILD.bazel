@@ -58,6 +58,7 @@ cc_test(
     srcs = ["expectations_test.cc"],
     deps = [
         ":expectations",
+        ":flag_words_lib",
         ":row_shapes_lib",
         ":zero_fields_lib",
         "//fusewire:decoder_reference_lib",
@@ -510,6 +511,43 @@ cc_test(
     ],
 )
 
+# Which bits of the flag words of the requests' structs a kernel may set.
+cc_library(
+    name = "flag_words_text",
+    srcs = ["flag_words_text.cc"],
+    hdrs = ["flag_words_text.h"],
+    deps = [
+        "//fusewire:linux_uapi_fuse",
+        "//kernel/extract:releases_lib",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/container:btree",
+        "@absl//absl/status",
+        "@absl//absl/status:status_macros",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:status",
+    ],
+)
+
+cc_test(
+    name = "flag_words_text_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["flag_words_text_test.cc"],
+    deps = [
+        ":flag_words_text",
+        "//fusewire:linux_uapi_fuse",
+        "//kernel/extract:releases_lib",
+        "@absl//absl/status",
+        "@absl//absl/status:status_macros",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
 # Which rows each fact reads, and what it says of their gaps.
 cc_library(
     name = "fact_gaps",
@@ -556,6 +594,7 @@ cc_binary(
         ":dirent_names_text",
         ":enosys_text",
         ":fact_gaps",
+        ":flag_words_text",
         ":init_answer_text",
         ":interrupts_text",
         ":kernels",
@@ -689,6 +728,27 @@ kernel_fact(
         "G9": "the field does not change while the server reads it",
         "G12": "one configuration of x86-64",
         "G23": "a later kernel that does otherwise is noticed",
+        "G25": "the memory of kzalloc is new and all 0",
+    },
+    deps = ["//fusewire:linux_uapi_fuse"],
+)
+
+# For the decoder, which gives some flags of these words and leaves others out.
+kernel_fact(
+    name = "flag_words",
+    kind = "flags",
+    not_owed = {},
+    owed = {
+        "G9": "the word does not change while the server reads it",
+        "G12": "one configuration of x86-64",
+        "G16": "only INIT sets atomic_o_trunc",
+        "G23": "a later kernel that does otherwise is noticed",
+        "G24": "fuse_send_open takes O_TRUNC away before it asks for it; a " +
+               "READ has no flag of a WRITE, whose struct shares its bytes; " +
+               "and by hand, why lock_owner and a directory's flags are left " +
+               "out: lock_owner is for mandatory locks, which a claim that " +
+               "no kernel from 6.18 on has them would prove (5.15 took them " +
+               "out)",
         "G25": "the memory of kzalloc is new and all 0",
     },
     deps = ["//fusewire:linux_uapi_fuse"],
@@ -1564,6 +1624,64 @@ wrong_fact_canary(
     },
     source = "proof_only/harness_ops.cc",
     what = "left-out",
+    deps = ["//fusewire:linux_uapi_fuse"],
+)
+
+# One release says more with a READ, and the decoder would not say so.
+wrong_fact_canary(
+    name = "plant_a_release_with_a_new_flag_of_a_read",
+    defines = ["OPCODE=FUSE_READ"],
+    fact = "flag_words",
+    kind = "flags",
+    plant = {
+        "6.18- fs/fuse/file.c:fuse_send_read stores fuse_read_in.read_flags " +
+        "as ": (
+            "7.2 fs/fuse/file.c:fuse_send_read stores " +
+            "fuse_read_in.read_flags as |= `FUSE_READ_NEW`, which is " +
+            "`(1 << 2)`\n" +
+            "6.18-7.1.13,7.2.1- fs/fuse/file.c:fuse_send_read stores " +
+            "fuse_read_in.read_flags as "
+        ),
+    },
+    source = "proof_only/harness_ops.cc",
+    what = "unknown-bits",
+    deps = ["//fusewire:linux_uapi_fuse"],
+)
+
+# No kernel says any more whose locks a READ is of, which the decoder is said to
+# leave out.
+wrong_fact_canary(
+    name = "plant_no_lock_owner_of_a_read",
+    defines = ["OPCODE=FUSE_READ"],
+    fact = "flag_words",
+    kind = "flags",
+    plant = {
+        "|= `FUSE_READ_LOCKOWNER`, which is `(1 << 1)`": (
+            "&= `~FUSE_READ_LOCKOWNER`"
+        ),
+    },
+    source = "proof_only/harness_ops.cc",
+    what = "stale-bits",
+    deps = ["//fusewire:linux_uapi_fuse"],
+)
+
+# One release sends an OPEN with its O_TRUNC though fusewire did not grant it,
+# and so may say that the file loses setuid and setgid.
+wrong_fact_canary(
+    name = "plant_a_release_that_opens_with_o_trunc",
+    defines = ["OPCODE=FUSE_OPEN"],
+    fact = "flag_words",
+    kind = "flags",
+    plant = {
+        "6.18- fs/fuse/file.c:fuse_send_open stores fuse_open_in.flags as ": (
+            "7.2 fs/fuse/file.c:fuse_send_open stores fuse_open_in.flags as " +
+            "`open_flags`\n" +
+            "6.18-7.1.13,7.2.1- fs/fuse/file.c:fuse_send_open stores " +
+            "fuse_open_in.flags as "
+        ),
+    },
+    source = "proof_only/harness_ops.cc",
+    what = "unknown-bits",
     deps = ["//fusewire:linux_uapi_fuse"],
 )
 
