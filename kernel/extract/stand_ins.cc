@@ -2,6 +2,7 @@
 #include "kernel/extract/stand_ins.h"
 
 #include <cstdint>
+#include <iterator>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -9,6 +10,8 @@
 
 #include "absl/algorithm/container.h"
 #include "absl/base/nullability.h"
+#include "absl/container/btree_set.h"
+#include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_join.h"
 #include "clang/AST/ASTContext.h"
@@ -138,12 +141,12 @@ StandIns::Answer StandIns::Copy(const CallExpr &call) {
                                   type, " *)&", said, ")[", at, "]"));
     }
   }
-  std::string gives = absl::StrCat(NameOf(&f_), "_gives");
-  code_.push_back(Predicate(
-      gives, ParametersOf(*call.getDirectCallee()),
-      absl::StrCat("got == ", kCopied, " && (got || a2 != sizeof(", said,
-                   ") || (", absl::StrJoin(same, " && "), "))")));
-  trusted_.insert(absl::StrCat(kCopy, " ", gives));
+  told_.push_back({.callee = call.getDirectCallee(),
+                   .shared = absl::StrCat(NameOf(&f_), "_gives"),
+                   .own = "_gives",
+                   .value = absl::StrCat(
+                       "got == ", kCopied, " && (got || a2 != sizeof(", said,
+                       ") || (", absl::StrJoin(same, " && "), "))")});
   globals_.emplace_back(kCopied);
   globals_.push_back(said);
   return Answer{.returned = std::string(kCopied), .filled = var, .with = said};
@@ -159,9 +162,10 @@ StandIns::Answer StandIns::Find(const CallExpr &call) {
       "extern ", Declared(type, std::string(kInode), context), ";"));
   // Not a bool: the byte of one may be another than 0 and 1.
   code_.push_back(absl::StrCat("extern const unsigned int ", kIsFound, ";"));
-  code_.push_back(Predicate("claims_finds", ParametersOf(callee),
-                            absl::StrCat("got == ", found)));
-  trusted_.insert(absl::StrCat(kFind, " claims_finds"));
+  told_.push_back({.callee = &callee,
+                   .shared = "claims_finds",
+                   .own = "_finds",
+                   .value = absl::StrCat("got == ", found)});
   globals_.emplace_back(kInode);
   globals_.emplace_back(kIsFound);
   Answer answer = {.returned = found};
@@ -185,21 +189,76 @@ StandIns::Answer StandIns::Call(const CallExpr &call) {
   return {};
 }
 
+std::string StandIns::Read(const clang::ValueDecl &field, std::string text) {
+  auto &reads = told_.back().reads;
+  for (const auto &[read, with] : reads) {
+    if (read == text) {
+      return with;
+    }
+  }
+  std::string with =
+      absl::StrCat(NameOf(&f_), "_reads_", field.getNameAsString());
+  // Another call, or another object, has another one.
+  if (auto n =
+          1 + absl::c_count_if(fields_,
+                               [&](const clang::ValueDecl *absl_nonnull one) {
+                                 return one->getName() == field.getName();
+                               });
+      n > 1) {
+    absl::StrAppend(&with, "_", n);
+  }
+  fields_.push_back(&field);
+  const ASTContext &context = f_.getASTContext();
+  // Not a bool, as of claims_is_found.
+  clang::QualType type = field.getType()->isBooleanType()
+                             ? context.UnsignedIntTy
+                             : field.getType().getUnqualifiedType();
+  code_.push_back(
+      absl::StrCat("extern ", Declared(type.withConst(), with, context), ";"));
+  reads.emplace_back(std::move(text), with);
+  return with;
+}
+
+std::vector<std::string> StandIns::Mine() const {
+  std::vector<std::string> mine;
+  for (const clang::ParmVarDecl *one : f_.parameters()) {
+    mine.push_back(Declared(one->getType(),
+                            absl::StrCat("my_", one->getNameAsString()),
+                            f_.getASTContext()));
+  }
+  return mine;
+}
+
+std::string StandIns::PredicateOf(const Told &told,
+                                  std::string_view row) const {
+  std::vector<std::string> parameters = ParametersOf(*told.callee);
+  if (!told.reads.empty()) {
+    absl::c_move(Mine(), std::back_inserter(parameters));
+  }
+  std::string value = told.value;
+  for (const auto &[read, with] : told.reads) {
+    std::string is = absl::StrCat(read, " == ", with);
+    // Where there is no inode, there is nothing to read.
+    absl::StrAppend(&value, " && ",
+                    absl::StrContains(read, kIsFound)
+                        ? absl::StrCat("(!", kIsFound, " || ", is, ")")
+                        : is);
+  }
+  return Predicate(NameIn(told, row), parameters, value);
+}
+
 std::vector<std::string> StandIns::Code(std::string_view name) const {
   if (globals_.empty()) {
     return {};
   }
-  const ASTContext &context = f_.getASTContext();
   // An inode that is found is at no address that a null pointer has.
   std::vector<std::string> apart;
   if (absl::c_contains(globals_, kInode)) {
     apart.push_back(absl::StrCat("(unsigned long)&", kInode, " > 4095"));
   }
-  std::vector<std::string> parameters;
   for (const clang::ParmVarDecl *one : f_.parameters()) {
     std::string mine = absl::StrCat("my_", one->getNameAsString());
     clang::QualType type = one->getType();
-    parameters.push_back(Declared(type, mine, context));
     if (!type->isPointerType() || type->getPointeeType()->isIncompleteType()) {
       continue;
     }
@@ -211,17 +270,24 @@ std::vector<std::string> StandIns::Code(std::string_view name) const {
     }
   }
   std::vector<std::string> code = code_;
-  code.push_back(Predicate(absl::StrCat(name, "_apart"), parameters,
+  for (const Told &told : told_) {
+    code.push_back(PredicateOf(told, name));
+  }
+  code.push_back(Predicate(absl::StrCat(name, "_apart"), Mine(),
                            apart.empty() ? "1" : absl::StrJoin(apart, " && ")));
   return code;
 }
 
 std::string StandIns::Granted(std::string_view name) const {
-  if (trusted_.empty()) {
+  absl::btree_set<std::string> all = trusted_;
+  for (const Told &told : told_) {
+    all.insert(absl::StrCat(NameOf(told.callee), " ", NameIn(told, name)));
+  }
+  if (all.empty()) {
     return "";
   }
   return absl::StrCat(
-      " | trusts ", absl::StrJoin(trusted_, ", "),
+      " | trusts ", absl::StrJoin(all, ", "),
       globals_.empty() ? "" : absl::StrCat(" | requires ", name, "_apart"));
 }
 

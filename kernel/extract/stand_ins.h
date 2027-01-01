@@ -9,10 +9,12 @@
 
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "absl/base/nullability.h"
 #include "absl/container/btree_set.h"
+#include "absl/strings/str_cat.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/Decl.h"
 #include "clang/AST/Expr.h"
@@ -55,6 +57,12 @@ class StandIns {
   bool Says(const clang::CallExpr &call) const;
   // Goes past `call`, of which WhyNot is empty.
   Answer Call(const clang::CallExpr &call);
+  // Whether it went past one that says something, which may have changed what a
+  // pointer leads to.
+  bool IsAfterCall() const { return !told_.empty(); }
+  // What stands for `field` of what a pointer leads to, which the claims write
+  // as `text`, where it is read now, after such a call.
+  std::string Read(const clang::ValueDecl &field, std::string text);
 
   // The C that the claims read: a line for each, in an order that compiles.
   // `name` is that of the row.
@@ -63,14 +71,38 @@ class StandIns {
   std::string Granted(std::string_view name) const;
 
  private:
+  // What a claim says of a call that brings something.
+  struct Told {
+    const clang::FunctionDecl *absl_nonnull callee;
+    // The name of what it says: `shared` is for every row, and `_own` behind
+    // the name of the row for one that reads something after the call.
+    std::string shared;
+    std::string_view own;
+    std::string value;
+    // What is read after it, as the claims write it, and what stands for it.
+    std::vector<std::pair<std::string, std::string>> reads = {};
+  };
+
   Answer Copy(const clang::CallExpr &call);
   Answer Find(const clang::CallExpr &call);
+  static std::string NameIn(const Told &told, std::string_view row) {
+    return told.reads.empty() ? told.shared : absl::StrCat(row, told.own);
+  }
+  // The predicate of `told`.
+  std::string PredicateOf(const Told &told, std::string_view row) const;
+  // The parameters of `f_`, as the claims have them.
+  std::vector<std::string> Mine() const;
 
   const clang::FunctionDecl &f_;
+  // The declarations of the variables that stand for something.
   std::vector<std::string> code_;
+  std::vector<Told> told_;
+  // Those that say nothing but that they are called.
   absl::btree_set<std::string> trusted_;
-  // The names of the variables that stand for something.
+  // The names of the variables that stand for what a call brings.
   std::vector<std::string> globals_;
+  // The fields that are read after one.
+  std::vector<const clang::ValueDecl *> fields_;
 };
 
 }  // namespace dcfs
