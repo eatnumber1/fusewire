@@ -128,13 +128,21 @@ Opened OpenedOf(FileDescriptor fd, uint32_t flags, bool local,
 }
 
 // no_flush also skips the kernel's write of mapped pages at close
-// (fs/fuse/file.c:fuse_flush, Linux v6.18), so a file gets it only with a
-// backing id, whose pages are the source's.
-void SetNoFlush(Opened &opened, bool local, bool directory) {
+// (fs/fuse/file.c:fuse_flush, Linux v6.18), so a file open for writing gets it
+// only with a backing id, whose pages are the source's. A file open for reading
+// alone always gets it: the kernel tells the first close of any open file that
+// some page was not written, and no other (mm/filemap.c:filemap_check_errors,
+// Linux v6.18 and v7.3). A reader's must not take that from a writer's.
+//
+// On any other source it still can: a close there may fail for a reader too
+// (ACloseGivesTheSourcesError in loopback_test.cc), so the FLUSH has to come,
+// and with it the kernel looks for that error first.
+void SetNoFlush(Opened &opened, uint32_t flags, bool local, bool directory) {
   if (!local) return;
+  bool reads_alone = (flags & O_ACCMODE) == O_RDONLY;
   opened.no_flush =
       CloseCannotFail(opened.file->fd(), local, directory) &&
-      (directory || opened.backing_id.has_value());
+      (directory || reads_alone || opened.backing_id.has_value());
 }
 
 Created CreatedOf(NewFile made, uint32_t flags, bool local) {
@@ -142,7 +150,7 @@ Created CreatedOf(NewFile made, uint32_t flags, bool local) {
   Created created = {.entry = std::move(made.entry),
                      .open = OpenedOf(std::move(made.file), flags, local,
                                       backing_id)};
-  SetNoFlush(created.open, local, /*directory=*/false);
+  SetNoFlush(created.open, flags, local, /*directory=*/false);
   return created;
 }
 
@@ -408,7 +416,7 @@ co::Co<absl::StatusOr<Opened>> Loopback::Open(
   if (!fd.ok()) co_return fd.status();
   Opened opened =
       OpenedOf(*std::move(fd), request.flags, local, node.BackingId());
-  SetNoFlush(opened, local, /*directory=*/false);
+  SetNoFlush(opened, request.flags, local, /*directory=*/false);
   co_return opened;
 }
 
@@ -525,7 +533,7 @@ co::Co<absl::StatusOr<Opened>> Loopback::Opendir(
   if (!fd.ok()) co_return fd.status();
   Opened opened =
       OpenedOf(*std::move(fd), request.flags, local, std::nullopt);
-  SetNoFlush(opened, local, /*directory=*/true);
+  SetNoFlush(opened, request.flags, local, /*directory=*/true);
   co_return opened;
 }
 

@@ -429,7 +429,12 @@ concept HasFsync = requires(Call<F, dcfs::FsyncRequest> call) {
     call.files.Fsync(call.header, call.file, call.request)
   } -> std::same_as<Done>;
 };
-// At each close(2). Without it closes succeed, and the kernel asks no more.
+// At a close(2), but for one of a file with Opened::no_flush, and one that the
+// kernel fails itself: of an inode it has found to be bad (EIO), and the first
+// after it could not write a page of the file back (ENOSPC or EIO), whichever
+// open file of the inode is closed (fs/fuse/file.c:fuse_flush, Linux v6.18 and
+// v7.3). Without this method the kernel asks once, and the other closes
+// succeed.
 template <typename F>
 concept HasFlush = requires(Call<F, dcfs::FlushRequest> call) {
   {
@@ -464,8 +469,10 @@ concept HasGetlk = requires(Call<F, dcfs::GetlkRequest> call) {
 //
 // The kernel ends no lock when a program closes the file or dies. Flush ends
 // the fcntl(2) locks of its `lock_owner`: such a file has no Opened::no_flush.
-// Release ends all that were taken through its open file, of any owner
-// (fs/locks.c:locks_remove_file finds none, Linux v7.3.9).
+// A close that the kernel fails without a Flush (HasFlush) leaves them, where
+// another file system would end them, until Release: that ends all that were
+// taken through its open file, of any owner (fs/locks.c:locks_remove_file finds
+// none, Linux v7.3.9). It comes once no dup, fork or mapping has the file.
 template <typename F>
 concept HasSetlk = requires(Call<F, dcfs::SetlkRequest> call) {
   {
