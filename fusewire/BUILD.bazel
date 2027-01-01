@@ -559,7 +559,7 @@ cc_test(
     ],
 )
 
-# The kernel's own switch for FUSE over io_uring.
+# The kernel's own switch for FUSE over io_uring, and what its release allows.
 cc_library(
     name = "kernel_ring",
     srcs = ["kernel_ring.cc"],
