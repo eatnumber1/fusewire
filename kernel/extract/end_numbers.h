@@ -2,18 +2,9 @@
 //
 // What a path knows of a number beside whether it is 0 (end_state.h): its sign,
 // as the signed number of its bits. What fs/fuse sends is as long as what it
-// took off the iterator of a read or a write, and that is never negative.
-//
-// Taken for granted, of the interface of those outside fs/fuse, in 32 bits and
-// in 64:
-//   the iterator that a file's read_iter or write_iter, or direct_IO, is given
-//   has no more bytes than the ssize_t that it returns can say. Who calls one
-//   sees to that: rw_verify_area refuses more, and import_iovec, import_ubuf,
-//   __kernel_read, __kernel_write, splice and io_uring give MAX_RW_COUNT at
-//   most, which is below 2 GiB; a driver gives what one request of a disk has;
-//   what kTakes names takes the bytes that it returns off the iterator, and
-//   iov_iter_single_seg_count returns no more than are left;
-//   only a function that is given an iterator puts bytes back in it.
+// took off the iterator of a read or a write, in 32 bits and in 64, and no
+// iterator has more than a signed size can say: end_once.md, "Taken for
+// granted".
 #ifndef KERNEL_EXTRACT_END_NUMBERS_H_
 #define KERNEL_EXTRACT_END_NUMBERS_H_
 

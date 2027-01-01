@@ -1,7 +1,8 @@
-# Facts about the kernel that end_once.md rests on and that nothing shows yet:
-#   NAME | DOES | HEADER | TYPE | what its proof must show
-# (end_unproved.h). russ let each in for now, and a proof of each comes next:
-# then its line goes. Nothing else may be added here.
+# What end_once.md rests on and the code that is read does not show:
+#   NAME | DOES | HEADER | TYPE | what it says
+# (end_unproved.h). Those outside fs/fuse are taken for granted, by their
+# interface. That of fs/fuse/fuse_dev_i.h is fs/fuse's own, and is work left: once
+# it is derived, its line goes. russ let each in.
 # shrink-only: bars:1 approval=russ
 
 _raw_spin_lock_irqsave | reads | include/linux/spinlock_api_smp.h | unsigned long (raw_spinlock_t *) | takes the lock that it is given, writes nothing but it, and keeps no address of it

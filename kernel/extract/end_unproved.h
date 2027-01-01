@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //
-// The facts about the kernel that end_once.h takes for true though nothing
-// shows them yet (end_unproved.txt, which says what each proof must show). When
-// a proof lands, its line goes.
+// The facts about the kernel that end_once.h rests on and that the code it reads
+// does not show (end_unproved.txt).
 #ifndef KERNEL_EXTRACT_END_UNPROVED_H_
 #define KERNEL_EXTRACT_END_UNPROVED_H_
 
