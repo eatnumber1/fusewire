@@ -175,8 +175,10 @@ and an include `"fusewire/fuse_wire.h"`.
 `bazel test //...` runs every test. Those that need root or a certain kernel,
 `//fusewire/guest` and `//kernel/facts`, run in guests that the build makes, so
 the machine needs neither. `--config=sanitize` adds the address and
-undefined-behaviour sanitizers. They leave out the proofs, what needs Clang and
-the benchmark, which runs libfuse.
+undefined-behaviour sanitizers. That configuration leaves out the proofs,
+tests that link Clang and the benchmark, which runs libfuse. Presubmit also
+runs `bazel test --config=sanitize_extract //kernel/extract:all` for the
+extractor tests that link Clang.
 
 Without BuildBuddy the first run compiles Clang, which takes long. To leave out
 what needs it, add

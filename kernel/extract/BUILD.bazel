@@ -32,9 +32,8 @@ cc_library(
 
 # The shapes of the requests the kernel's fs/fuse client sends, derived from
 # its source by an analysis of Clang's CFG made sound for one object
-# (analysis.h). It links Clang, whose targets are tagged and not for the
-# sanitizer builds (//third_party/clang:analysis), so these are too; the
-# coverage build measures them.
+# (analysis.h). The clang_libraries tag selects tests for the extractor's
+# sanitizer build, which uses the regular Clang libraries (.bazelrc).
 cc_library(
     name = "analysis_lib",
     srcs = ["analysis.cc"],
@@ -756,11 +755,14 @@ cc_library(
     ],
 )
 
+# Sharded to stay inside its time limit with the sanitizers, as
+# --config=sanitize_extract builds it.
 cc_test(
     name = "ring_test",
     size = "small",
     timeout = "short",
     srcs = ["ring_test.cc"],
+    shard_count = 8,
     tags = ["clang_libraries"],
     deps = [
         ":analysis_lib",

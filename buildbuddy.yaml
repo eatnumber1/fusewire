@@ -51,6 +51,8 @@ actions:
       - run: bazel test --keep_going //... || echo "FAILED tests" | tee -a /tmp/failed
       # The address and undefined-behaviour sanitizers.
       - run: bazel test --keep_going --config=sanitize //... || echo "FAILED tests sanitize" | tee -a /tmp/failed
+      # And on the extractor's tests, which link Clang (.bazelrc).
+      - run: bazel test --keep_going --config=sanitize_extract //kernel/extract:all || echo "FAILED tests sanitize_extract" | tee -a /tmp/failed
       # How much of fusewire/ and kernel/ the tests run, which must not fall below
       # the coverage_floor.txt of each. A floor that main lacks is a new one.
       - run: bazel coverage --keep_going //fusewire/... //kernel/... || echo "FAILED coverage" | tee -a /tmp/failed

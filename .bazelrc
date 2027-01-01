@@ -168,3 +168,35 @@ build:sanitize --@bedrock//tools/build_settings:sanitizer=asan
 # Nor is libfuse, which does not start with them.
 build:sanitize --build_tag_filters=-clang_libraries,-libfuse
 test:sanitize --test_tag_filters=-clang_libraries,-libfuse
+
+# The extractor's own sanitizer build: what --config=sanitize leaves out for
+# linking Clang. Every file but LLVM's and Clang's is instrumented; theirs, and
+# so the libraries the other builds use, are left as they are, since built with
+# the sanitizers they would be thousands of actions of code that is not ours.
+# The exclusion is by label and by path, as for the warnings above. Abseil is
+# instrumented with us: its hash tables change layout under ASan, so its
+# library and its callers must agree.
+build:sanitize_extract --strip=never
+build:sanitize_extract --per_file_copt=\
+.*,-external/[^/]*llvm-project/.*,-\\x40[^/]*llvm-project//.*@-fsanitize=address,-fsanitize=undefined,-fno-sanitize-recover=all,-O1,-g,-fno-omit-frame-pointer
+build:sanitize_extract --linkopt=-fsanitize=address,undefined
+build:sanitize_extract --linkopt=-fsanitize-link-c++-runtime
+build:sanitize_extract --@bedrock//tools/build_settings:sanitizer=asan
+test:sanitize_extract --build_tests_only
+test:sanitize_extract --test_tag_filters=clang_libraries
+# Two checks of ASan are off, each for a false report that the mixing gives:
+# an inline function or template that we and Clang both compile is linked
+# once, and either copy may be the one.
+#
+# allow_user_poisoning=0: LLVM's bump allocator. Our copy poisons a new slab,
+# and Clang's code, which does not unpoison what it allocates, writes into it
+# (use-after-poison in llvm::StringSaver::save). Lost with it, in our code: a
+# use of a Clang arena's unused space, and of a slot of an Abseil container
+# that is empty or erased, through a pointer kept to the element.
+#
+# detect_container_overflow=0: libc++'s marks on the unused capacity of a
+# vector or a string. Clang's copy of a function that grows one does not move
+# the mark (container-overflow in gtest, on a vector<string>). Lost with it, in
+# our code: a use of an element between size() and capacity().
+test:sanitize_extract --test_env=\
+ASAN_OPTIONS=allow_user_poisoning=0:detect_container_overflow=0
