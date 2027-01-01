@@ -2665,6 +2665,35 @@ TEST(EndOnceTest, RefusesUnfollowedUsesOfEndAndFlags) {
                   "void fuse_retrieve(struct fuse_chan *fch) {",
             .where = "fs/fuse/file.c:bad_kmalloc_se",
             .reason = "unverified void * cast to tracked type"},
+           // As fuse_direct_io. That `size` is no negative number is not
+           // derived.
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "struct fuse_io_priv { int async; };\n"
+                  "static long send_io(struct fuse_chan *fch,\n"
+                  "                    struct fuse_io_priv *io,\n"
+                  "                    struct fuse_io_args *ia,\n"
+                  "                    unsigned long size) {\n"
+                  "  if (io->async) {\n"
+                  "    int err;\n"
+                  "    ia->args.end = fuse_read_end;\n"
+                  "    err = fuse_simple_background(fch, &ia->args, 0);\n"
+                  "    if (err) fuse_read_end(&ia->args, err);\n"
+                  "    return size;\n"
+                  "  }\n"
+                  "  return fuse_simple_request(fch, &ia->args);\n"
+                  "}\n"
+                  "void bad_direct_io(struct fuse_chan *fch,\n"
+                  "                   struct fuse_io_priv *io,\n"
+                  "                   unsigned long size) {\n"
+                  "  struct fuse_io_args *ia = fuse_io_alloc();\n"
+                  "  long nres;\n"
+                  "  if (!ia) return;\n"
+                  "  nres = send_io(fch, io, ia, size);\n"
+                  "  if (!io->async || nres < 0) kfree(ia);\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:bad_direct_io",
+            .reason = "frees object after async send"},
            {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
             .is = "void bad_resend_maybe_async(struct fuse_chan *fch) {\n"
                   "  struct fuse_io_args *ia = fuse_io_alloc();\n"

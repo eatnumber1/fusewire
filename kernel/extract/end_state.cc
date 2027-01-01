@@ -83,7 +83,7 @@ std::string KeyOf(const std::vector<EndObject> &heap) {
   std::string key;
   for (const EndObject &o : heap) {
     absl::StrAppend(&key, "[", o.record, " ", o.end_set,
-                    static_cast<int>(o.flight), o.attached, o.untold, o.fresh, o.others,
+                    static_cast<int>(o.flight), o.attached, o.fresh, o.others,
                     o.listed, o.last_reference, o.stale, o.zeroed,
                     o.maybe_null, o.maybe_error, o.freed, o.finished, o.ended);
     for (const auto &[name, value] : o.fields) {
