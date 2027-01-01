@@ -29,6 +29,7 @@
 #include "proofs/enosys_text.h"
 #include "proofs/init_answer_text.h"
 #include "proofs/kernels.h"
+#include "proofs/lookups_text.h"
 #include "proofs/reply_rules_text.h"
 #include "proofs/row_shapes_text.h"
 
@@ -41,7 +42,7 @@ constexpr size_t kTable = 2;
 constexpr size_t kArchitectures = 3;  // after kTable
 constexpr size_t kOutput = 4;         // the last of kArguments
 constexpr auto kKinds = std::to_array<std::string_view>(
-    {"shapes", "rules", "names", "enosys", "init"});
+    {"shapes", "rules", "names", "enosys", "init", "lookups"});
 constexpr int kBadRow = 1;
 constexpr int kUsage = 2;
 
@@ -61,6 +62,7 @@ absl::StatusOr<std::string> HeaderOf(std::string_view kind,
   if (kind == "names") return dcfs::DirentNamesHeader(tables);
   if (kind == "enosys") return dcfs::AfterEnosysHeader(tables);
   if (kind == "init") return dcfs::InitAnswerHeader(tables);
+  if (kind == "lookups") return dcfs::KernelLookupsModule(tables);
   return dcfs::ReplyRulesHeader(tables);
 }
 

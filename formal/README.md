@@ -122,6 +122,17 @@ each: counting a lookup after the reply, looking at the interrupts before all
 completions, cancelling only once, and so on. [BUILD.bazel](BUILD.bazel) lists
 them.
 
+`kernel_holds` also takes constants from `kernel_lookups`, a module that is made
+from [table.txt](../kernel/extract/table.txt): what the kernels do with the
+lookup of an entry, and whether each gives back all those of an inode. A test
+whose name begins with `plant_` changes a row of one release there, and TLC has
+to find that `CountsAgree` fails. The steps themselves are written by hand.
+
+An entry with attributes that the kernel refuses has no right count:
+`fuse_lookup_name` drops it without a word, and `fuse_dentry_revalidate` counts
+its lookup first. So the server must refuse it. The mistakes `take any entry`
+and `count no invalid entry` show both sides.
+
 ## What is not modelled
 
 - **The code itself.** Nothing compares the models with a run of it. Who changes
