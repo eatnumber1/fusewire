@@ -424,14 +424,19 @@ bool IsPredicate(const Stmt *absl_nonnull s, const FuseProgram &program) {
   return any && all;
 }
 
-// The functions that return an int, on some architecture, have no code in the
-// units, and are known to give a number or an error, and not whether something
-// holds.
+// The functions that return an integer, on some architecture, have no code in
+// the units, and are known to give a number or an error, and not whether
+// something holds.
 constexpr auto kGiveNumbers = std::to_array<std::string_view>({
     "__builtin_clzll",
     "_printk",
+    "alloc_pages_bulk_noprof",
+    "copy_folio_from_iter_atomic",
     "direct_write_fallback",
+    "div64_u64",
     "filemap_write_and_wait_range",
+    "from_kgid",
+    "full_name_hash",
     "import_ubuf",
     "invalidate_inode_pages2_range",
     "io_buffer_register_bvec",
@@ -441,6 +446,9 @@ constexpr auto kGiveNumbers = std::to_array<std::string_view>({
     "security_dentry_init_security",
     "simple_read_from_buffer",
     "sprintf",
+    "strnlen",
+    "timespec64_to_jiffies",
+    "vfs_setpos",
 });
 
 // The function that `e` calls when nobody knows whether it says that something
@@ -448,8 +456,8 @@ constexpr auto kGiveNumbers = std::to_array<std::string_view>({
 std::string_view UnknownIn(const Expr &e, const FuseProgram &program) {
   const clang::FunctionDecl *callee = CalleeOf(&e);
   return callee != nullptr && program.Ours(callee) == nullptr &&
-                 !callee->hasBody() &&
-                 e.getType()->isSpecificBuiltinType(clang::BuiltinType::Int) &&
+                 !callee->hasBody() && e.getType()->isIntegerType() &&
+                 !e.getType()->isBooleanType() &&
                  !absl::c_contains(kGiveNumbers, NameOf(callee))
              ? NameOf(callee)
              : "";

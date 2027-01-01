@@ -1018,7 +1018,7 @@ TEST(RepliesTest, ACallThatIsKeptIsListed) {
   constexpr std::string_view kOthers =
       "\n# 1 \"include/linux/fs.h\"\n"
       "extern _Bool valid(int mode); extern int import_ubuf(int mode);"
-      "extern unsigned size_of(int mode); int odd(int mode);"
+      "extern unsigned full_name_hash(int mode); int odd(int mode);"
       "int half(int mode) { return mode / 2; }"
       "int odd(int mode) { return mode % 2 == 1; }"
       "\n# 1 \"fs/fuse/dir.c\"\n"
@@ -1026,20 +1026,21 @@ TEST(RepliesTest, ACallThatIsKeptIsListed) {
       "int mixed(int mode) { if (mode) return mode; return !mode; }"
       "void nothing(int mode) { if (mode) return; }"
       "extern void set(int ok);";
-  EXPECT_THAT(RowsIn(kOthers,
-                     "int ok = valid(o->attr.mode); set(is_dir(o->attr.mode));"
-                     " set(size_of(o->attr.mode)); ok = mixed(o->attr.mode);"
-                     " valid(o->attr.mode + 1); nothing(o->attr.mode);"
-                     " set(import_ubuf(o->attr.mode)); set(odd(o->attr.mode));"
-                     " set(half(o->attr.mode));"
-                     " raw(), nothing(o->attr.mode + 3);"
-                     " if (raw()) valid(o->attr.mode + 2);"),
-              IsOkAndHolds(ElementsAre(
-                  Row("f asks `is_dir(o->attr.mode)`"),
-                  Row("f asks `odd(o->attr.mode)`"),
-                  Row("f asks `valid(o->attr.mode)`"),
-                  HasSubstr("is_dir reply#1"), HasSubstr("mixed asks"),
-                  HasSubstr("mixed reply#1"), HasSubstr("nothing asks"))));
+  EXPECT_THAT(
+      RowsIn(kOthers,
+             "int ok = valid(o->attr.mode); set(is_dir(o->attr.mode));"
+             " set(full_name_hash(o->attr.mode)); ok = mixed(o->attr.mode);"
+             " valid(o->attr.mode + 1); nothing(o->attr.mode);"
+             " set(import_ubuf(o->attr.mode)); set(odd(o->attr.mode));"
+             " set(half(o->attr.mode));"
+             " raw(), nothing(o->attr.mode + 3);"
+             " if (raw()) valid(o->attr.mode + 2);"),
+      IsOkAndHolds(
+          ElementsAre(Row("f asks `is_dir(o->attr.mode)`"),
+                      Row("f asks `odd(o->attr.mode)`"),
+                      Row("f asks `valid(o->attr.mode)`"),
+                      HasSubstr("is_dir reply#1"), HasSubstr("mixed asks"),
+                      HasSubstr("mixed reply#1"), HasSubstr("nothing asks"))));
   // One that nobody knows may say that something holds.
   EXPECT_THAT(RowsIn("extern int is_such(int mode); extern int is_so(int mode);"
                      "extern void set(int ok);",
@@ -1047,6 +1048,19 @@ TEST(RepliesTest, ACallThatIsKeptIsListed) {
                      " set(is_so(1));"),
               StatusIs(absl::StatusCode::kFailedPrecondition,
                        HasSubstr("is_so, is_such")));
+  // So may one of any other type but a _Bool, whose rows are as of a condition.
+  for (std::string_view type :
+       {"unsigned", "long", "unsigned long", "unsigned char", "enum is"}) {
+    EXPECT_THAT(
+        RowsIn(absl::StrCat("enum is { NO, YES }; extern ", type,
+                            " is_such(int mode); extern void set(int ok);"),
+               "set(is_such(o->attr.mode));"),
+        StatusIs(absl::StatusCode::kFailedPrecondition, HasSubstr("is_such")))
+        << type;
+  }
+  EXPECT_THAT(RowsIn("extern _Bool is_such(int mode); extern void set(int ok);",
+                     "set(is_such(o->attr.mode));"),
+              IsOkAndHolds(ElementsAre(Row("f asks `is_such(o->attr.mode)`"))));
 }
 
 // A condition whose sides refuse alike is listed with what both come to.
@@ -1432,13 +1446,13 @@ TEST(RepliesTest, TheLimitsOfWhatIsFollowed) {
       "struct node { int mode; }; struct kept { struct inode *at;"
       " struct node *node; }; extern struct kept *kept;"
       "struct fuse_arg { unsigned size; }; extern struct fuse_arg *last;"
-      "extern long setpos(unsigned long to); extern void put(int *to);";
+      "extern long vfs_setpos(unsigned long to); extern void put(int *to);";
   for (std::string_view body : {
            // A pointer kept in a struct of the kernel's own.
            "kept->at = ilookup5(o->nodeid, 0); if (is_old(kept->at)) return 1;",
            "kept->node = 0; if (kept->node->mode) return -5;",
            // A helper outside fs/fuse that refuses.
-           "return setpos(o->nodeid);",
+           "return vfs_setpos(o->nodeid);",
            // A value stored through a pointer.
            "unsigned long n = 0, *p = &n; *p = o->nodeid; if (n) return -5;",
            // What is found by a value.
