@@ -342,25 +342,46 @@ std::optional<Condition> ConditionOn(const Stmt *absl_nonnull s,
                                : ConditionUnder(s, f, said, paths);
 }
 
+// Whether `s` calls a function of `program` that only says whether something
+// holds, whatever its type is.
+bool IsPredicate(const Stmt *absl_nonnull s, const FuseProgram &program) {
+  const FuseFunction *callee = program.Ours(CalleeOf(s));
+  bool any = false;
+  bool all = callee != nullptr;
+  for (const Stmt *each : all ? callee->stmts : std::vector<const Stmt *>{}) {
+    if (const auto *end = llvm::dyn_cast<clang::ReturnStmt>(each)) {
+      any = true;
+      all = all && end->getRetValue() != nullptr && IsTruth(end->getRetValue());
+    }
+  }
+  return any && all;
+}
+
 // The conditions of `f` on what the daemon wrote that are kept, or given to
 // another, and so not asked where they are written.
 std::vector<const Expr *> KeptConditions(const FuseFunction &f,
                                          const Said &said) {
   Statements asked;
+  absl::flat_hash_set<const Stmt *> in;
   for (const Stmt *s : f.stmts) {
     asked.TraverseStmt(const_cast<Expr *>(ConditionOf(s)));
     asked.TraverseStmt(const_cast<Expr *>(PredicateOf(s, f, said)));
+    // What a call says that is a statement by itself is not kept.
+    if (!llvm::isa<Expr, clang::DeclStmt, clang::ReturnStmt>(s)) {
+      in.insert(s->child_begin(), s->child_end());
+    }
   }
-  absl::flat_hash_set<const Stmt *> in(asked.all.begin(), asked.all.end());
+  in.insert(asked.all.begin(), asked.all.end());
   std::vector<const Expr *> kept;
   // One comes before its parts.
   for (const Stmt *s : f.stmts) {
-    if (!llvm::isa<clang::BinaryOperator, clang::UnaryOperator>(s) ||
+    if (!llvm::isa<clang::BinaryOperator, clang::UnaryOperator,
+                   clang::CallExpr>(s) ||
         in.contains(s) || AssignmentOf(s) != nullptr) {
       continue;
     }
     const auto *e = llvm::cast<Expr>(s);
-    if (IsTruth(e) && said.Has(e, f)) {
+    if ((IsTruth(e) || IsPredicate(e, said.program())) && said.Has(e, f)) {
       kept.push_back(e);
       Statements parts;
       parts.TraverseStmt(const_cast<Expr *>(e));
