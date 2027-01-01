@@ -1464,6 +1464,173 @@ TEST(EndOnceTest, FollowsWhatIsNotWrong) {
   }
 }
 
+// What is added before fuse_retrieve, and what is refused of it.
+struct AddedCode {
+  std::string_view code;
+  std::string_view where = {};  // empty where nothing is
+  std::string_view reason = {};
+};
+
+TEST(EndOnceTest, FollowsAddedCode) {
+  for (const AddedCode &c : std::vector<AddedCode>{
+           {.code = "void sent_to_list(struct fuse_chan *fch, struct list_head *h) {\n"
+                    "  struct fuse_writepage_args *wpa = fuse_writepage_args_setup(fch);\n"
+                    "  if (!wpa) return;\n"
+                    "  if (!fuse_simple_background(fch, &wpa->ia.args, 0))\n"
+                    "    list_add_tail(&wpa->list, h);\n"
+                    "}",
+            .where = "fs/fuse/file.c:sent_to_list",
+            .reason = "puts arguments in a list that may be sent already"},
+           {.code = "void listed_then_sent(struct fuse_chan *fch, struct list_head *h) {\n"
+                    "  struct fuse_writepage_args *wpa = fuse_writepage_args_setup(fch);\n"
+                    "  if (!wpa) return;\n"
+                    "  list_add_tail(&wpa->list, h);\n"
+                    "  fuse_simple_background(fch, &wpa->ia.args, 0);\n"
+                    "}",
+            .where = "fs/fuse/dev.c:fuse_args_to_req",
+            .reason = "sends arguments that others may have"},
+           // Who takes them out of the list may send them, and is followed from there.
+           {.code = "void only_listed(struct fuse_chan *fch, struct list_head *h) {\n"
+                    "  struct fuse_writepage_args *wpa = fuse_writepage_args_setup(fch);\n"
+                    "  if (wpa) list_add_tail(&wpa->list, h);\n"
+                    "}"},
+           {.code = "void overwritten(struct fuse_chan *fch) {\n"
+                    "  struct fuse_io_args *ia = fuse_io_alloc();\n"
+                    "  struct fuse_args none = {};\n"
+                    "  if (!ia) return;\n"
+                    "  ia->args.end = fuse_read_end;\n"
+                    "  if (!fuse_simple_background(fch, &ia->args, 0)) ia->args = none;\n"
+                    "}",
+            .where = "fs/fuse/file.c:overwritten",
+            .reason = "modifies object after async send"},
+           {.code = "void copied_end(struct fuse_chan *fch) {\n"
+                    "  struct fuse_io_args *ia = fuse_io_alloc();\n"
+                    "  struct fuse_args other = {};\n"
+                    "  if (!ia) return;\n"
+                    "  other.end = fuse_read_end;\n"
+                    "  ia->args = other;\n"
+                    "  fuse_simple_request(fch, &ia->args);\n"
+                    "}",
+            .where = "fs/fuse/dev.c:fuse_args_to_req",
+            .reason = "may send more than once"},
+           {.code = "void put_twice(struct fuse_file *ff) {\n"
+                    "  if (refcount_dec_and_test(&ff->count) &&\n"
+                    "      refcount_dec_and_test(&ff->count))\n"
+                    "    kfree(ff);\n"
+                    "}",
+            .where = "fs/fuse/file.c:put_twice",
+            .reason = "drops a reference after the last one"},
+           {.code = "long error_of_any(struct fuse_chan *fch) {\n"
+                    "  return PTR_ERR(fuse_get_req(fch, 0));\n"
+                    "}",
+            .where = "fs/fuse/file.c:error_of_any",
+            .reason = "PTR_ERR may give a tracked object on"},
+           {.code = "void exported_ends(struct fuse_req *req) {\n"
+                    "  req->args->end(req->args, 0);\n"
+                    "}\n"
+                    "static void *__attribute__((used, section(\".discard.addressable\")))\n"
+                    "    __UNIQUE_ID_a1 = (void *)&exported_ends;",
+            .where = "fs/fuse/file.c:exported_ends",
+            .reason = "calls end without atomic FR_FINISHED gate"},
+           // The values of conditions, and of numbers that no path follows.
+           {.code = "void values(struct fuse_chan *fch, int n) {\n"
+                    "  struct fuse_io_args *ia = fuse_io_alloc();\n"
+                    "  int both = ia && n, one = ia || n;\n"
+                    "  int more = +n + ~n + __extension__ n;\n"
+                    "  if (!ia) return;\n"
+                    "  if (both && one && more) {}\n"
+                    "  n++; --n; n--;\n"
+                    "  switch (n) {\n"
+                    "    case 1: ia->args.end = fuse_read_end;\n"
+                    "      if (fuse_simple_background(fch, &ia->args, 0)) kfree(ia);\n"
+                    "      break;\n"
+                    "    default: fuse_simple_request(fch, &ia->args); kfree(ia);\n"
+                    "  }\n"
+                    "}"},
+           // A `&&` that was true.
+           {.code = "void both_then_sent(struct fuse_chan *fch, int n) {\n"
+                    "  struct fuse_io_args *ia = fuse_io_alloc();\n"
+                    "  _Bool some = ia && n;\n"
+                    "  if (!some) return;\n"
+                    "  fuse_simple_request(fch, &ia->args);\n"
+                    "}"},
+           {.code = "void moved(struct fuse_chan *fch) {\n"
+                    "  struct fuse_io_args *ia = fuse_io_alloc();\n"
+                    "  if (!ia) return;\n"
+                    "  ia++;\n"
+                    "  fuse_simple_request(fch, &ia->args);\n"
+                    "}",
+            .where = "fs/fuse/dev.c:fuse_args_to_req",
+            .reason = "may send more than once"},
+           {.code = "void in_switch(struct fuse_chan *fch, int n) {\n"
+                    "  struct fuse_io_args *ia = fuse_io_alloc();\n"
+                    "  if (!ia) return;\n"
+                    "  ia->args.end = fuse_read_end;\n"
+                    "  switch (n) {\n"
+                    "    case 1: fuse_simple_background(fch, &ia->args, 0);\n"
+                    "    default: fuse_simple_background(fch, &ia->args, 0);\n"
+                    "  }\n"
+                    "}",
+            .where = "fs/fuse/dev.c:fuse_args_to_req",
+            .reason = "may send more than once"},
+           {.code = "struct fuse_args of_all;\n"
+                    "void of_global(struct fuse_chan *fch) {\n"
+                    "  of_all.end = fuse_read_end;\n"
+                    "  fuse_simple_background(fch, &of_all, 0);\n"
+                    "}",
+            .where = "fs/fuse/file.c:of_global",
+            .reason = "sets end of unknown arguments"},
+           {.code = "void of_static(struct fuse_chan *fch) {\n"
+                    "  static struct fuse_args kept;\n"
+                    "  fuse_simple_request(fch, &kept);\n"
+                    "}",
+            .where = "fs/fuse/dev.c:fuse_args_to_req",
+            .reason = "attaches args to non-fresh req or wrong args"},
+           {.code = "int req_two_args(struct fuse_chan *fch, struct fuse_args *a,\n"
+                    "                 struct fuse_args *b) {\n"
+                    "  struct fuse_req *req = fuse_get_req(fch, 0);\n"
+                    "  if (IS_ERR(req)) return 0;\n"
+                    "  req->args = a; req->args = b;\n"
+                    "  fuse_send_one(&fch->iq, req);\n"
+                    "  return 0;\n"
+                    "}",
+            .where = "fs/fuse/file.c:req_two_args",
+            .reason = "may send more than once"},
+           {.code = "void list_two(struct fuse_chan *fch, struct list_head *h) {\n"
+                    "  struct fuse_writepage_args *a =\n"
+                    "      list_first_entry_or_null(h, struct fuse_writepage_args, list);\n"
+                    "  struct fuse_writepage_args *b =\n"
+                    "      list_first_entry_or_null(h, struct fuse_writepage_args, list);\n"
+                    "  if (!a || !b) return;\n"
+                    "  list_del_init(&a->list);\n"
+                    "  fuse_simple_background(fch, &a->ia.args, 0);\n"
+                    "  fuse_simple_background(fch, &b->ia.args, 0);\n"
+                    "}",
+            .where = "fs/fuse/dev.c:fuse_args_to_req",
+            .reason = "may send more than once"},
+           // Out of the list, they are of this path alone.
+           {.code = "void del_twice(struct fuse_chan *fch, struct list_head *h) {\n"
+                    "  struct fuse_writepage_args *a =\n"
+                    "      list_first_entry_or_null(h, struct fuse_writepage_args, list);\n"
+                    "  if (!a) return;\n"
+                    "  list_del_init(&a->list);\n"
+                    "  list_del_init(&a->list);\n"
+                    "  fuse_simple_background(fch, &a->ia.args, 0);\n"
+                    "}"},
+       }) {
+    constexpr std::string_view kNext =
+        "void fuse_retrieve(struct fuse_chan *fch) {";
+    std::string code = absl::StrCat(c.code, "\n", kNext);
+    if (c.where.empty()) {
+      EXPECT_THAT(RefusedIn(RowsWithCounted(With({{kNext, code}}))), IsEmpty())
+          << c.code;
+    } else {
+      ExpectRefused({.was = kNext, .is = code, .where = c.where,
+                     .reason = c.reason});
+    }
+  }
+}
+
 // Wrong fixtures where `end` may run after a failed send: every one must be
 // refused at the right place and for the right reason.
 TEST(EndOnceTest, RefusesWhenEndMayRunAfterFailedSend) {
