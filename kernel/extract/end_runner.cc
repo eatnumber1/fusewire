@@ -541,6 +541,7 @@ class Walk {
   EndValue ValueOf(const Expr *absl_nonnull e, const EndState &state) const;
   // What `e`, no call, comes to; nothing where the path ends.
   std::optional<EndValue> Compute(const Expr *absl_nonnull e, EndState &state);
+  EndValue CastOfNumber(EndValue value, QualType from, QualType to) const;
   std::optional<EndValue> ComputeCast(const CastExpr &cast, EndState &state);
   std::optional<EndValue> ComputeUnary(const UnaryOperator &u, EndState &state);
   std::optional<EndValue> ComputeBinary(const BinaryOperator &b,
@@ -552,7 +553,7 @@ class Walk {
   static EndValue Joined(const BinaryOperator &b, const EndValue &left,
                          const EndValue &right, const EndState &state);
   EndValue Moved(const BinaryOperator &b, const EndValue &pointer) const;
-  EndValue Added(const BinaryOperator &b, const EndValue &right) const;
+  EndValue Assigned(const BinaryOperator &b, const EndValue &right) const;
   EndValue RestOf(const BinaryOperator &b, const EndValue &cell,
                   const EndState &state) const;
 
@@ -603,6 +604,8 @@ class Walk {
   static void Suspect(const EndValue &args, EndState &state);
 
   void Call(const CallExpr &call, EndState state, States &after);
+  bool PassesOver(const CallExpr &call, const FuseFunction &callee,
+                  const std::vector<EndValue> &args, EndState &state);
   void CallOurs(const CallExpr &call, const FuseFunction &callee,
                 const std::vector<EndValue> &args, EndState state,
                 States &after);
@@ -613,7 +616,7 @@ class Walk {
   void CheckSent(const CallExpr &call, const EndRun &run,
                  const EndOutcome &outcome, const std::vector<EndValue> &args,
                  const std::vector<EndObject> &before);
-  bool TakesAlone(const FuseFunction &f) const;
+  bool TakesAlone(const EndRun &run, const EndOutcome &outcome) const;
   bool IsForwarded(const EndValue &args) const;
   void CallEnd(const CallExpr &call, EndState state, States &after);
   void CallOther(const CallExpr &call, const FunctionDecl &callee,
@@ -786,7 +789,7 @@ void Walk::Leave(const CFGBlock &block, const EndState &state) {
 // Whether a request points to the arguments in `value`.
 bool IsOfRequest(const EndValue &value, const EndState &state) {
   const EndObject &object = state.heap[static_cast<size_t>(value.object)];
-  return object.attached || object.kept ||
+  return object.attached || object.kept || object.held ||
          absl::c_any_of(state.heap, [&](const EndObject &request) {
            return request.sent.Is(Kind::kObject) &&
                   request.sent.object == value.object;
@@ -1271,6 +1274,20 @@ EndValue Walk::Named(const EndValue &value, QualType pointer,
   return value;
 }
 
+// `value`, a number of the type `from`, as one of the type `to`.
+EndValue Walk::CastOfNumber(EndValue value, QualType from, QualType to) const {
+  if (to->isBooleanType()) {
+    return value;
+  }
+  value = AsNumber(value, from, to, context_);
+  if (value.is_int &&
+      SizeOf(to, context_) >= SizeOf(context_.IntTy, context_)) {
+    return value;
+  }
+  bool may_lose = SizeOf(to, context_) < SizeOf(from, context_);
+  return value.Is(Kind::kNonZero) && may_lose ? EndValue{} : value;
+}
+
 std::optional<EndValue> Walk::ComputeCast(const CastExpr &cast,
                                           EndState &state) {
   const Expr *sub = cast.getSubExpr();
@@ -1299,20 +1316,8 @@ std::optional<EndValue> Walk::ComputeCast(const CastExpr &cast,
     case clang::CK_IntegralToBoolean:
     case clang::CK_PointerToBoolean:
       return FromTruth(TruthOf(ValueOf(sub, state), state));
-    case clang::CK_IntegralCast: {
-      EndValue value = ValueOf(sub, state);
-      bool may_lose = !cast.getType()->isBooleanType() &&
-                      SizeOf(cast.getType(), context_) <
-                          SizeOf(sub->getType(), context_);
-      if (!cast.getType()->isBooleanType()) {
-        value = AsNumber(value, sub->getType(), cast.getType(), context_);
-      }
-      if (value.is_int && SizeOf(cast.getType(), context_) >=
-                              SizeOf(context_.IntTy, context_)) {
-        return value;
-      }
-      return value.Is(Kind::kNonZero) && may_lose ? EndValue{} : value;
-    }
+    case clang::CK_IntegralCast:
+      return CastOfNumber(ValueOf(sub, state), sub->getType(), cast.getType());
     case clang::CK_ToVoid:
       return EndValue{};
     case clang::CK_PointerToIntegral:
@@ -1407,9 +1412,12 @@ EndValue Walk::Moved(const BinaryOperator &b, const EndValue &pointer) const {
   }
 }
 
-// What the local that `b` adds `right` to comes to. What is at most the rest of
-// a cell beyond that local makes it no more than the cell.
-EndValue Walk::Added(const BinaryOperator &b, const EndValue &right) const {
+// What `b` sets its left side to. To add to a local what is at most the rest of
+// a cell beyond it makes it no more than the cell.
+EndValue Walk::Assigned(const BinaryOperator &b, const EndValue &right) const {
+  if (!b.isCompoundAssignmentOp()) {
+    return right;
+  }
   const VarDecl *variable = NamedVariable(b.getLHS());
   return b.getOpcode() == clang::BO_AddAssign && variable != nullptr &&
                  right.Is(Kind::kPartOfRest) && right.decl == variable &&
@@ -1441,8 +1449,7 @@ std::optional<EndValue> Walk::ComputeBinary(const BinaryOperator &b,
                                             EndState &state) {
   EndValue right = ValueOf(b.getRHS(), state);
   if (b.isAssignmentOp()) {
-    EndValue value =
-        b.isCompoundAssignmentOp() ? Added(b, right) : right;
+    EndValue value = Assigned(b, right);
     if (!Store(&b, PlaceOf(b.getLHS(), state), value, state)) {
       return std::nullopt;
     }
@@ -2088,9 +2095,23 @@ bool Walk::IsForwarded(const EndValue &args) const {
   return false;
 }
 
-void Walk::CallOurs(const CallExpr &call, const FuseFunction &callee,
-                    const std::vector<EndValue> &args, EndState state,
-                    States &after) {
+// Marks those of `heap`, the objects `given` to a function, that a request of
+// `state` points to that it is not given, so that it cannot wait for it.
+void HoldSent(const EndState &state, const std::vector<int> &given,
+              std::vector<EndObject> &heap) {
+  for (size_t i = 0; i < state.heap.size(); ++i) {
+    auto args = absl::c_find(given, state.heap[i].sent.object);
+    if (args != given.end() &&
+        !absl::c_linear_search(given, static_cast<int>(i))) {
+      heap[static_cast<size_t>(args - given.begin())].held = true;
+    }
+  }
+}
+
+// Whether `call` is not followed, as it is given nothing that a path knows but
+// cells. Those it may change.
+bool Walk::PassesOver(const CallExpr &call, const FuseFunction &callee,
+                      const std::vector<EndValue> &args, EndState &state) {
   auto is_cell = [&](const EndValue &v) {
     return v.Is(Kind::kObject) && state.At(v).cell;
   };
@@ -2098,12 +2119,21 @@ void Walk::CallOurs(const CallExpr &call, const FuseFunction &callee,
     return (v.Is(Kind::kObject) && !is_cell(v)) || v.Is(Kind::kTable) ||
            v.Is(Kind::kFunction);
   });
-  if (IsOfTrace(callee) || (!is_given && !runner_.Touches(callee))) {
-    for (const EndValue &v : args) {
-      if (is_cell(v)) {
-        Escape(&call, v, state);
-      }
+  if (!IsOfTrace(callee) && (is_given || runner_.Touches(callee))) {
+    return false;
+  }
+  for (const EndValue &v : args) {
+    if (is_cell(v)) {
+      Escape(&call, v, state);
     }
+  }
+  return true;
+}
+
+void Walk::CallOurs(const CallExpr &call, const FuseFunction &callee,
+                    const std::vector<EndValue> &args, EndState state,
+                    States &after) {
+  if (PassesOver(call, callee, args, state)) {
     EndValue result = Named({}, call.getType(), state);
     Keep(&call, std::move(state), result, after);
     return;
@@ -2138,6 +2168,7 @@ void Walk::CallOurs(const CallExpr &call, const FuseFunction &callee,
     find(object.sent);
     next.heap.push_back(std::move(object));
   }
+  HoldSent(state, given, next.heap);
   const EndRun &run = runner_.RunOf(std::move(next), id_);
   for (const auto &[key, outcome] : run.outcomes) {
     AfterCall(call, run, outcome, given, args, state, after);
@@ -2165,13 +2196,14 @@ void Walk::AfterCall(const CallExpr &call, const EndRun &run,
       value = back(value);
     }
     object.sent = back(object.sent);
+    object.held = i < given.size() &&
+                  before[static_cast<size_t>(given[i])].held;
     state.heap[static_cast<size_t>(numbers[i])] = std::move(object);
   }
   for (int object : given) {
     ForgetCell(object, state);
   }
-  if (TakesAlone(*run.call.f) && TruthOf(outcome.result, state) == true &&
-      args[0].Is(Kind::kObject)) {
+  if (TakesAlone(run, outcome)) {
     state.At(args[0]).sent = {};
   }
   for (size_t i = 0; i < given.size(); ++i) {
@@ -2186,13 +2218,17 @@ void Walk::AfterCall(const CallExpr &call, const EndRun &run,
   Keep(&call, std::move(state), result, after);
 }
 
-// Whether `f` is an UnprovedFacts::takes_alone.
-bool Walk::TakesAlone(const FuseFunction &f) const {
-  return absl::c_any_of(
-      runner_.unproved().takes_alone, [&](const KernelFunction &row) {
-        return row.name == NameOf(f.decl) &&
-               f.decl->getType().getAsString() == row.type;
-      });
+// Whether `run` is of an UnprovedFacts::takes_alone, and `outcome` is that it
+// left the request it was given to who called it.
+bool Walk::TakesAlone(const EndRun &run, const EndOutcome &outcome) const {
+  const FunctionDecl &f = *run.call.f->decl;
+  return outcome.result.Is(Kind::kNonZero) && !run.call.args.empty() &&
+         run.call.args[0].Is(Kind::kObject) &&
+         absl::c_any_of(runner_.unproved().takes_alone,
+                        [&](const KernelFunction &row) {
+                          return row.name == NameOf(&f) &&
+                                 f.getType().getAsString() == row.type;
+                        });
 }
 
 // Refuses what `outcome` says of `args` that the path cannot tell.

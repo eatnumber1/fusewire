@@ -1002,7 +1002,8 @@ static inline int iomap_of_header(int n) { return n; }
 )";
 
 std::vector<std::string> RowsOf(
-    std::string_view body, std::span<const std::string> prior_rows = {}) {
+    std::string_view body, std::span<const std::string> prior_rows = {},
+    std::string_view kernel = "k") {
   std::string code = absl::StrCat(kHeader, body);
   absl::StatusOr<std::unique_ptr<clang::ASTUnit>> unit =
       ParseUnit(code, {"-std=gnu11"}, "fs/fuse/dev.c");
@@ -1018,7 +1019,7 @@ std::vector<std::string> RowsOf(
   }
   std::vector<clang::ASTContext *> contexts = {&(*unit)->getASTContext()};
   std::vector<clang::ASTContext *> callers = {&(*caller)->getASTContext()};
-  return EndOnceRows("k", contexts, "", prior_rows, callers, {}, Unproved());
+  return EndOnceRows(kernel, contexts, "", prior_rows, callers, {}, Unproved());
 }
 
 std::vector<std::string> RowsWithCounted(std::string_view body) {
@@ -2315,6 +2316,10 @@ INSTANTIATE_TEST_SUITE_P(
                     "}",
             .where = "fs/fuse/file.c:abort_shared",
             .reason = "loses arguments of its stack that a request points to"},
+           // The text of an assertion, as in container_of, has no type.
+           {.code = "void asserts_first(struct fuse_chan *fch) {\n"
+                    "  _Static_assert(sizeof(fch) > 1, \"a pointer\");\n"
+                    "}"},
            // The one that takes it off its list has it alone.
            {.code = "bool fuse_remove_pending_req(struct fuse_req *req) {\n"
                     "  if (!test_bit(FR_PENDING, &req->flags)) return 0;\n"
@@ -3609,6 +3614,100 @@ INSTANTIATE_TEST_SUITE_P(
 
 // What fuse_direct_io does with the arguments it sent: it frees them where
 // nobody else has them, by a number that the kernel keeps from being negative.
+// As in Linux 7.1.3, where a fatal signal ends the wait.
+constexpr std::string_view kSendInit = R"(
+# 1 "fs/fuse/inode.c"
+static void process_init_reply(struct fuse_args *args) {
+  struct fuse_io_args *ia = container_of(args, struct fuse_io_args, args);
+  kfree(ia);
+}
+void fuse_send_init(struct fuse_chan *fch) {
+  struct fuse_io_args *ia = fuse_io_alloc();
+  if (!ia) return;
+  ia->args.abort_on_kill = 1;
+  struct fuse_req *req = fuse_get_req(fch, 0);
+  if (IS_ERR(req)) return;
+  fuse_args_to_req(req, &ia->args);
+  refcount_inc(&req->count);
+  fuse_send_one(&fch->iq, req);
+  if (!req->args->abort_on_kill)
+    while (!test_bit(FR_FINISHED, &req->flags)) ask();
+  fuse_put_request(req);
+  process_init_reply(&ia->args);
+}
+)";
+
+struct SentInit {
+  std::string_view kernel;
+  std::string_view reason = {};  // of what is refused; empty where nothing is
+  std::string_view was = {};
+  std::string_view is = {};
+};
+
+void PrintTo(const SentInit &c, std::ostream *absl_nonnull out) {
+  *out << c.kernel << " " << c.is;
+}
+
+class SentInitTest : public ::testing::TestWithParam<SentInit> {};
+
+// NOLINTNEXTLINE(misc-override-with-different-visibility): gtest macro code
+TEST_P(SentInitTest, IsExcusedWhereTheBugIs) {
+  const SentInit &c = GetParam();
+  std::string code = absl::StrCat(kDev, kSendInit);
+  if (!c.was.empty()) {
+    ASSERT_THAT(code, HasSubstr(c.was));
+    code = absl::StrReplaceAll(code, {{c.was, c.is}});
+  }
+  std::vector<std::string> prior = {
+      "k counted fs/fuse/file.c:fuse_file_put | count=fuse_file.count "
+      "| held in=-"};
+  std::vector<std::string> refused = RefusedIn(RowsOf(code, prior, c.kernel));
+  if (c.reason.empty()) {
+    EXPECT_THAT(refused, IsEmpty());
+  } else {
+    EXPECT_THAT(refused,
+                ElementsAre(HasSubstr(absl::StrCat(
+                    "fs/fuse/inode.c:process_init_reply not derived: request "
+                    "`end`: ",
+                    c.reason))));
+  }
+}
+
+constexpr std::string_view kFreesArguments =
+    "frees arguments that a request points to";
+constexpr std::string_view kNotThere = "is excused for a use after free";
+
+// NOLINTNEXTLINE(modernize-type-traits): gtest macro expansion.
+INSTANTIATE_TEST_SUITE_P(
+    Releases, SentInitTest,
+    ::testing::ValuesIn(std::vector<SentInit>{
+        {.kernel = "6.18.24", .reason = kFreesArguments},
+        {.kernel = "6.18.25"},
+        {.kernel = "6.19.14", .reason = kFreesArguments},
+        {.kernel = "7.1.3"},
+        {.kernel = "7.2.2"},
+        {.kernel = "7.2.3", .reason = kFreesArguments},
+        {.kernel = "7.4", .was = "abort_on_kill = 1", .is = "noreply = 1"},
+        // It is mended, or others free as it does.
+        {.kernel = "7.1.3",
+         .reason = kNotThere,
+         .was = "abort_on_kill = 1",
+         .is = "noreply = 1"},
+        {.kernel = "7.1.3",
+         .reason = kNotThere,
+         .was = "void fuse_send_init(",
+         .is = "void (*frees(void))(struct fuse_args *) {\n"
+               "  return process_init_reply;\n"
+               "}\n"
+               "void fuse_send_init("},
+        {.kernel = "7.1.3",
+         .reason = kNotThere,
+         .was = "void fuse_send_init(",
+         .is = "void (*const frees)(struct fuse_args *) ="
+               " process_init_reply;\n"
+               "void fuse_send_init("},
+    }));
+
 constexpr std::string_view kDirectIo = R"(
 static int get_pages(struct fuse_io_args *ia, struct iov_iter *ii,
                      unsigned long *nbytesp, unsigned max_pages) {

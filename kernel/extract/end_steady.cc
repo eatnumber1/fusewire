@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #include "kernel/extract/end_steady.h"
 
+#include <string_view>
+
 #include "absl/algorithm/container.h"
 #include "absl/base/nullability.h"
 #include "clang/AST/Decl.h"
@@ -19,7 +21,6 @@ namespace {
 
 using clang::BinaryOperator;
 using clang::CastExpr;
-using clang::Expr;
 using clang::QualType;
 using clang::Stmt;
 
@@ -92,7 +93,8 @@ bool IsSteadyIn(const Stmt *absl_nonnull s, const Uses &uses) {
 }  // namespace
 
 bool LeadsToSteady(QualType type) {
-  const clang::RecordDecl *record = RecordOf(type);
+  const clang::RecordDecl *record =
+      type.isNull() ? nullptr : RecordOf(type);
   return record != nullptr && RecordKey(record) == kStruct;
 }
 

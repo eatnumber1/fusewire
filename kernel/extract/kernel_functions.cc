@@ -330,7 +330,9 @@ constexpr auto kFunctions = std::to_array<KernelFunction>({
      .type = "int (struct file *, struct file_lock *)",
      .does = Handling::kKeeps,
      .clause = "reads the inode of the file; the inode's lock list keeps a "
-               "copy of the lock, with the file that its flc_file names"},
+               "copy of the lock, with the file that its flc_file names; the "
+               "lock itself may wait on another's list, and is off it again "
+               "when this returns"},
     {.name = "mem_alloc_profiling_enabled",
      .header = "include/linux/alloc_tag.h",
      .type = "bool (void)",

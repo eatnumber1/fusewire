@@ -779,9 +779,26 @@ cc_library(
     deps = [
         ":kernel_functions_lib",
         "@absl//absl/algorithm:container",
+        "@absl//absl/base:nullability",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
         "@bedrock//bedrock:status",
+    ],
+)
+
+cc_test(
+    name = "end_unproved_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["end_unproved_test.cc"],
+    deps = [
+        ":end_unproved_lib",
+        ":kernel_functions_lib",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
     ],
 )
 
@@ -814,6 +831,25 @@ cc_library(
     ],
 )
 
+# The use after free that is let pass (end_excused.h).
+cc_library(
+    name = "end_excused_lib",
+    srcs = ["end_excused.cc"],
+    hdrs = ["end_excused.h"],
+    tags = ["clang_libraries"],
+    visibility = ["//visibility:private"],
+    deps = [
+        ":program_lib",
+        ":releases_lib",
+        "//third_party/clang:analysis",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/base:nullability",
+        "@absl//absl/container:btree",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+    ],
+)
+
 # Whether a request's `end` runs at most once, and never when sending failed.
 cc_library(
     name = "end_once_lib",
@@ -822,6 +858,7 @@ cc_library(
     tags = ["clang_libraries"],
     visibility = ["//visibility:private"],
     deps = [
+        ":end_excused_lib",
         ":end_gate_lib",
         ":end_runner_lib",
         ":end_unproved_lib",

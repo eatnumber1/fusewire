@@ -6,9 +6,11 @@
 #include "kernel/extract/read_bodies.h"
 
 #include <array>
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "absl/base/nullability.h"
 #include "absl/status/statusor.h"
@@ -368,6 +370,59 @@ TEST(ReadBodiesTest, ReadsTheBodyOfAnotherUnit) {
   EXPECT_EQ(Says(bodies.Of(*f)), "reads");
   // One that is static there is another function.
   EXPECT_EQ(Says(bodies.Of(*g)), "g > own has no body here");
+}
+
+struct Returned {
+  std::string_view name;
+  std::string_view code;
+  std::vector<int64_t> values = {};
+};
+
+TEST(ReadBodiesTest, SaysWhichConstantsAreReturned) {
+  for (const Returned &each : std::vector<Returned>{
+           {.name = "AsInTheKernelsWait",
+            .code = "int f(int a) { int ret = 0; if (a) ret = -512;"
+                    " else a = ret; return ret; }",
+            .values = {0, -512}},
+           {.name = "ByThemselves",
+            .code = "int f(int a) { if (a) return 1; return 0; }",
+            .values = {1, 0}},
+           {.name = "NotOfInt64",
+            .code = "unsigned long f(int a) { if (a) return 0;"
+                    " return ~0UL; }"},
+           {.name = "SetToOneNotOfInt64",
+            .code = "unsigned long f(void) { unsigned long r = 0; r = ~0UL;"
+                    " return r; }"},
+           {.name = "Whatever", .code = "int f(int a) { return a; }"},
+           {.name = "ALocalThatStartsAsWhatever",
+            .code = "int f(int a) { int r; r = 0; return r; }"},
+           {.name = "ALocalThatIsSetToWhatever",
+            .code = "int f(int a) { int r = 0; r = a; return r; }"},
+           {.name = "ALocalThatIsAdded",
+            .code = "int f(int a) { int r = 0; r += 1; return r; }"},
+           {.name = "ALocalWhoseAddressIsTaken",
+            .code = "void g(int *); int f(void) { int r = 0; g(&r);"
+                    " return r; }"},
+           {.name = "ANarrowerLocal",
+            .code = "int f(void) { char r = 0; r = 300; return r; }"},
+           {.name = "ASideEffect",
+            .code = "int g(void); int f(void) { return g(), 0; }"},
+           {.name = "Nothing", .code = "void f(void) { return; }"},
+           {.name = "NoBody", .code = "int f(void);"},
+           {.name = "AWeakBody",
+            .code = "__attribute__((weak)) int f(void) { return 0; }"},
+       }) {
+    absl::StatusOr<std::unique_ptr<clang::ASTUnit>> unit =
+        ParseUnit(each.code, {"-std=gnu11"}, "x.c");
+    ASSERT_TRUE(unit.ok()) << unit.status();
+    const clang::FunctionDecl *f = FunctionOf(**unit, "f");
+    ASSERT_NE(f, nullptr);
+    ReadBodies bodies(
+        [](const clang::FunctionDecl &) -> const KernelFunction *absl_nullable {
+          return nullptr;
+        });
+    EXPECT_EQ(bodies.ReturnsOf(*f), each.values) << each.name;
+  }
 }
 
 TEST(ReadBodiesTest, SaysWhatBecomesOfAnAddress) {

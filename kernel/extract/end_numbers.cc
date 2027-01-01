@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <optional>
+#include <string>
 
 #include "absl/functional/function_ref.h"
 #include "clang/AST/ASTContext.h"
@@ -38,53 +39,40 @@ bool IsSizeType(clang::QualType type, const clang::ASTContext &context) {
 }
 
 bool IsNatural(const EndValue &value) {
-  switch (value.kind) {
-    case Kind::kZero:
-    case Kind::kNatural:
-    case Kind::kOfCell:
-    case Kind::kWithinCell:
-    case Kind::kPartOfRest:
-      return true;
-    default:
-      return false;
-  }
+  return value.Is(Kind::kZero) || value.Is(Kind::kNatural) ||
+         value.Is(Kind::kOfCell) || value.Is(Kind::kWithinCell) ||
+         value.Is(Kind::kPartOfRest);
 }
 
 EndValue Plain(const EndValue &value) {
-  switch (value.kind) {
-    case Kind::kOfCell:
-    case Kind::kWithinCell:
-    case Kind::kPartOfRest:
-      return {.kind = Kind::kNatural};
-    case Kind::kRestOfCell:
-      return {};
-    default:
-      return value;
+  if (value.Is(Kind::kRestOfCell)) {
+    return {};
   }
+  return IsNatural(value) && !value.Is(Kind::kZero)
+             ? EndValue{.kind = Kind::kNatural}
+             : value;
 }
 
 EndValue AsNumber(const EndValue &value, clang::QualType from,
                   clang::QualType to, const clang::ASTContext &context) {
   auto from_size = context.getTypeSize(from);
   auto to_size = context.getTypeSize(to);
+  if (value.Is(Kind::kZero) || value.Is(Kind::kNonZero)) {
+    return value;
+  }
+  if (to_size < from_size) {
+    return {};
+  }
   if (value.Is(Kind::kNegative)) {
-    if (to->isSignedIntegerType() && to_size >= from_size) {
-      return value;
-    }
-    return to_size >= from_size ? EndValue{.kind = Kind::kNonZero} : EndValue{};
+    return to->isSignedIntegerType() ? value
+                                     : EndValue{.kind = Kind::kNonZero};
   }
-  if (value.Is(Kind::kUnknown)) {
-    return from->isUnsignedIntegerType() && to_size > from_size
-               ? EndValue{.kind = Kind::kNatural}
-               : value;
+  if (to_size == from_size) {
+    return value;
   }
-  if (value.Is(Kind::kRestOfCell) || IsNatural(value)) {
-    if (to_size == from_size || value.Is(Kind::kZero)) {
-      return value;
-    }
-    return to_size > from_size ? Plain(value) : EndValue{};
-  }
-  return value;
+  return value.Is(Kind::kUnknown) && from->isUnsignedIntegerType()
+             ? EndValue{.kind = Kind::kNatural}
+             : Plain(value);
 }
 
 std::optional<bool> Ordered(clang::BinaryOperatorKind op, const EndValue &left,
