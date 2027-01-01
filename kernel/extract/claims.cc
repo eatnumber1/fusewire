@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -21,6 +22,7 @@
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_join.h"
 #include "absl/strings/strip.h"
+#include "absl/types/optional_ref.h"
 #include "bedrock/status.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/Attr.h"
@@ -37,6 +39,7 @@
 #include "kernel/extract/kinds.h"
 #include "kernel/extract/outcomes.h"
 #include "kernel/extract/program.h"
+#include "kernel/extract/stand_ins.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/iterator_range.h"
 #include "llvm/Support/Casting.h"
@@ -223,7 +226,8 @@ class AtEntry {
   explicit AtEntry(const FuseFunction &f)
       : f_(f),
         context_(f.decl->getASTContext()),
-        sm_(context_.getSourceManager()) {
+        sm_(context_.getSourceManager()),
+        stand_ins_(*f.decl) {
     for (const clang::ParmVarDecl *one : f.decl->parameters()) {
       values_.emplace(one, absl::StrCat("my_", one->getNameAsString()));
     }
@@ -235,6 +239,7 @@ class AtEntry {
   // calls the function has to see to.
   const std::vector<std::string> &premises() const { return premises_; }
   const std::vector<std::string> &given() const { return given_; }
+  const StandIns &stand_ins() const { return stand_ins_; }
 
   // `e` where the path is.
   absl::StatusOr<std::string> TextOf(const Expr &e) const;
@@ -253,6 +258,20 @@ class AtEntry {
   absl::StatusOr<std::vector<Step>> PassOne(const Stmt &s);
   absl::StatusOr<std::vector<Step>> PassIf(const Stmt &s);
   absl::Status Declare(const VarDecl &var);
+  absl::Status Evaluate(const Expr &e);
+  // Notes that `var` is now `e`, or itself OP `e` where there is an `op`.
+  absl::Status Set(const VarDecl &var, const Expr &e, std::string_view op);
+  // The call with a stand-in that `e` is, where the path always comes there.
+  const clang::CallExpr *absl_nullable StandInAt(const Expr &e) const {
+    return under_.empty() ? StandIns::CallIn(e) : nullptr;
+  }
+  // Goes past `call`, and gives what it returns.
+  absl::StatusOr<std::string> Stand(const clang::CallExpr &call);
+  void Forget(const VarDecl &var) {
+    values_.insert_or_assign(&var, FailedPreconditionErrorBuilder()
+                                       << "`" << var.getNameAsString()
+                                       << "` is changed before it");
+  }
   // Goes past `s`, which does not leave, and may change variables alone.
   absl::Status Run(const Stmt &s);
   absl::Status Stop(const Stmt &s);
@@ -271,6 +290,7 @@ class AtEntry {
   std::vector<std::string> premises_;
   std::vector<std::string> given_;
   std::string under_;  // `(X) && ` within an `if` that it may go past
+  StandIns stand_ins_;
 };
 
 // What each name of a variable of the function in `e` stands for, where it is
@@ -360,32 +380,90 @@ absl::Status AtEntry::Run(const Stmt &s) {
            << "before it, `" << SourceText(s, context_) << "` " << effects.why;
   }
   for (const VarDecl *var : effects.assigned) {
-    values_.insert_or_assign(var, FailedPreconditionErrorBuilder()
-                                      << "`" << var->getNameAsString()
-                                      << "` is changed before it");
+    Forget(*var);
   }
   return absl::OkStatus();
 }
 
-absl::Status AtEntry::Declare(const VarDecl &var) {
-  const Expr *init = var.getInit();
+absl::StatusOr<std::string> AtEntry::Stand(const clang::CallExpr &call) {
+  for (const Expr *argument : call.arguments()) {
+    RETURN_IF_ERROR(Run(*argument));
+  }
+  if (std::string_view why = stand_ins_.WhyNot(call); !why.empty()) {
+    return FailedPreconditionErrorBuilder()
+           << "before it, `" << SourceText(call, context_) << "` " << why;
+  }
+  StandIns::Answer answer = stand_ins_.Call(call);
+  for (const VarDecl *var : answer.changed) {
+    Forget(*var);
+  }
+  if (answer.filled != nullptr) {
+    values_.insert_or_assign(answer.filled, std::move(answer.with));
+  }
+  return std::move(answer.returned);
+}
+
+absl::Status AtEntry::Set(const VarDecl &var, const Expr &e,
+                          std::string_view op) {
   absl::StatusOr<std::string> value = FailedPreconditionErrorBuilder()
                                       << "`" << var.getNameAsString()
                                       << "` has no value that is known";
-  if (init != nullptr && var.getType()->isScalarType()) {
-    absl::StatusOr<std::string> type = TypeText(var.getType(), context_);
-    absl::StatusOr<std::string> made = TextOf(*init);
-    if (!type.ok() || !made.ok()) {
-      value = type.ok() ? made.status() : type.status();
+  if (const clang::CallExpr *call = StandInAt(e)) {
+    ASSIGN_OR_RETURN(value, Stand(*call));
+  } else {
+    if (var.getType()->isScalarType()) {
+      value = TextOf(e);
+    }
+    RETURN_IF_ERROR(Run(e));
+  }
+  absl::StatusOr<std::string> type = TypeText(var.getType(), context_);
+  if (value.ok() && !op.empty()) {
+    auto old = values_.find(&var);
+    if (old->second.ok()) {
+      value = absl::StrCat(*old->second, " ", op, " (", *value, ")");
     } else {
-      value = absl::StrCat("((", *type, ")(", *made, "))");
+      value = old->second;
     }
   }
-  if (init != nullptr) {
-    RETURN_IF_ERROR(Run(*init));
+  if (value.ok() && type.ok()) {
+    value = absl::StrCat("((", *type, ")(", *value, "))");
+  } else if (value.ok()) {
+    value = type.status();
   }
   values_.insert_or_assign(&var, std::move(value));
   return absl::OkStatus();
+}
+
+absl::Status AtEntry::Declare(const VarDecl &var) {
+  // A static one has what the last call left there.
+  if (const Expr *init = var.getInit();
+      init != nullptr && var.hasLocalStorage()) {
+    return Set(var, *init, "");
+  }
+  values_.insert_or_assign(&var, FailedPreconditionErrorBuilder()
+                                     << "`" << var.getNameAsString()
+                                     << "` has no value that is known");
+  return absl::OkStatus();
+}
+
+// Goes past a statement that is an expression.
+absl::Status AtEntry::Evaluate(const Expr &e) {
+  const auto *sets = llvm::dyn_cast<clang::BinaryOperator>(e.IgnoreParens());
+  const VarDecl *var = sets != nullptr && sets->isAssignmentOp()
+                           ? NamedVariable(sets->getLHS())
+                           : nullptr;
+  if (var != nullptr && values_.contains(var) && under_.empty()) {
+    std::string op;
+    if (sets->isCompoundAssignmentOp()) {
+      op = clang::BinaryOperator::getOpcodeStr(
+          clang::BinaryOperator::getOpForCompoundAssignment(sets->getOpcode()));
+    }
+    return Set(*var, *sets->getRHS(), op);
+  }
+  if (const clang::CallExpr *call = StandInAt(e)) {
+    return Stand(*call).status();
+  }
+  return Run(e);
 }
 
 // Notes what BUG_ON, which `s` is the expansion of, stops the machine for.
@@ -463,7 +541,8 @@ absl::StatusOr<std::vector<AtEntry::Step>> AtEntry::PassOne(const Stmt &s) {
   if (MayLeave(s)) {
     return PassIf(s);
   }
-  RETURN_IF_ERROR(Run(s));
+  const auto *e = llvm::dyn_cast<Expr>(&s);
+  RETURN_IF_ERROR(e == nullptr ? Run(s) : Evaluate(*e));
   return parts;
 }
 
@@ -526,13 +605,33 @@ class RowClaims {
     Outcome then;
     Outcome otherwise;
   };
-  // Adds the claim of the side where `condition` holds, or does not.
-  void AddSide(const Sides &sides, bool holds,
+  // Adds the claim of the side of `branch` where `condition` holds, or does
+  // not.
+  void AddSide(const clang::Stmt &branch, const Paths &paths,
+               const Sides &sides, bool holds,
                const absl::StatusOr<std::string> &condition);
+  // The stand-ins for what is called on a way from `branch`, too: the proof
+  // goes there. But only those for what is before it where CheckCalls finds
+  // one that is not for each call; an error where one of those is not.
+  absl::StatusOr<StandIns> Beyond(const clang::Stmt &branch, const Paths &paths,
+                                  bool holds) const;
+  // An error where the function, or what it calls, makes another call of a
+  // function of which a proof with `all` assumes what each call answers;
+  // `others` has those behind the condition that no stand-in is for.
+  absl::Status CheckCalls(
+      const StandIns &all,
+      const std::vector<const clang::CallExpr *> &others) const;
   std::string Code(std::string_view name, std::string_view condition,
                    std::string_view answer, bool is) const;
-  void Claim(std::string_view side, std::string_view condition,
-             std::string_view answer, std::string_view turned);
+  // The functions with a loop that it leads to.
+  std::string Loops() const;
+  // A condition, and what stands for the calls where it holds.
+  struct Where {
+    std::string condition;
+    StandIns stand_ins;
+  };
+  void Claim(std::string_view side, const Where &where, std::string_view answer,
+             absl::optional_ref<const Where> turned);
   void Refuse(std::string_view side, std::string_view why) {
     claims_.list.push_back(
         absl::StrCat("no claim ", f_.where, "#", n_, " ", side, " | ", why));
@@ -550,52 +649,51 @@ class RowClaims {
 // that `answer` holds, or is not, where the premises and `condition` do.
 std::string RowClaims::Code(std::string_view name, std::string_view condition,
                             std::string_view answer, bool is) const {
-  const ASTContext &context = f_.decl->getASTContext();
   std::vector<std::string> parameters;
   std::vector<std::string> arguments;
   for (const clang::ParmVarDecl *one : f_.decl->parameters()) {
     std::string mine = absl::StrCat("my_", one->getNameAsString());
-    clang::QualType type = one->getType().getCanonicalType();
-    std::string declared = mine;
-    type.getAsStringInternal(declared,
-                             clang::PrintingPolicy(context.getLangOpts()));
-    parameters.push_back(std::move(declared));
+    parameters.push_back(
+        Declared(one->getType(), mine, f_.decl->getASTContext()));
     arguments.push_back(std::move(mine));
   }
   std::vector<std::string> all = at_.premises();
   if (!condition.empty()) {
     all.emplace_back(condition);
   }
-  std::string head = absl::StrCat(
-      "bool ", name, "(",
-      parameters.empty() ? "void" : absl::StrJoin(parameters, ", "), ")");
-  return absl::StrCat(
-      head, "; ", head, " { return ",
-      all.empty() ? ""
-                  : absl::StrCat("!(", absl::StrJoin(all, " && "), ") || "),
-      is ? "" : "!", "({ long got = (long)", NameOf(f_.decl), "(",
-      absl::StrJoin(arguments, ", "), "); ", answer, "; }); }");
+  return Predicate(
+      name, parameters,
+      absl::StrCat(
+          all.empty() ? ""
+                      : absl::StrCat("!(", absl::StrJoin(all, " && "), ") || "),
+          is ? "" : "!", "({ long got = (long)", NameOf(f_.decl), "(",
+          absl::StrJoin(arguments, ", "), "); ", answer, "; })"));
+}
+
+std::string RowClaims::Loops() const {
+  absl::btree_set<std::string> loops;
+  for (const FuseFunction *led : program_.LedToBy(f_)) {
+    if (absl::c_any_of(led->stmts, [&](const Stmt *absl_nonnull s) {
+          return IsLoop(*s, f_.decl->getASTContext());
+        })) {
+      loops.emplace(NameOf(led->decl));
+    }
+  }
+  return loops.empty() ? "none" : absl::StrJoin(loops, ", ");
 }
 
 // Adds the claim that what the function returns is as `answer` says where
-// `condition` holds, and the wrong ones: that it is not, and that it is where
+// `where` holds, and the wrong ones: that it is not, and that it is where
 // `turned` holds.
-void RowClaims::Claim(std::string_view side, std::string_view condition,
-                      std::string_view answer, std::string_view turned) {
+void RowClaims::Claim(std::string_view side, const Where &where,
+                      std::string_view answer,
+                      absl::optional_ref<const Where> turned) {
   const ASTContext &context = f_.decl->getASTContext();
   const SourceManager &sm = context.getSourceManager();
   std::string_view source =
       sm.getFileEntryRefForID(sm.getMainFileID())->getName();
   absl::ConsumePrefix(&source, root_);
   absl::ConsumePrefix(&source, "/");
-  absl::btree_set<std::string> loops;
-  for (const FuseFunction *led : program_.LedToBy(f_)) {
-    if (absl::c_any_of(led->stmts, [&](const Stmt *absl_nonnull s) {
-          return IsLoop(*s, context);
-        })) {
-      loops.emplace(NameOf(led->decl));
-    }
-  }
   auto [file, is_new] = claims_.files.try_emplace(std::string(source));
   if (is_new) {
     file->second =
@@ -603,20 +701,30 @@ void RowClaims::Claim(std::string_view side, std::string_view condition,
                      source.substr(source.rfind('/') + 1), "\"\n");
   }
   std::string name = absl::StrCat(NameOf(f_.decl), "_", n_, "_", side);
-  auto add = [&](std::string_view kind, std::string_view end,
-                 std::string_view where, bool is) {
+  // `group` names what is taken for granted.
+  auto add = [&](std::string_view kind, std::string_view end, bool is,
+                 const Where &at, const std::string &group) {
+    for (const std::string &line : at.stand_ins.Code(group)) {
+      // Another claim may have it too.
+      if (!absl::StrContains(file->second, absl::StrCat("\n", line, "\n"))) {
+        absl::StrAppend(&file->second, line, "\n");
+      }
+    }
     std::string one = absl::StrCat(name, end);
-    absl::StrAppend(&file->second, Code(one, where, answer, is), "\n");
-    claims_.list.push_back(absl::StrCat(kind, " ", source, " ", one));
+    absl::StrAppend(&file->second, Code(one, at.condition, answer, is), "\n");
+    std::string given = absl::StrCat(
+        " | given ",
+        at_.given().empty() ? "nothing" : absl::StrJoin(at_.given(), ", "),
+        " | loops ", Loops());
+    claims_.list.push_back(absl::StrCat(kind, " ", source, " ", one,
+                                        kind == "claim" ? given : "",
+                                        at.stand_ins.Granted(group)));
   };
-  add("claim", "", condition, /*is=*/true);
-  absl::StrAppend(
-      &claims_.list.back(), " | given ",
-      at_.given().empty() ? "nothing" : absl::StrJoin(at_.given(), ", "),
-      " | loops ", loops.empty() ? "none" : absl::StrJoin(loops, ", "));
-  add("wrong", "_answer", condition, /*is=*/false);
-  if (!turned.empty()) {
-    add("wrong", "_turned", turned, /*is=*/true);
+  add("claim", "", /*is=*/true, where, name);
+  add("wrong", "_answer", /*is=*/false, where, name);
+  if (turned.has_value()) {
+    add("wrong", "_turned", /*is=*/true, *turned,
+        absl::StrCat(name, "_turned"));
   }
 }
 
@@ -632,7 +740,62 @@ bool IsWhatever(const Outcome &ends, const Outcome &others,
   return absl::c_includes(ends.returns, all);
 }
 
-void RowClaims::AddSide(const Sides &sides, bool holds,
+absl::Status RowClaims::CheckCalls(
+    const StandIns &all,
+    const std::vector<const clang::CallExpr *> &others) const {
+  const ASTContext &context = f_.decl->getASTContext();
+  for (const clang::CallExpr *other : others) {
+    if (all.Says(*other)) {
+      return FailedPreconditionErrorBuilder()
+             << "behind it, `" << SourceText(*other, context) << "` "
+             << all.WhyNot(*other);
+    }
+  }
+  for (const Stmt *s : f_.stmts) {
+    const FuseFunction *ours = program_.Ours(CalleeOf(s));
+    if (ours == nullptr) {
+      continue;
+    }
+    for (const FuseFunction *led : program_.LedToBy(*ours)) {
+      if (absl::c_any_of(led->stmts, [&](const Stmt *absl_nonnull part) {
+            const auto *call = llvm::dyn_cast<clang::CallExpr>(part);
+            return call != nullptr && StandIns::CallIn(*call) != nullptr &&
+                   all.Says(*call);
+          })) {
+        return FailedPreconditionErrorBuilder()
+               << "`" << SourceText(*s, context)
+               << "` makes another call of what it rests on";
+      }
+    }
+  }
+  return absl::OkStatus();
+}
+
+absl::StatusOr<StandIns> RowClaims::Beyond(const clang::Stmt &branch,
+                                           const Paths &paths,
+                                           bool holds) const {
+  StandIns all = at_.stand_ins();
+  std::vector<const clang::CallExpr *> others;
+  for (const clang::CallExpr *call : paths.CallsAfter(branch, holds)) {
+    if (StandIns::CallIn(*call) == nullptr) {
+      continue;
+    }
+    if (all.WhyNot(*call).empty()) {
+      all.Call(*call);
+    } else {
+      others.push_back(call);
+    }
+  }
+  if (CheckCalls(all, others).ok()) {
+    return all;
+  }
+  // A proof can go into what is called there, as of any other function.
+  RETURN_IF_ERROR(CheckCalls(at_.stand_ins(), others));
+  return at_.stand_ins();
+}
+
+void RowClaims::AddSide(const clang::Stmt &branch, const Paths &paths,
+                        const Sides &sides, bool holds,
                         const absl::StatusOr<std::string> &condition) {
   std::string_view side = holds ? "then" : "else";
   const Outcome &ends = holds ? sides.then : sides.otherwise;
@@ -647,13 +810,23 @@ void RowClaims::AddSide(const Sides &sides, bool holds,
     Refuse(side, StatusToString(condition.status()));
     return;
   }
+  absl::StatusOr<StandIns> beyond = Beyond(branch, paths, holds);
+  absl::StatusOr<StandIns> turned = Beyond(branch, paths, !holds);
+  if (!beyond.ok() || !turned.ok()) {
+    Refuse(side,
+           StatusToString(beyond.ok() ? turned.status() : beyond.status()));
+    return;
+  }
   std::string answer = absl::StrJoin(
       ends.returns, " || ", [](std::string *absl_nonnull out, int64_t n) {
         absl::StrAppend(out, "got == ", n);
       });
   std::string is = absl::StrCat("(", *condition, ")");
   std::string is_not = absl::StrCat("!", is);
-  Claim(side, holds ? is : is_not, answer, holds ? is_not : is);
+  Claim(
+      side, {.condition = holds ? is : is_not, .stand_ins = *std::move(beyond)},
+      answer,
+      Where{.condition = holds ? is_not : is, .stand_ins = *std::move(turned)});
   for (const Marks *marks : {&ends.marks, &ends.may}) {
     for (const Mark &mark : *marks) {
       Refuse(side, absl::StrCat("only what it returns is claimed, and not ",
@@ -675,8 +848,8 @@ void RowClaims::Add(const clang::Stmt &branch, const Paths &paths) {
   Outcome none = {.goes_on = true};
   Sides sides = {.then = paths.After(branch, true).value_or(none),
                  .otherwise = paths.After(branch, false).value_or(none)};
-  AddSide(sides, /*holds=*/true, condition);
-  AddSide(sides, /*holds=*/false, condition);
+  AddSide(branch, paths, sides, /*holds=*/true, condition);
+  AddSide(branch, paths, sides, /*holds=*/false, condition);
 }
 
 void RowClaims::AddPredicate(const clang::ReturnStmt &end, const Expr &value) {
@@ -686,7 +859,8 @@ void RowClaims::AddPredicate(const clang::ReturnStmt &end, const Expr &value) {
     Refuse("holds", StatusToString(text.status()));
     return;
   }
-  Claim("holds", "", absl::StrCat("got == !!(", *text, ")"), "");
+  Claim("holds", {.condition = "", .stand_ins = at_.stand_ins()},
+        absl::StrCat("got == !!(", *text, ")"), std::nullopt);
 }
 
 }  // namespace

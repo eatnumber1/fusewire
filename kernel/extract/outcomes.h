@@ -90,6 +90,10 @@ class Paths {
   // What every path comes to that goes from the condition of `branch`, an `if`
   // or a `?:`, as it is `holds`; none where no path does.
   std::optional<Outcome> After(const clang::Stmt &branch, bool holds) const;
+  // The calls that one of them may come to, about in the order of the source;
+  // one that it may come to again is there twice.
+  std::vector<const clang::CallExpr *> CallsAfter(const clang::Stmt &branch,
+                                                  bool holds) const;
 
   // A way on from a `switch`: a case, or null for what no case is; and what the
   // paths that go it come to.
@@ -196,6 +200,9 @@ class Paths {
                             const State &in) const;
   std::optional<State> StateAt(const clang::CFGBlock &target,
                                const clang::Stmt &branch) const;
+  // The paths of After.
+  std::optional<Run> RunAfter(const clang::Stmt &branch, bool holds) const;
+  static Outcome OutcomeOf(const std::vector<End> &ends);
   std::optional<Outcome> OutcomeFrom(const clang::CFGBlock &start,
                                      std::optional<State> state) const;
   std::optional<Outcome> AfterEdge(const clang::CFGBlock &block,

@@ -7,9 +7,9 @@ They are in the directory `NAME.claims` (the output group `claims`): for each
 source of fs/fuse a file of its name, which includes it, and `list.txt`.
 
 ```text
-claim SOURCE FUNC_N_SIDE | given `X`, `Y` | loops F, G
-wrong SOURCE FUNC_N_SIDE_answer
-wrong SOURCE FUNC_N_SIDE_turned
+claim SOURCE FUNC_N_SIDE | given `X`, `Y` | loops F, G | trusts F, G P | requires P
+wrong SOURCE FUNC_N_SIDE_answer | trusts F, G P | requires P
+wrong SOURCE FUNC_N_SIDE_turned | trusts F, G P | requires P
 no claim FILE:FUNC#N SIDE | WHY
 ```
 
@@ -32,3 +32,31 @@ no claim FILE:FUNC#N SIDE | WHY
   and another may change it in between.
 - Only the number that is returned is claimed. What else the row says, as that
   an inode is bad or may be, has a `no claim` line in the words of the row.
+
+## What a call brings
+
+The entry of a function does not say what the daemon wrote, or which inode there
+is. A claim has a variable of its own for it (`stand_ins.h`), and a proof rests
+on that the function that is called answers so. That is owed: until it is proven
+of that function, the claim is not whole. A line says what is owed, where there
+is something:
+
+- `trusts F P` is that P, a function of the file, holds of each call of F: of
+  its arguments and then `got`, what it returns. `trusts F` alone is that F is
+  called. Of each it is owed too that it changes nothing that the row reads but
+  what its arguments are for. Who writes the proof has to know each F, and to
+  have each of these proven of it: that list is not here.
+- `requires P` is that P holds of the parameters: that they are apart from the
+  variables of the claims.
+
+| the call | what stands for it |
+|---|---|
+| `fuse_copy_one(cs, &v, sizeof(v))` | `v` is `FUNC_said`, and it returns `claims_copied`. Where that is 0, the bytes are those of `FUNC_said`. |
+| `fuse_ilookup(...)` | it returns `&claims_inode`, or null where `claims_is_found` is 0 |
+| `fuse_copy_finish`, `down_read`, `up_read` | nothing |
+
+Calls behind the condition are named too, as a proof goes there. A second copy
+or lookup may bring something else than the first, as may one in a loop, or one
+that another function makes. Where a way has such a one behind the condition, a
+line names none of those behind it; and where the condition rests on the first,
+the side has no claim.

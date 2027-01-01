@@ -28,6 +28,7 @@
 #include "clang/Analysis/CFG.h"
 #include "kernel/extract/program.h"
 #include "kernel/extract/written.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/Support/Casting.h"
 
 namespace dcfs {
@@ -773,7 +774,10 @@ std::optional<Outcome> Paths::OutcomeFrom(const clang::CFGBlock &start,
   if (!state.has_value()) {
     return std::nullopt;
   }
-  std::vector<End> ends = RunFrom(start, *std::move(state)).ends;
+  return OutcomeOf(RunFrom(start, *std::move(state)).ends);
+}
+
+Outcome Paths::OutcomeOf(const std::vector<End> &ends) {
   Outcome outcome;
   if (!ends.empty()) {
     outcome.marks = ends.front().marks;
@@ -911,7 +915,8 @@ Outcome AllPaths::MarksWhere(const clang::FunctionDecl *absl_nullable callee,
                                : it->second->MarksWhere(asked);
 }
 
-std::optional<Outcome> Paths::After(const Stmt &branch, bool holds) const {
+std::optional<Paths::Run> Paths::RunAfter(const Stmt &branch,
+                                          bool holds) const {
   for (const clang::CFGBlock *block : *cfg_) {
     if (block->getTerminatorStmt() != &branch) {
       continue;
@@ -922,12 +927,43 @@ std::optional<Outcome> Paths::After(const Stmt &branch, bool holds) const {
       return std::nullopt;
     }
     std::optional<State> state = StateAt(*target, branch);
-    if (state.has_value() && IsChoice(&branch)) {
+    if (!state.has_value()) {
+      return std::nullopt;
+    }
+    if (IsChoice(&branch)) {
       state->taken[&branch] = holds;
     }
-    return OutcomeFrom(*target, std::move(state));
+    return RunFrom(*target, *std::move(state));
   }
   return std::nullopt;
+}
+
+std::optional<Outcome> Paths::After(const Stmt &branch, bool holds) const {
+  std::optional<Run> run = RunAfter(branch, holds);
+  return run.has_value() ? std::optional(OutcomeOf(run->ends)) : std::nullopt;
+}
+
+std::vector<const clang::CallExpr *> Paths::CallsAfter(const Stmt &branch,
+                                                       bool holds) const {
+  Run run = RunAfter(branch, holds).value_or(Run{});
+  std::vector<const clang::CallExpr *> calls;
+  // Clang builds a CFG from its end.
+  for (const clang::CFGBlock *block : llvm::reverse(*cfg_)) {
+    if (!run.in.contains(block)) {
+      continue;
+    }
+    // No path goes on from the exit.
+    bool is_again = absl::c_any_of(block->succs(), [&](const auto &next) {
+      return Reaches(next, *block, /*past=*/cfg_->getExit());
+    });
+    for (const clang::CFGElement &element : *block) {
+      if (const auto *call = llvm::dyn_cast<clang::CallExpr>(
+              element.castAs<clang::CFGStmt>().getStmt())) {
+        calls.insert(calls.end(), is_again ? 2 : 1, call);
+      }
+    }
+  }
+  return calls;
 }
 
 std::optional<Outcome> Paths::AfterEdge(const clang::CFGBlock &block,
