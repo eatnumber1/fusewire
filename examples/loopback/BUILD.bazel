@@ -215,5 +215,15 @@ bounded_work_test(
     dep = ":serve",
 )
 
+# Every C++ source of this package, for //fusewire:no_resend_test.
+filegroup(
+    name = "all_cxx_sources",
+    srcs = glob([
+        "*.cc",
+        "*.h",
+    ]),
+    visibility = ["//fusewire:__pkg__"],
+)
+
 # Last: it takes the targets declared above it.
 style_findings_here()

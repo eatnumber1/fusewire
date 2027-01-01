@@ -67,6 +67,13 @@ _CALLERS = [
     "fs/iomap/iter.c",
 ]
 
+# The sources of what fs/fuse gives a part of a request
+# (//kernel/extract:read_bodies.h). The first includes wait.c.
+_BODIES = [
+    "kernel/sched/build_utility.c",
+    "lib/refcount.c",
+]
+
 def _callers(release):
     """_CALLERS, and what `release`, as 7.4.1, has of fs/iomap beside them."""
     since = [int(part) for part in release.split(".")[:2]]
@@ -93,7 +100,7 @@ def kernel_bundle(name, release, arch = "x86_64"):
             "{work}/compile.log",
         ] + WANTED,
         compile_files = ["fs/fuse/"] +
-                        [c.removesuffix(".c") + ".o" for c in _callers(release)],
+                        [c.removesuffix(".c") + ".o" for c in _callers(release) + _BODIES],
         config = source.config,
         release_patch = source.patch,
         tarball = source.tarball,
@@ -110,11 +117,13 @@ def _kernel_rows_impl(ctx):
         join_with = ",",
         format_joined = "--callers=%s",
     )
+    args.add_joined(_BODIES, join_with = ",", format_joined = "--bodies=%s")
     inputs = {
         "bundle": ctx.file.bundle,
         "excluded": ctx.file.excluded,
         "read": ctx.file.read,
         "rules": ctx.file.rules,
+        "unproved": ctx.file.unproved,
     }
     for flag, file in inputs.items():
         args.add(file, format = "--" + flag + "=%s")
@@ -149,6 +158,10 @@ kernel_rows = rule(
         "rules": attr.label(
             allow_single_file = True,
             default = "//kernel/extract:reply_rules_read.txt",
+        ),
+        "unproved": attr.label(
+            allow_single_file = True,
+            default = "//kernel/extract:end_unproved.txt",
         ),
         # A tool of the exec configuration, so that it runs on the executor
         # whatever the target; with the asserts of LLVM on in every build mode.
