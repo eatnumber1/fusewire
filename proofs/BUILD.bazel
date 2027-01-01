@@ -199,7 +199,8 @@ kernel_fact(
     kind = "shapes",
     owed = "G9 (nobody changes a request while the daemon reads it), " +
            "G12 (one configuration of x86-64), " +
-           "G16 (only INIT sets a connection's bit)",
+           "G16 (only INIT sets a connection's bit), " +
+           "R3 (which requests of a ring have no copy of their pages)",
     deps = ["//fusewire:decoder_reference_lib"],
 )
 
@@ -1047,6 +1048,28 @@ wrong_fact_canary(
         ),
     },
     source = "proof_only/harness_ops.cc",
+    what = "verdict",
+    deps = ["//fusewire:decoder_reference_lib"],
+)
+
+# Some kernels leave `op_in` as it was and put each argument in the payload.
+# SYNCFS has the least to compare: a GETATTR takes the tool 12 minutes.
+_RING_ROW = (
+    "7.3- ring fs/fuse/dev_uring.c:fuse_uring_copy_to_ring | in_out=in.h | "
+)
+
+wrong_fact_canary(
+    name = "plant_a_ring_without_an_opcode_header",
+    defines = ["OPCODE=FUSE_SYNCFS"],
+    fact = "row_shapes",
+    kind = "shapes",
+    plant = {
+        _RING_ROW + "op_in=in_args[0], where it has a size | " +
+        "payload=in_args[1] and on": (
+            _RING_ROW + "op_in=- | payload=in_args[0] and on"
+        ),
+    },
+    source = "proof_only/harness_ring.cc",
     what = "verdict",
     deps = ["//fusewire:decoder_reference_lib"],
 )

@@ -43,12 +43,16 @@ constexpr char kSetxattrExt[] =
     "6.18- init sets fs/fuse/inode.c:f | fuse_conn.setxattr_ext=1 | if "
     "FUSE_SETXATTR_EXT && fuse_init_out.minor >= 6\n";
 
+constexpr char kRing[] =
+    "6.18- ring f.c:g | in_out=in.h | op_in=in_args[0], where it has a size | "
+    "payload=in_args[1] and on, the last by pages | zero copy=-\n";
+
 // The header for two releases that have `rows`, and the rows of each release.
 absl::StatusOr<std::string> HeaderOf(std::string_view rows,
                                      const InitAnswers &answers = kAnswers) {
-  return RowShapesHeader(
-      absl::StrCat("releases 6.18\nreleases 7.4\n", kCompat, kMinor, rows),
-      answers);
+  return RowShapesHeader(absl::StrCat("releases 6.18\nreleases 7.4\n", kCompat,
+                                      kMinor, kRing, rows),
+                         answers);
 }
 
 // The row of a function that sends `op` of `in`, of both releases.
@@ -221,18 +225,22 @@ TEST(RowShapesTextTest, AReleaseThatLacksARowIsAnError) {
   auto only_old = [](std::string_view rows) {
     return absl::StrReplaceAll(rows, {{"6.18- ", "6.18 "}});
   };
-  EXPECT_THAT(
-      RowShapesHeader(absl::StrCat(releases, kCompat, kMinor, only_old(row)),
-                      kAnswers),
-      IsRefused("7.4 lacks the rows of what it sends"));
-  EXPECT_THAT(
-      RowShapesHeader(absl::StrCat(releases, kCompat, only_old(kMinor), row),
-                      kAnswers),
-      IsRefused("7.4 lacks the rows of the minor"));
-  EXPECT_THAT(
-      RowShapesHeader(absl::StrCat(releases, only_old(kCompat), kMinor, row),
-                      kAnswers),
-      IsRefused("7.4 lacks the rows of what it rewrites"));
+  EXPECT_THAT(RowShapesHeader(
+                  absl::StrCat(releases, kCompat, kMinor, kRing, only_old(row)),
+                  kAnswers),
+              IsRefused("7.4 lacks the rows of what it sends"));
+  EXPECT_THAT(RowShapesHeader(
+                  absl::StrCat(releases, kCompat, only_old(kMinor), kRing, row),
+                  kAnswers),
+              IsRefused("7.4 lacks the rows of the minor"));
+  EXPECT_THAT(RowShapesHeader(
+                  absl::StrCat(releases, only_old(kCompat), kMinor, kRing, row),
+                  kAnswers),
+              IsRefused("7.4 lacks the rows of what it rewrites"));
+  EXPECT_THAT(RowShapesHeader(
+                  absl::StrCat(releases, kCompat, kMinor, only_old(kRing), row),
+                  kAnswers),
+              IsRefused("7.4 lacks the rows of where its ring"));
   EXPECT_THAT(RowShapesHeader("", kAnswers), IsRefused("no kernel"));
 }
 
@@ -245,6 +253,33 @@ TEST(RowShapesTextTest, AKernelThatMayRewriteARequestIsAnError) {
     EXPECT_THAT(HeaderOf(absl::StrCat(row, "7.4- f.c:g compat ", compat, "\n")),
                 IsRefused("may rewrite"))
         << compat;
+  }
+}
+
+// Each way to put a request on a ring is given, in items of the shape: a first
+// argument of no bytes is none.
+TEST(RowShapesTextTest, WhatARingHasInOpInIsByEachKernel) {
+  constexpr std::string_view kNone =
+      "7.4- ring f.c:g | in_out=in.h | op_in=- | payload=in_args[0] and on\n";
+  std::string rows = absl::StrCat(Row(kGetattr, "16[a]"),
+                                  Row("1[FUSE_LOOKUP]", "0[zero];cstr[n]"),
+                                  Row("17[FUSE_STATFS]", "-"));
+  EXPECT_THAT(HeaderOf(rows), absl_testing::IsOkAndHolds(AllOf(
+                                  HasSubstr("1> kFuseGetattrInOpIn = {{1}}"),
+                                  HasSubstr("1> kFuseLookupInOpIn = {{0}}"),
+                                  HasSubstr("1> kFuseStatfsInOpIn = {{0}}"))));
+  EXPECT_THAT(HeaderOf(absl::StrCat(kNone, rows)),
+              absl_testing::IsOkAndHolds(
+                  AllOf(HasSubstr("2> kFuseGetattrInOpIn = {{0, 1}}"),
+                        HasSubstr("1> kFuseLookupInOpIn = {{0}}"))));
+  for (std::string_view other :
+       {"in_out=in.h | op_in=in_args[1], where it has a size | "
+        "payload=in_args[2] and on",
+        "in_out=in.h | op_in=- | payload=in_args[1] and on",
+        "in_out=- | op_in=- | payload=in_args[0] and on", "in_out=in.h"}) {
+    EXPECT_THAT(HeaderOf(absl::StrCat(rows, "7.4- ring f.c:g | ", other, "\n")),
+                IsRefused("a `ring` row this cannot read"))
+        << other;
   }
 }
 
