@@ -21,6 +21,7 @@
 #include "absl/container/flat_hash_set.h"
 #include "absl/strings/str_cat.h"
 #include "clang/AST/ASTContext.h"
+#include "clang/AST/Attr.h"
 #include "clang/AST/Decl.h"
 #include "clang/AST/Expr.h"
 #include "clang/AST/OperationKinds.h"
@@ -390,7 +391,11 @@ class Runner {
 
  private:
   void Drain();
-  void AddAddressesIn(const FuseFunction &f);
+  void AddExported(const VarDecl &variable);
+  const FuseFunction *absl_nullable NamedBy(const Stmt *absl_nonnull s) const;
+  std::vector<const FuseFunction *> LiveWith(
+      const absl::flat_hash_set<const FuseFunction *> &named) const;
+  static std::vector<const DeclRefExpr *> AddressesIn(const FuseFunction &f);
   void FindRoots();
   void RunSenders();
   bool SendsItself(const FuseFunction &f) const;
@@ -410,6 +415,7 @@ class Runner {
   absl::flat_hash_map<const FuseFunction *, bool> touches_ = {};
   absl::flat_hash_set<std::string> seen_ = {};
   absl::flat_hash_set<const FuseFunction *> ran_ = {};
+  absl::flat_hash_set<const FuseFunction *> sending_ = {};  // of RunSenders
   absl::flat_hash_set<const FuseFunction *> ends_ = {};
   absl::flat_hash_set<const clang::Decl *> roots_ = {};
   absl::flat_hash_map<const Expr *, EndValue> constants_ = {};
@@ -2079,6 +2085,7 @@ void Runner::RunSenders() {
         (!f->decl->isExternallyVisible() && !SendsItself(*f))) {
       continue;
     }
+    sending_.insert(f.get());
     call.heap = {{.record = "fuse_args",
                   .end_set = true,
                   .flight = Flight::kHome,
@@ -2094,57 +2101,134 @@ void Runner::RunSenders() {
   }
 }
 
-// Adds what `s`, a statement of a function that was not run, gives the address
-// of to who may call it.
-void Runner::AddAddressesIn(const FuseFunction &f) {
+void Runner::AddExported(const VarDecl &variable) {
+  Statements init;
+  if (const Expr *e = variable.getAnyInitializer()) {
+    init.TraverseStmt(const_cast<Expr *>(e));
+  }
+  for (const Stmt *s : init.all) {
+    const FuseFunction *f = NamedBy(s);
+    if (f != nullptr && !sending_.contains(f)) {
+      AddRoot(f->decl->getCanonicalDecl());
+    }
+  }
+}
+
+// The function of fs/fuse that `s` names; null for none.
+const FuseFunction *absl_nullable Runner::NamedBy(
+    const Stmt *absl_nonnull s) const {
+  const auto *ref = llvm::dyn_cast<DeclRefExpr>(s);
+  return ref == nullptr
+             ? nullptr
+             : ours_.Ours(llvm::dyn_cast<FunctionDecl>(ref->getDecl()));
+}
+
+// The functions that may run: all, but for an inline one of a header that
+// nothing names in its unit, neither one of `named` nor one that may run.
+std::vector<const FuseFunction *> Runner::LiveWith(
+    const absl::flat_hash_set<const FuseFunction *> &named) const {
+  absl::flat_hash_set<const FuseFunction *> live;
+  std::vector<const FuseFunction *> work;
+  auto add = [&](const FuseFunction *absl_nullable f) {
+    if (f != nullptr && live.insert(f).second) {
+      work.push_back(f);
+    }
+  };
+  for (const auto &f : ours_.functions()) {
+    if (f->decl->isExternallyVisible() || !f->decl->isInlined() ||
+        f->decl->hasAttr<clang::UsedAttr>() || named.contains(f.get())) {
+      add(f.get());
+    }
+  }
+  while (!work.empty()) {
+    const FuseFunction *f = work.back();
+    work.pop_back();
+    for (const Stmt *s : f->stmts) {
+      add(NamedBy(s));
+    }
+  }
+  std::vector<const FuseFunction *> all;
+  for (const auto &f : ours_.functions()) {
+    if (live.contains(f.get())) {
+      all.push_back(f.get());
+    }
+  }
+  return all;
+}
+
+// What `f` names, but for what it calls by it.
+std::vector<const DeclRefExpr *> Runner::AddressesIn(const FuseFunction &f) {
   absl::flat_hash_set<const Stmt *> callees;
   for (const Stmt *s : f.stmts) {
     if (const auto *call = llvm::dyn_cast<CallExpr>(s)) {
       callees.insert(call->getCallee()->IgnoreParenImpCasts());
     }
   }
+  std::vector<const DeclRefExpr *> addresses;
   for (const Stmt *s : f.stmts) {
     if (const auto *ref = llvm::dyn_cast<DeclRefExpr>(s);
         ref != nullptr && !callees.contains(ref)) {
-      AddRoot(ref->getDecl()->getCanonicalDecl());
+      addresses.push_back(ref);
     }
   }
+  return addresses;
 }
 
 // Each function whose address goes where it may be called from is a root; and
 // so is, last, each that nothing here calls.
 void Runner::FindRoots() {
+  // Those that somebody calls, and those that something names.
+  absl::flat_hash_set<const FuseFunction *> called;
+  absl::flat_hash_set<const FuseFunction *> named;
+  auto note = [&](const Stmt *absl_nonnull s) {
+    if (const FuseFunction *f = NamedBy(s)) {
+      named.insert(f);
+    }
+  };
   for (const VarDecl *variable : ours_.variables()) {
+    if (IsDiscardedGlobal(variable)) {
+      // EXPORT_SYMBOL: a module may call it. What it gives one that sends is
+      // what RunSenders gave (end_once.md).
+      AddExported(*variable);
+      continue;
+    }
     // One that is const is only called through where it is named.
     if (!variable->getType().isConstQualified() ||
         variable->isExternallyVisible()) {
       AddRoot(variable);
     }
+    if (const Expr *init = variable->getAnyInitializer()) {
+      Statements in;
+      in.TraverseStmt(const_cast<Expr *>(init));
+      absl::c_for_each(in.all, note);
+    }
   }
-  absl::flat_hash_set<const FuseFunction *> called;
-  for (const auto &f : ours_.functions()) {
+  for (const FuseFunction *f : LiveWith(named)) {
     for (const Stmt *s : f->stmts) {
       if (const FuseFunction *callee = ours_.Ours(CalleeOf(s))) {
         called.insert(callee);
       }
     }
-    if (IsOfTrace(*f)) {
-      ran_.insert(f.get());
+    std::vector<const DeclRefExpr *> addresses = AddressesIn(*f);
+    absl::c_for_each(addresses, note);
+    if (!IsOfTrace(*f) && !Touches(*f)) {
+      // It is not run, but what it gives the address of may be called.
+      for (const DeclRefExpr *ref : addresses) {
+        AddRoot(ref->getDecl()->getCanonicalDecl());
+      }
     }
   }
   Drain();
-  for (bool only_uncalled : {true, false}) {
-    for (const auto &f : ours_.functions()) {
-      if (ran_.contains(f.get()) ||
-          (only_uncalled && called.contains(f.get()))) {
+  // One that is named is first run as the paths call it that lead there.
+  enum class Pass { kUnnamed, kUncalled, kAll };
+  for (Pass pass : {Pass::kUnnamed, Pass::kUncalled, Pass::kAll}) {
+    for (const FuseFunction *f : LiveWith(named)) {
+      if (ran_.contains(f) || IsOfTrace(*f) || !Touches(*f) ||
+          (pass != Pass::kAll && called.contains(f)) ||
+          (pass == Pass::kUnnamed && named.contains(f))) {
         continue;
       }
-      if (Touches(*f)) {
-        RunOf({.f = f.get()}, std::nullopt);
-      } else {
-        AddAddressesIn(*f);
-        ran_.insert(f.get());
-      }
+      RunOf({.f = f}, std::nullopt);
       Drain();
     }
   }
