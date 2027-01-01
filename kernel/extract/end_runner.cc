@@ -248,10 +248,19 @@ struct EndPlace {
   }
 };
 
-// Whether TRACE_EVENT writes `f`: it only reads (end_gate.h).
+// Whether TRACE_EVENT writes `f`, and it only reads (end_gate.h): what it is
+// given the address of is const.
 bool IsOfTrace(const FuseFunction &f) {
   return MacroAround(*f.decl->getBody(), f.decl->getASTContext()) ==
-         "TRACE_EVENT";
+             "TRACE_EVENT" &&
+         absl::c_none_of(
+             f.decl->parameters(), [](const clang::ParmVarDecl *absl_nonnull p) {
+               return p->getType()->isPointerType() &&
+                      RecordOf(p->getType()) != nullptr &&
+                      p->getType()->getPointeeType().getCanonicalType()
+                              .getUnqualifiedType() ==
+                          p->getType()->getPointeeType().getCanonicalType();
+             });
 }
 
 bool IsFuseArgsPointer(QualType type) {
@@ -498,6 +507,11 @@ class Walk {
   // Others may have `value` from now on.
   void Escape(const Stmt *absl_nonnull at, const EndValue &value,
               EndState &state);
+  // Others may have `args` from now on, in `field` of one struct and nowhere
+  // else, as IsKeptClean says; `why` is what the path does with them.
+  void KeepClean(const Stmt *absl_nonnull at, const EndValue &args,
+                 std::string_view why, const std::string &field,
+                 EndState &state);
   // Of what others have, any may be `args`, which are not clean any more.
   static void Suspect(const EndValue &args, EndState &state);
 
@@ -1443,12 +1457,7 @@ void Walk::StoreField(const Expr *absl_nonnull at, const EndPlace &place,
     Escape(at, value, state);
     return;
   }
-  EndObject &args = state.At(value);
-  if (args.end_set || args.flight >= Flight::kMaybe) {
-    Refuse(at, absl::StrCat("keeps arguments with an end in ", name));
-  }
-  args.others = true;
-  args.fresh = false;
+  KeepClean(at, value, "keeps", name, state);
 }
 
 // ---- What is done to arguments ----
@@ -1530,6 +1539,21 @@ void Walk::Depart(const Stmt *absl_nonnull at, const EndValue &args,
   }
 }
 
+void Walk::KeepClean(const Stmt *absl_nonnull at, const EndValue &args,
+                     std::string_view why, const std::string &field,
+                     EndState &state) {
+  EndObject &object = state.At(args);
+  if (object.end_set || object.flight >= Flight::kMaybe) {
+    Refuse(at, absl::StrCat(why, " arguments with an end in ", field));
+  }
+  if (object.others) {
+    // Who has the last reference to each of two would send them.
+    Refuse(at, absl::StrCat(why, " arguments that others may have in ", field));
+  }
+  object.others = true;
+  object.fresh = false;
+}
+
 void Walk::Escape(const Stmt *absl_nonnull at, const EndValue &value,
                   EndState &state) {
   std::vector<EndValue> work = {value};
@@ -1551,13 +1575,7 @@ void Walk::Escape(const Stmt *absl_nonnull at, const EndValue &value,
           state.At(field).attached) {
         Depart(at, field, state);
       } else if (runner_.IsKeptClean(name) && field.Is(Kind::kObject)) {
-        EndObject &args = state.At(field);
-        if (args.end_set || args.flight >= Flight::kMaybe) {
-          Refuse(at, absl::StrCat("gives others arguments with an end in ",
-                                  name));
-        }
-        args.others = true;
-        args.fresh = false;
+        KeepClean(at, field, "gives others", name, state);
       } else if (name != kArgsOfRequest) {
         work.push_back(field);
       }
@@ -1632,8 +1650,11 @@ void Walk::CallEnd(const CallExpr &call, EndState state, States &after) {
 }
 
 // Whether `args` came to this function as a fuse_args, and so are no more its
-// than those of who calls it.
+// than those of who calls it; whom it tells what became of them.
 bool Walk::IsForwarded(const EndValue &args) const {
+  if (call_.f->decl->getReturnType()->isVoidType()) {
+    return false;
+  }
   for (unsigned i = 0; i < call_.f->decl->getNumParams(); ++i) {
     if (i < call_.args.size() && call_.args[i] == args &&
         IsFuseArgsPointer(call_.f->decl->getParamDecl(i)->getType())) {
@@ -1685,11 +1706,6 @@ void Walk::CallOurs(const CallExpr &call, const FuseFunction &callee,
   }
 }
 
-// Whether a caller cannot tell one result from the other.
-bool MayBeSame(const EndValue &one, const EndValue &other) {
-  return one == other || one.Is(Kind::kUnknown) || other.Is(Kind::kUnknown);
-}
-
 void Walk::AfterCall(const CallExpr &call, const EndRun &run,
                      const EndOutcome &outcome, const std::vector<int> &given,
                      const std::vector<EndValue> &args, EndState state,
@@ -1710,13 +1726,6 @@ void Walk::AfterCall(const CallExpr &call, const EndRun &run,
     for (auto &[name, value] : object.fields) {
       value = back(value);
     }
-    if (i < given.size() && object.flight == Flight::kFlight &&
-        absl::c_any_of(run.outcomes, [&](const auto &other) {
-          return other.second.heap[i].flight != Flight::kFlight &&
-                 MayBeSame(other.second.result, outcome.result);
-        })) {
-      object.flight = Flight::kMaybe;
-    }
     state.heap[static_cast<size_t>(numbers[i])] = std::move(object);
   }
   for (size_t i = 0; i < given.size(); ++i) {
@@ -1734,12 +1743,12 @@ void Walk::AfterCall(const CallExpr &call, const EndRun &run,
     const EndObject &was = before[static_cast<size_t>(args[i].object)];
     const EndObject &is =
         outcome.heap[static_cast<size_t>(run.call.args[i].object)];
-    if (was.flight == Flight::kFlight && runner_.IsEnd(*run.call.f)) {
+    if (was.flight >= Flight::kMaybe && runner_.IsEnd(*run.call.f)) {
       Refuse(&call, absl::StrCat("runs ", run.call.f->where,
                                  " on arguments that it may run on"));
     }
     if (IsFuseArgsPointer(callee->getParamDecl(i)->getType()) &&
-        was.flight < Flight::kMaybe && is.flight == Flight::kFlight &&
+        was.flight < Flight::kMaybe && is.flight >= Flight::kMaybe &&
         !callee->getReturnType()->isVoidType() &&
         !outcome.result.Is(Kind::kZero) && !IsForwarded(args[i])) {
       Refuse(&call, absl::StrCat("may pass armed or unknown end to ",
@@ -1838,6 +1847,9 @@ bool Walk::CallSplits(const CallExpr &call, const FunctionDecl &callee,
     }
     EndState last = state;
     EndObject &object = last.At(args[0]);
+    if (object.last_reference || object.freed) {
+      Refuse(&call, "drops a reference after the last one");
+    }
     for (EndObject &other : last.heap) {
       other.stale |= other.others && other.record == object.record &&
                      &other != &object;
@@ -1865,6 +1877,10 @@ void Walk::Free(const CallExpr &call, const EndValue &value, EndState &state) {
 }
 
 void Walk::Fill(const CallExpr &call, const EndValue &value, EndState &state) {
+  if (call.getNumArgs() != 3) {
+    Refuse(&call, "memsets with other arguments than memset has");
+    return;
+  }
   EndObject &object = state.At(value);
   if (object.flight >= Flight::kMaybe &&
       runner_.HoldsArgs(object.record)) {
@@ -1880,6 +1896,12 @@ void Walk::Fill(const CallExpr &call, const EndValue &value, EndState &state) {
   if (!is_whole) {
     Escape(&call, value, state);
     return;
+  }
+  if (object.others &&
+      runner_.types().HasValBit(to->getType()->getPointeeType(),
+                                kEndRequestBit)) {
+    // It may be finished, or in use.
+    Refuse(&call, "memsets a request that others may have");
   }
   object.fields.clear();
   if (runner_.types().HasValBit(to->getType()->getPointeeType(),
@@ -1925,10 +1947,10 @@ void Walk::TakeFromList(const EndValue &value, EndState &state) {
 // by their row alone. False for any other.
 bool Walk::CallOnObject(const CallExpr &call, std::string_view name,
                         const std::vector<EndValue> &args, EndState &state) {
-  constexpr std::array<std::string_view, 9> kStartsPart = {
+  constexpr std::array<std::string_view, 8> kStartsPart = {
       "INIT_LIST_HEAD", "init_waitqueue_head", "__init_waitqueue_head",
       "RB_CLEAR_NODE",  "refcount_set",        "refcount_inc",
-      "list_empty",     "list_is_head",        "wake_up"};
+      "list_empty",     "wake_up"};
   if (args.empty() || !args[0].Is(Kind::kObject)) {
     return (name == "kfree" || name == "__builtin_expect") && !args.empty();
   }
@@ -2159,7 +2181,7 @@ void Runner::RunSenders() {
     const EndRun &run = RunOf(std::move(call), std::nullopt);
     Drain();
     for (const auto &[key, outcome] : run.outcomes) {
-      if (outcome.heap[0].flight == Flight::kFlight) {
+      if (outcome.heap[0].flight >= Flight::kMaybe) {
         result_.senders[f->where] |= !outcome.result.Is(Kind::kZero);
       }
     }

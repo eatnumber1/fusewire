@@ -166,6 +166,16 @@ INSTANTIATE_TEST_SUITE_P(
              "void f(struct list *l) { struct head *p ="
              " container_of(l, struct head, list); leaf(&p->lock); }",
              "f uses what an address may not be in"},
+        Body{"AsksTheContainerAsLinux7_3",
+             "int f(struct list *h) { struct head *p = ({"
+             " _Static_assert(1, \"\"); (struct head *)((void *)(h->next) -"
+             " __builtin_offsetof(struct head, list)); }); return p->n; }",
+             "reads"},
+        Body{"AContainerOfAVoidPointer",
+             "int f(struct lock *l) { void *v = l; struct head *p = ({"
+             " (struct head *)((void *)(v) -"
+             " __builtin_offsetof(struct head, list)); }); return p->n; }",
+             "f makes struct head * of a void *"},
         Body{"AContainerOfAnotherType",
              "int f(struct lock *l) { struct head *p ="
              " container_of(l, struct head, list); return p->n; }",

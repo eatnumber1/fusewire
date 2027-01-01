@@ -270,6 +270,9 @@ struct SyntaxGateConfig {
   // Whether the caller asks of each of SyntaxGateResult::error_calls that it
   // is only reached with an error.
   bool errors_followed = false;
+  // Whether container_of may be given the address of a tracked object, as of
+  // the fuse_args in a fuse_io_args; the caller follows what it gives.
+  bool allow_container_of_tracked = false;
   // Macros, of whose functions and variables nothing is asked: that they only
   // read what they are given is taken for granted.
   absl::flat_hash_set<std::string> macros_that_read = {};

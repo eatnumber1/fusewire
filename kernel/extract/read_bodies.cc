@@ -123,8 +123,12 @@ Container ContainerIn(const Expr *absl_nullable e) {
       }
     }
   }
+  if (found.address == nullptr) {
+    // Since 7.3 container_of has no local of its own.
+    found.address = less->getLHS()->IgnoreParenCasts();
+  }
   // IgnoreParenCasts took a load away too, which changes no type.
-  if (found.address == nullptr || !found.address->getType()->isPointerType() ||
+  if (!found.address->getType()->isPointerType() ||
       !Same(found.address->getType()->getPointeeType(),
             found.field->getType())) {
     return {};

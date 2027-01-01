@@ -1143,7 +1143,7 @@ class GateRunner {
     excuses_.insert({co.src_ptr, ExcuseRule::kPartAddress});
     excuses_.insert({co.base, ExcuseRule::kPartAddress});
     for (auto up = parent.find(co.src_ptr);
-         up != parent.end() &&
+         config_.allow_container_of_tracked && up != parent.end() &&
          llvm::isa<clang::ParenExpr, CastExpr>(up->second);
          up = parent.find(up->second)) {
       excuses_.insert({up->second, ExcuseRule::kTrackedToVoid});
