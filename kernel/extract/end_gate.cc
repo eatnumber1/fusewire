@@ -294,8 +294,10 @@ std::string CheckEndStmt(const Stmt *absl_nonnull s, const FuseFunction &f,
 }
 
 // What `f` does with `end`, `args` and FR_FINISHED.
+// Each function that clears a bit, and the bit's number, go to `cleared`.
 void CollectEndUses(const FuseFunction &f, const FuseProgram &prog,
-                    EndGate &out) {
+                    EndGate &out,
+                    std::vector<std::pair<std::string, int64_t>> &cleared) {
   for (const Stmt *s : f.stmts) {
     if (const auto *assign = llvm::dyn_cast<BinaryOperator>(s)) {
       out.attaches |= assign->getOpcode() == clang::BO_Assign &&
@@ -308,11 +310,12 @@ void CollectEndUses(const FuseFunction &f, const FuseProgram &prog,
     if (IsEndCall(call)) {
       out.callers_of_end.insert(f.where);
     }
-    if (std::optional<BitOp> op = FlagOp(call, prog);
-        op.has_value() && op->bit == kFinished) {
-      out.finished = op->number;
+    if (std::optional<BitOp> op = FlagOp(call, prog)) {
+      if (op->bit == kFinished) {
+        out.finished = op->number;
+      }
       if (op->to == false) {
-        out.refusals.insert({f.where, "it clears FR_FINISHED"});
+        cleared.emplace_back(f.where, op->number);
       }
     }
   }
@@ -334,6 +337,7 @@ SyntaxGateConfig EndGateConfig(const FuseProgram &prog,
   cfg.macros_that_read = {"TRACE_EVENT"};
   cfg.calls_followed = {std::string(kArgsEnd)};
   cfg.errors_followed = true;
+  cfg.allow_container_of_tracked = true;
   cfg.allow_cb_void_params = true;
   cfg.allow_zero_memset_roots =
       (uint32_t{1} << kEndArgsBit) | (uint32_t{1} << kEndRequestBit);
@@ -364,11 +368,18 @@ EndGate CheckEndUses(const FuseProgram &prog, const FuseProgram &outside,
                      const TrackedTypes &types) {
   EndGate out;
   absl::flat_hash_map<const FuseFunction *, ParentMap> parents;
+  std::vector<std::pair<std::string, int64_t>> cleared;
   for (const auto &f : prog.functions()) {
-    CollectEndUses(*f, prog, out);
+    CollectEndUses(*f, prog, out, cleared);
     ParentCollector collector;
     collector.TraverseStmt(f->decl->getBody());
     parents[f.get()] = std::move(collector.parent);
+  }
+  for (const auto &[where, number] : cleared) {
+    // Whatever name the bit has there.
+    if (number == out.finished) {
+      out.refusals.insert({where, "it clears FR_FINISHED"});
+    }
   }
   SyntaxGateConfig cfg = EndGateConfig(prog, types, out);
   auto check = [&](const Stmt *absl_nonnull s, const FuseFunction &f) {
