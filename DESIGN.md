@@ -389,6 +389,15 @@ without one whether its `stop` or somebody else ended the connection. Somebody
 else need not have unmounted: a write to `abort` looks the same. The mount
 itself stays: only its owner unmounts it.
 
+Our own abort does not wait for replies that are under way. On Linux 6.18 to
+6.18.38 and 6.19 to 7.1.3 the kernel may then end a request twice, and write to
+memory that it has freed: it looks without a lock whether the queue has stopped
+([formal/README.md](/formal/README.md)). 6.18.39, 7.1.4 and 7.2 have the fix. To
+wait would cost each reply something on every kernel, and would not help when an
+unmount ends the connection. So whoever has such a kernel should update it to
+one of those or later, unless the distribution has put the fix into its own. The
+warning at the start says so.
+
 Only the kernel can end a slot's command. So the threads are joined only once
 the connection has ended or is about to. If a thread's ring itself fails, the
 memory of its slots is leaked on purpose, because the kernel may still write to
