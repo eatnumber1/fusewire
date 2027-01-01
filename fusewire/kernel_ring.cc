@@ -20,24 +20,21 @@
 namespace fusewire {
 namespace {
 
-// A release of Linux, as major, minor and patch.
-using Version = std::tuple<int, int, int>;
-
 // The oldest release that fusewire supports (russ, 2026-12-30).
-constexpr Version kOldest = {6, 18, 0};
+constexpr KernelVersion kOldest = {6, 18, 0};
 // The last release of 6.18's line with the fault of the ring (formal/README.md).
-constexpr Version kLastFaulty618 = {6, 18, 38};
+constexpr KernelVersion kLastFaulty618 = {6, 18, 38};
 // The first of that line without the fault (formal/README.md).
-constexpr Version kFixed618 = {6, 18, 39};
+constexpr KernelVersion kFixed618 = {6, 18, 39};
 // The first release after that line, which has the fault (formal/README.md).
-constexpr Version kFirst619 = {6, 19, 0};
+constexpr KernelVersion kFirst619 = {6, 19, 0};
 // The last release with the fault (formal/README.md).
-constexpr Version kLastFaulty71 = {7, 1, 3};
+constexpr KernelVersion kLastFaulty71 = {7, 1, 3};
 // The first of its line without the fault (formal/README.md).
-constexpr Version kFixed71 = {7, 1, 4};
+constexpr KernelVersion kFixed71 = {7, 1, 4};
 
 // Whether a release that fusewire supports has the known fault.
-constexpr bool HasKnownFault(Version running) {
+constexpr bool HasKnownFault(KernelVersion running) {
   return running < kFixed618 || (running >= kFirst619 && running < kFixed71);
 }
 static_assert(HasKnownFault(kOldest));
@@ -47,10 +44,23 @@ static_assert(HasKnownFault(kFirst619));
 static_assert(HasKnownFault(kLastFaulty71));
 static_assert(!HasKnownFault(kFixed71));
 
+// The last release of 6.18 without the wait for FR_FINISHED (fs/fuse/dev.c of
+// v6.18.49).
+constexpr KernelVersion kSyncInitLastUnfixed618 = {6, 18, 49};
+// The last before kSyncInitFixed without it (fs/fuse/dev.c of v7.2.2).
+constexpr KernelVersion kSyncInitLastUnfixed = {7, 2, 2};
+// Both sides of each edge of SyncInitIsSafe, and the oldest release.
+static_assert(!SyncInitIsSafe(kOldest));
+static_assert(!SyncInitIsSafe(kSyncInitLastUnfixed618));
+static_assert(SyncInitIsSafe(kSyncInitFixed618));
+static_assert(!SyncInitIsSafe(kSyncInitPast618));
+static_assert(!SyncInitIsSafe(kSyncInitLastUnfixed));
+static_assert(SyncInitIsSafe(kSyncInitFixed));
+
 // The numbers of `6.18.68-0-virt` or `6.19-rc1`, whose third is 0 if it has
 // none. `path`, where it was read, is for the error.
-absl::StatusOr<Version> ParseRelease(std::string_view release,
-                                     std::string_view path) {
+absl::StatusOr<KernelVersion> ParseRelease(std::string_view release,
+                                           std::string_view path) {
   std::vector<std::string_view> parts =
       absl::StrSplit(release.substr(0, release.find('-')), '.');
   int major = 0;
@@ -67,7 +77,7 @@ absl::StatusOr<Version> ParseRelease(std::string_view release,
         parts[2].substr(0, parts[2].find_first_not_of("0123456789"));
     if (!absl::SimpleAtoi(digits, &patch)) patch = 0;
   }
-  return Version(major, minor, patch);
+  return KernelVersion(major, minor, patch);
 }
 
 // Whether the release at `path`, which fusewire must support, has the known
@@ -76,7 +86,7 @@ absl::StatusOr<bool> RequireSupportedRelease(std::string_view path,
                                              std::string &release) {
   ASSIGN_OR_RETURN(std::string text, bedrock::ReadProcFile(path));
   release = absl::StripAsciiWhitespace(text);
-  ASSIGN_OR_RETURN(Version running, ParseRelease(release, path));
+  ASSIGN_OR_RETURN(KernelVersion running, ParseRelease(release, path));
   if (running >= kOldest) return HasKnownFault(running);
   return bedrock::FailedPreconditionErrorBuilder()
          << "this kernel is Linux " << release << ": fusewire needs Linux "
@@ -84,6 +94,14 @@ absl::StatusOr<bool> RequireSupportedRelease(std::string_view path,
 }
 
 }  // namespace
+
+absl::StatusOr<bool> SyncInitIsSafeRelease(std::string_view release) {
+  ASSIGN_OR_RETURN(KernelVersion running,
+                   ParseRelease(release, kKernelRelease));
+  auto [major, minor, patch] = running;
+  if (patch > 0 && absl::StrContains(release, "-rc")) --patch;
+  return SyncInitIsSafe({major, minor, patch});
+}
 
 absl::Status RequireKernelRing(std::string_view path,
                                std::string_view release_path) {

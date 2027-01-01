@@ -132,5 +132,26 @@ INSTANTIATE_TEST_SUITE_P(
       return std::string(named.param.name);
     });
 
+// No proof: tried static_assert, which has each edge of the numbers in
+// kernel_ring.cc. Reading a string uses absl's StrSplit and SimpleAtoi, which
+// are not constexpr.
+TEST(SyncInitIsSafeReleaseTest, ReadsTheNumbersOfARelease) {
+  for (std::string_view release :
+       {"6.18.50", "6.18.50-foo", "6.18.68-0-virt", "6.18.50+", "6.18.51-rc1",
+        "7.2.3-200.fc44.x86_64", "7.3-rc1", "7.3.0-rc1", "7.4.0", "8.0"}) {
+    EXPECT_THAT(SyncInitIsSafeRelease(release), IsOkAndHolds(true)) << release;
+  }
+  for (std::string_view release :
+       {"5.19.0", "6.18", "6.18.49-foo", "6.18.50-rc1", "6.19.14",
+        "7.0.0-14-generic", "7.1.13", "7.2.2", "7.2.3-rc1-g0123"}) {
+    EXPECT_THAT(SyncInitIsSafeRelease(release), IsOkAndHolds(false)) << release;
+  }
+  for (std::string_view release : {"", "7", "Linux 7.3"}) {
+    EXPECT_THAT(SyncInitIsSafeRelease(release),
+                StatusIs(absl::StatusCode::kInternal, HasSubstr("release")))
+        << release;
+  }
+}
+
 }  // namespace
 }  // namespace fusewire
