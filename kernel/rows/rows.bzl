@@ -6,7 +6,18 @@ keeps what the analysis reads. The second is the analysis, so a change of the
 extractor runs that alone."""
 
 load("@bedrock//third_party/linux:linux.bzl", "linux_prepared_tree_run")
-load("@bedrock//third_party/linux:releases.bzl", "linux_release")
+load("@bedrock//third_party/linux:releases.bzl", "linux_release", BEDROCK_RELEASES = "RELEASES")
+
+# The stable releases that bedrock has, from fusewire's minimum on
+# (fusewire/kernel_ring.h).
+RELEASES = [
+    release
+    for release in BEDROCK_RELEASES
+    if [int(part) for part in release.split(".")[:2]] >= [
+        6,
+        18,
+    ]
+]
 
 # fs/fuse, and the files that user_memory_read.txt and reply_rules_read.txt name
 # functions of. One that a kernel lacks is not in its bundle, and the analysis
@@ -87,13 +98,14 @@ def _callers(release):
     since = [int(part) for part in release.split(".")[:2]]
     return _CALLERS + (["fs/iomap/bio.c"] if since >= [6, 19] else [])
 
-def kernel_bundle(name, release, arch = "x86_64"):
+def kernel_bundle(name, release, arch = "x86_64", visibility = None):
     """What the analysis reads of a kernel (//kernel/extract:gather.h).
 
     Args:
       name: the target; the bundle is `NAME.bundle`.
       release: one of the RELEASES of @bedrock//third_party/linux:releases.bzl.
       arch: the architecture it is configured and compiled for.
+      visibility: of the target.
     """
     source = linux_release(release, arch)
     linux_prepared_tree_run(
@@ -115,6 +127,7 @@ def kernel_bundle(name, release, arch = "x86_64"):
         release_patch = source.patch,
         tarball = source.tarball,
         tools = ["//kernel/extract:bundle"],
+        visibility = visibility,
     )
 
 def _kernel_rows_impl(ctx):

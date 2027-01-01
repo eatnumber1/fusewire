@@ -65,7 +65,7 @@ cc_library(
     name = "bundle_lib",
     srcs = ["bundle.cc"],
     hdrs = ["bundle.h"],
-    visibility = ["//visibility:private"],
+    visibility = ["//kernel/claims:__pkg__"],
     deps = [
         "@absl//absl/container:btree",
         "@absl//absl/status:statusor",
@@ -153,7 +153,7 @@ cc_library(
     name = "inputs_lib",
     srcs = ["inputs.cc"],
     hdrs = ["inputs.h"],
-    visibility = ["//visibility:private"],
+    visibility = ["//kernel/claims:__pkg__"],
     deps = [
         "@absl//absl/algorithm:container",
         "@absl//absl/container:btree",
