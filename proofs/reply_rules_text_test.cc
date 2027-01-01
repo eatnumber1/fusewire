@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "absl/status/status.h"
+#include "absl/status/status_macros.h"
 #include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
@@ -21,6 +22,7 @@
 #include "fusewire/testonly/test_arguments.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
+#include "kernel/extract/releases.h"
 
 namespace dcfs {
 namespace {
@@ -31,6 +33,11 @@ using ::testing::AllOf;
 using ::testing::ElementsAre;
 using ::testing::HasSubstr;
 using ::testing::Not;
+
+absl::StatusOr<std::string> HeaderOfText(std::string_view file) {
+  ASSIGN_OR_RETURN(std::vector<ReleaseTable> tables, SplitTables(file));
+  return ReplyRulesHeader(tables);
+}
 
 constexpr std::string_view kRefuses =
     "then returns -EINVAL | else goes on<END>";
@@ -53,7 +60,7 @@ std::string Length(std::string_view releases = "6.18-") {
 
 // The header for two releases that have `rows`, and a refusal each.
 absl::StatusOr<std::string> HeaderOf(std::string_view rows) {
-  return ReplyRulesHeader(
+  return HeaderOfText(
       absl::StrCat("releases 6.18\nreleases 7.4\n", Length(), rows));
 }
 
@@ -131,10 +138,10 @@ TEST(ReplyRulesTextTest, ARowOfAnotherFormIsAnError) {
 
 // One whose checks moved into a function of their own, say.
 TEST(ReplyRulesTextTest, AReleaseThatLacksARowIsAnError) {
-  EXPECT_THAT(ReplyRulesHeader(absl::StrCat("releases 6.18\nreleases 7.4\n",
-                                            Length("6.18"))),
+  EXPECT_THAT(HeaderOfText(absl::StrCat("releases 6.18\nreleases 7.4\n",
+                                        Length("6.18"))),
               IsRefused("7.4 refuses no answer"));
-  EXPECT_THAT(ReplyRulesHeader(""), IsRefused("no kernel"));
+  EXPECT_THAT(HeaderOfText(""), IsRefused("no kernel"));
 }
 
 TEST(ReplyRulesTextTest, AConditionOfWhatIsNotKnownIsAnError) {

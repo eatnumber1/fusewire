@@ -8,13 +8,16 @@
 
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "absl/status/status.h"
+#include "absl/status/status_macros.h"
 #include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
+#include "kernel/extract/releases.h"
 
 namespace dcfs {
 namespace {
@@ -22,6 +25,11 @@ namespace {
 using ::absl_testing::IsOkAndHolds;
 using ::absl_testing::StatusIs;
 using ::testing::HasSubstr;
+
+absl::StatusOr<std::string> HeaderOfText(std::string_view file) {
+  ASSIGN_OR_RETURN(std::vector<ReleaseTable> tables, SplitTables(file));
+  return AfterEnosysHeader(tables);
+}
 
 constexpr std::string_view kFlush =
     "fs/fuse/file.c:fuse_flush | FUSE_FLUSH | sent no more, by "
@@ -37,7 +45,7 @@ std::string Row(std::string_view rest, std::string_view releases = "6.18-") {
 
 // The header for two releases that stop FUSE_FLUSH, and have `rows`.
 absl::StatusOr<std::string> HeaderOf(std::string_view rows) {
-  return AfterEnosysHeader(
+  return HeaderOfText(
       absl::StrCat("releases 6.18\nreleases 7.4\n", Row(kFlush), rows));
 }
 
@@ -82,14 +90,14 @@ TEST(EnosysTextTest, ARowOfAnotherFormIsAnError) {
 }
 
 TEST(EnosysTextTest, AReleaseThatStopsNoRequestIsAnError) {
-  EXPECT_THAT(AfterEnosysHeader(absl::StrCat("releases 6.18\nreleases 7.4\n",
-                                             Row(kFlush, "6.18"))),
+  EXPECT_THAT(HeaderOfText(absl::StrCat("releases 6.18\nreleases 7.4\n",
+                                        Row(kFlush, "6.18"))),
               IsRefused("7.4 stops no request"));
   EXPECT_THAT(
-      AfterEnosysHeader(absl::StrCat("releases 6.18\nreleases 7.4\n",
-                                     Row(kFlush, "6.18"), Row(kPoll, "7.4-"))),
+      HeaderOfText(absl::StrCat("releases 6.18\nreleases 7.4\n",
+                                Row(kFlush, "6.18"), Row(kPoll, "7.4-"))),
       IsRefused("by each kernel"));
-  EXPECT_THAT(AfterEnosysHeader(""), IsRefused("no kernel"));
+  EXPECT_THAT(HeaderOfText(""), IsRefused("no kernel"));
 }
 
 }  // namespace

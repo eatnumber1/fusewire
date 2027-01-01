@@ -8,13 +8,16 @@
 
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "absl/status/status.h"
+#include "absl/status/status_macros.h"
 #include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
+#include "kernel/extract/releases.h"
 
 namespace dcfs {
 namespace {
@@ -23,6 +26,11 @@ using ::absl_testing::IsOkAndHolds;
 using ::absl_testing::StatusIs;
 using ::testing::AllOf;
 using ::testing::HasSubstr;
+
+absl::StatusOr<std::string> HeaderOfText(std::string_view file) {
+  ASSIGN_OR_RETURN(std::vector<ReleaseTable> tables, SplitTables(file));
+  return DirentNamesHeader(tables);
+}
 
 constexpr std::string_view kEmpty =
     "`!dirent->namelen` where `nbytes >= 24` | then returns -EIO | else "
@@ -41,9 +49,9 @@ std::string Row(std::string_view parser, std::string_view rest,
 
 // The header for two releases that refuse an empty name, and have `rows`.
 absl::StatusOr<std::string> HeaderOf(std::string_view rows) {
-  return DirentNamesHeader(absl::StrCat(
-      "releases 6.18\nreleases 7.4\n", Row("parse_dirfile", kEmpty),
-      Row("parse_dirplusfile", kEmpty), rows));
+  return HeaderOfText(absl::StrCat("releases 6.18\nreleases 7.4\n",
+                                   Row("parse_dirfile", kEmpty),
+                                   Row("parse_dirplusfile", kEmpty), rows));
 }
 
 auto IsRefused(std::string_view why) {
@@ -85,11 +93,11 @@ TEST(DirentNamesTextTest, AnErrorThatIsNotOfTheNameIsAnError) {
 }
 
 TEST(DirentNamesTextTest, AReleaseThatRefusesNoNameIsAnError) {
-  EXPECT_THAT(DirentNamesHeader(absl::StrCat(
+  EXPECT_THAT(HeaderOfText(absl::StrCat(
                   "releases 6.18\nreleases 7.4\n", Row("parse_dirfile", kEmpty),
                   Row("parse_dirplusfile", kEmpty, "6.18"))),
               IsRefused("7.4 refuses no name in fs/fuse/readdir.c:parse_dirp"));
-  EXPECT_THAT(DirentNamesHeader(""), IsRefused("no kernel"));
+  EXPECT_THAT(HeaderOfText(""), IsRefused("no kernel"));
 }
 
 }  // namespace

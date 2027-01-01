@@ -10,7 +10,7 @@ load("@bedrock//bedrock/proof:bitcode.bzl", "NOT_BUILT_NATIVELY")
 load("@bedrock//bedrock/proof:proved_test.bzl", "planted", "proof")
 load("@bedrock//tools:style_checks.bzl", "style_findings_here")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
-load(":facts.bzl", "kernel_fact")
+load(":facts.bzl", "ARCHITECTURES", "kernel_fact")
 load(":proofs.bzl", "canary", "proof_shape", "wrong_fact_canary", "wrong_fact_proof_canary")
 
 package(default_testonly = True)
@@ -81,7 +81,9 @@ cc_test(
     deps = [
         ":row_shapes_text",
         "//fusewire:linux_uapi_fuse",
+        "//kernel/extract:releases_lib",
         "@absl//absl/status",
+        "@absl//absl/status:status_macros",
         "@absl//absl/status:status_matchers",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
@@ -159,6 +161,56 @@ wrong_fact_proof_canary(
     deps = ["//fusewire:linux_uapi_fuse"],
 )
 
+# An architecture alone asks again after an ENOSYS.
+wrong_fact_proof_canary(
+    name = "plant_an_architecture_that_polls_again",
+    src = ARCHITECTURES,
+    fact = "after_enosys",
+    harness_deps = _FILE_SYSTEM_PROOF_DEPS,
+    kind = "enosys",
+    plant = {
+        "\n6.18 arm64\n": "\n6.18 arm64\n- 6.18 enosys " +
+                          _ASKS.replace("poll.c", "file.c") + _NO_MORE +
+                          " | later returns 325\n",
+    },
+    source = "file_system_proof_test.cc",
+    strategy = "split-dfs",
+    test = "FileSystemProof.WithoutPollTheAnswerIsThatNobodyServesIt",
+    what = "'dcfs::IsStoppedAtEnosysByEveryKernel(FUSE_POLL)'",
+    deps = ["//fusewire:linux_uapi_fuse"],
+)
+
+# The kernels of the table, and the other architectures.
+cc_library(
+    name = "kernels",
+    srcs = ["kernels.cc"],
+    hdrs = ["kernels.h"],
+    deps = [
+        "//kernel/extract:releases_lib",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/status",
+        "@absl//absl/status:status_macros",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:status",
+    ],
+)
+
+cc_test(
+    name = "kernels_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["kernels_test.cc"],
+    deps = [
+        ":kernels",
+        "//kernel/extract:releases_lib",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
 # What the kernel asks of a reply, as the table's `reply#` rows have it.
 cc_library(
     name = "reply_rows",
@@ -199,7 +251,9 @@ cc_test(
     srcs = ["dirent_names_text_test.cc"],
     deps = [
         ":dirent_names_text",
+        "//kernel/extract:releases_lib",
         "@absl//absl/status",
+        "@absl//absl/status:status_macros",
         "@absl//absl/status:status_matchers",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
@@ -232,7 +286,9 @@ cc_test(
     srcs = ["enosys_text_test.cc"],
     deps = [
         ":enosys_text",
+        "//kernel/extract:releases_lib",
         "@absl//absl/status",
+        "@absl//absl/status:status_macros",
         "@absl//absl/status:status_matchers",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
@@ -265,7 +321,9 @@ cc_test(
     srcs = ["init_answer_text_test.cc"],
     deps = [
         ":init_answer_text",
+        "//kernel/extract:releases_lib",
         "@absl//absl/status",
+        "@absl//absl/status:status_macros",
         "@absl//absl/status:status_matchers",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
@@ -305,7 +363,9 @@ cc_test(
         ":reply_rules_text",
         "//fusewire/testonly:test_arguments",
         "//fusewire/testonly:test_arguments_main",
+        "//kernel/extract:releases_lib",
         "@absl//absl/status",
+        "@absl//absl/status:status_macros",
         "@absl//absl/status:status_matchers",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
@@ -323,13 +383,16 @@ cc_binary(
         ":dirent_names_text",
         ":enosys_text",
         ":init_answer_text",
+        ":kernels",
         ":reply_rules_text",
         ":row_shapes_text",
         "//fusewire:fuse_wire",
         "//fusewire:served_lib",
+        "//kernel/extract:releases_lib",
         "@absl//absl/algorithm:container",
         "@absl//absl/base:nullability",
         "@absl//absl/status",
+        "@absl//absl/status:status_macros",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
         "@absl//absl/strings:str_format",
