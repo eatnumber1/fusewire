@@ -566,6 +566,21 @@ TEST(RingTest, PartsWithoutTheHeaderAreRefused) {
                     "ring: it copies some of one, and not its header")));
 }
 
+// Nor is one followed that has the request by its entry alone.
+// No proof: what the analysis makes of C has no model to prove against. None
+// tried.
+TEST(RingTest, ACopyOfAnEntryAloneIsRefused) {
+  EXPECT_THAT(
+      RowsOf(absl::StrCat(kRing,
+                          "int more(struct fuse_ring_ent *ent) {"
+                          "  return copy_to_user(ent->payload, ent->cmd, 8); "
+                          "}")),
+      ElementsAre(
+          absl::StrCat(kDerived, kZeroCopy),
+          HasSubstr("more not derived: where a request goes on the ring: it "
+                    "copies to the ring, and no request is given to it")));
+}
+
 TEST(RingTest, AStructThatIsNotAsItWasKnownIsRefused) {
   // The struct as it was, as it is, and the code's names for its fields.
   using Names = std::vector<std::pair<std::string_view, std::string_view>>;

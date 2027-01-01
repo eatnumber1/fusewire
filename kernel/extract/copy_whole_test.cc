@@ -373,6 +373,25 @@ TEST(CopyWholeTest, AKernelWithNoneHasNoRow) {
   EXPECT_THAT(found.functions, IsEmpty());
 }
 
+// No proof: what the analysis makes of C has no model to prove against. None
+// tried.
+TEST(CopyWholeTest, AFunctionThatIsNotThereIsRefused) {
+  for (const auto &[name, why] :
+       std::vector<std::pair<std::string, std::string>>{
+           {"fuse_copy_one", "no function is fuse_copy_one"},
+           {"fuse_copy_folio",
+            "no function is fuse_copy_page or "
+            "fuse_copy_folio"}}) {
+    std::string code(kCopies);
+    absl::StrReplaceAll({{absl::StrCat(name, "("), "other("}}, &code);
+    EXPECT_THAT(Found(code).rows,
+                Contains(absl::StrCat("k fs/fuse/dev.c not derived: whether it "
+                                      "copies all it is told to: ",
+                                      why)))
+        << name;
+  }
+}
+
 TEST(CopyWholeTest, SomeThatIsLeftIsRefused) {
   constexpr std::string_view kLeft = "it may return 0 with some left";
   ExpectRefused("fuse_copy_one",
