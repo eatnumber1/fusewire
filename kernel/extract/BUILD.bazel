@@ -273,6 +273,49 @@ cc_test(
     ],
 )
 
+# What is not shown of each kind of the table's rows (row_gaps.txt).
+cc_library(
+    name = "row_gaps_lib",
+    srcs = ["row_gaps.cc"],
+    hdrs = ["row_gaps.h"],
+    visibility = ["//visibility:public"],
+    deps = [
+        "@absl//absl/algorithm:container",
+        "@absl//absl/status:status_macros",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:status",
+    ],
+)
+
+cc_test(
+    name = "row_gaps_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["row_gaps_test.cc"],
+    args = [
+        "--GAPS=$(rootpath row_gaps.txt)",
+        "--TABLE=$(rootpath table.txt)",
+    ],
+    data = [
+        "row_gaps.txt",
+        "table.txt",
+    ],
+    deps = [
+        ":releases_lib",
+        ":row_gaps_lib",
+        "//fusewire/testonly:test_arguments",
+        "//fusewire/testonly:test_arguments_main",
+        "@absl//absl/container:btree",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest",
+    ],
+)
+
 # The analysis on fixture sources built from the kernel's own patterns, each
 # asserting the exact rows or the exact refusal.
 cc_test(
