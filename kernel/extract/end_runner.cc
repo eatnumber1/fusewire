@@ -20,6 +20,7 @@
 #include "absl/container/btree_set.h"
 #include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
+#include "absl/log/die_if_null.h"
 #include "absl/strings/str_cat.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/Attr.h"
@@ -140,17 +141,24 @@ struct OperandUses {
 // The blocks that run each statement.
 using RunIn = absl::flat_hash_map<const Stmt *, std::vector<const CFGBlock *>>;
 
+// What `block` runs, without the scopes that Clang may mark in it.
+std::vector<const Stmt *absl_nonnull> StatementsIn(const CFGBlock &block) {
+  std::vector<const Stmt *absl_nonnull> statements;
+  for (const clang::CFGElement &element : block) {
+    if (auto s = element.getAs<clang::CFGStmt>()) {
+      statements.push_back(s->getStmt());
+    }
+  }
+  return statements;
+}
+
 void FindMade(const CFGBlock &block, OperandUses &uses, RunIn &run_in) {
   absl::flat_hash_set<const Expr *> &made = uses.made[&block];
-  for (const clang::CFGElement &element : block) {
-    std::optional<clang::CFGStmt> s = element.getAs<clang::CFGStmt>();
-    if (!s.has_value()) {
-      continue;
-    }
-    for (const Stmt *user : UsersIn(s->getStmt())) {
+  for (const Stmt *s : StatementsIn(block)) {
+    for (const Stmt *user : UsersIn(s)) {
       run_in[user].push_back(&block);
     }
-    if (const auto *e = llvm::dyn_cast<Expr>(s->getStmt())) {
+    if (const auto *e = llvm::dyn_cast<Expr>(s)) {
       made.insert(e->IgnoreParens());
     }
   }
@@ -196,10 +204,9 @@ OperandUses UsesOfOperands(const clang::CFG &cfg, const ParentMap &parent) {
 
 // Finds EndBody::live_operands.
 void FindLiveOperands(EndBody &body) {
-  if (body.path->cfg == nullptr) {
-    return;
-  }
-  OperandUses uses = UsesOfOperands(*body.path->cfg, body.parent);
+  // Clang builds one of all that is C (kinds.cc).
+  OperandUses uses =
+      UsesOfOperands(*ABSL_DIE_IF_NULL(body.path->cfg), body.parent);
   std::vector<std::pair<const CFGBlock *, const Expr *>> work;
   auto live = [&](const CFGBlock *absl_nonnull block, const Expr *absl_nonnull e) {
     if (body.live_operands[block].insert(e).second) {
@@ -621,10 +628,6 @@ EndState Walk::Entry() const {
 }
 
 absl::btree_map<std::string, EndOutcome> Walk::Outcomes() {
-  if (body_.path->cfg == nullptr) {
-    runner_.Refuse(call_.f->where, "Clang makes no graph of it", called_by_);
-    return {};
-  }
   Visit(&body_.path->cfg->getEntry(), Entry());
   while (!work_.empty() && !too_many_) {
     auto [block, state] = std::move(work_.back());
@@ -668,18 +671,14 @@ void Walk::Visit(const CFGBlock *absl_nullable block, EndState state) {
 
 void Walk::RunBlock(const CFGBlock &block, EndState state) {
   States now = {std::move(state)};
-  for (const clang::CFGElement &element : block) {
-    std::optional<clang::CFGStmt> s = element.getAs<clang::CFGStmt>();
-    if (!s.has_value()) {
-      continue;
-    }
-    if (const auto *ret = llvm::dyn_cast<clang::ReturnStmt>(s->getStmt())) {
+  for (const Stmt *s : StatementsIn(block)) {
+    if (const auto *ret = llvm::dyn_cast<clang::ReturnStmt>(s)) {
       Return(*ret, std::move(now));
       return;
     }
     States next;
     for (EndState &each : now) {
-      Step(s->getStmt(), std::move(each), next);
+      Step(s, std::move(each), next);
     }
     now = std::move(next);
   }
@@ -736,9 +735,6 @@ void Walk::Leave(const CFGBlock &block, const EndState &state) {
 
 // A struct of the stack is gone, as one that is freed: no request may have it.
 void Walk::LoseStruct(const EndValue &value, const EndState &state) {
-  if (!value.Is(Kind::kObject)) {
-    return;
-  }
   const EndObject &object = state.heap[static_cast<size_t>(value.object)];
   if (object.attached || object.kept || object.flight == Flight::kFlight ||
       absl::c_any_of(state.heap, [&](const EndObject &request) {
@@ -954,10 +950,7 @@ void Walk::Step(const Stmt *absl_nonnull s, EndState state, States &after) {
 
 void Walk::GiveAssembly(const Stmt *absl_nonnull s, EndState &state) {
   for (const Stmt *child : s->children()) {
-    const auto *e = llvm::dyn_cast_or_null<Expr>(child);
-    if (e == nullptr) {
-      continue;
-    }
+    const auto *e = llvm::cast<Expr>(child);
     Escape(s, IsPlace(e) ? AddressOf(e, state) : ValueOf(e, state), state);
     if (EndPlace place = PlaceOf(e, state);
         place.kind == EndPlace::Kind::kVariable) {
@@ -968,10 +961,9 @@ void Walk::GiveAssembly(const Stmt *absl_nonnull s, EndState &state) {
 
 // Whether `list` is, or is in, what a local struct is declared with.
 bool Walk::IsOfDeclaredStruct(const clang::InitListExpr &list) const {
-  const Stmt *in = &list;
-  for (auto up = body_.parent.find(in); up != body_.parent.end();
-       up = body_.parent.find(in)) {
-    if (const auto *declared = llvm::dyn_cast<clang::DeclStmt>(up->second)) {
+  for (const Stmt *in = &list;;) {
+    const Stmt *up = body_.parent.at(in);
+    if (const auto *declared = llvm::dyn_cast<clang::DeclStmt>(up)) {
       return absl::c_any_of(declared->decls(), [&](const clang::Decl *absl_nonnull d) {
         const auto *variable = llvm::dyn_cast<VarDecl>(d);
         return variable != nullptr && variable->hasLocalStorage() &&
@@ -980,13 +972,11 @@ bool Walk::IsOfDeclaredStruct(const clang::InitListExpr &list) const {
                variable->getInit()->IgnoreParenImpCasts() == in;
       });
     }
-    if (!llvm::isa<clang::InitListExpr, clang::DesignatedInitExpr>(
-            up->second)) {
+    if (!llvm::isa<clang::InitListExpr, clang::DesignatedInitExpr>(up)) {
       return false;
     }
-    in = up->second;
+    in = up;
   }
-  return false;
 }
 
 void Walk::Declare(const clang::DeclStmt &declared, EndState &state) {
@@ -1042,9 +1032,6 @@ void Walk::InitFields(const clang::InitListExpr &list, const EndValue &object,
   while (!work.empty()) {
     const clang::InitListExpr *each = work.back();
     work.pop_back();
-    if (!each->isSemanticForm() && each->getSemanticForm() != nullptr) {
-      each = each->getSemanticForm();
-    }
     if (!IsStruct(each->getType())) {
       // An array: which element has what is not known.
       for (const Expr *e : each->inits()) {
@@ -1203,16 +1190,18 @@ std::optional<EndValue> Walk::ComputeCast(const CastExpr &cast,
   }
 }
 
+EndValue Opposite(std::optional<bool> truth) {
+  return truth.has_value() ? Number(!*truth) : EndValue{};
+}
+
 std::optional<EndValue> Walk::ComputeUnary(const UnaryOperator &u,
                                            EndState &state) {
   EndValue value = ValueOf(u.getSubExpr(), state);
   switch (u.getOpcode()) {
     case clang::UO_AddrOf:
       return AddressOf(u.getSubExpr(), state);
-    case clang::UO_LNot: {
-      std::optional<bool> truth = TruthOf(value, state);
-      return truth.has_value() ? Number(!*truth) : EndValue{};
-    }
+    case clang::UO_LNot:
+      return Opposite(TruthOf(value, state));
     case clang::UO_Plus:
     case clang::UO_Minus:
       return value;

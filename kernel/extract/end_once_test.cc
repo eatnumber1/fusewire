@@ -8,6 +8,7 @@
 #include "kernel/extract/end_once.h"
 
 #include <memory>
+#include <ostream>
 #include <span>
 #include <string>
 #include <string_view>
@@ -87,7 +88,9 @@ void __init_waitqueue_head(struct wait_queue_head *wq, const char *name,
 #define init_waitqueue_head(wq) __init_waitqueue_head(wq, "wq", (void *)0)
 # 1 "include/asm-generic/bitops/bits.h"
 void set_bit(long nr, volatile unsigned long *addr);
+# 1 "arch/x86/include/asm/bitops.h"
 void clear_bit(long nr, volatile unsigned long *addr);
+# 1 "include/asm-generic/bitops/bits.h"
 bool test_and_set_bit(long nr, volatile unsigned long *addr);
 bool test_and_clear_bit(long nr, volatile unsigned long *addr);
 void change_bit(long nr, volatile unsigned long *addr);
@@ -945,6 +948,8 @@ void iomap_readahead_ops(const struct iomap_read_ops *ops,
                          struct iomap_read_folio_ctx *ctx) {
   ops->read_folio_range(ctx);
 }
+# 1 "include/linux/iomap.h"
+static inline int iomap_of_header(int n) { return n; }
 )";
 
 std::vector<std::string> RowsOf(
@@ -994,6 +999,10 @@ std::vector<std::string> RefusedIn(std::vector<std::string> rows) {
   return rows;
 }
 
+void PrintTo(const WrongCase &c, std::ostream *out) {
+  *out << c.was << " -> " << c.is;
+}
+
 void ExpectRefused(const WrongCase &c) {
   EXPECT_THAT(RefusedIn(RowsWithCounted(With({{c.was, c.is}}))),
               Contains(HasSubstr(absl::StrCat("k ", c.where,
@@ -1001,6 +1010,13 @@ void ExpectRefused(const WrongCase &c) {
                                               c.reason))))
       << c.was << " -> " << c.is;
 }
+
+// Each case is a test of its own, so that the shards of BUILD.bazel share them.
+class WrongCaseTest : public ::testing::TestWithParam<WrongCase> {};
+
+// It is refused at the right place and for the right reason.
+// NOLINTNEXTLINE(misc-override-with-different-visibility): gtest macro code
+TEST_P(WrongCaseTest, IsRefused) { ExpectRefused(GetParam()); }
 
 // Direct funnels (6.14-7.1.13) and thin req.c wrappers above dev.c's
 // fuse_chan_send* (7.2+) derive every expected end row with no refusals.
@@ -1128,8 +1144,10 @@ long __fuse_simple_request(struct fuse_chan *fch, struct fuse_args *args) {
 
 // Wrong fixtures where `end` may run twice: every one must be refused at the
 // right place and for the right reason.
-TEST(EndOnceTest, RefusesWhenEndMayRunTwice) {
-  for (const WrongCase &c : std::vector<WrongCase>{
+// NOLINTNEXTLINE(modernize-type-traits): gtest macro expansion.
+INSTANTIATE_TEST_SUITE_P(
+    EndMayRunTwice, WrongCaseTest,
+    ::testing::ValuesIn(std::vector<WrongCase>{
            // A request that may have FR_FINISHED from the start is waited for
            // in vain.
            {.was = "fch->cache, flags | +(1U << ___GFP_ZERO_BIT));",
@@ -1438,10 +1456,7 @@ TEST(EndOnceTest, RefusesWhenEndMayRunTwice) {
                   "  if (!fuse_request_queue_background(req)) {",
             .where = "fs/fuse/dev.c:fuse_simple_background",
             .reason = "unsupported C form ArraySubscriptExpr on tracked object"},
-       }) {
-    ExpectRefused(c);
-  }
-}
+       }));
 
 // What looks like the wrong cases, and breaks nothing: nothing is refused.
 TEST(EndOnceTest, FollowsWhatIsNotWrong) {
@@ -1545,8 +1560,29 @@ struct AddedCode {
   std::string_view reason = {};
 };
 
-TEST(EndOnceTest, FollowsAddedCode) {
-  for (const AddedCode &c : std::vector<AddedCode>{
+void PrintTo(const AddedCode &c, std::ostream *out) { *out << c.code; }
+
+class AddedCodeTest : public ::testing::TestWithParam<AddedCode> {};
+
+// NOLINTNEXTLINE(misc-override-with-different-visibility): gtest macro code
+TEST_P(AddedCodeTest, IsFollowed) {
+  constexpr std::string_view kNext =
+      "void fuse_retrieve(struct fuse_chan *fch) {";
+  const AddedCode &c = GetParam();
+  std::string code = absl::StrCat(c.code, "\n", kNext);
+  if (c.where.empty()) {
+    EXPECT_THAT(RefusedIn(RowsWithCounted(With({{kNext, code}}))), IsEmpty())
+        << c.code;
+  } else {
+    ExpectRefused(
+        {.was = kNext, .is = code, .where = c.where, .reason = c.reason});
+  }
+}
+
+// NOLINTNEXTLINE(modernize-type-traits): gtest macro expansion.
+INSTANTIATE_TEST_SUITE_P(
+    Added, AddedCodeTest,
+    ::testing::ValuesIn(std::vector<AddedCode>{
            {.code = "void sent_to_list(struct fuse_chan *fch, struct list_head *h) {\n"
                     "  struct fuse_writepage_args *wpa = fuse_writepage_args_setup(fch);\n"
                     "  if (!wpa) return;\n"
@@ -2024,6 +2060,101 @@ TEST(EndOnceTest, FollowsAddedCode) {
                     "  while (!test_bit(FR_FINISHED, &req->flags)) ask();\n"
                     "  fuse_put_request(req);\n"
                     "}"},
+           // Forms of C that only these have.
+           {.code = "void odd_forms(struct fuse_chan *fch) {\n"
+                    "  struct fuse_args a = {};\n"
+                    "  int of_here(void);\n"
+                    "  for (;;) {\n"
+                    "    if (ask()) break;\n"
+                    "  }\n"
+                    "  fuse_simple_request(fch, &a);\n"
+                    "}"},
+           {.code = "void given_request(struct fuse_iqueue *fiq, struct fuse_req *req) {\n"
+                    "  struct fuse_args a = {};\n"
+                    "  fuse_args_to_req(req, &a);\n"
+                    "  fuse_send_one(fiq, req);\n"
+                    "}",
+            .where = "fs/fuse/file.c:given_request",
+            .reason = "loses arguments of its stack that a request points to"},
+           {.code = "void sent_twice(struct fuse_chan *fch) {\n"
+                    "  struct fuse_args a = {};\n"
+                    "  struct fuse_args b = {};\n"
+                    "  struct fuse_req *req = fuse_get_req(fch, 0);\n"
+                    "  if (IS_ERR(req)) return;\n"
+                    "  refcount_inc(&req->count);\n"
+                    "  fuse_args_to_req(req, &a);\n"
+                    "  fuse_send_one(&fch->iq, req);\n"
+                    "  fuse_args_to_req(req, &b);\n"
+                    "  while (!test_bit(FR_FINISHED, &req->flags)) ask();\n"
+                    "  fuse_put_request(req);\n"
+                    "}",
+            .where = "fs/fuse/file.c:sent_twice",
+            .reason = "loses arguments of its stack that a request points to"},
+           {.code = "struct opaque_ext *ext_op(void);\n"
+                    "void asks_unknown(struct fuse_chan *fch) {\n"
+                    "  struct fuse_io_args *ia = fuse_io_alloc();\n"
+                    "  if (!ia) return;\n"
+                    "  ia->op = ext_op();\n"
+                    "  if (ia->op) fuse_simple_request(fch, &ia->args);\n"
+                    "  kfree(ia);\n"
+                    "}"},
+           {.code = "void free_around(struct fuse_chan *fch) {\n"
+                    "  struct fuse_io_args *ia = fuse_io_alloc();\n"
+                    "  if (!ia) return;\n"
+                    "  struct fuse_args *args = &ia->args;\n"
+                    "  args->end = fuse_read_end;\n"
+                    "  if (fuse_simple_background(fch, args, 0)) return;\n"
+                    "  kfree((struct fuse_io_args *)((void *)args -\n"
+                    "      __builtin_offsetof(struct fuse_io_args, args)));\n"
+                    "}",
+            .where = "fs/fuse/file.c:free_around",
+            .reason = "frees object after async send"},
+           {.code = "static void table_sub(struct iomap_read_folio_ctx *ctx) {\n"
+                    "  struct fuse_fill_read_data *data = ctx->read_ctx;\n"
+                    "  if (!data->ia) return;\n"
+                    "  data->ia->args.end = fuse_read_end;\n"
+                    "  fuse_simple_background(data->fch, &data->ia->args, 0);\n"
+                    "  fuse_simple_background(data->fch, &data->ia->args, 0);\n"
+                    "}\n"
+                    "static const struct { int n; struct iomap_read_ops ops; } two_ops = {\n"
+                    "  1, { .read_folio_range = table_sub } };\n"
+                    "void by_part_of_table(struct fuse_chan *fch) {\n"
+                    "  struct fuse_fill_read_data data = { .fch = fch };\n"
+                    "  struct iomap_read_folio_ctx ctx = { .read_ctx = &data };\n"
+                    "  iomap_readahead_ops(&two_ops.ops, &ctx);\n"
+                    "}",
+            .where = "fs/fuse/dev.c:fuse_args_to_req",
+            .reason = "may send more than once"},
+           {.code = "static void table_send(struct fuse_chan *fch, struct fuse_args *args) {\n"
+                    "  args->end = fuse_read_end;\n"
+                    "  fuse_simple_background(fch, args, 0);\n"
+                    "}\n"
+                    "static const struct { void (*send)(struct fuse_chan *, struct fuse_args *); }\n"
+                    "    send_ops = { .send = &table_send };\n"
+                    "void by_table(struct fuse_chan *fch) {\n"
+                    "  struct fuse_io_args *ia = fuse_io_alloc();\n"
+                    "  if (!ia) return;\n"
+                    "  send_ops.send(fch, &ia->args);\n"
+                    "  kfree(ia);\n"
+                    "}",
+            .where = "fs/fuse/file.c:by_table",
+            .reason = "frees object after async send"},
+           {.code = "static int some_int;\n"
+                    "static const struct { struct { int *in; }; int *at; } int_ops = {\n"
+                    "  { &some_int }, &some_int };\n"
+                    "void asks_table(struct fuse_chan *fch) {\n"
+                    "  struct fuse_args a = {};\n"
+                    "  if (int_ops.in && int_ops.at) fuse_simple_request(fch, &a);\n"
+                    "}"},
+           {.code = "void sets_list(struct fuse_chan *fch, struct list_head h) {\n"
+                    "  struct fuse_writepage_args *wpa = fuse_writepage_args_setup(fch);\n"
+                    "  if (!wpa) return;\n"
+                    "  wpa->ia.tail = (void *)0;\n"
+                    "  wpa->list = h;\n"
+                    "  if (!fuse_simple_background(fch, &wpa->ia.args, 0)) wpa->list = h;\n"
+                    "}",
+            .where = "fs/fuse/file.c:sets_list",
+            .reason = "modifies object after async send"},
            // A BUG_ON does not return with them.
            {.code = "void stop_local(struct fuse_chan *fch) {\n"
                     "  struct fuse_args a = {};\n"
@@ -2037,24 +2168,14 @@ TEST(EndOnceTest, FollowsAddedCode) {
                     "  while (!test_bit(FR_FINISHED, &req->flags)) ask();\n"
                     "  fuse_put_request(req);\n"
                     "}"},
-       }) {
-    constexpr std::string_view kNext =
-        "void fuse_retrieve(struct fuse_chan *fch) {";
-    std::string code = absl::StrCat(c.code, "\n", kNext);
-    if (c.where.empty()) {
-      EXPECT_THAT(RefusedIn(RowsWithCounted(With({{kNext, code}}))), IsEmpty())
-          << c.code;
-    } else {
-      ExpectRefused({.was = kNext, .is = code, .where = c.where,
-                     .reason = c.reason});
-    }
-  }
-}
+       }));
 
 // Wrong fixtures where `end` may run after a failed send: every one must be
 // refused at the right place and for the right reason.
-TEST(EndOnceTest, RefusesWhenEndMayRunAfterFailedSend) {
-  for (const WrongCase &c : std::vector<WrongCase>{
+// NOLINTNEXTLINE(modernize-type-traits): gtest macro expansion.
+INSTANTIATE_TEST_SUITE_P(
+    EndMayRunAfterFailedSend, WrongCaseTest,
+    ::testing::ValuesIn(std::vector<WrongCase>{
            {.was = "  if (fch->connected) {\n"
                    "    list_add_tail(&req->list, &fch->bg_queue);\n"
                    "    queued = 1;\n"
@@ -2426,9 +2547,9 @@ TEST(EndOnceTest, RefusesWhenEndMayRunAfterFailedSend) {
                   "  iomap_readahead(&ctx);",
             .where = "fs/fuse/file.c:fuse_send_readpages",
             .reason = "sets end on object after async send"},
-       }) {
-    ExpectRefused(c);
-  }
+       }));
+
+TEST(EndOnceTest, AsksWhoCountsReferences) {
   // Without a `counted` proof for fuse_file.count, fuse_file_put's synchronous
   // branch cannot assume exclusive ownership of ff->args.
   EXPECT_THAT(
@@ -2440,8 +2561,10 @@ TEST(EndOnceTest, RefusesWhenEndMayRunAfterFailedSend) {
 
 // Unfollowed C constructs that could hide an `end` call or a flag change must
 // be refused at the right place and for the right reason.
-TEST(EndOnceTest, RefusesUnfollowedUsesOfEndAndFlags) {
-  for (const WrongCase &c : std::vector<WrongCase>{
+// NOLINTNEXTLINE(modernize-type-traits): gtest macro expansion.
+INSTANTIATE_TEST_SUITE_P(
+    UnfollowedUsesOfEndAndFlags, WrongCaseTest,
+    ::testing::ValuesIn(std::vector<WrongCase>{
            // Loading args->end into a local function pointer variable.
            {.was = "req->args->end(req->args, req->out.error);",
             .is = "{ void (*fn)(struct fuse_args *, int) = req->args->end;"
@@ -3258,10 +3381,7 @@ TEST(EndOnceTest, RefusesUnfollowedUsesOfEndAndFlags) {
                   "void fuse_retrieve(struct fuse_chan *fch) {",
             .where = "fs/fuse/file.c:bad_arm_id_ff",
             .reason = "sets end of arguments that others may have"},
-       }) {
-    ExpectRefused(c);
-  }
-}
+       }));
 
 std::vector<std::string> RowsWithCustomCaller(std::string_view body,
                                               std::string_view caller_code) {
@@ -3296,8 +3416,31 @@ struct AttackFixture {
   std::string_view caller_is = {};
 };
 
-TEST(EndOnceTest, RefusesReview201AndRefuseByDefaultCases) {
-  std::vector<AttackFixture> fixtures = {
+void PrintTo(const AttackFixture &f, std::ostream *out) { *out << f.name; }
+
+class AttackFixtureTest : public ::testing::TestWithParam<AttackFixture> {};
+
+// NOLINTNEXTLINE(misc-override-with-different-visibility): gtest macro code
+TEST_P(AttackFixtureTest, IsRefused) {
+  const AttackFixture &f = GetParam();
+  std::string body = With({{f.was, f.is}});
+  std::vector<std::string> rows;
+  if (f.caller_was.empty()) {
+    rows = RowsWithCounted(body);
+  } else {
+    std::string caller(kIomapCaller);
+    ASSERT_THAT(caller, HasSubstr(f.caller_was)) << f.name;
+    caller = absl::StrReplaceAll(caller, {{f.caller_was, f.caller_is}});
+    rows = RowsWithCustomCaller(body, caller);
+  }
+  EXPECT_THAT(rows, Contains(HasSubstr(kNotDerived)))
+      << "UNSOUND ACCEPT for fixture: " << f.name;
+}
+
+// NOLINTNEXTLINE(modernize-type-traits): gtest macro expansion.
+INSTANTIATE_TEST_SUITE_P(
+    Review201AndRefuseByDefault, AttackFixtureTest,
+    ::testing::ValuesIn(std::vector<AttackFixture>{
       // 1. Owner reached through wrapper holding fuse_args *, armed by static
       //    helper before synchronous send.
       {.name = "arm_via_wrapper_struct",
@@ -4070,23 +4213,7 @@ TEST(EndOnceTest, RefusesReview201AndRefuseByDefaultCases) {
              "  if (u) u->release_args.args.end = fuse_release_end;\n"
              "}\n"
              "void fuse_retrieve(struct fuse_chan *fch) {"},
-  };
-
-  for (const AttackFixture &f : fixtures) {
-    std::string body = With({{f.was, f.is}});
-    std::vector<std::string> rows;
-    if (f.caller_was.empty()) {
-      rows = RowsWithCounted(body);
-    } else {
-      std::string caller(kIomapCaller);
-      ASSERT_THAT(caller, HasSubstr(f.caller_was)) << f.name;
-      caller = absl::StrReplaceAll(caller, {{f.caller_was, f.caller_is}});
-      rows = RowsWithCustomCaller(body, caller);
-    }
-    EXPECT_THAT(rows, Contains(HasSubstr(kNotDerived)))
-        << "UNSOUND ACCEPT for fixture: " << f.name;
-  }
-}
+  }));
 
 }  // namespace
 }  // namespace dcfs

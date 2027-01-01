@@ -410,6 +410,15 @@ int never(struct ctx *c) { return anything(c->slot); }
                          "  set(c, p); set(c, &n); return 0;"
                          "}",
                 .refused = {"fs/iomap/b.c:set: fills ctx.slot:14"}},
+        Outside{.name = "FillsWithAnotherStructOfFuse",
+                .iomap = "int run(struct ctx *c, void *p) {"
+                         "  c->slot = p; return 0;"
+                         "}",
+                .refused = {"fs/iomap/b.c:run: fills ctx.slot:14"},
+                .fuse = "int run(struct ctx *c, void *p);"
+                        "int go(struct ctx *c, struct part *o) {"
+                        "  return run(c, o);"
+                        "}"},
         Outside{.name = "FillsWithWhatACallerUnknownGives",
                 .iomap = "struct ctx *now;"
                          "static int set(void *p) { now->slot = p; return 0; }"
