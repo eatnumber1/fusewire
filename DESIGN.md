@@ -616,12 +616,6 @@ the differences that the code shows:
   program. The ring server only cancels.
 - **Notices that take locks.** They need a queue, and a thread that serves no
   request to send them. This is to be built when a file system needs one.
-- **Stores after the last release.** With passthrough a mapping can change a
-  file that has no open left ([Passthrough](#passthrough)). A file system that
-  caches attributes has to know which nodes that may be. dircachefs keeps them
-  in a table of its own, from a node's first writable open to its last forget.
-  The server sees both, and is to say it instead. This is to be built with
-  dircachefs's move, which will use it (agreed with russ on 2026-12-31).
 
 ### For any file system but dcfs
 
@@ -962,5 +956,7 @@ data, blocks, mtime and ctime, and the server gets no request for them, nor for
 the `munmap`. The mapping does keep the node: its last forget comes after the
 last store. A server that has recorded a file's attributes, or has let the
 kernel cache them, can only trust them again then. dircachefs found this, and
-its design describes it under "mmap after close". Nothing here helps with it yet
-([section 11](#11-what-is-missing)).
+its design describes it under "mmap after close". `MayChangeUnseen` of the
+server says which nodes that may be: each that was opened for writing with a
+backing file, from the reply to that open until its last forget. That is more
+than those with a mapping, since the kernel tells of none.

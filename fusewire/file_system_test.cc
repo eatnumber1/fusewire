@@ -410,6 +410,8 @@ class FakeFileSystem final {
   mode_t gives_type = 0;
   // Whether they leave the object out.
   bool gives_null = false;
+  // The backing file of an open file.
+  std::optional<int32_t> backing_id = kCount;
   // Those that they gave.
   std::vector<std::weak_ptr<Node>> nodes;
   int files = 0;
@@ -423,7 +425,7 @@ class FakeFileSystem final {
     return entry;
   }
   FakeOpened GiveOpen() {
-    FakeOpened open = {.backing_id = kCount,
+    FakeOpened open = {.backing_id = backing_id,
                        .no_flush = true,
                        .direct_io = true,
                        .parallel_direct_writes = true,
@@ -933,6 +935,63 @@ TEST_F(FileSystemTest, ANodeIsKeptForEachReplyThatGivesIt) {
   Forget(kGiven, 1);
   EXPECT_THAT(StatErrno(kGiven), Eq(ESTALE));
   EXPECT_TRUE(files_.nodes.back().expired());
+}
+
+// No proof tried: crux-llvm runs no coroutine, and a request comes by one.
+TEST_F(FileSystemTest, AFileOpenedForWritingMayChangeUnseenUntilItIsForgotten) {
+  struct Case {
+    std::string_view name;
+    uint32_t flags;
+    std::optional<int32_t> backing_id;
+    bool unseen;
+  };
+  for (const Case &each : {
+           Case{.name = "read",
+                .flags = O_RDONLY | O_TRUNC,
+                .backing_id = kCount,
+                .unseen = false},
+           Case{.name = "written by requests",
+                .flags = O_RDWR,
+                .backing_id = std::nullopt,
+                .unseen = false},
+           Case{.name = "written",
+                .flags = O_WRONLY,
+                .backing_id = kCount,
+                .unseen = true},
+           Case{.name = "read and written",
+                .flags = O_RDWR | O_APPEND,
+                .backing_id = kCount,
+                .unseen = true},
+       }) {
+    SCOPED_TRACE(each.name);
+    files_.backing_id = each.backing_id;
+    fuse_open_in to_open = {};
+    to_open.flags = each.flags;
+    fuse_create_in to_create = {};
+    to_create.flags = each.flags;
+    // Opens kGiven by a request, and returns the file's number.
+    auto open = [&](uint32_t opcode) {
+      if (opcode == FUSE_OPEN) {
+        Send(FUSE_LOOKUP, "", Name("n"));
+        Send(FUSE_OPEN, Raw(to_open), "", kGiven);
+      } else {
+        Send(opcode, Raw(to_create),
+             Name(opcode == FUSE_CREATE ? "n" : "/"));
+      }
+      EXPECT_THAT(Error(), Eq(0));
+      return OpenedNumber(queue_.reply());
+    };
+    for (uint32_t opcode : {FUSE_OPEN, FUSE_CREATE, FUSE_TMPFILE}) {
+      SCOPED_TRACE(opcode);
+      EXPECT_FALSE(server_.MayChangeUnseen(kGiven));
+      uint64_t handle = open(opcode);
+      EXPECT_THAT(server_.MayChangeUnseen(kGiven), Eq(each.unseen));
+      Send(FUSE_RELEASE, AboutFile<fuse_release_in>(handle), "", kGiven);
+      EXPECT_THAT(server_.MayChangeUnseen(kGiven), Eq(each.unseen));
+      Forget(kGiven, 1);
+      EXPECT_FALSE(server_.MayChangeUnseen(kGiven));
+    }
+  }
 }
 
 TEST_F(FileSystemTest, ANameThatDoesNotExistHoldsNothing) {
