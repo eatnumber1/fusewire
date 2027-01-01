@@ -620,8 +620,10 @@ TEST(RepliesTest, AConditionOnAnErrorSaysWhatWasDone) {
   }
   // It may have refused on both sides, whatever these ask.
   auto none = [](std::string_view asks) {
-    return IsOkAndHolds(
-        ElementsAre(Row(absl::StrCat("f asks `", asks, " && o->nodeid`"))));
+    return IsOkAndHolds(ElementsAre(
+        Row(absl::StrCat("f asks `", asks,
+                         " && o->nodeid` | both goes on, and `inode` may be "
+                         "bad"))));
   };
   for (std::string_view asks : {"-refuses(inode) > 0", "refuses(inode) < raw()",
                                 "(unsigned)refuses(inode) > 5",
@@ -657,14 +659,23 @@ TEST(RepliesTest, WhichInodeIsBadIsSaid) {
       "void fuse_chan_abort(void);"
       "void called(int n) { if (n) fuse_make_bad(other); }"
       "void aborts(int n) { fuse_chan_abort(); }"
-      "void request_wait_answer(void) { if (raw()) fuse_chan_abort(); }"
-      "void sends(void) { request_wait_answer(); }"
-      "struct ends { void (*one)(int); int (*many)(void); void (*wait)(void);};"
+      "\n#define wait_event_killable(c) "
+      "({ int r = 0; if (!(c)) r = raw(); r; })\n"
+      "void sends(void) { int err; raw(); err = wait_event_killable(raw());"
+      " if (!err) return; if (raw()) fuse_chan_abort(); }"
+      "struct ends { void (*one)(int); int (*many)(void); void (*wait)(void);"
+      " long (*calm)(void); int (*(*more)(void))(void); };"
       "struct ends ends[] = {{ called, 0, sends }, { aborts }};"
       "int a(void) { fuse_chan_abort(); return 1; }"
       "int b(void) { return 2; } int c(void) { return 3; }"
       "int d(void) { return 4; } int e(void) { return 5; }"
       "int (*all[])(void) = { a, b, c, d, e };"
+      "long p(void) { return 1; } long q(void) { return 2; }"
+      "long r(void) { return 3; } long s(void) { return 4; }"
+      "long t(void) { return 5; } long (*calm[])(void) = { p, q, r, s, t };"
+      "extern struct ends *some;"
+      "void leads(char n) { some->many(); } void (*led)(char) = leads;"
+      "void passes(short n) { some->one(n); } void (*pass)(short) = passes;"
       "void uncalled(int n, int m) { fuse_chan_abort(); }"
       "extern void (*none)(int, int);"
       "void f(struct inode *inode, struct fuse_entry_out *o) {";
@@ -683,7 +694,12 @@ TEST(RepliesTest, WhichInodeIsBadIsSaid) {
                "error"},
       {.then = "ends->one(1);",
        .ends = "an inode of called's may be bad, and the connection may be "
-               "aborted"}};
+               "aborted"},
+      {.then = "pass(1);",
+       .ends = "an inode of called's may be bad, and the connection may be "
+               "aborted"},
+      {.then = "ends->many(); fuse_make_bad(other);",
+       .ends = "`other` is bad, and what ends.many calls may refuse too"}};
   for (const Case &one : kCases) {
     EXPECT_THAT(
         RowsOf(absl::StrCat(kOthers, "if (o->nodeid) { ", one.then, " } }")),
@@ -692,13 +708,97 @@ TEST(RepliesTest, WhichInodeIsBadIsSaid) {
                              one.ends, " | else goes on")))))
         << one.then;
   }
-  // One of too many, or of none; and who is killed as it waits for an answer.
-  for (std::string_view then :
-       {"ends->many();", "none(1, 2);", "sends();", "ends->wait();"}) {
+  // One of too many: what it does is not said, which the row says where it has
+  // an END; but that tells no side from the other.
+  for (auto [then, pointer] :
+       {std::pair<std::string_view, std::string_view>{"ends->many();",
+                                                      "ends.many"},
+        {"all[raw()]();", "a pointer to int (void)"},
+        {"led(1);", "ends.many"},
+        {"switch (raw()) { case 1: ends->many(); }", "ends.many"}}) {
+    EXPECT_THAT(
+        RowsOf(absl::StrCat(kOthers, "if (o->nodeid) ", then,
+                            " fuse_make_bad(other); }")),
+        IsOkAndHolds(ElementsAre(Row(absl::StrCat(
+            "f asks `o->nodeid` | both goes on, and `other` is bad, and what ",
+            pointer, " calls may refuse too")))))
+        << then;
+  }
+  EXPECT_THAT(
+      RowsOf(absl::StrCat(kOthers,
+                          "switch (o->nodeid) { case 1: ends->many(); break;"
+                          " case 2: raw(); } fuse_make_bad(other); }")),
+      IsOkAndHolds(ElementsAre(
+          Row("f asks `o->nodeid` | both goes on, and `other` is bad, and "
+              "what ends.many calls may refuse too"))));
+  EXPECT_THAT(
+      RowsOf(absl::StrCat(kOthers,
+                          "switch (o->nodeid) { case 1: ends->many(); break;"
+                          " case 2: fuse_make_bad(other); } }")),
+      IsOkAndHolds(ElementsAre(Row(
+          "f reply#1 if `o->nodeid` | `2`: goes on, and `other` is bad, and "
+          "what ends.many calls may refuse too | `1`, else: goes on, and "
+          "what ends.many calls may refuse too"))));
+  // That is no END by itself. One of many that refuse nothing, or of none; and
+  // who is killed as it waits for an answer.
+  for (std::string_view then : {"ends->calm();", "none(1, 2);", "sends();",
+                                "ends->wait();", "ends->many();"}) {
     EXPECT_THAT(RowsOf(absl::StrCat(kOthers, "if (o->nodeid) ", then, " }")),
                 IsOkAndHolds(ElementsAre(Row("f asks `o->nodeid`"))))
         << then;
   }
+}
+
+// An abort refuses nothing only where the program was killed before it, as in
+// dev.c's request_wait_answer (v7.4).
+// No proof: what the analysis makes of C has no model to prove against. None
+// tried.
+TEST(RepliesTest, OnlyAnAbortAfterAKillIsNoRefusal) {
+  constexpr std::string_view kOthers =
+      "\n#define wait_event_killable(c) "
+      "({ int r = 0; if (!(c)) r = raw(); r; })\n"
+      "#define wait_event(c) ({ int r = 0; if (!(c)) r = raw(); r; })\n"
+      "void fuse_chan_abort(void);";
+  constexpr std::string_view kKilled =
+      "err = wait_event_killable(raw()); if (!err) return; ";
+  auto rows = [&](std::string_view body) {
+    return RowsOf(absl::StrCat(
+        kOthers, "void request_wait_answer(int n) { int err, no;", body,
+        "} void f(struct fuse_entry_out *o) {"
+        " if (o->nodeid) request_wait_answer(1); }"));
+  };
+  for (std::string_view body :
+       {"if (n) fuse_chan_abort();",
+        "err = wait_event(raw()); if (!err) return; fuse_chan_abort();",
+        "err = wait_event_killable(raw()); fuse_chan_abort();",
+        "err = wait_event_killable(raw()); if (err) return; fuse_chan_abort();",
+        "err = wait_event_killable(raw()); if (!no) return; fuse_chan_abort();",
+        "err = wait_event_killable(raw()); if (!err) return; else raw();"
+        " fuse_chan_abort();",
+        "err = wait_event_killable(raw()); if (!err) raw(); fuse_chan_abort();",
+        "err = wait_event_killable(raw()); if (!err) { raw(); return; }"
+        " fuse_chan_abort();",
+        "err = wait_event_killable(raw()); raw(); if (!err) return;"
+        " fuse_chan_abort();",
+        "if (n) goto out; err = wait_event_killable(raw());"
+        " if (!err) return; raw(); out: fuse_chan_abort();",
+        "switch (n) { case 1: err = wait_event_killable(raw());"
+        " if (!err) return; raw(); case 2: fuse_chan_abort(); }",
+        "if (n) { err = wait_event_killable(raw()); if (!err) return; }"
+        " fuse_chan_abort();"}) {
+    EXPECT_THAT(rows(body), IsOkAndHolds(ElementsAre(HasSubstr("aborted"))))
+        << body;
+  }
+  for (std::string_view then :
+       {"fuse_chan_abort();", "if (n) { raw(); fuse_chan_abort(); }",
+        "fuse_chan_abort(); out: raw();"}) {
+    EXPECT_THAT(rows(absl::StrCat(kKilled, then)),
+                IsOkAndHolds(ElementsAre(Row("f asks `o->nodeid`"))))
+        << then;
+  }
+  EXPECT_THAT(rows("err = wait_event_killable(raw()); if (!err) { return; }"
+                   " fuse_chan_abort();"),
+              IsOkAndHolds(ElementsAre(Row("f asks `o->nodeid`"))));
 }
 
 // One that returns nothing refuses by the error that it gives another, as
@@ -852,8 +952,8 @@ TEST(RepliesTest, ANumberOfTheDaemonsIsNoError) {
                     "f reply#1 if `!n` | then returns -EIO | else returns 0"))))
         << made;
   }
-  EXPECT_THAT(RowsIn("extern int valid(int mode);",
-                     "int n = valid(o->attr.mode); if (n) return -5;"),
+  EXPECT_THAT(RowsIn("extern int import_ubuf(int mode);",
+                     "int n = import_ubuf(o->attr.mode); if (n) return -5;"),
               IsOkAndHolds(ElementsAre(Row("f asks `n`"))));
   // Nor is one that an error may be in.
   EXPECT_THAT(
@@ -916,7 +1016,12 @@ TEST(RepliesTest, AConditionThatIsKeptIsListed) {
 // model to prove against. None tried.
 TEST(RepliesTest, ACallThatIsKeptIsListed) {
   constexpr std::string_view kOthers =
-      "extern _Bool valid(int mode); extern int size_of(int mode);"
+      "\n# 1 \"include/linux/fs.h\"\n"
+      "extern _Bool valid(int mode); extern int import_ubuf(int mode);"
+      "extern unsigned size_of(int mode); int odd(int mode);"
+      "int half(int mode) { return mode / 2; }"
+      "int odd(int mode) { return mode % 2 == 1; }"
+      "\n# 1 \"fs/fuse/dir.c\"\n"
       "int is_dir(int mode) { return mode == 4; }"
       "int mixed(int mode) { if (mode) return mode; return !mode; }"
       "void nothing(int mode) { if (mode) return; }"
@@ -925,13 +1030,51 @@ TEST(RepliesTest, ACallThatIsKeptIsListed) {
                      "int ok = valid(o->attr.mode); set(is_dir(o->attr.mode));"
                      " set(size_of(o->attr.mode)); ok = mixed(o->attr.mode);"
                      " valid(o->attr.mode + 1); nothing(o->attr.mode);"
+                     " set(import_ubuf(o->attr.mode)); set(odd(o->attr.mode));"
+                     " set(half(o->attr.mode));"
                      " raw(), nothing(o->attr.mode + 3);"
                      " if (raw()) valid(o->attr.mode + 2);"),
               IsOkAndHolds(ElementsAre(
                   Row("f asks `is_dir(o->attr.mode)`"),
+                  Row("f asks `odd(o->attr.mode)`"),
                   Row("f asks `valid(o->attr.mode)`"),
                   HasSubstr("is_dir reply#1"), HasSubstr("mixed asks"),
                   HasSubstr("mixed reply#1"), HasSubstr("nothing asks"))));
+  // One that nobody knows may say that something holds.
+  EXPECT_THAT(RowsIn("extern int is_such(int mode); extern int is_so(int mode);"
+                     "extern void set(int ok);",
+                     "set(is_such(o->attr.mode)); set(is_so(o->nodeid));"
+                     " set(is_so(1));"),
+              StatusIs(absl::StatusCode::kFailedPrecondition,
+                       HasSubstr("is_so, is_such")));
+}
+
+// A condition whose sides refuse alike is listed with what both come to.
+// No proof: what the analysis makes of C has no model to prove against. None
+// tried.
+TEST(RepliesTest, WhatBothSidesComeToIsSaid) {
+  constexpr std::string_view kOthers =
+      "struct conn { int conn_error; }; extern struct conn *conn;";
+  EXPECT_THAT(
+      RowsIn(kOthers, "if (o->nodeid) { raw(); return -5; } else return -5;"),
+      IsOkAndHolds(ElementsAre(Row("f asks `o->nodeid` | both returns -EIO"))));
+  EXPECT_THAT(RowsIn(kOthers,
+                     "if (o->nodeid) raw(); conn->conn_error = 1;"
+                     " return raw();"),
+              IsOkAndHolds(ElementsAre(
+                  Row("f asks `o->nodeid` | both goes on, and the connection "
+                      "has an error"))));
+  EXPECT_THAT(
+      RowsIn(kOthers,
+             "if (o->nodeid) raw(); if (raw()) return raw();"
+             " if (o->nodeid) raw(); return -5;"),
+      IsOkAndHolds(ElementsAre(Row("f asks `o->nodeid`"),
+                               Row("f asks `o->nodeid` | both returns -EIO"))));
+  EXPECT_THAT(
+      RowsIn(kOthers,
+             "switch (o->nodeid) { case 1: raw(); default: return -5; "
+             "}"),
+      IsOkAndHolds(ElementsAre(Row("f asks `o->nodeid` | both returns -EIO"))));
 }
 
 // The names that min() makes are numbered over a unit: not in a row.
