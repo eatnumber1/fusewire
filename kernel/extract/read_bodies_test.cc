@@ -230,6 +230,20 @@ std::string Says(const BodyUse &use) {
   return use.does == Handling::kReads ? "reads" : "keeps";
 }
 
+// The function with a body, or else without, that `unit` names so.
+const clang::FunctionDecl *absl_nullable FunctionOf(const clang::ASTUnit &unit,
+                                                    std::string_view name) {
+  const clang::FunctionDecl *found = nullptr;
+  for (const clang::Decl *d :
+       unit.getASTContext().getTranslationUnitDecl()->decls()) {
+    const auto *each = llvm::dyn_cast<clang::FunctionDecl>(d);
+    if (each != nullptr && std::string_view(each->getName()) == name) {
+      found = each;
+    }
+  }
+  return found;
+}
+
 // What ReadBodies says of the `f` of `code`.
 std::string SaysOf(std::string_view code) {
   absl::StatusOr<std::unique_ptr<clang::ASTUnit>> unit =
@@ -237,14 +251,7 @@ std::string SaysOf(std::string_view code) {
   if (!unit.ok()) {
     return unit.status().ToString();
   }
-  const clang::FunctionDecl *f = nullptr;
-  for (const clang::Decl *d :
-       (*unit)->getASTContext().getTranslationUnitDecl()->decls()) {
-    const auto *each = llvm::dyn_cast<clang::FunctionDecl>(d);
-    if (each != nullptr && each->getName() == "f") {
-      f = each;
-    }
-  }
+  const clang::FunctionDecl *f = FunctionOf(**unit, "f");
   if (f == nullptr) {
     return "no f";
   }
@@ -266,6 +273,31 @@ std::string SaysOf(std::string_view code) {
         return g.getName() == "frees" ? &kFrees : nullptr;
       });
   return Says(bodies.Of(*f));
+}
+
+TEST(ReadBodiesTest, ReadsTheBodyOfAnotherUnit) {
+  absl::StatusOr<std::unique_ptr<clang::ASTUnit>> one = ParseUnit(
+      absl::StrCat(kTypes, "void f(struct lock *l) { no_body(l); }"
+                           "void own(struct lock *l);"
+                           "void g(struct lock *l) { own(l); }"),
+      {"-std=gnu11"}, "x.c");
+  absl::StatusOr<std::unique_ptr<clang::ASTUnit>> other = ParseUnit(
+      absl::StrCat(kTypes, "void no_body(struct lock *l) { l->n = 1; }"
+                           "static void own(struct lock *l) { l->n = 1; }"),
+      {"-std=gnu11"}, "y.c");
+  ASSERT_TRUE(one.ok()) << one.status();
+  ASSERT_TRUE(other.ok()) << other.status();
+  const clang::FunctionDecl *f = FunctionOf(**one, "f");
+  const clang::FunctionDecl *g = FunctionOf(**one, "g");
+  ASSERT_NE(f, nullptr);
+  ASSERT_NE(g, nullptr);
+  std::array<clang::ASTContext *, 1> more = {&(*other)->getASTContext()};
+  ReadBodies bodies([](const clang::FunctionDecl &)
+                        -> const KernelFunction *absl_nullable { return nullptr; },
+                    more);
+  EXPECT_EQ(Says(bodies.Of(*f)), "reads");
+  // One that is static there is another function.
+  EXPECT_EQ(Says(bodies.Of(*g)), "g > own has no body here");
 }
 
 TEST(ReadBodiesTest, SaysWhatBecomesOfAnAddress) {
