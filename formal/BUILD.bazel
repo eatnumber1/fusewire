@@ -26,6 +26,8 @@ _EVICT = " forget fs/fuse/inode.c:fuse_evict_inode | `fi->nodeid` | "
 
 _ENTRY = " lookup fs/fuse/readdir.c:parse_dirplusfile | one; "
 
+_INTERRUPTS = " interrupts fs/fuse/dev.c:fuse_dev_queue_interrupt | "
+
 # The table with what one release does changed.
 KERNELS_PLANTED = {
     # It sends no FORGET for an entry of a READDIRPLUS with invalid attributes.
@@ -132,13 +134,18 @@ broken_model(
     for name in KERNELS_PLANTED
 ]
 
+RING_SERVER = [
+    "ring_server.tla",
+    "//proofs:kernel_interrupts",
+]
+
 # The threads and their slots. Each configuration says what it is for.
 [
     tlc_test(
         name = config + "_test",
         size = "large",
         timeout = timeout,
-        srcs = ["ring_server.tla"],
+        srcs = RING_SERVER,
         config = config + ".cfg",
         resources = resources,
         spec = "MCring_server.tla",
@@ -169,7 +176,7 @@ FILE_LATER = {
         name = "ring_late_%s_test" % case,
         size = "large",
         timeout = "long",
-        srcs = ["ring_server.tla"],
+        srcs = RING_SERVER,
         change = change,
         config = "ring_late.cfg",
         resources = "default",
@@ -188,7 +195,7 @@ FILE_LATER = {
         name = "ring_%s_test" % mistake.replace(" ", "_"),
         size = "large",
         timeout = "long",
-        srcs = ["ring_server.tla"],
+        srcs = RING_SERVER,
         change = {'Mistake = "none"': 'Mistake = "%s"' % mistake},
         config = config,
         resources = "default",
@@ -210,6 +217,34 @@ FILE_LATER = {
     ]
 ]
 
+# One release sends an INTERRUPT of a request that the server does not have yet.
+# The server finds nobody to cancel, and the request then waits for ever.
+wrong_model_fact(
+    name = "plant_a_kernel_that_interrupts_any",
+    fact = "kernel_interrupts",
+    kind = "interrupts",
+    plant = {
+        "6.18-" + _INTERRUPTS + "awaited": "7.4-" + _INTERRUPTS + "any | " +
+                                           "waited for in fs/fuse/dev.c:" +
+                                           "request_wait_answer\n6.18-7.3.11" +
+                                           _INTERRUPTS + "awaited",
+    },
+)
+
+tlc_test(
+    name = "plant_a_kernel_that_interrupts_any_test",
+    size = "large",
+    timeout = "long",
+    srcs = [
+        "ring_server.tla",
+        ":plant_a_kernel_that_interrupts_any",
+    ],
+    config = "ring_interrupt.cfg",
+    expect_violation = TEMPORAL,
+    resources = "default",
+    spec = "MCring_server.tla",
+)
+
 # Requests that wait though the kernel does not look at the queue for the new
 # slot, where only a call of ustat makes it look (README.md, "What the models
 # found").
@@ -218,7 +253,7 @@ FILE_LATER = {
         name = "ring_%s_test" % case,
         size = "large",
         timeout = "long",
-        srcs = ["ring_server.tla"],
+        srcs = RING_SERVER,
         change = change,
         config = "ring_slots.cfg",
         resources = "default",
@@ -236,7 +271,7 @@ broken_model(
     name = "ring_tell_no_thread_of_the_file_test",
     size = "large",
     timeout = "long",
-    srcs = ["ring_server.tla"],
+    srcs = RING_SERVER,
     change = FILE_LATER | {
         'Mistake = "none"': 'Mistake = "tell no thread of the file"',
     },
@@ -252,7 +287,7 @@ broken_model(
     name = "ring_gap_cpu_not_allowed_test",
     size = "large",
     timeout = "long",
-    srcs = ["ring_server.tla"],
+    srcs = RING_SERVER,
     change = {
         "MayUseCpu = TRUE": "MayUseCpu = FALSE",
         "OwnCpu = TRUE": "OwnCpu = FALSE",
