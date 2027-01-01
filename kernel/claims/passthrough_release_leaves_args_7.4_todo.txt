@@ -1,0 +1,8 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+memory fuse_file_passthrough
+memory fuse_passthrough_release
+memory has_kept
+memory passthrough_release_leaves_args
+requires passthrough_release_leaves_args parts_are_apart
+trusted elsewhere
