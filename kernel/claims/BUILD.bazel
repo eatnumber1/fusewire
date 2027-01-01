@@ -102,6 +102,7 @@ cc_test(
 SOURCES = {
     "__do_sys_close": "fs/open.c",
     "fuse_backing_open": "fs/fuse/backing.c",
+    "fuse_copy_one": "fs/fuse/dev.c",
     "fuse_copy_out_args": "fs/fuse/dev.c",
     "fuse_dev_do_read": "fs/fuse/dev.c",
     "fuse_file_io_release": "fs/fuse/iomode.c",
@@ -179,6 +180,30 @@ _OPENS = [
 
 _OPENS_ONE = _OPENS + ["requires gives_id gives_id_first"]
 
+# Of each copy: what it is given, and what holds at each turn of its loop.
+_COPIES = {
+    copy: [
+        "requires {claim} %s_is_given" % copy,
+        "trusted elsewhere elsewhere_then",
+        "trusted finds",
+        "changes_only finds",
+        "trusted maps maps_then",
+        "changes_only maps",
+        "trusted starts starts_then",
+        "changes_only starts",
+        "trusted stops_if stops_if_then",
+        "changes_only stops_if",
+        "holds fuse_copy_one %s_goes while.cond" % copy,
+        "holds fuse_copy_one %s_has_parts while.cond" % copy,
+        "holds fuse_copy_one %s_keeps while.cond" % copy,
+    ]
+    for copy in [
+        "copy_from_daemon",
+        "copy_to_daemon",
+        "copy_to_pipe",
+    ]
+}
+
 # What a thread relies on, with the lock of the queue and without it.
 _WATCHES = [
     "trusted others others_then",
@@ -223,6 +248,18 @@ CLAIMS = {
     "backing_open_asks_for_admin": ("fuse_backing_open", _OPENS_ONE),
     "backing_open_gives_no_zero": ("fuse_backing_open", _OPENS_ONE),
     "close_tells_what_flush_does": ("__do_sys_close", _CLOSES),
+    "copy_from_daemon": (
+        "fuse_copy_one",
+        _COPIES["copy_from_daemon"],
+    ),
+    "copy_to_daemon": (
+        "fuse_copy_one",
+        _COPIES["copy_to_daemon"],
+    ),
+    "copy_to_pipe": (
+        "fuse_copy_one",
+        _COPIES["copy_to_pipe"],
+    ),
     "forget_gets_a_unique": (
         "fuse_request_assign_unique",
         _IN_QUEUE + _NUMBERS,
@@ -235,6 +272,7 @@ CLAIMS = {
         ["requires {claim} is_open"],
     ),
     "granted_of_a_conn": ("fuse_backing_open", _GRANTED),
+    "granted_of_a_copy": ("fuse_copy_one", _GRANTED),
     "granted_of_a_file_that_is_in_no_list": ("fuse_file_put", _GRANTED),
     "granted_of_a_file_that_is_in_the_list": ("fuse_file_put", _GRANTED),
     "granted_of_a_file_that_was_in_the_list": ("fuse_file_put", _GRANTED),
@@ -253,6 +291,7 @@ CLAIMS = {
         ["requires {claim} two_are_apart"],
     ),
     "granted_of_a_release": ("fuse_file_io_release", _GRANTED),
+    "granted_of_a_splice": ("fuse_copy_one", _GRANTED),
     "granted_of_references": ("fuse_file_put", _GRANTED),
     "granted_of_the_next_number": ("fuse_request_assign_unique", _IN_QUEUE),
     "has_back_what_it_gave_up": (
@@ -345,6 +384,42 @@ WRONG = {
     "close_does_not_flush": ("close_does_not_flush", "__do_sys_close", _CLOSES, _DIFFERS),
     "close_tells_it_as_it_is": ("close_tells_it_as_it_is", "__do_sys_close", _CLOSES, _DIFFERS),
     "close_tells_nothing": ("close_tells_nothing", "__do_sys_close", _CLOSES, _DIFFERS),
+    "copy_from_daemon_changed": (
+        "copy_from_daemon_changed",
+        "fuse_copy_one",
+        _COPIES["copy_from_daemon"],
+        _DIFFERS,
+    ),
+    "copy_from_daemon_without_error": (
+        "copy_from_daemon_without_error",
+        "fuse_copy_one",
+        _COPIES["copy_from_daemon"],
+        _DIFFERS,
+    ),
+    "copy_to_daemon_changed": (
+        "copy_to_daemon_changed",
+        "fuse_copy_one",
+        _COPIES["copy_to_daemon"],
+        _DIFFERS,
+    ),
+    "copy_to_daemon_without_error": (
+        "copy_to_daemon_without_error",
+        "fuse_copy_one",
+        _COPIES["copy_to_daemon"],
+        _DIFFERS,
+    ),
+    "copy_to_pipe_changed": (
+        "copy_to_pipe_changed",
+        "fuse_copy_one",
+        _COPIES["copy_to_pipe"],
+        _DIFFERS,
+    ),
+    "copy_to_pipe_without_error": (
+        "copy_to_pipe_without_error",
+        "fuse_copy_one",
+        _COPIES["copy_to_pipe"],
+        _DIFFERS,
+    ),
     # As if a queue could number requests without end.
     "forget_after_any_number": (
         "forget_gets_a_unique",
@@ -561,6 +636,9 @@ PROVEN = {
         "7.3",
         "7.3.6",
         "7.3.10",
+        "7.4",
+    ],
+    "fuse_copy_one": [
         "7.4",
     ],
     "fuse_copy_out_args": [

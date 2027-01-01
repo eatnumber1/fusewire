@@ -1,0 +1,9 @@
+# All that the proofs about fuse_copy_one come to, but for what the stand-ins
+# stand for: same_program_test compares it.
+# shrink-only: no
+true every_claim
+trusted elsewhere elsewhere_then
+trusted finds
+trusted maps maps_then
+trusted starts starts_then
+trusted stops_if stops_if_then
