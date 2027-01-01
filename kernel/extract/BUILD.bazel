@@ -1557,6 +1557,28 @@ cc_library(
 )
 
 cc_library(
+    name = "outside_waits_lib",
+    srcs = ["outside_waits.cc"],
+    hdrs = ["outside_waits.h"],
+    tags = ["clang_libraries"],
+    visibility = ["//visibility:private"],
+    deps = [
+        ":askers_lib",
+        ":lock_runner_lib",
+        ":opcodes_lib",
+        ":path_runner_lib",
+        ":program_lib",
+        "//third_party/clang:analysis",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/base:nullability",
+        "@absl//absl/container:btree",
+        "@absl//absl/container:flat_hash_map",
+        "@absl//absl/container:flat_hash_set",
+        "@absl//absl/strings",
+    ],
+)
+
+cc_library(
     name = "lock_runner_lib",
     srcs = ["lock_runner.cc"],
     hdrs = ["lock_runner.h"],
@@ -1693,6 +1715,26 @@ cc_test(
         ":caller_locks_lib",
         "//third_party/clang:analysis",
         "//third_party/clang:tooling",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "outside_waits_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["outside_waits_test.cc"],
+    tags = ["clang_libraries"],
+    deps = [
+        ":analysis_lib",
+        ":outside_waits_lib",
+        "//third_party/clang:analysis",
+        "//third_party/clang:tooling",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/container:btree",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
         "@googletest//:gtest",
@@ -2075,6 +2117,7 @@ cc_binary(
         ":locks_lib",
         ":opens_lib",
         ":opcodes_lib",
+        ":outside_waits_lib",
         ":read_functions_lib",
         ":read_request_lib",
         ":ring_lib",

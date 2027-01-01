@@ -40,12 +40,12 @@ init | G16 | a bit of the connection that no function sets is 0, and it has one 
 interrupts | G6 | an INTERRUPT comes only for a request that is not answered yet
 locks | G12 | another configuration has no more rows: arm64 has 3 more
 locks | G13 | a caller holds no other lock
-locks | G21 | the kernel waits for no folio that the server's own request has locked
 lookup | G16 | a bit of the connection that no function sets is 0
 op | - | no gap but those of `*` is known
 open | G8 | the VFS releases each handle once
 open | G16 | nobody else stores in a fuse_file
 open | G22 | the count of a handle comes to its end
+outside | G21 | a function that `is not read`, or what a row of it or of `locks` `may call`, waits for nothing that the server's own request has locked
 read | G7 | a request given up is not read, and none is read twice
 read | G9 | the request does not change while it is copied
 read | G10 | a read by splice gives the whole request

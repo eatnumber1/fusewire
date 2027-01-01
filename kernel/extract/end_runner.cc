@@ -3509,19 +3509,6 @@ const FuseFunction *absl_nullable Runner::NamedBy(
              : ours_.Ours(llvm::dyn_cast<FunctionDecl>(ref->getDecl()));
 }
 
-// What runs as the variables that `s` declares go out of scope.
-std::vector<const FunctionDecl *> CleanupsOf(const Stmt &s) {
-  std::vector<const FunctionDecl *> cleanups;
-  if (const auto *declared = llvm::dyn_cast<clang::DeclStmt>(&s)) {
-    for (const clang::Decl *d : declared->decls()) {
-      if (const auto *cleanup = d->getAttr<clang::CleanupAttr>()) {
-        cleanups.push_back(cleanup->getFunctionDecl());
-      }
-    }
-  }
-  return cleanups;
-}
-
 // The functions that may run: all, but for one that only its unit can name, and
 // that nothing there does, neither one of `named` nor one that may run.
 std::vector<const FuseFunction *> Runner::LiveWith(
