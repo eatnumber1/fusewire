@@ -15,6 +15,7 @@
 #include "absl/status/status_matchers.h"
 #include "bedrock/syscalls_process.h"
 #include "bedrock/testonly/assert_ok_and_assign.h"
+#include "fusewire/cpu_share.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 
@@ -25,18 +26,23 @@ using ::absl_testing::IsOkAndHolds;
 using ::testing::ElementsAre;
 using ::testing::Not;
 
-TEST(PlanRingThreadsTest, EachCpuServesItsOwnQueue) {
-  EXPECT_THAT(PlanRingThreads(3, std::to_array({0, 1, 2})),
-              ElementsAre(RingThread{.cpu = 0, .queues = {0}},
-                          RingThread{.cpu = 1, .queues = {1}},
-                          RingThread{.cpu = 2, .queues = {2}}));
+// The threads of `cpu` for its own queue.
+RingThread OfItsOwn(uint16_t cpu) {
+  return {.cpu = cpu, .queues = {cpu}, .threads = CpuShare::kMostThreads};
 }
 
-TEST(PlanRingThreadsTest, TheQueueOfACpuWithNoThreadGoesToTheNearest) {
+TEST(PlanRingThreadsTest, EachCpuServesItsOwnQueue) {
+  EXPECT_THAT(PlanRingThreads(3, std::to_array({0, 1, 2})),
+              ElementsAre(OfItsOwn(0), OfItsOwn(1), OfItsOwn(2)));
+}
+
+// No proof tried: crux-llvm has no stand-in for std::vector.
+TEST(PlanRingThreadsTest, TheQueueOfACpuWithNoThreadGoesToOneMoreOnTheNearest) {
   // Between two that are as near, the lower.
   EXPECT_THAT(PlanRingThreads(8, std::to_array({2, 6})),
-              ElementsAre(RingThread{.cpu = 2, .queues = {0, 1, 2, 3, 4}},
-                          RingThread{.cpu = 6, .queues = {5, 6, 7}}));
+              ElementsAre(OfItsOwn(2), OfItsOwn(6),
+                          RingThread{.cpu = 2, .queues = {0, 1, 3, 4}},
+                          RingThread{.cpu = 6, .queues = {5, 7}}));
 }
 
 TEST(RingThreadsHereTest, EveryQueueHasOneThread) {
@@ -70,7 +76,10 @@ TEST(RingThreadsHereTest, AThreadIsForACpuThatThisThreadMayUse) {
     used.push_back(cpu);
     ASSERT_EQ(sched_getcpu(), cpu);
     ASSERT_OK_AND_ASSIGN(std::vector<RingThread> threads, RingThreadsHere());
-    EXPECT_THAT(threads, ElementsAre(::testing::Field(&RingThread::cpu, cpu)));
+    EXPECT_THAT(threads,
+                ::testing::Each(::testing::Field(&RingThread::cpu, cpu)));
+    EXPECT_THAT(threads,
+                ::testing::Contains(OfItsOwn(static_cast<uint16_t>(cpu))));
   }
   EXPECT_THAT(used, Not(::testing::IsEmpty()));
   ASSERT_THAT(bedrock::syscalls::sched_setaffinity(0, before),

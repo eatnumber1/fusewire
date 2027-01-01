@@ -463,7 +463,6 @@ cc_library(
         ":shared_list",
         ":shared_list_header",
         "@absl//absl/base:nullability",
-        "@absl//absl/functional:function_ref",
     ],
 )
 
@@ -534,6 +533,8 @@ cc_library(
     hdrs = ["ring_threads.h"],
     visibility = ["//visibility:public"],
     deps = [
+        ":cpu_share",
+        "@absl//absl/algorithm:container",
         "@absl//absl/status:status_macros",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
@@ -549,6 +550,7 @@ cc_test(
     timeout = "short",
     srcs = ["ring_threads_test.cc"],
     deps = [
+        ":cpu_share",
         ":ring_threads",
         "@absl//absl/algorithm:container",
         "@absl//absl/status:status_matchers",
@@ -1141,7 +1143,9 @@ cc_library(
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
         "@absl//absl/synchronization",
+        "@bedrock//bedrock:blocking",
         "@bedrock//bedrock:blocking_pool",
+        "@bedrock//bedrock:ret_check",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock:syscalls_process",

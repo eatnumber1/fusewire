@@ -5,6 +5,8 @@
 #include <sched.h>
 #include <sys/types.h>
 
+#include <algorithm>
+#include <array>
 #include <atomic>
 #include <cerrno>
 #include <cstddef>
@@ -17,6 +19,7 @@
 #include <vector>
 
 #include "absl/algorithm/container.h"
+#include "absl/base/attributes.h"
 #include "absl/base/nullability.h"
 #include "absl/base/thread_annotations.h"
 #include "absl/debugging/leak_check.h"
@@ -27,8 +30,10 @@
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
 #include "absl/synchronization/mutex.h"
+#include "bedrock/blocking.h"
 #include "bedrock/blocking_pool.h"
 #include "bedrock/fd.h"
+#include "bedrock/ret_check.h"
 #include "bedrock/status.h"
 #include "bedrock/syscalls.h"
 #include "bedrock/syscalls_process.h"
@@ -57,8 +62,6 @@ namespace {
 constexpr unsigned kRingEntries = 256;
 
 // The number, in its CpuShare, of the thread that has a queue's first slots.
-// The others make no call that blocks yet, so the pool makes each
-// (CpuShare::MayCall).
 constexpr size_t kFirstThread = 0;
 
 // Has `own` and `file` answer their requests of one queue, and `others` serve
@@ -160,10 +163,9 @@ class Served final : public SharedSlot {
          PayloadPool &pool, uint16_t place)
       : slot_(device, queue, pool, place, arrivals_) {}
 
-  // Has the thread of `by` answer the request that has come. This is in no
-  // list. `by` outlives the request.
+  // Has the thread of `by`, which has Claimed this, answer the request that has
+  // come. `by` outlives the request.
   void Start(OfThread &by) {
-    of_.store(&by, std::memory_order_relaxed);
     ++by.started;
     slot_.Start(by.io, by.server);
   }
@@ -177,6 +179,16 @@ class Served final : public SharedSlot {
     of.answered.Add(*this);
     return true;
   }
+  // If a no-op has come, which nobody starts, makes its reply and returns true.
+  // This is in no list.
+  bool AnswerNoOp() {
+    if (slot_.header().opcode != FUSE_NOTIFY_REPLY) return false;
+    of_.store(nullptr, std::memory_order_relaxed);
+    return slot_.TakeReply();
+  }
+  // Has the thread of `by` have this, which was on the list of all. Under the
+  // queue's lock.
+  void Claimed(OfThread &by) { of_.store(&by, std::memory_order_relaxed); }
   // Sends the reply, if there is one, and asks for the next request, for the
   // thread of `by`, which outlives it. This is in no list.
   void Fetch(OfThread &by) {
@@ -264,7 +276,17 @@ void ReportOnce(absl::FunctionRef<void(const absl::Status &)> on_failure,
 // One of the kernel's queues, and its slots, for the threads that serve it.
 class RingServer::Queue {
  public:
-  Queue(uint16_t queue, size_t threads) : number(queue), share(threads) {}
+  Queue(uint16_t queue, size_t threads)
+      : number(queue), shared(threads > 1), share(threads) {
+    // As if they had stopped: nobody counts on one before its first turn.
+    for (size_t t = kFirstThread + 1; t < threads; ++t) share.Stop(t);
+  }
+
+  // Has the thread `t` go on. Its lane may have ended by now.
+  void Wake(size_t t) const {
+    bedrock::LogIfFailed(bedrock::syscalls::eventfd_write(wakes[t], 1),
+                         "a wake of another ring's thread");
+  }
 
   // Notes that the request `unique` is to be interrupted. Whether the thread of
   // `mine` has it. From any thread.
@@ -302,6 +324,11 @@ class RingServer::Queue {
   // How many threads use it. One whose ring has failed never stops: the kernel
   // may still write to the slots, so they stay.
   std::atomic<size_t> users = 0;
+  // Whether it has more than one thread.
+  const bool shared;
+  // What wakes each of them, set before its first turn. Here and not with the
+  // thread, which may end before the one that wakes it has written.
+  std::array<bedrock::FileDescriptor, CpuShare::kMostThreads> wakes;
   absl::Mutex mutex;
   CpuShare share ABSL_GUARDED_BY(mutex);
   // If it is for zero copy. Of its only thread. Before the slots, which use it.
@@ -312,16 +339,17 @@ class RingServer::Queue {
 
 class RingServer::Lane {
  public:
-  // `thread` is the number of its thread in `messages`, which stays on `cpu`,
-  // and `mount` is OwnRequests'.
-  Lane(RequestServer &server, DeviceMessages &messages, size_t thread, int cpu,
-       dev_t mount, OwnFile &file)
-      : file_(file),
-        messages_(messages),
-        thread_(thread),
-        cpu_(cpu),
-        in_order_(server, messages, thread),
-        requests_(mount) {}
+  // `mount` is OwnRequests'.
+  Lane(const bedrock::FileDescriptor &device, RequestServer &server,
+       DeviceMessages &messages, const Place &place, dev_t mount, OwnFile &file)
+      : device_(device),
+        file_(file),
+        thread_(place.number),
+        cpu_(place.cpu),
+        in_order_(server, messages, place.number),
+        requests_(mount),
+        wake_(place.queues.front()->wakes.at(place.of_queue)),
+        reader_(device, messages, place.number) {}
 
   Lane(const Lane &) = delete;
   Lane &operator=(const Lane &) = delete;
@@ -332,22 +360,26 @@ class RingServer::Lane {
     for (Part &part : parts_) --part.queue.users;
   }
 
-  // Makes the ring.
-  absl::Status Open(bedrock::BlockingPool &pool) {
+  // Makes the ring, for the queues of `place`, before AddFirstSlots.
+  absl::Status Open(bedrock::BlockingPool &pool, const Place &place) {
+    // The calls that the thread makes may change its umask, as in `pool`.
+    RETURN_IF_ERROR(bedrock::syscalls::unshare(CLONE_FS));
+    // Each ring would need the buffers, and HasRoom and AddSlot one lock.
+    for (const Queue *absl_nonnull queue : place.queues) {
+      RET_CHECK(place.of_queue == kFirstThread || !queue->pool.has_value())
+          << "a queue for zero copy has one thread";
+    }
     ASSIGN_OR_RETURN(wake_, bedrock::syscalls::eventfd(0));
-    blocking_.emplace(pool, inbox_);
+    blocking_.emplace(*this, pool, inbox_);
     ASSIGN_OR_RETURN(ring_,
                      co::Ring::Create(kRingEntries, *blocking_, wake_,
                                       [this] { inbox_.FinishAnswered(); }));
+    for (Queue *absl_nonnull queue : place.queues) {
+      ++queue->users;
+      parts_.emplace_back(*queue, place.of_queue, *ring_, ends_, requests_,
+                          file_, in_order_);
+    }
     return absl::OkStatus();
-  }
-
-  // Has this serve `queue`, as the thread `number` of it. After Open, and
-  // before AddFirstSlots.
-  void Add(Queue &queue, size_t number) {
-    ++queue.users;
-    parts_.emplace_back(queue, number, *ring_, ends_, requests_, file_,
-                        in_order_);
   }
 
   // Readies its queues for zero copy, as many as the kernel lets and the ring
@@ -397,7 +429,11 @@ class RingServer::Lane {
     if (!look_) return;
     look_ = false;
     for (Part &part : parts_) {
-      if (NeedsSlot(part)) {
+      CpuShare::More more = NeedsSlot(part);
+      if (more == CpuShare::More::kHeld) {
+        // The kernel gives its slot what waits.
+        SendReplies(part);
+      } else if (more == CpuShare::More::kNew) {
         if (!HasRoom(part.queue)) {
           LOG_FIRST_N(WARNING, 1)
               << "Each slot of a queue serves a request, and it can't have "
@@ -410,7 +446,7 @@ class RingServer::Lane {
         // The next RunOnce hands it over and returns.
         Wake();
       } else if (std::exchange(part.take, false)) {
-        TakeWaiting(part.queue, device);
+        TakeWaiting(part.queue);
       }
     }
   }
@@ -422,15 +458,37 @@ class RingServer::Lane {
     Wake();
   }
 
+  // Has the other threads of each queue count on this one. Its first turn has
+  // to follow.
+  void Join() {
+    for (Part &part : parts_) {
+      // StartArrived may have no turn for it, and nobody counts on this one.
+      if (!part.queue.shared) continue;
+      absl::MutexLock lock(part.queue.mutex);
+      part.queue.share.Run(part.number);
+    }
+  }
+
   // Starts the coroutine of each request that has come, the oldest of a queue
   // first. Sends the replies to those that end at once, and AnswerEnded's. Not
   // from a coroutine.
   void StartArrived() {
     for (Part &part : parts_) {
-      if (!part.mine.arrived.empty() || !part.mine.answered.empty()) {
-        TakeTurn(part);
+      // Other threads may have left something.
+      if (!part.queue.shared && part.mine.arrived.empty() &&
+          part.mine.answered.empty()) {
+        continue;
+      }
+      // It ends with the first look that finds no request, or no no-op held.
+      // Each look that finds one takes a no-op, and only a call of this or
+      // another thread adds one, which answers a request.
+      while (TakeTurn(part) && OneWaited(part)) {
       }
     }
+    // The wait for the device may have ended in LeaveForCall or OneWaited. With
+    // a message there RunOnce does not know of it.
+    if (reads_) reader_.WaitAgain(*ring_);
+    if (reader_.woken()) Wake();
   }
 
   // Makes the replies to the requests whose server has answered since, which
@@ -444,17 +502,15 @@ class RingServer::Lane {
   }
 
   // Starts to read what the device says beside the ring.
-  void ReadDevice(const bedrock::FileDescriptor &device) {
-    reader_.emplace(device, messages_, thread_);
-  }
+  void ReadDevice() { reads_ = true; }
   // Goes on with that, if it has started. After RunOnce and before
   // HandleInterrupts, and not from a coroutine. The kernel interrupts a request
   // only once it has sent it, which it does while this thread is in the ring
   // (fs/fuse/dev_uring.c:fuse_uring_send, Linux v6.18), and RunOnce has handled
   // all that was sent. So nothing between the two enters the ring, unless it
-  // handles the completions of the slots itself.
+  // handles the completions of the slots itself, as LeaveForCall does.
   void ContinueToRead() {
-    if (reader_.has_value()) reader_->Continue(*ring_);
+    if (reads_) reader_.Continue(*ring_);
   }
 
   size_t thread() const { return thread_; }
@@ -548,13 +604,15 @@ class RingServer::Lane {
   // done before it has sent it (CpuShare::Stop).
   bool AllEnded() {
     if (!cancel_all_ && ends_.first().ok() && ReaderEnded().ok()) return false;
-    if (reader_.has_value() && reader_->in_flight()) return false;
-    if (work_.has_value() && !work_->request.result().has_value()) return false;
+    if (reader_.in_flight()) return false;
+    if (Works()) return false;
     if (absl::c_any_of(parts_, [](const Part &part) {
           return part.mine.fetching != 0 || part.mine.started != 0;
         })) {
       return false;
     }
+    // Not if a wake for the list is on its way: the next RunOnce returns for
+    // it, and a shared queue then gets its turn, whose End has this wait again.
     bool stopped = true;
     for (Part &part : parts_) {
       absl::MutexLock lock(part.queue.mutex);
@@ -564,6 +622,46 @@ class RingServer::Lane {
   }
 
  private:
+  // Makes the calls that a ring can't, if the thread may block, and gives the
+  // others to the pool.
+  class Calls final : public co::Io {
+   public:
+    // All outlive this.
+    Calls(Lane &lane, bedrock::BlockingPool &pool, co::Inbox &inbox)
+        : lane_(lane), pool_(pool, inbox) {}
+    Calls(const Calls &) = delete;
+    Calls &operator=(const Calls &) = delete;
+    Calls(Calls &&) = delete;
+    Calls &operator=(Calls &&) = delete;
+    ~Calls() override;
+
+    std::optional<int> Submit(co::Operation &operation) override {
+      bool leaves = bedrock::BlockOnPurpose(
+          "locks that are held only for a few lists, and a ring that it does "
+          "not wait for",
+          [this] { return lane_.LeaveForCall(); });
+      if (!leaves) return pool_.Submit(operation);
+      int answer = bedrock::BlockOnPurpose(
+          "the thread has only this request, and another serves the rest",
+          [&operation] { return Make(operation); });
+      bedrock::BlockOnPurpose("a lock that is held only for a few lists",
+                              [this] { lane_.ComeBack(); });
+      return answer;
+    }
+    // One that the thread makes itself has ended by now.
+    void Cancel(co::Operation &operation) override { pool_.Cancel(operation); }
+    co::Inbox &inbox() override { return pool_.inbox(); }
+
+   private:
+    // Not inline: work.txt names it.
+    ABSL_ATTRIBUTE_NOINLINE static int Make(co::Operation &operation) {
+      return operation.Call();
+    }
+
+    Lane &lane_;
+    co::PoolIo pool_;
+  };
+
   // A queue, and what this thread has of it.
   struct Part {
     // OfThread's.
@@ -580,39 +678,174 @@ class RingServer::Lane {
     bool take = false;
   };
 
+  // Whether the thread is to make a call itself that blocks. Then nothing can
+  // come to it meanwhile, and another thread serves the rest. ComeBack has to
+  // follow. In a coroutine.
+  bool LeaveForCall() {
+    Part &part = parts_.front();
+    Queue &queue = part.queue;
+    OfThread &mine = part.mine;
+    // The reader and the server's work need the thread. With none of them, and
+    // one request that has started, the call is that one's.
+    if (mine.started != 1 || reader_.serves() || Works()) {
+      return false;
+    }
+    size_t noops = NoOpsForCall(part);
+    if (noops == 0) return false;
+    FillSlots(part, noops);
+    CpuShare::Given given;
+    {
+      absl::MutexLock lock(queue.mutex);
+      // Its slot is the request's.
+      given = queue.share.Give(part.number, {.arrived = mine.arrived,
+                                             .answered = mine.answered,
+                                             .has_free_slot = MayGetMore(mine),
+                                             .open = mine.started,
+                                             .woken_to_read = reader_.woken()});
+    }
+    if (given.wake.has_value()) queue.Wake(*given.wake);
+    if (given.call) reader_.LeaveToOthers();
+    return given.call;
+  }
+  void ComeBack() {
+    Part &part = parts_.front();
+    absl::MutexLock lock(part.queue.mutex);
+    part.queue.share.Back(part.number);
+  }
+
+  // How many no-ops fill the slots of `part` at most, or 0 if its thread is to
+  // make no call.
+  static size_t NoOpsForCall(Part &part) {
+    Queue &queue = part.queue;
+    absl::MutexLock lock(queue.mutex);
+    // Its one request is the one that calls.
+    if (!queue.share.MayCall(part.number, 0)) return 0;
+    // With one for each slot of the queue, none is left empty. One more is for
+    // the wait.
+    return queue.slots.size() + 1;
+  }
+  // Has the kernel send a no-op to each empty slot of `part`, and ends the wait
+  // for the device. The kernel may give a no-op to another thread's slot, or a
+  // program's request to this thread's. So it has the kernel send `noops` of
+  // them at most, and a slot may still be empty then.
+  void FillSlots(Part &part, size_t noops) {
+    OfThread &mine = part.mine;
+    reader_.CancelWait(*ring_);
+    // Those that have not come. One that comes later is answered at once.
+    size_t asked = 0;
+    while (noops != 0 && MayGetMore(mine)) {
+      if (mine.fetching != 0 && !CanFill(part.queue)) return;
+      size_t more = std::min(mine.fetching, noops);
+      asked += AskForNoOps(more);
+      // With no empty slot the round is for the wait.
+      noops -= std::max<size_t>(more, 1);
+      // RunOnce fails then too, and ends the thread.
+      bedrock::LogIfFailed(ring_->FinishFunctions(), "a look at a ring");
+      asked -= HoldNoOps(part, asked);
+    }
+  }
+  // Whether the ring may still have something for the thread: a slot of its own
+  // is empty, or it waits for the device.
+  bool MayGetMore(const OfThread &mine) const {
+    return mine.fetching != 0 || reader_.waits();
+  }
+  // The number of a no-op. The kernel finds the slot of a reply by it, so no
+  // two threads of a queue have the same
+  // (fs/fuse/dev_uring.c:fuse_uring_commit_fetch, Linux v6.18).
+  uint64_t NextNoOp() {
+    return (noops_++ * CpuShare::kMostThreads) + parts_.front().number;
+  }
+  // How many of `count` the kernel took.
+  size_t AskForNoOps(size_t count) {
+    size_t asked = 0;
+    for (size_t i = 0; i < count; ++i) {
+      if (TakeWaitingRequest(device_, OwnFile::kNode, NextNoOp()).ok()) ++asked;
+    }
+    return asked;
+  }
+  // Answers the no-ops that have arrived, `most` of them. Their slots wait
+  // until a thread of the queue needs one. How many there were.
+  static size_t HoldNoOps(Part &part, size_t most) {
+    OfThread &mine = part.mine;
+    size_t held = 0;
+    absl::MutexLock lock(part.queue.mutex);
+    SharedList arrived = std::exchange(mine.arrived, {});
+    while (Served *slot = TakeFrom(arrived)) {
+      if (held != most && slot->AnswerNoOp()) {
+        ++held;
+        part.queue.share.Hold(*slot);
+      } else {
+        mine.arrived.Add(*slot);
+      }
+    }
+    return held;
+  }
+  // Whether the kernel can send a no-op to `queue`: it goes to the queue of the
+  // CPU that the thread runs on, and needs a regular file.
+  bool CanFill(const Queue &queue) const {
+    return sched_getcpu() == queue.number && file_.known();
+  }
+
   // Starts all that has come to the queue of `part`, and sends the replies. It
-  // lets go of the lock around each coroutine, and sends without it.
-  void TakeTurn(Part &part) {
+  // lets go of the lock around each coroutine, and sends without it. Whether
+  // OneWaited is worth a look: there are replies, and a no-op is held.
+  bool TakeTurn(Part &part) {
     Queue &queue = part.queue;
     OfThread &mine = part.mine;
     queue.mutex.lock();
-    // Nobody has left it the reading of the device: no thread makes a call.
-    queue.share.Run(part.number);
+    // Another thread may have left it the reading of the device.
+    if (queue.share.Run(part.number)) reader_.ReadNext();
     while (SharedSlot *claimed =
                queue.share.Claim(part.number, mine.arrived, mine.answered)) {
-      queue.mutex.unlock();
       auto &slot = static_cast<Served &>(*claimed);
+      slot.Claimed(mine);
+      std::optional<uint64_t> unique =
+          std::exchange(slot.interrupted, std::nullopt);
+      queue.mutex.unlock();
+      // CancelAll may have passed while the slot was nobody's.
+      if (cancel_all_) unique = slot.slot().header().unique;
+      if (unique.has_value()) slot.slot().Interrupt(*unique);
       slot.Start(mine);
       if (!slot.Answer()) waiting_.Add(slot);
       queue.mutex.lock();
     }
-    // Still under the lock of the Claim that found none, which has put the
-    // replies on the list: this takes them back, and never asks to claim again.
-    // As no other thread runs, `send` is true.
-    queue.share.End(part.number, mine.answered, mine.started, mine.fetching);
+    // Still under the lock of the Claim that found none, so this never asks to
+    // claim again. It gives the thread all replies, or leaves them to another.
+    CpuShare::Ended ended =
+        queue.share.End(part.number, mine.answered, mine.started, mine.fetching)
+            .value_or(CpuShare::Ended{});
     queue.mutex.unlock();
-    while (Served *slot = TakeFrom(mine.answered)) slot->Fetch(mine);
+    bool look = ended.held && !mine.answered.empty();
+    SendReplies(part);
+    // ContinueToRead is next then, after the replies.
+    if (ended.read_again) Wake();
     if (mine.fetching == 0) look_ = true;
+    return look;
+  }
+  // Hands the kernel the replies that TakeTurn sent. Whether a request came to
+  // one of their slots at once: then it had waited for a slot, and the queue
+  // gets one more that a no-op has. Else the slots that no-ops have filled for
+  // a call would stay so, and a thread would get few requests at a time.
+  bool OneWaited(Part &part) {
+    OfThread &mine = part.mine;
+    // RunOnce fails then too, and ends the thread.
+    bedrock::LogIfFailed(ring_->FinishFunctions(), "a look at a ring");
+    if (mine.arrived.empty()) return false;
+    absl::MutexLock lock(part.queue.mutex);
+    part.queue.share.Release(mine.answered);
+    return true;
+  }
+  static void SendReplies(Part &part) {
+    while (Served *slot = TakeFrom(part.mine.answered)) slot->Fetch(part.mine);
   }
 
-  // Whether each slot of the queue of `part` serves a request.
-  static bool NeedsSlot(Part &part) {
+  // Whether each slot of the queue of `part` serves a request or a call, and
+  // what to do then. With kHeld there is a reply to send.
+  static CpuShare::More NeedsSlot(Part &part) {
     OfThread &mine = part.mine;
     absl::MutexLock lock(part.queue.mutex);
-    // Not kHeld: only a thread that makes a call itself holds a no-op.
     return part.queue.share.NeedsSlot(part.number, mine.fetching + mine.started,
-                                      mine.started,
-                                      mine.answered) == CpuShare::More::kNew;
+                                      mine.started, mine.answered);
   }
 
   // Whether `queue` may have a slot more. One without a pool always may.
@@ -638,19 +871,10 @@ class RingServer::Lane {
     queue.share.SetOpen(part.number, part.mine.fetching);
   }
 
-  // The number of a no-op. The kernel finds the slot of a reply by it, so no
-  // two threads of a queue have the same
-  // (fs/fuse/dev_uring.c:fuse_uring_commit_fetch, Linux v6.18).
-  uint64_t NextNoOp() {
-    return (noops_++ * CpuShare::kMostThreads) + parts_.front().number;
-  }
-
   // Has a free slot of `queue` take a request that found none.
-  void TakeWaiting(const Queue &queue, const bedrock::FileDescriptor &device) {
-    // The cheap way needs a regular file, and the kernel puts what it asks for
-    // on the queue of this CPU.
-    if (sched_getcpu() == queue.number && file_.known() &&
-        TakeWaitingRequest(device, OwnFile::kNode, NextNoOp()).ok()) {
+  void TakeWaiting(const Queue &queue) {
+    if (CanFill(queue) &&
+        TakeWaitingRequest(device_, OwnFile::kNode, NextNoOp()).ok()) {
       return;
     }
     bedrock::LogIfFailed(requests_.Ask(queue.number),
@@ -666,23 +890,25 @@ class RingServer::Lane {
     look_ = true;
   }
 
-  // How the reader of the device ended. OK while it has not.
-  absl::Status ReaderEnded() const {
-    return reader_.has_value() ? reader_->ended() : absl::OkStatus();
-  }
+  // Whether the server's own work is under way.
+  bool Works() { return work_.has_value() && !work_->request.result(); }
 
+  // How the reader of the device ended. OK while it has not.
+  absl::Status ReaderEnded() const { return reader_.ended(); }
+
+  const bedrock::FileDescriptor &device_;
   OwnFile &file_;
-  DeviceMessages &messages_;
   const size_t thread_;
   const int cpu_;
   AfterForgets in_order_;
   // The queues are this thread's, so what it asks for comes to it.
   OwnRequests requests_;
-  bedrock::FileDescriptor wake_;
+  // Of its first queue.
+  bedrock::FileDescriptor &wake_;
   // What other threads answered.
   co::Inbox inbox_{[this] { Wake(); }};
   // Set by Open.
-  std::optional<co::PoolIo> blocking_;
+  std::optional<Calls> blocking_;
   absl_nullable std::unique_ptr<co::Ring> ring_;
   SlotEnds ends_;
   // Those whose coroutine has started and not ended, or has ended within the
@@ -699,7 +925,9 @@ class RingServer::Lane {
   uint16_t places_ = 0;
   // How many no-ops it has asked for.
   uint64_t noops_ = 0;
-  std::optional<DeviceReader> reader_;
+  // Does nothing unless the thread reads the device (ReadDevice).
+  DeviceReader reader_;
+  bool reads_ = false;
   std::atomic<bool> work_asked_ = false;
   std::atomic<bool> file_is_new_ = false;
   std::optional<Work> work_;
@@ -710,6 +938,8 @@ class RingServer::Lane {
   // (fs/fuse/dev.c:fuse_abort_conn, Linux v6.18).
   std::atomic<bool> cancel_all_ = false;
 };
+
+RingServer::Lane::Calls::~Calls() = default;
 
 RingServer::RingServer(const bedrock::FileDescriptor &device, dev_t mount,
                        PayloadSize payload, RequestServer &server,
@@ -755,16 +985,32 @@ absl::Status RingServer::Start(std::span<const RingThread> plan) {
   }
   RETURN_IF_ERROR(WaitForStart());
   StartOthers(places);
+  BeginWork(places.size());
   return absl::OkStatus();
 }
 
 void RingServer::StartOthers(std::span<Place> places) {
   size_t number = places.size();
   for (Place &place : places) {
+    // With a pool each of them would have to have its buffers.
+    if (place.queues.front()->pool.has_value()) continue;
     for (place.of_queue = 1; place.of_queue < place.threads; ++place.of_queue) {
       place.number = number++;
       bedrock::LogIfFailed(StartThread(place), "one more thread of a CPU");
     }
+  }
+  bedrock::LogIfFailed(WaitForStart(), "fewer threads than planned");
+}
+
+void RingServer::BeginWork(size_t first) {
+  absl::MutexLock lock(mutex_);
+  // A thread that has it makes no call itself. So not the first one of a queue
+  // if there is another, and of those the one that is woken last.
+  bool others = absl::c_any_of(lanes_, [&](const Lane *absl_nonnull lane) {
+    return lane->thread() == first;
+  });
+  for (Lane *lane : lanes_) {
+    if (lane->thread() == (others ? first : 0)) lane->AskForWork();
   }
 }
 
@@ -799,12 +1045,6 @@ absl::Status RingServer::WaitForStart() {
   auto all = [this]()
                  ABSL_SHARED_LOCKS_REQUIRED(mutex_) { return starting_ == 0; };
   mutex_.Await(absl::Condition(&all));
-  // Not before: a failure of it would make the start fail, for another reason.
-  if (started_.ok()) {
-    for (Lane *lane : lanes_) {
-      if (lane->thread() == 0) lane->AskForWork();
-    }
-  }
   return started_;
 }
 
@@ -825,14 +1065,11 @@ void RingServer::CancelAll() {
 }
 
 void RingServer::Run(const Place &place) {
-  auto lane = std::make_unique<Lane>(server_, messages_, place.number,
-                                     place.cpu, mount_, own_file_);
-  if (absl::Status opened = lane->Open(pool_); !opened.ok()) {
+  auto lane = std::make_unique<Lane>(device_, server_, messages_, place, mount_,
+                                     own_file_);
+  if (absl::Status opened = lane->Open(pool_, place); !opened.ok()) {
     Started(opened);
     return;
-  }
-  for (Queue *absl_nonnull queue : place.queues) {
-    lane->Add(*queue, place.of_queue);
   }
   // The others get slots only as they send replies.
   bool has_first_slots = place.of_queue == kFirstThread;
@@ -840,7 +1077,7 @@ void RingServer::Run(const Place &place) {
     // The kernel would cut a pool into buffers of another size.
     LOG_FIRST_N(INFO, 1) << "Reads and writes are copied: the largest write is "
                             "smaller than the pages of a request";
-  } else if (server_.zero_copy()) {
+  } else if (server_.zero_copy() && has_first_slots) {
     if (absl::Status made = lane->MakePools(device_, payload_.bytes);
         !made.ok()) {
       Started(made);
@@ -860,10 +1097,11 @@ void RingServer::Run(const Place &place) {
   lane->Wake();
   absl::Status ran = lane->RunOnce();
   absl::Status started = ran.ok() ? lane->ends().first() : ran;
+  lane->Join();
   Started(started);
 
   // Its end is no failure of the start, which is about the queues.
-  if (started.ok()) lane->ReadDevice(device_);
+  if (started.ok()) lane->ReadDevice();
   if (ran.ok()) ran = RunToEnd(*lane, !started.ok());
   {
     absl::MutexLock lock(mutex_);

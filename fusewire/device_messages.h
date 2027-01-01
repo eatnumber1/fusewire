@@ -126,17 +126,29 @@ class DeviceReader {
   // waits again once they are served. First, and then each time that the thread
   // has run `io`, which outlives what is in flight. Not from a coroutine.
   void Continue(co::Io &io);
+  // Waits, if it does not and has nothing to read or serve. Before the thread
+  // runs `io` again, if it may have cancelled the wait since Continue: with no
+  // thread that waits, nobody would read the next message.
+  void WaitAgain(co::Io &io);
   // Has the wait end soon, if it waits. `io` is that of Continue. The next
-  // Continue waits again.
+  // Continue or WaitAgain waits again.
   void CancelWait(co::Io &io);
   // Whether it waits. One that was cancelled does until `io` has run.
   bool waits() const { return wait_.has_value(); }
   // Whether the wait has ended, by itself or cancelled, with a message there
   // that Continue has yet to read. The kernel may have woken no other thread
   // for it. So if this one is not to call Continue soon, another has to read.
-  bool woken() const { return woken_; }
+  // Not while it serves: then it reads on by itself.
+  bool woken() const { return woken_ && !serves(); }
+  // Has the next Continue read, whether or not the wait has ended: another
+  // thread left a message to this one.
+  void ReadNext() { woken_ = ended_.ok(); }
+  // Leaves the message of woken() to another thread.
+  void LeaveToOthers() { woken_ = false; }
+  // Whether it serves messages.
+  bool serves() const { return serving_.has_value(); }
   // Whether it waits or serves messages.
-  bool in_flight() const { return waits() || serving_.has_value(); }
+  bool in_flight() const { return waits() || serves(); }
   // What ended it for good: what the wait failed with, or
   // DeviceMessages::Serve. OK while it goes on.
   const absl::Status &ended() const { return ended_; }

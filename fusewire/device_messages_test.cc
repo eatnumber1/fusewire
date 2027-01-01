@@ -262,6 +262,43 @@ TEST_F(DeviceMessagesTest, AWaitCanBeCancelledAndSaysIfAMessageCameFirst) {
   EXPECT_TRUE(reader.woken());
 }
 
+// The threads of a CPU leave a message to each other when they make a call. No
+// proof tried, as below.
+TEST_F(DeviceMessagesTest, AMessageCanBeLeftToAnotherThread) {
+  DeviceReader reader(device_, messages_, 0);
+  reader.Continue(io_);
+  SendBatch(kForgetsOfMany);
+  io_.FinishWith(0, POLLIN);
+  reader.LeaveToOthers();
+  reader.Continue(io_);
+  EXPECT_FALSE(reader.serves());
+  EXPECT_TRUE(reader.waits());
+
+  // It reads though its wait goes on.
+  reader.ReadNext();
+  reader.Continue(io_);
+  EXPECT_TRUE(reader.serves());
+  // One more that is left to it does not end what it serves.
+  reader.ReadNext();
+  EXPECT_FALSE(reader.woken());
+  reader.Continue(io_);
+  RunAll();
+  reader.Continue(io_);
+  EXPECT_THAT(server_.forgets, SizeIs(kForgetsOfMany));
+  EXPECT_FALSE(reader.serves());
+  EXPECT_TRUE(reader.woken());
+
+  SendBatch(kForgetsOfMany);
+  reader.Continue(io_);
+  RunAll();
+  reader.Continue(io_);
+  EXPECT_THAT(server_.forgets, SizeIs(2 * kForgetsOfMany));
+  EXPECT_FALSE(reader.woken());
+  EXPECT_TRUE(reader.waits());
+  reader.CancelWait(io_);
+  io_.FinishWith(0, -ECANCELED);
+}
+
 // No proof tried: the proofs have no stand-ins for what this class is made of,
 // ringwork and Abseil. That OfSize gives the errno is proved
 // (bedrock/syscalls_proof/unforked_memory_proof_test.cc).
