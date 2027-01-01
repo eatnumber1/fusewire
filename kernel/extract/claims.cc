@@ -242,11 +242,16 @@ class AtEntry {
   const StandIns &stand_ins() const { return stand_ins_; }
 
   // `e` where the path is.
-  absl::StatusOr<std::string> TextOf(const Expr &e) const;
+  absl::StatusOr<std::string> TextOf(const Expr &e);
 
  private:
-  // What is written where, by SourceLocation::getRawEncoding.
-  using Names = absl::flat_hash_map<unsigned, std::string>;
+  // What stands for what is written from some token on, to the one at `last`.
+  struct Written {
+    std::string text;
+    unsigned last;
+  };
+  // By SourceLocation::getRawEncoding, as `last`.
+  using Names = absl::flat_hash_map<unsigned, Written>;
   // What a path may go past, and the `under_` of it.
   struct Step {
     const Stmt *absl_nonnull s;
@@ -254,6 +259,14 @@ class AtEntry {
   };
 
   absl::StatusOr<Names> NamesIn(const Expr &e) const;
+  // Adds to `names` what stands for the fields that `e` reads by a pointer
+  // after a call that may have changed them.
+  absl::Status AddReads(const Expr &e, Names &names);
+  // Where `at` is written, past the macros that it is an argument of.
+  SourceLocation WrittenAt(SourceLocation at) const;
+  // What is written from `begin` to before `end`, with `names`.
+  std::string Render(SourceLocation begin, SourceLocation end,
+                     const Names &names) const;
   absl::Status Pass(const Stmt &s);
   absl::StatusOr<std::vector<Step>> PassOne(const Stmt &s);
   absl::StatusOr<std::vector<Step>> PassIf(const Stmt &s);
@@ -316,20 +329,84 @@ absl::StatusOr<AtEntry::Names> AtEntry::NamesIn(const Expr &e) const {
     } else {
       ASSIGN_OR_RETURN(text, value->second);
     }
-    SourceLocation at = ref->getLocation();
-    while (sm_.isMacroArgExpansion(at)) {
-      at = sm_.getImmediateSpellingLoc(at);
-    }
+    SourceLocation at = WrittenAt(ref->getLocation());
     if (at.isMacroID()) {
       return FailedPreconditionErrorBuilder()
              << "a macro names `" << var->getNameAsString() << "`";
     }
-    names.emplace(at.getRawEncoding(), std::move(text));
+    names.emplace(at.getRawEncoding(), Written{.text = std::move(text),
+                                               .last = at.getRawEncoding()});
   }
   return names;
 }
 
-absl::StatusOr<std::string> AtEntry::TextOf(const Expr &e) const {
+SourceLocation AtEntry::WrittenAt(SourceLocation at) const {
+  while (sm_.isMacroArgExpansion(at)) {
+    at = sm_.getImmediateSpellingLoc(at);
+  }
+  return at;
+}
+
+absl::Status AtEntry::AddReads(const Expr &e, Names &names) {
+  if (!stand_ins_.IsAfterCall()) {
+    return absl::OkStatus();
+  }
+  for (const Stmt *s : PartsOf(e)) {
+    const auto *cast = llvm::dyn_cast<clang::CastExpr>(s);
+    const auto *read =
+        cast == nullptr || cast->getCastKind() != clang::CK_LValueToRValue
+            ? nullptr
+            : llvm::dyn_cast<clang::MemberExpr>(
+                  cast->getSubExpr()->IgnoreParens());
+    const clang::MemberExpr *by = read;
+    while (by != nullptr && !by->isArrow()) {
+      by = llvm::dyn_cast<clang::MemberExpr>(by->getBase()->IgnoreParens());
+    }
+    const VarDecl *var = by == nullptr ? nullptr : NamedVariable(by->getBase());
+    if (!values_.contains(var)) {
+      continue;
+    }
+    SourceLocation begin = WrittenAt(read->getBeginLoc());
+    if (begin.isMacroID()) {
+      return FailedPreconditionErrorBuilder()
+             << "a macro reads `" << read->getMemberDecl()->getNameAsString()
+             << "` after a call that may change it";
+    }
+    SourceLocation last = WrittenAt(read->getMemberLoc());
+    std::string text = stand_ins_.Read(
+        *read->getMemberDecl(), Render(begin, last.getLocWithOffset(1), names));
+    names.insert_or_assign(
+        begin.getRawEncoding(),
+        Written{.text = std::move(text), .last = last.getRawEncoding()});
+  }
+  return absl::OkStatus();
+}
+
+std::string AtEntry::Render(SourceLocation begin, SourceLocation end,
+                            const Names &names) const {
+  auto [file, offset] = sm_.getDecomposedLoc(begin);
+  clang::Lexer lexer(file, sm_.getBufferOrFake(file), sm_,
+                     context_.getLangOpts());
+  lexer.seek(offset, false);
+  std::string text;
+  clang::Token token = {};
+  for (lexer.LexFromRawLexer(token); token.getLocation() < end;
+       lexer.LexFromRawLexer(token)) {
+    bool is_spaced = token.hasLeadingSpace() || token.isAtStartOfLine();
+    std::string spelled =
+        clang::Lexer::getSpelling(token, sm_, context_.getLangOpts());
+    auto name = names.find(token.getLocation().getRawEncoding());
+    absl::StrAppend(&text, is_spaced ? " " : "",
+                    name == names.end() ? spelled : name->second.text);
+    while (name != names.end() &&
+           token.getLocation().getRawEncoding() != name->second.last) {
+      lexer.LexFromRawLexer(token);
+    }
+  }
+  return text;
+}
+
+absl::StatusOr<std::string> AtEntry::TextOf(const Expr &e) {
   Effects effects = EffectsOf(e, context_);
   // One of a statement expression in `e` is its own.
   bool is_changed = absl::c_any_of(
@@ -355,22 +432,8 @@ absl::StatusOr<std::string> AtEntry::TextOf(const Expr &e) const {
   }
   Names names;
   ASSIGN_OR_RETURN(names, NamesIn(e));
-  auto [file, begin] = sm_.getDecomposedLoc(range.getBegin());
-  clang::Lexer lexer(file, sm_.getBufferOrFake(file), sm_,
-                     context_.getLangOpts());
-  lexer.seek(begin, false);
-  std::string text;
-  clang::Token token = {};
-  for (lexer.LexFromRawLexer(token); token.getLocation() < range.getEnd();
-       lexer.LexFromRawLexer(token)) {
-    bool is_spaced = token.hasLeadingSpace() || token.isAtStartOfLine();
-    std::string spelled =
-        clang::Lexer::getSpelling(token, sm_, context_.getLangOpts());
-    auto name = names.find(token.getLocation().getRawEncoding());
-    absl::StrAppend(&text, is_spaced ? " " : "",
-                    name == names.end() ? spelled : name->second);
-  }
-  return text;
+  RETURN_IF_ERROR(AddReads(e, names));
+  return Render(range.getBegin(), range.getEnd(), names);
 }
 
 absl::Status AtEntry::Run(const Stmt &s) {

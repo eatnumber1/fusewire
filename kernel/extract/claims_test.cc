@@ -337,6 +337,82 @@ err:
               kCall, "-2; }); }")))));
 }
 
+// A call may change what a pointer leads to. So a field that is read after one
+// is a constant of the claims too, which the last call before it gives a name.
+TEST(ClaimsTest, AFieldThatIsReadAfterACallHasAStandIn) {
+  ASSERT_OK_AND_ASSIGN(Claims claims, AllClaimsIn(R"(
+struct flags { unsigned is_set : 1; _Bool is_new; struct { int deep; } in; };
+static int f(struct inode *dir, struct flags *flags, struct state *cs) {
+  struct fuse_entry_out out;
+  struct inode *inode;
+  int was = dir->mode;
+  int err = fuse_copy_one(cs, &out, sizeof(out));
+  if (err) return err;
+  if (dir->mode && out.size) return -5;
+  inode = fuse_ilookup(NULL, out.nodeid, NULL);
+  if (!inode) return -2;
+  if (IS_DIR(inode->mode) && out.mode && was + dir->mode) return -22;
+  if (flags->is_set && flags->is_new && (flags)->in.deep && !flags->is_set &&
+      out.mode)
+    return -7;
+  return raw();
+})"));
+  constexpr std::string_view kMine =
+      ", struct inode *my_dir, struct flags *my_flags, struct state *my_cs)";
+  constexpr std::string_view kFound =
+      "((struct inode *)((claims_is_found ? &claims_inode : 0)))";
+  std::vector<std::string> lines =
+      absl::StrSplit(claims.files["fs/fuse/dir.c"], '\n');
+  EXPECT_THAT(
+      lines,
+      AllOf(Contains("extern const int f_reads_mode;").Times(1),
+            Contains("extern const int f_reads_mode_2;").Times(1),
+            Contains("extern const int f_reads_mode_3;").Times(1),
+            Contains("extern const unsigned int f_reads_is_set;").Times(1),
+            // Not a bool: the byte of one may be another than 0 and 1.
+            Contains("extern const unsigned int f_reads_is_new;").Times(1),
+            Contains("extern const int f_reads_deep;").Times(1)));
+  EXPECT_THAT(
+      lines,
+      AllOf(Contains(AllOf(HasSubstr("return !(!(((int)(claims_copied))) && "
+                                     "(f_reads_mode && f_said.size)) || "),
+                           HasSubstr("got == -5"))),
+            Contains(
+                AllOf(HasSubstr(" && !(f_reads_mode && f_said.size) && "),
+                      HasSubstr("(IS_DIR(f_reads_mode_2) && f_said.mode && "
+                                "((int)(my_dir->mode)) + f_reads_mode_3)) || "),
+                      HasSubstr("got == -22"))),
+            Contains(AllOf(HasSubstr("(f_reads_is_set && f_reads_is_new && "
+                                     "f_reads_deep && !f_reads_is_set &&"),
+                           HasSubstr("got == -7")))));
+  // Each claim has what the calls before its condition give names to.
+  EXPECT_THAT(
+      lines, AllOf(Contains(AllOf(
+                       HasSubstr(absl::StrCat(" int got", kMine, " { return ")),
+                       StartsWith("bool f_1_then_gives("),
+                       EndsWith(" && my_dir->mode == f_reads_mode; }"))),
+                   Contains(AllOf(HasSubstr(absl::StrCat(" struct inode *got",
+                                                         kMine, " { return ")),
+                                  StartsWith("bool f_3_then_finds("),
+                                  EndsWith(absl::StrCat(
+                                      "(!claims_is_found || ", kFound,
+                                      "->mode == f_reads_mode_2) && "
+                                      "my_dir->mode == f_reads_mode_3; }")))),
+                   Contains(AllOf(StartsWith("bool f_2_then_gives("),
+                                  EndsWith("my_dir->mode == f_reads_mode; }"))),
+                   Contains(StartsWith("bool claims_finds(")).Times(1)));
+  EXPECT_THAT(claims.list,
+              AllOf(Contains(EndsWith(" | trusts fuse_copy_one f_1_then_gives"
+                                      " | requires f_1_then_apart"))
+                        .Times(2),
+                    Contains(EndsWith(" | trusts fuse_copy_one f_2_then_gives, "
+                                      "fuse_ilookup claims_finds"
+                                      " | requires f_2_then_apart")),
+                    Contains(EndsWith(" | trusts fuse_copy_one f_3_then_gives, "
+                                      "fuse_ilookup f_3_then_finds"
+                                      " | requires f_3_then_apart"))));
+}
+
 // A proof goes on behind the condition, to what stands for the calls there.
 TEST(ClaimsTest, WhatIsCalledBehindTheConditionHasAStandIn) {
   ASSERT_OK_AND_ASSIGN(Claims claims, AllClaimsIn(R"(
@@ -566,6 +642,10 @@ TEST(ClaimsTest, WhatTheEntryDoesNotSayIsRefused) {
       {.before = "int m; fuse_copy_one(0, &m, 4); fuse_copy_one(0, &m, 4);",
        .asks = "o->nodeid",
        .why = "copies once more"},
+      {.before = "\n#define MODE_BY(o) ((o)->mode)\n"
+                 "int m; fuse_copy_one(0, &m, 4);",
+       .asks = "MODE_BY(o)",
+       .why = "a macro reads `mode` after a call that may change it"},
       {.before = "fuse_ilookup(0, 1, 0); fuse_ilookup(0, 2, 0);",
        .asks = "o->nodeid",
        .why = "looks for one more"},

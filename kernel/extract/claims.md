@@ -36,19 +36,19 @@ no claim FILE:FUNC#N SIDE | WHY
 ## What a call brings
 
 The entry of a function does not say what the daemon wrote, or which inode there
-is. A claim has a variable of its own for it (`stand_ins.h`), and a proof rests
-on that the function that is called answers so. That is owed: until it is proven
-of that function, the claim is not whole. A line says what is owed, where there
-is something:
+is. A claim has a variable of its own for it (`stand_ins.h`). A line says what a
+proof takes for granted for that, where there is something. Some of it is owed:
+until that is proven too, the claim is not whole.
 
 - `trusts F P` is that P, a function of the file, holds of each call of F: of
-  its arguments and then `got`, what it returns. `trusts F` alone is that F is
-  called. P is a definition and no fact about F: it gives a name to what this
-  one call brought, by constants that nothing else says anything of. So P is not
-  owed. It is owed of F that it keeps no address that it is given, and that it
-  changes nothing that the row reads but what its arguments are for. Who writes
-  the proof has to know each F, and to have both proven of it: that list is not
-  here.
+  its arguments and then `got`, what it returns. Where P reads a field after the
+  call, the parameters of the claim follow, by their names (`my_fc`). `trusts F`
+  alone is that F is called. P is a definition and no fact about F: it gives a
+  name to what this one call brought, by constants that nothing else says
+  anything of. So P is not owed. It is owed of F that it keeps no address that
+  it is given, and that it changes nothing that the row reads but what its
+  arguments are for, or what P names. Who writes the proof has to know each F,
+  and to have both proven of it: that list is not here.
 - `requires P` is that P holds of the parameters: that they are apart from the
   variables of the claims, and that an inode that is found is at no address that
   an error or null has. That is owed of who calls FUNC, and of F.
@@ -61,6 +61,7 @@ does. `claims_inode` is not: the kernel writes to an inode that it has found.
 | `fuse_copy_one(cs, &v, sizeof(v))` | `v` is `FUNC_said`, and it returns `claims_copied`. Where that is 0, the bytes are those of `FUNC_said`. |
 | `fuse_ilookup(...)` | it returns `&claims_inode`, or null where `claims_is_found` is 0 |
 | `fuse_copy_finish`, `down_read`, `up_read` | nothing |
+| `fc->x`, read after one of the first two | `FUNC_reads_x`: what the field is when the last of them returns, as P says. A side has no claim where a macro reads it. What a function reads that the condition calls is as at the entry. |
 
 Calls behind the condition are named too, as a proof goes there. A second copy
 or lookup may bring something else than the first, as may one in a loop, or one
