@@ -16,9 +16,11 @@
 #include "absl/container/btree_set.h"
 #include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
+#include "absl/types/optional_ref.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/Decl.h"
 #include "clang/AST/Expr.h"
+#include "clang/AST/OperationKinds.h"
 #include "clang/AST/Stmt.h"
 #include "clang/Analysis/Analyses/Dominators.h"
 #include "clang/Analysis/CFG.h"
@@ -27,20 +29,52 @@
 
 namespace dcfs {
 
+// What a path does to refuse an answer but return.
+struct Mark {
+  enum class Kind : uint8_t {
+    kBadInode,
+    kConnectionFailed,
+    kConnectionAborted,
+    kGivesAnError,  // to a function that ends a request
+  };
+  Kind kind;
+  // The inode, as a row names it, or who is given which error.
+  std::string of = {};
+  // Which of its function's parameters the inode is, if one.
+  std::optional<unsigned> parameter = {};
+
+  auto operator<=>(const Mark &other) const = default;
+  // `the connection is aborted`, or that it `may be`.
+  std::string Text(bool may) const;
+};
+using Marks = absl::btree_set<Mark>;
+
 // What the paths from somewhere come to.
 struct Outcome {
   // The constants they return.
   absl::btree_set<int64_t> returns = {};
   // Whether one may return something else, or nothing.
   bool goes_on = false;
-  // What each of them does to refuse an answer but return: that the inode is
-  // bad, that the connection has an error or is aborted, or what a function
-  // that ends a request is given.
-  absl::btree_set<std::string> marks = {};
+  // What each of them does to refuse an answer but return, and what one may do
+  // that another does not.
+  Marks marks = {};
+  Marks may = {};
 
   bool operator==(const Outcome &other) const = default;
   // Whether each path returns an error, or refuses otherwise.
   bool Refuses() const;
+  // The same, or whether one may.
+  bool MayRefuse() const { return !may.empty() || Refuses(); }
+};
+
+// What a condition asks of a number: whether `op` holds of it and `than`, and
+// that it does, or not.
+struct Asked {
+  clang::BinaryOperatorKind op = clang::BO_NE;
+  int64_t than = 0;
+  bool holds = true;
+
+  bool Admits(int64_t value) const;
 };
 
 class AllPaths;
@@ -88,10 +122,10 @@ class Paths {
                            const clang::Expr *absl_nonnull asks,
                            bool past = false) const;
 
-  // What each path did to refuse an answer that its caller has too, of those
-  // that may return what is not 0 when it `holds`, or 0 when it does not; of
+  // What each path did, and what one may have done, to refuse an answer that
+  // its caller has too: of those that may return what `asked` admits, or of
   // all for none.
-  absl::btree_set<std::string> MarksWhere(std::optional<bool> holds) const;
+  Outcome MarksWhere(absl::optional_ref<const Asked> asked) const;
 
  private:
   // The constants that a value may be; empty where it may be anything.
@@ -100,14 +134,21 @@ class Paths {
   // each `?:` it took last, and what it did of Outcome::marks.
   struct State {
     absl::flat_hash_map<const clang::VarDecl *, Numbers> values = {};
+    // The call whose result a variable has.
+    absl::flat_hash_map<const clang::VarDecl *, const clang::CallExpr *>
+        results = {};
     absl::flat_hash_map<const clang::Stmt *, bool> taken = {};
-    absl::btree_set<std::string> marks = {};
+    Marks marks = {};
+    // What it may have done: by the last run of a call, which a condition on
+    // the result may still tell, and by anything before that, at null.
+    absl::flat_hash_map<const clang::CallExpr *, Marks> may = {};
 
     bool operator==(const State &other) const = default;
   };
   struct End {
     Numbers values = {};
-    absl::btree_set<std::string> marks = {};
+    Marks marks = {};
+    Marks may = {};
   };
   // What is known at the start of each block a run reaches, and its ends.
   struct Run {
@@ -128,11 +169,16 @@ class Paths {
   bool IsTracked(const clang::VarDecl *absl_nullable var) const {
     return var != nullptr && var->hasLocalStorage() && !changed_.contains(var);
   }
+  void NoteChange(const clang::Stmt *absl_nonnull s);
   void Store(const clang::VarDecl *absl_nullable var,
              const clang::Expr *absl_nonnull value, State &state) const;
   void Assign(const clang::BinaryOperator &assign, State &state) const;
   void Declare(const clang::DeclStmt &declared, State &state) const;
+  Mark BadInode(const clang::Expr *absl_nonnull inode) const;
+  Outcome MarksOf(const clang::CallExpr &call,
+                  absl::optional_ref<const Asked> asked) const;
   void Call(const clang::CallExpr &call, State &state) const;
+  static End EndAt(Numbers values, const State &state);
   void Ask(const clang::CFGBlock &block, bool holds, State &state) const;
   void Step(const clang::Stmt *absl_nonnull s, State &state,
             std::vector<End> &ends) const;
@@ -171,14 +217,15 @@ class Paths {
   absl::flat_hash_map<const clang::Stmt *, clang::CFGBlock *> blocks_;
   // The variables that something but an assignment may change.
   absl::flat_hash_set<const clang::VarDecl *> changed_;
+  // Those that an assignment does.
+  absl::flat_hash_set<const clang::VarDecl *> assigned_;
   Run whole_;
 };
 
 // The paths of each function of a kernel, made when they are asked for.
 class AllPaths {
  public:
-  AllPaths(const FuseProgram &program, const ErrorNames &errors)
-      : program_(program), errors_(errors) {}
+  AllPaths(const FuseProgram &program, const ErrorNames &errors);
   ~AllPaths() = default;
   // Each Paths has a reference to it.
   AllPaths(const AllPaths &) = delete;
@@ -188,15 +235,23 @@ class AllPaths {
 
   const Paths &Of(const FuseFunction &f);
 
-  // Paths::MarksWhere of `callee`; empty for a function outside fs/fuse, and
-  // for one that is not made yet, as it calls itself.
-  absl::btree_set<std::string> MarksWhere(
-      const clang::FunctionDecl *absl_nullable callee,
-      std::optional<bool> holds) const;
+  // Paths::MarksWhere of `callee`; empty for a function outside fs/fuse. One
+  // that is not made yet, as it leads to itself, may do all that it leads to.
+  Outcome MarksWhere(const clang::FunctionDecl *absl_nullable callee,
+                     absl::optional_ref<const Asked> asked) const;
+  // What a call by a pointer, `called`, may do: what the functions of its type
+  // lead to that fs/fuse has the address of, when those are few.
+  Marks MayByPointer(const clang::Expr &called) const;
 
  private:
+  Marks LedTo(const FuseFunction &f) const;
+
   const FuseProgram &program_;
   const ErrorNames &errors_;
+  // The functions that fs/fuse has the address of, by their type: a type of
+  // one unit is not that of another.
+  absl::flat_hash_map<std::string, absl::flat_hash_set<const FuseFunction *>>
+      pointed_;
   // Null for one that is waiting for those it calls.
   absl::flat_hash_map<const FuseFunction *, std::unique_ptr<Paths>> made_;
 };

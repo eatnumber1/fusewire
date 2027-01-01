@@ -54,8 +54,11 @@ std::string TextOf(const Outcome &outcome, const ErrorNames &errors) {
           : absl::StrCat("returns ",
                          absl::StrJoin(outcome.returns, " or ", add_number),
                          outcome.goes_on ? " or goes on" : "");
-  for (const std::string &mark : outcome.marks) {
-    absl::StrAppend(&text, ", and ", mark);
+  for (const Mark &mark : outcome.marks) {
+    absl::StrAppend(&text, ", and ", mark.Text(/*may=*/false));
+  }
+  for (const Mark &mark : outcome.may) {
+    absl::StrAppend(&text, ", and ", mark.Text(/*may=*/true));
   }
   return text;
 }
@@ -226,7 +229,7 @@ bool AsksForAnError(const Expr *absl_nonnull e, const FuseFunction &f,
 
 // Whether `outcome` is that there was no memory.
 bool LacksMemory(const Outcome &outcome) {
-  return !outcome.goes_on && outcome.marks.empty() &&
+  return !outcome.goes_on && outcome.marks.empty() && outcome.may.empty() &&
          outcome.returns == absl::btree_set<int64_t>{-ENOMEM};
 }
 
@@ -248,9 +251,9 @@ std::string SidesOf(const Stmt *absl_nonnull s, const Expr *absl_nonnull asks,
   std::optional<Outcome> otherwise = paths.After(*s, false);
   if (!then.has_value() || !otherwise.has_value() ||
       (AsksForAPointer(asks) &&
-       ((LacksMemory(*then) && !otherwise->Refuses()) ||
-        (LacksMemory(*otherwise) && !then->Refuses()))) ||
-      (refuses && !then->Refuses() && !otherwise->Refuses()) ||
+       ((LacksMemory(*then) && !otherwise->MayRefuse()) ||
+        (LacksMemory(*otherwise) && !then->MayRefuse()))) ||
+      (refuses && !then->MayRefuse() && !otherwise->MayRefuse()) ||
       !Differ(*then, *otherwise)) {
     return "";
   }
