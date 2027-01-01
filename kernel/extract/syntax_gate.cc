@@ -1142,11 +1142,11 @@ class GateRunner {
     }
     excuses_.insert({co.src_ptr, ExcuseRule::kPartAddress});
     excuses_.insert({co.base, ExcuseRule::kPartAddress});
-    for (auto up = parent.find(co.src_ptr);
-         config_.allow_container_of_tracked && up != parent.end() &&
-         llvm::isa<clang::ParenExpr, CastExpr>(up->second);
-         up = parent.find(up->second)) {
-      excuses_.insert({up->second, ExcuseRule::kTrackedToVoid});
+    for (const Stmt *up = parent.at(co.src_ptr);
+         config_.allow_container_of_tracked &&
+         llvm::isa<clang::ParenExpr, CastExpr>(up);
+         up = parent.at(up)) {
+      excuses_.insert({up, ExcuseRule::kTrackedToVoid});
     }
   }
 
@@ -1624,7 +1624,7 @@ class GateRunner {
     const FunctionDecl *callee = call == nullptr ? nullptr : CalleeOf(call);
     std::optional<SizedParameter> to =
         callee == nullptr ? std::nullopt : SizedOf(*callee);
-    return to.has_value() && call->getNumArgs() > std::max(to->at, to->size) &&
+    return to.has_value() &&
            call->getArg(to->at)->IgnoreParenCasts() == ref &&
            NamedVariable(call->getArg(to->size)) == size;
   }
@@ -1635,8 +1635,7 @@ class GateRunner {
     while (llvm::isa<clang::ParenExpr>(up)) {
       up = parent.at(up);
     }
-    const auto *read = llvm::dyn_cast<CastExpr>(up);
-    return read != nullptr && read->getCastKind() == clang::CK_LValueToRValue;
+    return llvm::isa<CastExpr>(up);  // a load, or to void
   }
 
   // Whether `f` only gives its parameter `at` on, each time to a parameter of
@@ -1698,9 +1697,7 @@ class GateRunner {
       return false;
     }
     std::optional<SizedParameter> sized = SizedOf(*callee);
-    if (!sized.has_value() ||
-        call->getNumArgs() <= std::max(sized->at, sized->size) ||
-        call->getArg(sized->at) != use.value) {
+    if (!sized.has_value() || call->getArg(sized->at) != use.value) {
       return false;
     }
     const ASTContext &ctx = callee->getASTContext();

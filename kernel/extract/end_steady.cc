@@ -61,8 +61,7 @@ bool IsLoadedOrStored(const clang::MemberExpr &member, const Uses &uses) {
     return cast->getCastKind() == clang::CK_LValueToRValue;
   }
   const auto *assign = llvm::dyn_cast<BinaryOperator>(user);
-  return assign != nullptr && assign->getOpcode() == clang::BO_Assign &&
-         assign->getLHS()->IgnoreParens() == &member;
+  return assign != nullptr && assign->getOpcode() == clang::BO_Assign;
 }
 
 // Whether `cast`, of a pointer to the struct, gives its bytes to nobody.

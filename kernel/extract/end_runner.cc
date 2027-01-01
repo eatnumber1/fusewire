@@ -76,35 +76,21 @@ EndValue Number(bool is_nonzero) {
 
 // Whether `value`, of a number or a pointer, is other than 0.
 std::optional<bool> TruthOf(const EndValue &value, const EndState &state) {
-  switch (value.kind) {
-    case Kind::kNull:
-    case Kind::kZero:
-      return false;
-    case Kind::kError:
-    case Kind::kNonZero:
-    case Kind::kTable:
-    case Kind::kFunction:
-    case Kind::kNegative:
-      return true;
-    case Kind::kObject:
-      if (state.heap[static_cast<size_t>(value.object)].maybe_null) {
-        return std::nullopt;
-      }
-      return true;
-    case Kind::kEnd:
-      // Of arguments that this path alone has, `end` was only set to a
-      // function.
-      if (const EndObject &args = state.heap[static_cast<size_t>(value.object)];
-          !args.end_set) {
-        return false;
-      }
-      return std::nullopt;
-    case Kind::kUnknown:
-    case Kind::kNatural:
-    case Kind::kTaken:
-    case Kind::kSum:
-      return std::nullopt;
+  if (value.Is(Kind::kNull) || value.Is(Kind::kZero)) {
+    return false;
   }
+  if (value.Is(Kind::kUnknown) || IsNatural(value)) {
+    return std::nullopt;
+  }
+  if (!value.HasObject()) {
+    return true;
+  }
+  const EndObject &object = state.heap[static_cast<size_t>(value.object)];
+  if (value.Is(Kind::kEnd)) {
+    // Of arguments that this path alone has, `end` was only set to a function.
+    return object.end_set ? std::nullopt : std::optional(false);
+  }
+  return object.maybe_null ? std::nullopt : std::optional(true);
 }
 
 EndValue FromTruth(std::optional<bool> truth) {
@@ -132,9 +118,9 @@ std::vector<const Stmt *> UsersIn(const Stmt *absl_nonnull s) {
   }
   std::vector<const Stmt *> users = {s};
   for (const clang::Decl *d : declared->decls()) {
-    const auto *variable = llvm::dyn_cast<VarDecl>(d);
-    if (variable != nullptr && variable->getInit() != nullptr) {
-      users.push_back(variable->getInit());
+    // A CFG has no other declaration.
+    if (const Expr *init = llvm::cast<VarDecl>(d)->getInit(); init != nullptr) {
+      users.push_back(init);
     }
   }
   return users;
@@ -293,10 +279,9 @@ bool IsFuseArgsPointer(QualType type) {
   return type->isPointerType() && IsRecord(type->getPointeeType(), "fuse_args");
 }
 
-// The name of the struct that `type` is, or points to; empty for none.
+// The name of the struct that `type` is, or points to.
 std::string RecordNameOf(QualType type) {
-  const clang::RecordDecl *record = RecordOf(type);
-  return record == nullptr ? "" : RecordKey(record);
+  return RecordKey(ABSL_DIE_IF_NULL(RecordOf(type)));
 }
 
 bool IsStruct(QualType type) {
@@ -534,9 +519,6 @@ class Walk {
   void LoseStruct(const EndValue &value, const EndState &state);
   void InitFields(const clang::InitListExpr &list, const EndValue &object,
                   EndState &state);
-  void InitField(const clang::FieldDecl *absl_nullable field,
-                 const Expr *absl_nonnull e, const EndValue &object,
-                 EndState &state);
 
   EndValue ValueOf(const Expr *absl_nonnull e, const EndState &state) const;
   // What `e`, no call, comes to; nothing where the path ends.
@@ -854,7 +836,10 @@ bool Walk::NarrowPlace(const EndPlace &place, bool taken,
   }
   const EndObject &object = state.At(place.base);
   auto it = object.fields.find(place.FieldName());
-  return it == object.fields.end() || NarrowValue(it->second, taken, state);
+  if (it != object.fields.end()) {
+    NarrowValue(it->second, taken, state);
+  }
+  return true;
 }
 
 bool Walk::NarrowVariable(const VarDecl *absl_nonnull variable, bool taken,
@@ -953,7 +938,6 @@ void Walk::NarrowLess(const BinaryOperator &b, bool taken,
   const VarDecl *than = LoadedLocal(taken ? b.getRHS() : b.getLHS());
   if (less == nullptr || than == nullptr ||
       !IsSizeType(less->getType(), context_) ||
-      !IsSizeType(than->getType(), context_) ||
       body_.addressed.contains(less)) {
     return;
   }
@@ -1105,10 +1089,7 @@ bool Walk::IsOfDeclaredStruct(const clang::InitListExpr &list) const {
 
 void Walk::Declare(const clang::DeclStmt &declared, EndState &state) {
   for (const clang::Decl *d : declared.decls()) {
-    const auto *variable = llvm::dyn_cast<VarDecl>(d);
-    if (variable == nullptr) {
-      continue;
-    }
+    const auto *variable = llvm::cast<VarDecl>(d);  // as in UsersIn
     const Expr *init = variable->getInit();
     if (IsStruct(variable->getType())) {
       DeclareStruct(*variable, state);
@@ -1180,21 +1161,14 @@ void Walk::InitFields(const clang::InitListExpr &list, const EndValue &object,
       const Expr *e = value->IgnoreParens();
       if (const auto *inner = llvm::dyn_cast<clang::InitListExpr>(e)) {
         work.push_back(inner);
-      } else {
-        InitField(FieldNamed(RecordOf(each->getType()), name), e, object,
-                  state);
+      } else if (!llvm::isa<clang::ImplicitValueInitExpr>(e)) {
+        const clang::FieldDecl *field = ABSL_DIE_IF_NULL(
+            FieldNamed(RecordOf(each->getType()), name));
+        StoreField(
+            e, {.kind = EndPlace::Kind::kField, .base = object, .field = field},
+            ValueOf(e, state), state);
       }
     }
-  }
-}
-
-void Walk::InitField(const clang::FieldDecl *absl_nullable field,
-                     const Expr *absl_nonnull e, const EndValue &object,
-                     EndState &state) {
-  if (field != nullptr && !llvm::isa<clang::ImplicitValueInitExpr>(e)) {
-    StoreField(
-        e, {.kind = EndPlace::Kind::kField, .base = object, .field = field},
-        ValueOf(e, state), state);
   }
 }
 
@@ -1480,10 +1454,9 @@ EndValue Walk::ComputeBlock(const clang::StmtExpr &e, EndState &state) {
     const Expr *last = LastOf(&e);
     return last == nullptr ? EndValue{} : ValueOf(last, state);
   }
-  const VarDecl *source = NamedVariable(container->base);
-  EndValue value = source != nullptr && state.variables.contains(source)
-                       ? state.variables[source]
-                       : ValueOf(container->src_ptr, state);
+  // The `__mptr` that it starts with.
+  EndValue value =
+      state.variables[ABSL_DIE_IF_NULL(NamedVariable(container->base))];
   if (!value.Is(Kind::kUnknown)) {
     return Named(Whole(value), e.getType(), state);
   }
@@ -1809,7 +1782,7 @@ bool Walk::MayWriteFlags(const EndObject &object, QualType type) const {
 void Walk::ForgetCast(const EndValue &value, QualType to, EndState &state) {
   QualType written = to->getPointeeType();
   if (!value.Is(Kind::kObject) || PartOf(value) != nullptr ||
-      written.isNull() || written.isConstQualified() ||
+      written.isConstQualified() ||
       written->isVoidType() || IsStruct(written)) {
     return;
   }
@@ -1978,7 +1951,7 @@ void Walk::KeepClean(const Stmt *absl_nonnull at, const EndValue &args,
                      std::string_view why, const std::string &field,
                      EndState &state) {
   EndObject &object = state.At(args);
-  if (object.end_set || object.flight >= Flight::kMaybe) {
+  if (object.end_set) {
     Refuse(at, absl::StrCat(why, " arguments with an end in ", field));
   }
   if (object.others) {
@@ -2280,7 +2253,7 @@ void Walk::CheckSent(const CallExpr &call, const EndRun &run,
   const FunctionDecl *callee = run.call.f->decl;
   bool tells_no_error = callee->getReturnType()->isVoidType() ||
                         outcome.result.Is(Kind::kZero);
-  for (unsigned i = 0; i < args.size() && i < callee->getNumParams(); ++i) {
+  for (unsigned i = 0; i < callee->getNumParams(); ++i) {
     if (!args[i].Is(Kind::kObject)) {
       continue;
     }
@@ -2402,7 +2375,7 @@ bool Walk::CallSplits(const CallExpr &call, const FunctionDecl &callee,
     return !args.empty();
   }
   std::optional<BitOp> op = BitOpOf(NameOf(&callee));
-  if (op.has_value() && args.size() > 1 && args[1].Is(Kind::kObject)) {
+  if (op.has_value() && args[1].Is(Kind::kObject)) {
     CallOfBit(call, *op, args[1], state, after);
     return true;
   }

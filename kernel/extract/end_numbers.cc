@@ -34,7 +34,7 @@ void Forget(absl::FunctionRef<bool(const EndValue &)> which, EndState &state) {
 }  // namespace
 
 bool IsSizeType(clang::QualType type, const clang::ASTContext &context) {
-  return type->isUnsignedIntegerType() && !type.isVolatileQualified() &&
+  return type->isUnsignedIntegerType() &&
          context.getTypeSize(type) == context.getTypeSize(context.VoidPtrTy);
 }
 
@@ -66,30 +66,23 @@ EndValue AsNumber(const EndValue &value, clang::QualType from,
   if (to_size == from_size) {
     return value;
   }
-  return value.Is(Kind::kUnknown) && from->isUnsignedIntegerType()
-             ? EndValue{.kind = Kind::kNatural}
-             : Plain(value);
+  return from->isUnsignedIntegerType() ? EndValue{.kind = Kind::kNatural}
+                                       : Plain(value);
 }
 
 std::optional<bool> Ordered(clang::BinaryOperatorKind op, const EndValue &left,
                             const EndValue &right) {
-  if (!right.Is(Kind::kZero)) {
+  bool is_less = left.Is(Kind::kNegative);
+  if (!right.Is(Kind::kZero) || (!is_less && !IsNatural(left)) ||
+      (op != clang::BO_LT && op != clang::BO_GE)) {
     return std::nullopt;
   }
-  bool is_less = left.Is(Kind::kNegative);
-  if (op == clang::BO_LT && (is_less || IsNatural(left))) {
-    return is_less;
-  }
-  if (op == clang::BO_GE && (is_less || IsNatural(left))) {
-    return !is_less;
-  }
-  return std::nullopt;
+  return is_less == (op == clang::BO_LT);
 }
 
 EndValue LoadCell(int object, const EndState &state) {
   const EndObject &cell = state.heap[static_cast<size_t>(object)];
-  auto value = cell.fields.find(kValueOfCell);
-  return cell.others || value == cell.fields.end() ? EndValue{} : value->second;
+  return cell.others ? EndValue{} : cell.fields.at(kValueOfCell);
 }
 
 void StoreCell(int object, const EndValue &value, EndState &state) {
