@@ -125,7 +125,8 @@ constexpr uint64_t kFile = 2;
 constexpr uint64_t kStuck = 3;
 constexpr uint64_t kKept = 4;
 constexpr uint64_t kStuckDirectory = 5;
-// One that asks for zero copy, and can be read and written.
+// One that asks for zero copy, and can be read and written. The kernel keeps
+// its attributes, so that a read asks for nothing else.
 constexpr uint64_t kPages = 6;
 constexpr std::string_view kFileName = "file";
 constexpr std::string_view kStuckName = "stuck";
@@ -160,7 +161,7 @@ mode_t TypeOf(uint64_t node) {
 }
 
 // Answers a stat of the files, and a poll of the first. The kernel may keep
-// nothing but of kKept.
+// nothing but of kKept and kPages.
 class TestFiles final : public RequestServer {
  public:
   co::Co<absl::StatusOr<size_t>> Serve(RingSlot &slot) override
@@ -264,6 +265,20 @@ class TestFiles final : public RequestServer {
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
     absl::MutexLock lock(mutex_);
     return std::exchange(reads_and_writes_, {});
+  }
+
+  // Has each read of kPages from then on wait.
+  void HoldReads() { holds_reads_ = true; }
+  void ReleaseReads() { reads_go_on_.Set(); }
+  // Waits until `count` reads and writes of it have come since
+  // TakeReadsAndWrites.
+  void WaitUntilReadsAndWrites(int count)
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    absl::MutexLock lock(mutex_);
+    auto enough = [&]() ABSL_SHARED_LOCKS_REQUIRED(mutex_) {
+      return reads_and_writes_.first + reads_and_writes_.second == count;
+    };
+    mutex_.Await(absl::Condition(&enough));
   }
 
   // Waits for that many calls of a kCallLookup, none of which returns. How many
@@ -394,6 +409,10 @@ class TestFiles final : public RequestServer {
     auto offset = static_cast<off_t>(read.offset);
     std::optional<co::syscalls::RegisteredBuffer> pages = slot.pages();
     CountReadOrWrite(pages.has_value());
+    if (holds_reads_) {
+      absl::Status waited = co_await reads_go_on_.Wait();
+      if (!waited.ok()) co_return waited;
+    }
     if (pages.has_value()) {
       co_return (co_await co::syscalls::pread(pages_file, *pages, offset));
     }
@@ -446,9 +465,10 @@ class TestFiles final : public RequestServer {
     fuse_entry_out entry = {};
     entry.nodeid = node;
     entry.entry_valid = node == kKept ? kKeptFor : 0;
-    entry.attr_valid = entry.entry_valid;
+    entry.attr_valid = KeptFor(node);
     entry.attr.ino = entry.nodeid;
     entry.attr.mode = TypeOf(node);
+    if (node == kPages) entry.attr.size = kPagesSize;
     CountLookup();
     bedrock::Store(slot.reply_payload(), entry);
     co_return sizeof(entry);
@@ -463,11 +483,14 @@ class TestFiles final : public RequestServer {
   }
   static fuse_attr_out AttributesOf(uint64_t node) {
     fuse_attr_out attr = {};
-    attr.attr_valid = node == kKept ? kKeptFor : 0;
+    attr.attr_valid = KeptFor(node);
     attr.attr.ino = node;
     attr.attr.mode = TypeOf(node);
     if (node == kPages) attr.attr.size = kPagesSize;
     return attr;
+  }
+  static uint64_t KeptFor(uint64_t node) {
+    return node == kKept || node == kPages ? kKeptFor : 0;
   }
   static bool IsStuck(uint64_t node) {
     return node == kStuck || node == kStuckDirectory;
@@ -593,6 +616,8 @@ class TestFiles final : public RequestServer {
   int calls_released_ ABSL_GUARDED_BY(mutex_) = 0;
   std::atomic<bool> holds_forgets_ = false;
   co::Event forgets_go_on_;
+  std::atomic<bool> holds_reads_ = false;
+  co::Event reads_go_on_;
   uint64_t lookups_ ABSL_GUARDED_BY(mutex_) = 0;
   bool forgot_own_node_ ABSL_GUARDED_BY(mutex_) = false;
   bool hold_root_ ABSL_GUARDED_BY(mutex_) = false;
@@ -775,6 +800,42 @@ class CopyProgram {
   std::optional<bedrock::Thread> thread_;
 };
 
+// A program that reads `size` bytes of `file` at `offset`, on a thread of its
+// own. `file` and `gate`, where it waits before, outlive it.
+class ReadProgram {
+ public:
+  ReadProgram(const bedrock::FileDescriptor &file, size_t size, Gate &gate,
+              off_t offset = 0)
+      : file_(file), gate_(gate), offset_(offset), read_(size, '\0') {}
+
+  absl::Status Start(const cpu_set_t &cpu) {
+    ASSIGN_OR_RETURN(
+        bedrock::Thread thread,
+        bedrock::Thread::Start({.name = "program", .affinity = cpu}, [this] {
+          gate_.Wait();
+          size_ =
+              bedrock::BackingPread(file_, read_.data(), read_.size(), offset_);
+        }));
+    thread_.emplace(std::move(thread));
+    return absl::OkStatus();
+  }
+  // Waits for its end, and gives what it read.
+  absl::StatusOr<std::string> Read() {
+    thread_.reset();
+    if (!size_.ok()) return size_.status();
+    return read_.substr(0, *size_);
+  }
+
+ private:
+  const bedrock::FileDescriptor &file_;
+  Gate &gate_;
+  const off_t offset_;
+  std::string read_;
+  absl::StatusOr<size_t> size_ = 0;
+  // Last: it uses the members above.
+  std::optional<bedrock::Thread> thread_;
+};
+
 // A program that polls `file`, which outlives it, until that can be read, on a
 // thread of its own.
 class PollProgram {
@@ -891,6 +952,26 @@ class RingConnectionTest : public ::testing::Test {
     return absl::StrCat(mountpoint_, "/", name);
   }
 
+  // Starts another connection, with zero copy where the kernel can, whose
+  // kPages has `data`.
+  void StartWithPages(OfferSeen &choose, const std::string &data) {
+    ASSERT_NO_FATAL_FAILURE(EndConnection());
+    files_.wants_zero_copy = true;
+    std::string path = ::testing::TempDir() + "/pages.XXXXXX";
+    ASSERT_OK_AND_ASSIGN(files_.pages_file, bedrock::syscalls::mkstemp(path));
+    ASSERT_THAT(
+        bedrock::BackingPwrite(files_.pages_file, data.data(), data.size(), 0),
+        IsOkAndHolds(data.size()));
+    // Not plan_, which has every CPU: the caller may be a thread that is bound
+    // to one, for a server with threads there alone.
+    ASSERT_OK_AND_ASSIGN(std::vector<RingThread> plan, Plan());
+    OwnFileOutcome file;
+    ASSERT_OK_AND_ASSIGN(
+        connection_,
+        Connection::Start(device_, mountpoint_, choose, plan, files_, *pool_));
+    ASSERT_TRUE(file.WaitUntilMade());
+  }
+
   // Starts the connection with the system call `number` refused to the calling
   // thread and to those that it starts from then on.
   void StartWithout(uint32_t number) {
@@ -995,12 +1076,25 @@ TEST_F(RingConnectionTest, ABurstOfRequestsThatWaitDoesNotHoldUpItsCpu) {
   }
 }
 
+// kPagesSize bytes.
+std::string PagesData() {
+  std::string data;
+  data.reserve(kPagesSize);
+  // chosen: a prime, so that no two pages are alike.
+  constexpr size_t kPeriod = 251;
+  while (data.size() < kPagesSize) {
+    data.push_back(static_cast<char>(data.size() % kPeriod));
+  }
+  return data;
+}
+
 // The calls of programs on one CPU.
 struct CallsCase {
   std::string_view name;
   // The CPU's place in the plan, or among the CPUs without the one thread.
   size_t place = 0;
   bool one_thread = false;
+  bool zero_copy = false;
 };
 class CallsTest : public RingConnectionTest,
                   public ::testing::WithParamInterface<CallsCase> {
@@ -1014,6 +1108,10 @@ class CallsTest : public RingConnectionTest,
 TEST_P(CallsTest, ThatNeverReturnHoldUpNobodyElse) {
   // Not SIG_DFL, which ends the process.
   ASSERT_THAT(bedrock::syscalls::sigaction(SIGUSR1, [](int) {}), IsOk());
+  if (GetParam().zero_copy) {
+    OfferSeen choose = {.max_write = kLargestRequest};
+    ASSERT_NO_FATAL_FAILURE(StartWithPages(choose, PagesData()));
+  }
   files_.WaitUntilWorkBegins();
   ASSERT_OK_AND_ASSIGN(std::vector<RingThread> here, RingThreadsHere());
   if (one_thread_) {
@@ -1057,10 +1155,116 @@ INSTANTIATE_TEST_SUITE_P(
         // that is woken.
         CallsCase{.name = "First"}, CallsCase{.name = "Second", .place = 1},
         // The thread serves the other requests while the pool makes the call.
-        CallsCase{.name = "OneThreadForAll", .one_thread = true}),
+        CallsCase{.name = "OneThreadForAll", .one_thread = true},
+        CallsCase{.name = "ZeroCopy", .place = 1, .zero_copy = true}),
     [](const ::testing::TestParamInfo<CallsCase> &row) {
       return std::string(row.param.name);
     });
+
+// Its pages are in the ring of the thread that the request came to, so that
+// thread serves it, and the pool makes the call. No proof tried: what becomes
+// of a page is the kernel's. formal/cpu_ring.tla has who serves it.
+TEST_F(RingConnectionTest, AReadIntoPagesIsServedByTheThreadThatItCameTo) {
+  ASSERT_GT(plan_.size(), 1);
+  OfferSeen choose = {.max_write = kLargestRequest};
+  std::string data = PagesData();
+  ASSERT_NO_FATAL_FAILURE(StartWithPages(choose, data));
+  ASSERT_OK_AND_ASSIGN(
+      bedrock::FileDescriptor file,
+      bedrock::BackingOpenat(bedrock::DirFd::kCwd, Path(kPagesName), O_RDONLY));
+  cpu_set_t cpu = OnlyCpu(plan_[1].cpu);
+  StatProgram calls(Path(kBlockThenCall));
+  ASSERT_THAT(calls.Start(signal_, cpu), IsOk());
+  files_.WaitUntilBlocked(1);
+  // The read comes before that thread makes its call.
+  Gate gate(1);
+  ReadProgram reads(file, data.size(), gate);
+  ASSERT_THAT(reads.Start(cpu), IsOk());
+  ASSERT_THAT(gate.Open(cpu), IsOk());
+  files_.Unblock();
+  EXPECT_EQ(files_.WaitForCalls(1), choose.HasPools() ? 0 : 1);
+  EXPECT_THAT(reads.Read(), IsOkAndHolds(Eq(data)));
+  files_.ReleaseCalls();
+  EXPECT_EQ(calls.Errno(), ENOENT);
+}
+
+// One thread has the first slots and is in a call, so another one has both
+// those and the new ones. No proof tried, as above.
+TEST_F(RingConnectionTest, ReadsIntoPagesInNewSlotsHavePlacesOfTheirOwn) {
+  ASSERT_GT(plan_.size(), 1);
+  OfferSeen choose = {.max_write = kLargestRequest};
+  std::string data = PagesData();
+  ASSERT_NO_FATAL_FAILURE(StartWithPages(choose, data));
+  ASSERT_OK_AND_ASSIGN(
+      bedrock::FileDescriptor file,
+      bedrock::BackingOpenat(bedrock::DirFd::kCwd, Path(kPagesName), O_RDONLY));
+  // One request for each read, of no more than what it wants.
+  ASSERT_THAT(bedrock::BackingPosixFadvise(file, 0, 0, POSIX_FADV_RANDOM),
+              IsOk());
+  cpu_set_t cpu = OnlyCpu(plan_[1].cpu);
+  StatProgram calls(Path(kCallLookup));
+  ASSERT_THAT(calls.Start(signal_, cpu), IsOk());
+  ASSERT_EQ(files_.WaitForCalls(1), 1);
+  files_.HoldReads();
+  // chosen: a few more than the slots that there are at first.
+  constexpr int kReads = static_cast<int>(kSlotsOfQueue) + 4;
+  constexpr size_t kPage = 4096;
+  static_assert(kReads * kPage <= kPagesSize);
+  Gate gate(kReads);
+  std::vector<std::unique_ptr<ReadProgram>> reads;
+  for (size_t i = 0; i < kReads; ++i) {
+    reads.push_back(std::make_unique<ReadProgram>(
+        file, kPage, gate, static_cast<off_t>(i * kPage)));
+    ASSERT_THAT(reads.back()->Start(cpu), IsOk());
+  }
+  ASSERT_THAT(gate.Open(cpu), IsOk());
+  files_.WaitUntilReadsAndWrites(kReads);
+  files_.ReleaseReads();
+  for (size_t i = 0; i < kReads; ++i) {
+    EXPECT_THAT(reads[i]->Read(),
+                IsOkAndHolds(Eq(data.substr(i * kPage, kPage))));
+  }
+  files_.ReleaseCalls();
+  EXPECT_EQ(calls.Errno(), ENOENT);
+}
+
+// Nor does it leave the reply to a thread that runs. No proof tried, as above.
+TEST_F(RingConnectionTest, AReadIntoPagesIsAnsweredByTheThreadThatServedIt) {
+  ASSERT_GT(plan_.size(), 1);
+  OfferSeen choose = {.max_write = kLargestRequest};
+  std::string data = PagesData();
+  ASSERT_NO_FATAL_FAILURE(StartWithPages(choose, data));
+  ASSERT_OK_AND_ASSIGN(
+      bedrock::FileDescriptor file,
+      bedrock::BackingOpenat(bedrock::DirFd::kCwd, Path(kPagesName), O_RDONLY));
+  cpu_set_t cpu = OnlyCpu(plan_[1].cpu);
+  // The slots of the calls are free again once a third thread is blocked. They
+  // are two, as one reply is left to that thread, and the next one sends both.
+  constexpr int kCalls = 2;
+  std::vector<std::unique_ptr<StatProgram>> calling;
+  for (int i = 1; i <= kCalls; ++i) {
+    calling.push_back(
+        std::make_unique<StatProgram>(Path(absl::StrCat(kCallLookup, i))));
+    ASSERT_THAT(calling.back()->Start(signal_, cpu), IsOk());
+    ASSERT_EQ(files_.WaitForCalls(i), i);
+  }
+  StatProgram blocks(Path(kBlockName));
+  ASSERT_THAT(blocks.Start(signal_, cpu), IsOk());
+  files_.WaitUntilBlocked(1);
+  files_.ReleaseCalls();
+  for (const std::unique_ptr<StatProgram> &each : calling) {
+    EXPECT_EQ(each->Errno(), ENOENT);
+  }
+  Gate gate(1);
+  ReadProgram reads(file, data.size(), gate);
+  ASSERT_THAT(reads.Start(cpu), IsOk());
+  ASSERT_THAT(gate.Open(cpu), IsOk());
+  // The reply to one that is copied may be left.
+  if (!choose.HasPools()) files_.Unblock();
+  EXPECT_THAT(reads.Read(), IsOkAndHolds(Eq(data)));
+  if (choose.HasPools()) files_.Unblock();
+  EXPECT_EQ(blocks.Errno(), ENOENT);
+}
 
 // The forget could not go on while its thread is in a call. No proof tried, as
 // above.
@@ -1374,6 +1578,28 @@ TEST_F(RingConnectionTest, ARequestIsServedHoweverManyWaitOnACpuWithoutThread) {
   StatWhileOthersWait(kStuckName, plan_[1].cpu);
 }
 
+// As above. That thread has the queue for itself. No proof tried: what becomes
+// of a page is the kernel's.
+TEST_F(RingConnectionTest, AReadIntoPagesIsServedOnACpuWithoutThread) {
+  ASSERT_GT(plan_.size(), 1);
+  OfferSeen choose = {.max_write = kLargestRequest};
+  std::string data = PagesData();
+  ASSERT_THAT(bedrock::Thread::Start(
+                  {.name = "start", .affinity = OnlyCpu(plan_[0].cpu)},
+                  [&] { StartWithPages(choose, data); }),
+              IsOk());
+  ASSERT_THAT(connection_, NotNull());
+  ASSERT_OK_AND_ASSIGN(
+      bedrock::FileDescriptor file,
+      bedrock::BackingOpenat(bedrock::DirFd::kCwd, Path(kPagesName), O_RDONLY));
+  cpu_set_t cpu = OnlyCpu(plan_[1].cpu);
+  Gate gate(1);
+  ReadProgram reads(file, data.size(), gate);
+  ASSERT_THAT(reads.Start(cpu), IsOk());
+  ASSERT_THAT(gate.Open(cpu), IsOk());
+  EXPECT_THAT(reads.Read(), IsOkAndHolds(Eq(data)));
+}
+
 // That it is cancelled at another end, and is no failure then, is in all the
 // other tests: TearDown.
 class FailingWorkTest : public RingConnectionTest,
@@ -1409,24 +1635,9 @@ class LargestWriteTest : public RingConnectionTest,
 // no stand-in for the ring.
 // NOLINTNEXTLINE(misc-override-with-different-visibility): gtest macro code
 TEST_P(LargestWriteTest, WithZeroCopyTheDataIsInPagesWhereTheKernelCan) {
-  ASSERT_NO_FATAL_FAILURE(EndConnection());
-  files_.wants_zero_copy = true;
-  std::string pages_path = ::testing::TempDir() + "/pages.XXXXXX";
-  ASSERT_OK_AND_ASSIGN(files_.pages_file,
-                       bedrock::syscalls::mkstemp(pages_path));
   OfferSeen choose = {.max_write = GetParam()};
-  OwnFileOutcome file;
-  ASSERT_OK_AND_ASSIGN(
-      connection_,
-      Connection::Start(device_, mountpoint_, choose, plan_, files_, *pool_));
-  ASSERT_TRUE(file.WaitUntilMade());
-  std::string data;
-  data.reserve(kPagesSize);
-  // chosen: a prime, so that no two pages are alike.
-  constexpr size_t kPeriod = 251;
-  while (data.size() < kPagesSize) {
-    data.push_back(static_cast<char>(data.size() % kPeriod));
-  }
+  std::string data = PagesData();
+  ASSERT_NO_FATAL_FAILURE(StartWithPages(choose, std::string(data.size(), 0)));
   CopyProgram program(Path(kPagesName), data);
   ASSERT_THAT(program.Start(), IsOk());
   EXPECT_THAT(program.Read(), IsOkAndHolds(Eq(data)));

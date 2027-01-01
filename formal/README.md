@@ -45,6 +45,7 @@ explains TLA+ in five minutes, has the rule that runs TLC.
 | `NoCopyAfterReturn` | The kernel copies no arguments of a request whose program has gone on: they were on its stack. This and the rest are `uring_end`'s |
 | `EndedOnce` | The kernel ends a request once, so it frees none that is in use |
 | `AbortEndsRequests` | After an abort each request ends, also when the server commits nothing more. It needs `ServerRuns`, below |
+| `PagesStay` | With zero copy, a request whose data is in pages is served and answered by the thread whose ring it came to, and is not given away. |
 
 ## What the models found
 
@@ -141,8 +142,10 @@ and `count no invalid entry` show both sides.
   a step of the server that a model has, changes the model in the same commit.
 - **Larger numbers** than those in the `.cfg` files: 2 threads, 3 requests and 4
   slots of one queue at most. The real first number of slots is 32, not 1 or 2.
-- The pool's steps of `ring_server` are those of a queue with one thread, as
-  with zero copy. With more threads, `cpu_ring` has the calls.
+- The pool's steps of `ring_server` are those of a queue with one thread. With
+  more threads, `cpu_ring` has the calls.
+- In `cpu_ring`, which place of a ring's table the pages of a slot have. It says
+  only which thread serves and answers a request that has pages.
 - In `cpu_ring`: two programs whose requests may both block, for which TLC did
   not finish. Up to 3 threads and 3 programs, not both at once. The messages of
   `/dev/fuse` and the end have 2 threads and 2 programs at most. An interrupt
@@ -155,7 +158,7 @@ and `count no invalid entry` show both sides.
 - The start: `ring_server` begins when the kernel has the first slots of each
   queue. Nor a ring that fails, whose slots are leaked.
 - **The limit on the slots of a queue for zero copy**, 4095 where a buffer has 1
-  MiB. A request more waits until another is answered (`Lane::HasRoom`), so
+  MiB. A request more waits until another is answered (`Lane::TakePlace`), so
   `EveryRequestAnswered` does not hold beyond it.
 - **A cancelled operation that goes on.** The models assume that what is
   cancelled finishes. A system call that a thread of the pool has begun, or a

@@ -186,6 +186,16 @@ binds itself again, if it can. Without that a `stat` from the CPU took 80 us
 instead of 10 once it was back (Linux 6.18.44, 4 CPUs). The queue of a CPU that
 was offline at the start keeps the thread that it got then.
 
+A server on many CPUs needs room for the rings and stacks of all those threads.
+Linux 6.14 to 7.2 counts 44 KiB for each ring against `RLIMIT_MEMLOCK`, without
+`CAP_IPC_LOCK` and for all processes of the user together
+(`io_uring/memmap.c:io_create_region`): 8 MiB are 186 rings, so 8 threads on
+each of 23 CPUs (measured). Linux before 6.14 counts none, and 7.3 none again
+(b59cabf9b4ac), nor does an older one that has that fix. Each thread also has a
+stack of 8 MiB of address space, which `RLIMIT_DATA` counts. If the first thread
+of a CPU gets no ring, the start fails and names the limit. If a later one gets
+none, the CPU has fewer threads, and the log says why.
+
 A `RingSlot` is memory for one request at a time, and its reply is written over
 the request. The reply and the wait for the next request are one command. Each
 request has a coroutine of its own, the file system's.
@@ -838,9 +848,15 @@ may block. With two such programs it did not finish. It also has the messages of
 `/dev/fuse`, interrupts and the end, in smaller cases
 ([formal/README.md](formal/README.md#what-is-not-modelled)).
 
-**What is missing.** With zero copy the threads of a queue have to share its
-pool of buffers, and each registers it with its own ring. Until then a queue
-with zero copy has one thread, whose calls go to the shared pool.
+**With zero copy** the threads of a queue share its pool of buffers, which the
+kernel knows by its address. But the pages of a request are in the table of the
+ring that it came to, and the kernel takes them out of the table of the ring
+that the reply comes from (`fs/fuse/dev_uring.c:zero_copy_unregister`, Linux
+v7.3). So the thread that such a request comes to serves it and answers it, and
+neither goes on the list. A thread that finds one as it fills its slots makes no
+call itself: the pool makes it. Each slot has the same place in the tables of
+all the threads' rings, for it may come to any of them. A table takes 8 bytes
+for each place, which is 32 KiB for each thread with buffers of 1 MiB.
 
 **Not chosen.**
 

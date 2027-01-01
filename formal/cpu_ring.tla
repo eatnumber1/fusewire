@@ -18,6 +18,11 @@
 (* thread that waits polls for them, and the kernel wakes one.  A thread     *)
 (* that is about to call withdraws its poll.  If it was woken already it     *)
 (* leaves the reading on the list, as it does a request.                     *)
+(*                                                                           *)
+(* With zero copy the kernel puts the pages of a request into the table of   *)
+(* the ring that it comes to, and takes them out of the table of the ring    *)
+(* that the reply comes from (fs/fuse/dev_uring.c:zero_copy_unregister,      *)
+(* Linux v7.3).  So the thread that it comes to serves it and answers it.    *)
 EXTENDS Integers, Sequences, FiniteSets
 
 CONSTANTS Threads, Slots, Programs,
@@ -25,6 +30,7 @@ CONSTANTS Threads, Slots, Programs,
           Blockers,    \* The programs whose requests may block.
           Waiters,     \* Those whose requests wait until a signal, as for a
                        \* lock that nobody gives up.
+          Zero,        \* Those whose requests have their data in pages.
           Device,      \* Whether messages come on /dev/fuse.
           MayEnd,      \* Whether the connection may end.
           Late,        \* Whether all but one thread may come late, or never.
@@ -68,6 +74,9 @@ In(t, st) == {s \in Own(t) : slot[s].st = st}
 Held == In(Cpu, "held")
 Given == In(Cpu, "arrived") \cup In(Cpu, "answered")
 Started(t) == In(t, "pooled") \cup In(t, "done") \cup In(t, "waiting")
+Pages(set) == {s \in set : slot[s].item \in Zero}
+\* What a thread may give to the others of these of its slots.
+Shared(set) == IF Mistake = "give pages away" THEN set ELSE set \ Pages(set)
 Forget == "forget"
 RECURSIVE SeqOf(_)
 SeqOf(set) == IF set = {} THEN <<>>
@@ -200,7 +209,7 @@ Again(t) ==
 \* interrupt, also those that have not started, and tells the thread of one that
 \* has. What waited and is interrupted, or meets the end, ends.
 Mark(t) ==
-  /\ pc[t] = "mark"
+  /\ pc[t] \in {"mark", "turn"}
   /\ known' = (known \/ (ended /\ (poll[t] = "fired" \/ unread)))
   /\ LET reads == poll[t] \in {"fired", "taken"} \/ unread
          hit == {s \in Slots : /\ reads /\ slot[s].item \in dev \cap Programs
@@ -226,11 +235,25 @@ Mark(t) ==
   /\ UNCHANGED <<free, queue, sent, open, todo, cur, fills, tries, list, ended,
                  passed>>
 
+\* It starts what has its data in pages first, and gives none of it.
+ClaimPages(t) ==
+  /\ pc[t] = "run"
+  /\ LET own == In(t, "arrived") \ Shared(In(t, "arrived"))
+         s == CHOOSE x \in own : TRUE
+         rest == SelectSeq(todo[t], LAMBDA x : x # s)
+     IN /\ own # {}
+        /\ slot' = Put({s}, "serving", t)
+        /\ cur' = [cur EXCEPT ![t] = s]
+        /\ todo' = [todo EXCEPT ![t] = rest]
+  /\ pc' = [pc EXCEPT ![t] = "serve"]
+  /\ UNCHANGED <<free, queue, sent, state, open, mail, fills, tries, list>>
+
 \* Under the lock. What this thread has goes on the list; it claims one request.
 Claim(t) ==
   /\ pc[t] = "run"
+  /\ In(t, "arrived") = Shared(In(t, "arrived"))
   /\ LET all == list \o todo[t]
-         mine == In(t, "arrived") \cup In(t, "answered")
+         mine == Shared(In(t, "arrived") \cup In(t, "answered"))
      IN /\ all # <<>>
         /\ slot' = [s \in Slots |->
              IF s = Head(all) THEN [slot[s] EXCEPT !.at = t, !.st = "serving"]
@@ -260,11 +283,11 @@ Blocking(t) ==
                  tries, list>>
 
 \* The shared pool makes the call. It has a thread for each. After Again the
-\* turn has yet to begin.
+\* turn has yet to begin, and does before the thread runs its ring again.
 Pool(t) ==
   /\ slot' = Put({cur[t]}, "pooled", t)
   /\ cur' = [cur EXCEPT ![t] = Nil]
-  /\ pc' = [pc EXCEPT ![t] = IF state'[t] = "runs" THEN "run" ELSE "mark"]
+  /\ pc' = [pc EXCEPT ![t] = IF state'[t] = "runs" THEN "run" ELSE "turn"]
 
 \* Under the lock. It says that it calls only once its slots are filled: until
 \* then others may count on them (NeedsSlot).
@@ -291,6 +314,7 @@ Fill(t) ==
         /\ tries' = [tries EXCEPT ![t] = @ + 1]
         /\ UNCHANGED <<pc, todo>>
      \/ /\ In(t, "ready") = {}
+        /\ In(t, "answered") = Shared(In(t, "answered"))
         /\ In(t, "empty") = {} \/ tries[t] = MostTries
         /\ poll[t] # "armed" \/ Mistake = "poll during a call"
         /\ pc' = [pc EXCEPT ![t] = "give"]
@@ -298,6 +322,36 @@ Fill(t) ==
         /\ fills' = [fills EXCEPT ![t] = 0]
         /\ UNCHANGED <<slot, free, queue, todo, tries>>
   /\ UNCHANGED <<sent, state, open, mail, cur, list, beside, passed>>
+
+\* The reply that the thread sends: the slot gets what waits, or is empty.
+Sends(t, s) ==
+  /\ sent' = sent \ {slot[s].item}
+  /\ IF ended
+     THEN /\ slot' = [slot EXCEPT ![s].st = "gone", ![s].at = Nil,
+                                  ![s].item = Nil]
+          /\ UNCHANGED <<free, queue>>
+     ELSE IF queue # <<>>
+     THEN /\ slot' = [slot EXCEPT ![s].st = "ready", ![s].item = Head(queue)]
+          /\ queue' = Tail(queue) /\ UNCHANGED free
+     ELSE /\ slot' = [slot EXCEPT ![s].st = "empty", ![s].item = Nil]
+          /\ free' = <<s>> \o free /\ UNCHANGED queue
+Answers(now) ==
+  LET names == {slot[s].item : s \in now}
+  IN /\ cut' = cut \ now
+     /\ dev' = IF Mistake = "keep the interrupt of an answered request"
+               THEN dev
+               ELSE (dev \ names)
+                 \cup (IF dev \cap names # {} THEN {Forget} ELSE {})
+
+\* It can leave no reply to a request with pages to another thread, so it sends
+\* those as it fills its slots.
+SendPages(t) ==
+  /\ pc[t] = "fill"
+  /\ LET own == In(t, "answered") \ Shared(In(t, "answered"))
+         s == CHOOSE x \in own : TRUE
+     IN own # {} /\ Sends(t, s) /\ Answers({s})
+  /\ UNCHANGED <<pc, state, open, mail, todo, cur, fills, tries, list, poll,
+                 unread, ended, known, passed>>
 
 \* Meanwhile it cancels its poll. The kernel may say "cancelled" of one that a
 \* message has fired already (io_uring/poll.c:io_poll_check_events, Linux
@@ -325,7 +379,8 @@ WakeOne(t) ==
 \* Under the lock.
 Give(t) ==
   /\ pc[t] = "give"
-  /\ LET mine == In(t, "arrived") \cup In(t, "answered")
+  /\ LET all == In(t, "arrived") \cup In(t, "answered")
+         mine == Shared(all)
          others == \E o \in Threads \ {t} : state[o] # "calls" /\ open[o] > 0
          \* Another thread may count on this one to look at the list.
          woken == poll[t] = "fired" /\ Mistake # "keep a message to itself"
@@ -334,7 +389,12 @@ Give(t) ==
          left == \/ Given # {} /\ Mistake # "forget what is on the list"
                  \/ reading /\ Mistake = "take a message for a slot"
      IN
-     /\ IF \/ /\ In(t, "empty") # {} \/ In(t, "ready") # {}
+     /\ IF all # mine /\ Mistake # "call with a request in pages"
+        THEN \* It has to serve what has pages, and does not ask the others.
+             /\ UNCHANGED state /\ Pool(t)
+             /\ UNCHANGED <<open, mail, todo, list>>
+        ELSE IF
+           \/ /\ In(t, "empty") # {} \/ In(t, "ready") # {}
               /\ Mistake # "do not fill"
            \/ NoneFree(t)
         THEN /\ state' = [state EXCEPT ![t] = "runs"] /\ Pool(t)
@@ -354,8 +414,9 @@ Give(t) ==
                      IF s \in mine THEN [slot[s] EXCEPT !.at = Cpu]
                      ELSE IF s \in lent THEN [slot[s] EXCEPT !.st = "answered"]
                      ELSE slot[s]]
-                /\ list' = list \o todo[t]
-                /\ todo' = [todo EXCEPT ![t] = <<>>]
+                /\ list' = list \o SelectSeq(todo[t], LAMBDA x : x \in mine)
+                /\ todo' = [todo EXCEPT ![t] =
+                              SelectSeq(@, LAMBDA x : x \notin mine)]
                 /\ open' = [open EXCEPT ![t] = Cardinality(Own(t) \ mine)]
                 /\ pc' = [pc EXCEPT ![t] = "call"]
                 /\ WakeOne(t)
@@ -397,7 +458,7 @@ End(t) ==
   /\ pc[t] = "run" /\ todo[t] = <<>>
   /\ list = <<>> \/ Mistake = "wait without a look at the list"
   /\ ~unread \/ Mistake # "read on before the replies"
-  /\ LET replies == In(t, "answered") \cup In(Cpu, "answered")
+  /\ LET replies == Shared(In(t, "answered")) \cup In(Cpu, "answered")
          left == /\ replies # {}
                  /\ \/ \E o \in Threads \ {t} : state[o] = "runs"
                     \/ Mistake = "leave replies to nobody"
@@ -461,13 +522,8 @@ Commit(t) ==
                   /\ UNCHANGED <<free, queue, sent, pc>>
      ELSE IF In(t, "answered") # {}
      THEN LET s == CHOOSE x \in In(t, "answered") : TRUE
-          IN /\ sent' = sent \ {slot[s].item}
-             /\ UNCHANGED <<open, pc>>
-             /\ IF ended
-                THEN /\ slot' = [slot EXCEPT ![s].st = "gone", ![s].at = Nil,
-                                             ![s].item = Nil]
-                     /\ UNCHANGED <<free, queue>>
-                ELSE IF queue # <<>>
+          IN /\ UNCHANGED <<open, pc>>
+             /\ IF ~ended /\ queue # <<>>
                 THEN \* What waited for a slot has the thread answer a no-op
                      \* (Release), for one more. Only the size of the batches
                      \* rests on that, so it may not happen.
@@ -476,10 +532,9 @@ Commit(t) ==
                           IN slot' = [Put(more, "answered", t) EXCEPT
                                         ![s].st = "ready",
                                         ![s].item = Head(queue)]
+                     /\ sent' = sent \ {slot[s].item}
                      /\ queue' = Tail(queue) /\ UNCHANGED free
-                ELSE /\ slot' = [slot EXCEPT ![s].st = "empty",
-                                             ![s].item = Nil]
-                     /\ free' = <<s>> \o free /\ UNCHANGED queue
+                ELSE Sends(t, s)
      ELSE /\ pc' = [pc EXCEPT ![t] = "wait"]
           /\ UNCHANGED <<slot, free, queue, sent, open>>
   \* An interrupt of a request that is answered does nothing any more. The poll
@@ -487,14 +542,8 @@ Commit(t) ==
   \* As it sends replies it looks at its ring, for what waited for a slot. The
   \* look may take there what says that the poll has fired. The thread has to
   \* wake itself then, which is as if the poll had fired later.
-  /\ LET now == {s \in Slots : /\ slot[s].st = "answered"
-                                /\ slot'[s].st # "answered"}
-         names == {slot[s].item : s \in now}
-     IN /\ cut' = cut \ now
-        /\ dev' = IF Mistake = "keep the interrupt of an answered request"
-                  THEN dev
-                  ELSE (dev \ names)
-                    \cup (IF dev \cap names # {} THEN {Forget} ELSE {})
+  /\ Answers({s \in Slots : /\ slot[s].st = "answered"
+                            /\ slot'[s].st # "answered"})
   /\ poll' = [poll EXCEPT ![t] =
        IF pc'[t] = "wait" /\ @ = "off" /\ Polls /\ ~known
           \* With this one it arms it only as a turn begins, and a call of the
@@ -508,11 +557,11 @@ Commit(t) ==
                  known, passed>>
 
 Step(t) ==
-  \/ /\ \/ Wake(t) \/ Claim(t) \/ Quick(t) \/ Blocking(t)
+  \/ /\ \/ Wake(t) \/ ClaimPages(t) \/ Claim(t) \/ Quick(t) \/ Blocking(t)
         \/ Begin(t) \/ Back(t) \/ Stop(t)
      /\ UNCHANGED <<beside, passed>>
-  \/ Mark(t) \/ End(t) \/ ReadOn(t) \/ Fill(t) \/ Withdraw(t) \/ Give(t)
-  \/ Commit(t)
+  \/ Mark(t) \/ End(t) \/ ReadOn(t) \/ Fill(t) \/ SendPages(t) \/ Withdraw(t)
+  \/ Give(t) \/ Commit(t)
 Next == \/ /\ \/ \E p \in Programs : Send(p)
               \/ \E t \in Threads : Return(t)
               \/ \E s \in Slots : PoolReturn(s)
@@ -556,6 +605,10 @@ ListsAgree ==
 StartedStays == [][\A s \in Slots :
     slot[s].st \in {"serving", "pooled", "done", "waiting"}
       => slot'[s].at = slot[s].at]_vars
+
+\* A request with pages is served and answered by the thread that it came to.
+PagesStay == [][\A s \in Pages(Slots) :
+    slot'[s].item = slot[s].item => slot'[s].at = slot[s].at]_vars
 
 \* No request waits without end but one whose own call does.
 InCall(p) == \E s \in Slots : slot[s].item = p
