@@ -1324,6 +1324,8 @@ cc_test(
     srcs = ["no_resend_test.cc"],
     args = ["$(rootpaths %s)" % sources for sources in _SOURCES],
     data = _SOURCES,
+    # The claims that rest on it.
+    visibility = ["//kernel/claims:__pkg__"],
     deps = [
         "@absl//absl/base:no_destructor",
         "@absl//absl/base:nullability",

@@ -1,7 +1,16 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-# Proofs about the kernel's own code (claims.bzl), for any input.
+# Proofs about the kernel's own fs/fuse, for any input: what the rows of
+# //kernel/extract:table.txt say of fuse_copy_out_args.
+#
+# The claims are a file of the kernel's (fuse_copy_out_args.c, GPL-2.0-only).
+# Only these proofs read it, and its text is in no program.
+load("@bedrock//bedrock/equivalence:equivalence.bzl", "property_canary_test", "property_test")
+load("@bedrock//bedrock/proof:rests_on.bzl", "rests_on", "stand_in")
+load("@bedrock//tools:run_program.bzl", "run_program")
 load("@bedrock//tools:style_checks.bzl", "style_findings_here")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
+load("//kernel/rows:rows.bzl", "RELEASES")
+load(":claims.bzl", "claimed_source", "row_spec")
 
 package(default_testonly = True)
 
@@ -84,6 +93,167 @@ cc_test(
         "@bedrock//bedrock/testonly:files",
         "@googletest//:gtest",
         "@googletest//:gtest_main",
+    ],
+)
+
+[
+    claimed_source(
+        name = "fuse_copy_out_args_" + release,
+        bundle = "//kernel/rows:tree_%s.bundle" % release,
+        claims = "fuse_copy_out_args.c",
+        source = "fs/fuse/dev.c",
+    )
+    for release in RELEASES
+]
+
+# What holds when fuse_len_args begins a turn of its loop.
+_AT_EACH_TURN = [
+    "requires {claim} args_are_there",
+    "holds fuse_len_args {claim}_so_far for.cond",
+]
+
+_REFUSES = _AT_EACH_TURN + ["never fuse_copy_args"]
+
+_GOES_ON = _AT_EACH_TURN + [
+    "trusted fuse_copy_args gives_copied",
+    "requires fuse_copy_args takes_all",
+]
+
+CLAIMS = {
+    "goes_on_short_of_one": _GOES_ON,
+    "goes_on_short_of_two": _GOES_ON,
+    "goes_on_whole": _GOES_ON,
+    "too_short": _REFUSES,
+    "wrong_length": _REFUSES,
+}
+
+_IS_CALLED = "fuse_copy_args is not called as the specification says"
+
+_DIFFERS = "the results differ"
+
+# A wrong claim, and what the solver then has a case of.
+WRONG = {
+    "goes_on_but_too_short": (_GOES_ON, _DIFFERS),
+    "too_short_but_equal": (_REFUSES, _IS_CALLED),
+    "wrong_length_but_eio": (_REFUSES, _DIFFERS),
+    "wrong_length_but_equal": (_REFUSES, _IS_CALLED),
+}
+
+[
+    row_spec(
+        name = claim + "_spec",
+        claim = claim,
+        lines = lines,
+    )
+    for claim, lines in CLAIMS.items() + [
+        (claim, lines)
+        for claim, (lines, _) in WRONG.items()
+    ]
+]
+
+# What the claims rest on that are of a daemon without a RESEND.
+WITHOUT_RESEND = [
+    "goes_on_short_of_one",
+    "goes_on_short_of_two",
+    "goes_on_whole",
+    "too_short",
+    "wrong_length",
+]
+
+[
+    rests_on(
+        name = claim + "_rests_on",
+        stand_ins = [stand_in(
+            library = ":%s_spec" % claim,
+            proved_by = "//fusewire:no_resend_test",
+        )],
+        stubs = [],
+    )
+    for claim in WITHOUT_RESEND
+]
+
+# The releases that the proofs are of: the first of each that differ in where a
+# field is that the proofs read. Each other one has the program of one of these,
+# to the letter (same_program_test).
+PROVEN = [
+    "6.18",
+    "6.18.51",
+    "7.2",
+    "7.4",
+]
+
+[
+    property_test(
+        name = "%s_%s_test" % (claim, release),
+        claim = claim,
+        program = ":fuse_copy_out_args_%s.ll" % release,
+        spec = ":%s_spec.txt" % claim,
+        todo = claim + "_todo.txt",
+    )
+    for release in PROVEN
+    for claim in CLAIMS
+]
+
+[
+    property_canary_test(
+        name = "%s_canary_test" % claim,
+        check = check,
+        claim = claim,
+        program = ":fuse_copy_out_args_%s.ll" % PROVEN[0],
+        spec = ":%s_spec.txt" % claim,
+    )
+    for claim, (_, check) in WRONG.items()
+]
+
+# What the proofs come to in each release.
+[
+    run_program(
+        name = "program_" + release,
+        srcs = [
+            "every_claim.txt",
+            ":fuse_copy_out_args_%s.ll" % release,
+        ],
+        outs = [
+            "program_%s.ll" % release,
+            "program_%s.txt" % release,
+        ],
+        arguments = [
+            "$(execpath :fuse_copy_out_args_%s.ll)" % release,
+            "$(execpath every_claim.txt)",
+            "$(execpath :program_%s.ll)" % release,
+            "$(execpath :program_%s.txt)" % release,
+        ],
+        program = "@bedrock//bedrock/equivalence:cut_main",
+    )
+    for release in RELEASES
+]
+
+cc_test(
+    name = "same_program_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["same_program_test.cc"],
+    args = [
+        "'--PROGRAMS=%s'" % " ".join([
+            "$(rootpath :program_%s.ll)" % release
+            for release in RELEASES
+        ]),
+        "'--PROVEN=%s'" % " ".join([
+            "$(rootpath :program_%s.ll)" % release
+            for release in PROVEN
+        ]),
+    ],
+    data = [":program_%s.ll" % release for release in RELEASES],
+    deps = [
+        "//fusewire/testonly:test_arguments",
+        "//fusewire/testonly:test_arguments_main",
+        "@absl//absl/container:btree",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest",
     ],
 )
 
