@@ -5,6 +5,7 @@
 
 #include <sched.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <span>
 #include <string_view>
@@ -14,11 +15,14 @@
 
 namespace fusewire {
 
-// One thread, and the queues it serves.
+// One thread, or several that serve the same queue, and the queues.
 struct RingThread {
   // The CPU it stays on.
   int cpu = 0;
   std::vector<uint16_t> queues;
+  // How many threads there are, at most CpuShare::kMostThreads. More than one
+  // only for the one queue of `cpu`.
+  size_t threads = 1;
 
   friend bool operator==(const RingThread &, const RingThread &) = default;
 };
