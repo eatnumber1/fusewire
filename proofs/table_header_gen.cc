@@ -11,6 +11,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "absl/algorithm/container.h"
@@ -27,6 +28,7 @@
 #include "kernel/extract/releases.h"
 #include "proofs/dirent_names_text.h"
 #include "proofs/enosys_text.h"
+#include "proofs/fact_gaps.h"
 #include "proofs/init_answer_text.h"
 #include "proofs/interrupts_text.h"
 #include "proofs/kernels.h"
@@ -60,8 +62,10 @@ absl::StatusOr<std::string> ShapesHeader(
 absl::StatusOr<std::string> HeaderOf(std::string_view kind,
                                      std::string_view table,
                                      std::string_view architectures) {
-  ASSIGN_OR_RETURN(std::vector<dcfs::ReleaseTable> tables,
+  ASSIGN_OR_RETURN(std::vector<dcfs::ReleaseTable> kernels,
                    dcfs::KernelsOf(table, architectures));
+  ASSIGN_OR_RETURN(std::vector<dcfs::ReleaseTable> tables,
+                   dcfs::TablesOfFact(kind, std::move(kernels)));
   if (kind == "shapes") return ShapesHeader(tables);
   if (kind == "names") return dcfs::DirentNamesHeader(tables);
   if (kind == "enosys") return dcfs::AfterEnosysHeader(tables);
