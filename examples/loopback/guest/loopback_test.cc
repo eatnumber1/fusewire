@@ -1050,7 +1050,7 @@ TEST_F(LoopbackTest, ACloseGivesTheSourcesError) {
   EXPECT_EQ(bedrock::StatusToErrno(file.Close()), EDQUOT);
 }
 
-// FLUSH comes for each close(2), also while a dup still has the file
+// FLUSH comes at a close(2) also while a dup still has the file
 // (fs/open.c:filp_flush, Linux v6.18). Closing the source's own descriptor
 // there would make the later read fail.
 // No proof tried: it is about what the kernel asks at each close.
