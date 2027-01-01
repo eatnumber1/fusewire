@@ -12,7 +12,7 @@ load("@bedrock//tools:run_program.bzl", "run_program")
 load("@bedrock//tools:style_checks.bzl", "style_findings_here")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
 load("//kernel/rows:rows.bzl", "RELEASES")
-load(":claims.bzl", "claimed_source", "row_spec")
+load(":claims.bzl", "claimed_source", "is_resend_mended", "row_spec")
 
 package(default_testonly = True)
 
@@ -103,6 +103,7 @@ SOURCES = {
     "__do_sys_close": "fs/open.c",
     "fuse_backing_open": "fs/fuse/backing.c",
     "fuse_copy_out_args": "fs/fuse/dev.c",
+    "fuse_dev_do_read": "fs/fuse/dev.c",
     "fuse_file_io_release": "fs/fuse/iomode.c",
     "fuse_file_put": "fs/fuse/file.c",
     "fuse_request_assign_unique": "fs/fuse/dev.c",
@@ -178,6 +179,36 @@ _OPENS = [
 
 _OPENS_ONE = _OPENS + ["requires gives_id gives_id_first"]
 
+# What a thread relies on, with the lock of the queue and without it.
+_WATCHES = [
+    "trusted others others_then",
+    "requires others others_first",
+    "changes_only gets_lock",
+    "trusted check",
+    "requires check is_true",
+    "changes_only check",
+    "trusted any_node any_node_then",
+    "changes_only any_node",
+]
+
+_MENDED = ["trusted gets_lock is_kept"]
+
+_KEPT_WITHOUT_RESEND = ["trusted gets_lock is_kept_without_resend"]
+
+_ASKS_BACK = _WATCHES + ["requires {claim} two_are_apart"]
+
+_READS = _WATCHES + [
+    "requires {claim} are_apart",
+    "holds fuse_dev_do_read is_again restart for.cond",
+    "holds fuse_dev_do_read is_first takes",
+    "trusted any_int",
+    "changes_only any_int",
+    "trusted is_empty is_empty_then",
+    "changes_only is_empty",
+    "trusted fuse_req_hash hashes",
+    "changes_only fuse_req_hash",
+]
+
 _NUMBERS = ["requires {claim} has_numbers"]
 
 _IN_QUEUE = ["requires {claim} queue_is_there"]
@@ -209,12 +240,41 @@ CLAIMS = {
     "granted_of_a_file_that_was_in_the_list": ("fuse_file_put", _GRANTED),
     "granted_of_a_file_without_an_inode": ("fuse_file_put", _GRANTED),
     "granted_of_a_new_queue": ("fuse_request_assign_unique", _IN_QUEUE),
+    "granted_of_a_new_request": (
+        "fuse_dev_do_read",
+        ["requires {claim} two_are_apart"],
+    ),
+    "granted_of_a_resend": (
+        "fuse_dev_do_read",
+        ["requires {claim} two_are_apart"],
+    ),
+    "granted_of_a_sent_request": (
+        "fuse_dev_do_read",
+        ["requires {claim} two_are_apart"],
+    ),
     "granted_of_a_release": ("fuse_file_io_release", _GRANTED),
     "granted_of_references": ("fuse_file_put", _GRANTED),
     "granted_of_the_next_number": ("fuse_request_assign_unique", _IN_QUEUE),
+    "has_back_what_it_gave_up": (
+        "fuse_dev_do_read",
+        _ASKS_BACK + _MENDED,
+    ),
+    "has_back_what_it_gave_up_without_resend": (
+        "fuse_dev_do_read",
+        _ASKS_BACK + _KEPT_WITHOUT_RESEND,
+    ),
+    "hash_has_a_place": ("fuse_dev_do_read", []),
     "io_release_leaves_args": ("fuse_file_io_release", _LEAVES),
     "makes_ready": ("fuse_file_put", _PREPARES),
     "passthrough_release_leaves_args": ("fuse_file_io_release", _LEAVES),
+    "reads_none_given_up": (
+        "fuse_dev_do_read",
+        _READS + _MENDED,
+    ),
+    "reads_none_given_up_without_resend": (
+        "fuse_dev_do_read",
+        _READS + _KEPT_WITHOUT_RESEND,
+    ),
     "request_gets_a_unique": ("fuse_request_assign_unique", _NUMBERS_ALONE),
     "request_gets_a_unique_locked": (
         "fuse_request_assign_unique",
@@ -229,6 +289,8 @@ CLAIMS = {
 }
 
 _IS_CALLED = "fuse_copy_args is not called as the specification says"
+
+_IS_CHECKED = "check is not called as the specification says"
 
 _IS_KEPT = "elsewhere is not called as the specification says"
 
@@ -302,6 +364,12 @@ WRONG = {
         _GOES_ON,
         _DIFFERS,
     ),
+    "has_back_what_it_has_sent": (
+        "has_back_what_it_has_sent",
+        "fuse_dev_do_read",
+        _ASKS_BACK + _KEPT_WITHOUT_RESEND,
+        _DIFFERS,
+    ),
     "io_release_leaves_mode": (
         "io_release_leaves_mode",
         "fuse_file_io_release",
@@ -342,6 +410,25 @@ WRONG = {
         "fuse_file_io_release",
         _LEAVES[1:],
         _IS_KEPT,
+    ),
+    # As if the reader left FR_PENDING set, or gave back the lock too early.
+    "reads_but_keeps_pending": (
+        "reads_none_given_up_without_resend",
+        "fuse_dev_do_read",
+        _READS + _KEPT_WITHOUT_RESEND + [
+            "trusted mistake keeps_pending",
+            "changes_only mistake",
+        ],
+        _IS_CHECKED,
+    ),
+    "reads_but_takes_without_lock": (
+        "reads_none_given_up_without_resend",
+        "fuse_dev_do_read",
+        _READS + _KEPT_WITHOUT_RESEND + [
+            "trusted mistake takes_without_lock",
+            "changes_only mistake",
+        ],
+        _IS_CHECKED,
     ),
     "request_after_any_number": (
         "request_gets_a_unique",
@@ -420,6 +507,8 @@ WITHOUT_RESEND = [
     "goes_on_short_of_one",
     "goes_on_short_of_two",
     "goes_on_whole",
+    "has_back_what_it_gave_up_without_resend",
+    "reads_none_given_up_without_resend",
     "too_short",
     "wrong_length",
 ]
@@ -480,6 +569,38 @@ PROVEN = {
         "7.2",
         "7.4",
     ],
+    "fuse_dev_do_read": [
+        "6.18",
+        "6.18.21",
+        "6.18.39",
+        "6.18.40",
+        "6.18.42",
+        "6.18.51",
+        "6.18.52",
+        "6.18.55",
+        "6.18.57",
+        "6.18.60",
+        "6.18.64",
+        "6.18.66",
+        "6.18.67",
+        "6.19",
+        "6.19.11",
+        "7.0.10",
+        "7.0.11",
+        "7.1",
+        "7.1.4",
+        "7.1.5",
+        "7.2",
+        "7.2.6",
+        "7.2.14",
+        "7.3",
+        "7.3.1",
+        "7.3.5",
+        "7.3.6",
+        "7.3.7",
+        "7.3.8",
+        "7.4",
+    ],
     "fuse_file_io_release": [
         "6.18",
         "6.18.51",
@@ -518,6 +639,27 @@ TODO = {
     ),
 }
 
+# 7.2.3 has the program of 7.2, and the mend.
+_MENDED_RELEASES = [
+    release
+    for release in PROVEN["fuse_dev_do_read"] + ["7.2.3"]
+    if is_resend_mended(release)
+]
+
+_RESEND_RELEASES = [
+    release
+    for release in PROVEN["fuse_dev_do_read"]
+    if not is_resend_mended(release)
+]
+
+# Claims that are not of every release, and those that have their proof.
+RELEASES_OF = {
+    "has_back_what_it_gave_up": _MENDED_RELEASES,
+    "has_back_what_it_gave_up_without_resend": _RESEND_RELEASES,
+    "reads_none_given_up": _MENDED_RELEASES,
+    "reads_none_given_up_without_resend": _RESEND_RELEASES,
+}
+
 [
     property_test(
         name = "%s_%s_test" % (claim, release),
@@ -530,7 +672,10 @@ TODO = {
         ),
     )
     for claim, (function, _) in CLAIMS.items()
-    for release in PROVEN[function]
+    for release in RELEASES_OF.get(
+        claim,
+        PROVEN[function],
+    )
 ]
 
 [

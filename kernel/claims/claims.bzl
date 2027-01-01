@@ -53,3 +53,11 @@ def row_spec(name, claim, lines):
         content = ["true " + claim] +
                   [line.format(claim = claim) for line in lines] + [""],
     )
+
+def is_resend_mended(release):
+    """Whether `release` has ed9c881f3b49: from 6.18.51, 7.2.3 and 7.3 on."""
+    parts = [int(part) for part in release.split(".")]
+    series, patch = parts[:2], (parts + [0])[2]
+    return (series >= [7, 3] or
+            (series == [7, 2] and patch >= 3) or
+            (series == [6, 18] and patch >= 51))

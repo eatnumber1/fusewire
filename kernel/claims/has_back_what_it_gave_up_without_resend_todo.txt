@@ -1,0 +1,16 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+changes_only any_node
+changes_only check
+changes_only gets_lock
+memory fuse_remove_pending_req
+memory has_back_what_it_gave_up_without_resend
+memory is_kept
+memory is_node
+memory locks
+memory removes
+memory unlocks
+trusted any_node
+trusted check
+trusted gets_lock
+trusted others

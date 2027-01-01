@@ -1,0 +1,26 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+changes_only any_int
+changes_only any_node
+changes_only check
+changes_only fuse_req_hash
+changes_only gets_lock
+changes_only is_empty
+memory adds
+memory clears
+memory forget_pending
+memory fuse_dev_do_read
+memory fuse_read_interrupt
+memory is_kept
+memory is_node
+memory locks
+memory reads_none_given_up
+memory removes
+memory unlocks
+trusted any_int
+trusted any_node
+trusted check
+trusted fuse_req_hash
+trusted gets_lock
+trusted is_empty
+trusted others
