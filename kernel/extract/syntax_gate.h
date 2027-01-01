@@ -176,6 +176,15 @@ std::optional<ContainerOfInfo> CanonicalDirectContainerOf(
 std::optional<ContainerOfInfo> IsListFirstEntryOrNull(
     const clang::StmtExpr *absl_nonnull se, const clang::ASTContext &ctx);
 
+// Linux `RB_CLEAR_NODE(&x->f)` / `RB_EMPTY_NODE(&x->f)`:
+// `(&x->f)->__rb_parent_color =/== (unsigned long)(&x->f)`. Gives the address
+// on the right, which is cast to a number; null when it is not of the very
+// member on the left, or when an assignment gives that number on.
+const clang::UnaryOperator *absl_nullable MatchRbNodeSelfOp(
+    const clang::BinaryOperator *absl_nonnull bin, const clang::ASTContext &ctx,
+    const absl::flat_hash_map<const clang::Stmt *, const clang::Stmt *>
+        &parent);
+
 // Whether `e` is a pure bitwise-OR of `1 << BIT` / literals / flag vars;
 // sets `found` to true only for an unshifted `1 << bit_name` term.
 bool PureBitOrHas(const clang::Expr *absl_nonnull e, std::string_view bit_name,
@@ -248,6 +257,34 @@ struct SyntaxGateConfig {
   // Structs of others with a union of which another field tells what it has.
   // That such a field is asked first is taken for granted.
   absl::flat_hash_set<std::string> structs_that_tell = {};
+  // Unions, by RecordKey, whose members the caller has compared itself.
+  absl::flat_hash_set<std::string> unions_checked = {};
+  // `RECORD.FIELD` of which the caller has checked each use itself, that of its
+  // address too.
+  absl::flat_hash_set<std::string> fields_checked = {};
+  // `RECORD.FIELD TYPE`: bytes of a struct of others that are used as a TYPE.
+  // That whoever stores there stores a TYPE is taken for granted.
+  absl::flat_hash_set<std::string> bytes_used_as = {};
+  // Functions that copy, to or from the address that their parameter `at` is,
+  // no more than their parameter `size` says, both from 0. That they do not is
+  // taken for granted.
+  struct SizedParameter {
+    unsigned at = 0;
+    unsigned size = 0;
+  };
+  absl::flat_hash_map<std::string, SizedParameter> sized_parameters = {};
+  // `RECORD.FIELD`, pointers to functions: the caller follows each call through
+  // them, and runs each function that is stored there.
+  absl::flat_hash_set<std::string> calls_followed = {};
+  // Whether the caller asks of each of SyntaxGateResult::error_calls that it
+  // is only reached with an error.
+  bool errors_followed = false;
+  // Whether container_of may be given the address of a tracked object, as of
+  // the fuse_args in a fuse_io_args; the caller follows what it gives.
+  bool allow_container_of_tracked = false;
+  // Macros, of whose functions and variables nothing is asked: that they only
+  // read what they are given is taken for granted.
+  absl::flat_hash_set<std::string> macros_that_read = {};
 
   // Bitmask of roots whose typed pointers `struct T *` (never `void *` and
   // never byte-copy calls) may be passed to external kernel declarations.
@@ -256,8 +293,11 @@ struct SyntaxGateConfig {
   // addresses without escaping.
   absl::flat_hash_set<std::string> allowed_external_calls = {};
 
-  // Bitmask of roots allowed in `memset(p, 0, sizeof(*p))`.
+  // Bitmask of roots: a struct that holds one, or a pointer to one, is allowed
+  // in `memset(p, 0, SIZE)`.
   uint32_t allow_zero_memset_roots = 0;
+  // Allow it, too, of a part of an object that holds none, up to its end.
+  bool allow_zero_memset_of_parts = false;
   // Allow `cond ? a : b` where both arms have the same tracked pointer type.
   bool allow_same_type_ternary = false;
   // Allow `offsetof(T, m)` on tracked records.
@@ -288,6 +328,8 @@ struct SyntaxGateResult {
   absl::btree_map<std::string, absl::btree_set<std::string>> opaque_reads = {};
   // Recorded opaque slot stores across `fs/fuse`.
   std::vector<OpaqueStoreRecord> opaque_stores = {};
+  // The calls of PTR_ERR that would give an object on, were they given one.
+  absl::flat_hash_set<const clang::CallExpr *> error_calls = {};
 };
 
 // Runs the refuse-by-default syntax gate over every file-scope global variable
