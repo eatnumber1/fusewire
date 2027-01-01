@@ -446,6 +446,12 @@ the reply, since the thread goes on then. Where `/proc` cannot say, the answer
 is the safe one: no more than the caller has. Those reads are ordinary system
 calls, so a coroutine makes them on the pool.
 
+A cancelled request is one whose program got a signal, which it may handle and
+go on. A file system that gives up only for a program that ends asks
+`Caller::IsShownKilled`. It asks again before each further step, since the
+kernel sends one INTERRUPT for a request and none for a deadly signal that
+follows a harmless one.
+
 ## 7. The server that was removed
 
 `SessionLoop` read one message at a time from `/dev/fuse`, on one thread. russ,
@@ -455,8 +461,7 @@ it's ready to switch." `fab61b7` still has it.
 It had what dircachefs needs and the ring server does not have: a signal set
 that ended it between two requests, work of the daemon's own between requests,
 more descriptors to wait for, and `Killed`, which said whether a signal ends the
-program that waits. `ProcDir::HasADeadlySignal`, which `Killed` asked, is kept
-for that.
+program that waits. `Caller::IsShownKilled` says that now.
 
 ## 8. What the kernel does
 
@@ -612,8 +617,6 @@ the differences that the code shows:
 
 - **Threads.** Its state is written for one thread, and a file system's methods
   run on one for each CPU. It gets its locks first.
-- **`Killed`.** The removed loop could say whether a signal ends the
-  program. The ring server only cancels.
 - **Notices that take locks.** They need a queue, and a thread that serves no
   request to send them. This is to be built when a file system needs one.
 - **Stores after the last release.** With passthrough a mapping can change a

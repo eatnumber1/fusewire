@@ -6,6 +6,13 @@
 #include <fcntl.h>
 #include <linux/capability.h>
 #include <sched.h>
+// The SIG* names: include-cleaner looks for them in <signal.h>, not
+// <csignal>.
+// NOLINTNEXTLINE(modernize-deprecated-headers): the names' header.
+#include <signal.h>
+// WUNTRACED: include-cleaner attributes the POSIX macros to this C header.
+// NOLINTNEXTLINE(modernize-deprecated-headers): the macro is defined here.
+#include <stdlib.h>
 #include <sys/socket.h>
 #include <sys/types.h>
 
@@ -37,6 +44,7 @@
 #include "bedrock/capability_set.h"
 #include "bedrock/credentials.h"
 #include "bedrock/fd.h"
+#include "bedrock/status.h"
 #include "bedrock/syscalls.h"
 #include "bedrock/syscalls_process.h"
 #include "bedrock/testonly/assert_ok_and_assign.h"
@@ -194,6 +202,7 @@ TEST_F(CallerTest, WithoutAThreadHasNothingAndIsWarnedAbout) {
 
   EXPECT_THAT(caller.ModeCapabilitiesOver(proc_, 0, 0), Is(CapabilitySet()));
   EXPECT_FALSE(caller.IsShownAProgram(proc_));
+  EXPECT_FALSE(caller.IsShownKilled(proc_));
   EXPECT_FALSE(caller.IsShownInAChownOfNobodyNew(proc_));
   std::array<char, 1> byte = {};
   EXPECT_THAT(caller.ReadMemory(0, byte),
@@ -466,6 +475,28 @@ TEST_F(CallerTest, IsShownAProgramUnlessItIsAKernelThread) {
   // kernel/kthread.c:kthreadd, which init/main.c:rest_init starts second.
   constexpr pid_t kKthreadd = 2;
   EXPECT_FALSE(CallerOf(kKthreadd, 0).IsShownAProgram(proc_));
+}
+
+// A stopped child keeps the signals it is sent. One caller is asked throughout,
+// so an answer that was kept would show.
+// No proof, and none tried: what the kernel writes in the child's status
+// decides, and a proof has no kernel. deadly_signal_test has how it is read.
+TEST_F(CallerTest, IsShownKilledFromTheSignalThatEndsItsProgram) {
+  ASSERT_OK_AND_ASSIGN(pid_t child, syscalls::fork());
+  if (child == 0) {
+    bedrock::LogIfFailed(syscalls::kill(syscalls::getpid(), SIGSTOP),
+                         "the child is not stopped");
+    syscalls::_exit(0);
+  }
+  int status = 0;
+  ASSERT_THAT(syscalls::waitpid(child, &status, WUNTRACED), IsOk());
+  Caller caller = CallerOf(child, 0);
+  EXPECT_FALSE(caller.IsShownKilled(proc_));
+  ASSERT_THAT(syscalls::kill(child, SIGTERM), IsOk());
+  EXPECT_TRUE(caller.IsShownKilled(proc_));
+  ASSERT_THAT(syscalls::kill(child, SIGKILL), IsOk());
+  ASSERT_THAT(syscalls::waitpid(child, &status, 0), IsOk());
+  EXPECT_FALSE(caller.IsShownKilled(proc_));
 }
 
 TEST_F(CallerTest, AThreadThatSleepsOtherwiseIsInNoChown) {
