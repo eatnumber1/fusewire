@@ -74,6 +74,9 @@ std::string SourceText(const clang::Stmt &s, const clang::ASTContext &context);
 // The name of the macro, as the code that is analysed writes it, that `s` is of
 // the expansion of; empty for none.
 std::string MacroAround(const clang::Stmt &s, const clang::ASTContext &context);
+// The same of what is declared at `at`.
+std::string MacroAround(clang::SourceLocation at,
+                        const clang::ASTContext &context);
 
 // Whether `s` is of get_user or __get_user themselves, and not of what they are
 // given. Each architecture writes them for itself, by assembly, functions and

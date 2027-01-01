@@ -26,6 +26,7 @@
 #include "clang/AST/Type.h"
 #include "kernel/extract/kernel_functions.h"
 #include "kernel/extract/kinds.h"
+#include "kernel/extract/read_bodies.h"
 
 namespace dcfs {
 
@@ -76,11 +77,13 @@ class FuseProgram {
   // `root` is the kernel's tree, which the units' files are named in. The
   // functions are those in the files that begin with one of `within`. `known`
   // are those outside fs/fuse that it may give an object; without it each is,
-  // for a test of something else.
+  // for a test of something else. `bodies` are units that may have the body of
+  // one that is not known.
   FuseProgram(std::span<clang::ASTContext *const> units, std::string_view root,
               std::span<const std::string_view> within = kFuseFiles,
               std::optional<std::span<const KernelFunction>> known =
-                  KernelFunctions());
+                  KernelFunctions(),
+              std::span<clang::ASTContext *const> bodies = {});
 
   // The file of `d`, in the kernel's tree.
   std::string FileOf(const clang::Decl *absl_nonnull d) const;
@@ -96,12 +99,39 @@ class FuseProgram {
   const FuseFunction *absl_nullable Ours(
       const clang::FunctionDecl *absl_nullable f) const;
   // The row of the kernel's function that `f` is, by its name, and by the file
-  // and the type of each of its declarations; null for none.
+  // and the type of each of its declarations; where nobody wrote one, what its
+  // body says (read_bodies.h); null for none.
   const KernelFunction *absl_nullable RowOf(
       const clang::FunctionDecl &f) const;
+  // The constants of which `f` returns one (read_bodies.h); none where that is
+  // not known.
+  std::vector<int64_t> ReturnsOf(const clang::FunctionDecl &f) const {
+    return bodies_.ReturnsOf(f);
+  }
+  // Whether the body of `f` says that it does no more than read what it is
+  // given, or return an address that it found there.
+  bool OnlyReads(const clang::FunctionDecl &f) const;
+  // What the body of `f` calls with what it is given, where it does no more than
+  // that and read.
+  std::optional<CallsBack> CallsBackOf(const clang::FunctionDecl &f) const;
+  // The call of an allocator, one of a row, whose result is all that `f`
+  // returns, as kzalloc's is; null for none.
+  const clang::CallExpr *absl_nullable MadeIn(
+      const clang::FunctionDecl &f) const;
+  // Why there is no RowOf `f`; empty where nobody can say.
+  std::string WhyNoRow(const clang::FunctionDecl &f) const;
+  // Whether each declaration of `f` is that of `row`, by its name, file and type.
+  bool IsDeclaredAs(const clang::FunctionDecl &f,
+                    const KernelFunction &row) const;
   // Whether `f`, which is not one of functions(), does what its name says.
   bool IsKnown(const clang::FunctionDecl &f) const {
     return !known_.has_value() || RowOf(f) != nullptr;
+  }
+  // Whether `f`, where it has the name of an allocator, is one.
+  bool Makes(const clang::FunctionDecl &f) const {
+    const KernelFunction *row = RowOf(f);
+    return !known_.has_value() ||
+           (row != nullptr && row->does == Handling::kMakes);
   }
   // Whether `f`, of fs/fuse or not, has the name of a function of the kernel's
   // headers that it is not.
@@ -111,6 +141,10 @@ class FuseProgram {
       const FuseFunction &f) const;
 
  private:
+  bool IsToRead(const clang::FunctionDecl &f) const;
+  const KernelFunction *absl_nullable WrittenRowOf(
+      const clang::FunctionDecl &f) const;
+
   std::string root_;
   std::optional<std::span<const KernelFunction>> known_;
   std::vector<std::unique_ptr<FuseFunction>> functions_;
@@ -119,6 +153,11 @@ class FuseProgram {
       by_decl_;
   // The one with external linkage of each name.
   absl::flat_hash_map<std::string, const FuseFunction *> extern_;
+  // What was read of bodies so far.
+  mutable ReadBodies bodies_;
+  mutable absl::flat_hash_map<const clang::FunctionDecl *,
+                              std::unique_ptr<KernelFunction>>
+      read_;
 };
 
 }  // namespace dcfs
