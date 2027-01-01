@@ -807,8 +807,7 @@ may block. With two such programs it did not finish. It also has the messages of
 
 **What the build needs besides.**
 
-- The model in `formal/`, in place of the pool's steps in `ring_server.tla`. It
-  lacks a cancelled no-op.
+- The model in `formal/`, in place of the pool's steps in `ring_server.tla`.
 - An interrupt has to find a request that is on the shared list.
 - A thread in a call must not be the one that the kernel wakes for a message of
   `/dev/fuse`, such as a forget.
