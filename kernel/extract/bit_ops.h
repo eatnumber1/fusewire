@@ -18,6 +18,7 @@ struct BitOp {
   int64_t number = 0;    // its value
   bool asks = false;
   std::optional<bool> to = std::nullopt;  // what it is from then on
+  bool atomic = true;  // false for __set_bit, __test_and_set_bit, etc.
 };
 
 // What `name` does, whatever the header that it is of puts before and after it;
