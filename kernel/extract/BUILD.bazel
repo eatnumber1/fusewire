@@ -833,6 +833,21 @@ cc_library(
     ],
 )
 
+# The claim that is open on 32 bits.
+cc_library(
+    name = "end_open_lib",
+    srcs = ["end_open.cc"],
+    hdrs = ["end_open.h"],
+    tags = ["clang_libraries"],
+    visibility = ["//visibility:private"],
+    deps = [
+        "//third_party/clang:analysis",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/container:btree",
+        "@absl//absl/strings",
+    ],
+)
+
 # The use after free that is let pass (end_excused.h).
 cc_library(
     name = "end_excused_lib",
@@ -862,6 +877,7 @@ cc_library(
     deps = [
         ":end_excused_lib",
         ":end_gate_lib",
+        ":end_open_lib",
         ":end_runner_lib",
         ":end_steady_lib",
         ":end_unproved_lib",

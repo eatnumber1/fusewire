@@ -33,6 +33,7 @@ namespace dcfs {
 namespace {
 
 using ::testing::Contains;
+using ::testing::ElementsAre;
 using ::testing::HasSubstr;
 using ::testing::IsEmpty;
 using ::testing::IsSupersetOf;
@@ -1011,16 +1012,17 @@ static inline int iomap_of_header(int n) { return n; }
 
 std::vector<std::string> RowsOf(
     std::string_view body, std::span<const std::string> prior_rows = {},
-    std::string_view kernel = "k") {
+    std::string_view kernel = "k",
+    const std::vector<std::string> &flags = {"-std=gnu11"}) {
   std::string code = absl::StrCat(kHeader, body);
   absl::StatusOr<std::unique_ptr<clang::ASTUnit>> unit =
-      ParseUnit(code, {"-std=gnu11"}, "fs/fuse/dev.c");
+      ParseUnit(code, flags, "fs/fuse/dev.c");
   if (!unit.ok()) {
     ADD_FAILURE() << unit.status();
     return {};
   }
   absl::StatusOr<std::unique_ptr<clang::ASTUnit>> caller =
-      ParseUnit(kIomapCaller, {"-std=gnu11"}, "fs/iomap/buffered-io.c");
+      ParseUnit(kIomapCaller, flags, "fs/iomap/buffered-io.c");
   if (!caller.ok()) {
     ADD_FAILURE() << caller.status();
     return {};
@@ -3994,6 +3996,40 @@ void direct_IO(struct fuse_chan *fch, struct iov_iter *ii) {
   direct_io(fch, &sync, ii, ask_size(), ask());
 }
 void fuse_retrieve(struct fuse_chan *fch) {)";
+
+// The row is red once what it says is open is shown, or is not alone.
+TEST(EndOnceTest, SaysWhatIsOpenOn32Bits) {
+  constexpr std::string_view kNext =
+      "void fuse_retrieve(struct fuse_chan *fch) {";
+  constexpr std::string_view kFrees = "if (!io->async || nres < 0) kfree(ia);";
+  constexpr std::string_view kKvec =
+      "    *nbytesp = frag_size(*nbytesp);\n    return 0;\n";
+  auto rows = [&](std::string_view was, std::string_view is) {
+    std::string code = absl::StrReplaceAll(
+        kDirectIo, {{kFrees, "if (!io->async || nres < 0) fuse_io_free(ia);"},
+                    {"static int get_pages(",
+                     "static void fuse_io_free(struct fuse_io_args *ia) {\n"
+                     "  kfree(ia);\n}\nstatic int get_pages("}});
+    EXPECT_THAT(code, HasSubstr(was));
+    code = absl::StrReplaceAll(code, {{was, is}});
+    std::vector<std::string> prior = {
+        "k counted fs/fuse/file.c:fuse_file_put | count=fuse_file.count "
+        "| held in=-"};
+    return RowsOf(With({{kNext, code}}), prior, "k",
+                  {"-std=gnu11", "--target=mips-linux-gnu"});
+  };
+  EXPECT_THAT(rows(kKvec, kKvec),
+              ElementsAre(HasSubstr(
+                  "k end fs/fuse/file.c:fuse_io_free | OPEN on 32 bits")));
+  constexpr std::string_view kNotIt =
+      "fuse_io_free not derived: request `end`: is open on 32 bits";
+  EXPECT_THAT(rows("nres < 0", "0"), Contains(HasSubstr(kNotIt)));
+  EXPECT_THAT(rows("void direct_IO(", "void frees(struct fuse_args *args) {\n"
+                                      "  args->end(args, 0);\n"
+                                      "}\n"
+                                      "void direct_IO("),
+              Contains(HasSubstr(kNotIt)));
+}
 
 // Who is given a part of a fuse_io_priv is known to change that alone.
 TEST(EndOnceTest, RefusesAPartThatIsGivenAway) {
