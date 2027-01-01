@@ -80,6 +80,15 @@ struct Asked {
 
 class AllPaths;
 
+// The block after `block` by its `edge`; null where no path goes there. A
+// `switch` over an enum with a case for each name goes to its `default` too:
+// Clang says not, but the daemon may write another number.
+const clang::CFGBlock *absl_nullable NextOf(const clang::CFGBlock &block,
+                                            unsigned edge);
+
+// The blocks of `f`, which has a body, each of its expressions a step.
+absl_nonnull std::unique_ptr<clang::CFG> CfgOf(const clang::FunctionDecl &f);
+
 // The paths of one function, and what each comes to.
 class Paths {
  public:
@@ -96,10 +105,11 @@ class Paths {
   std::vector<const clang::CallExpr *> CallsAfter(const clang::Stmt &branch,
                                                   bool holds) const;
 
-  // A way on from a `switch`: a case, or null for what no case is; and what the
-  // paths that go it come to.
+  // A way on from a `switch`: a case, or null for what no case is; its edge, as
+  // NextOf has it; and what the paths that go it come to.
   struct Way {
     const clang::CaseStmt *absl_nullable of = nullptr;
+    unsigned edge = 0;
     Outcome outcome = {};
   };
   std::vector<Way> AfterEach(const clang::SwitchStmt &choice) const;
@@ -126,6 +136,10 @@ class Paths {
   std::vector<Side> Around(const clang::Stmt *absl_nonnull branch,
                            const clang::Expr *absl_nonnull asks,
                            bool past = false) const;
+
+  // What `s`, one step of the function, or what it calls, may do to refuse an
+  // answer but return.
+  Marks MayDo(const clang::Stmt &s) const;
 
   // What each path did, and what one may have done, to refuse an answer that
   // its caller has too: of those that may return what `asked` admits, or of

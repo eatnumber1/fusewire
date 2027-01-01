@@ -21,6 +21,9 @@ namespace dcfs {
 
 struct Replies {
   std::vector<std::string> rows = {};
+  // One for each function that asks anything of what the daemon wrote: what it
+  // refuses by but the conditions that have a row (refusals.h).
+  std::vector<std::string> refusals = {};
   // Those rows as claims for a proof, and which are none (claims.h).
   Claims claims = {};
 };

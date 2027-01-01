@@ -1781,6 +1781,28 @@ cc_test(
     ],
 )
 
+# What a function refuses by but its `reply` rows (refusals.h).
+cc_library(
+    name = "refusals_lib",
+    srcs = ["refusals.cc"],
+    hdrs = ["refusals.h"],
+    tags = ["clang_libraries"],
+    visibility = ["//visibility:private"],
+    deps = [
+        ":outcomes_lib",
+        ":path_runner_lib",
+        ":program_lib",
+        ":written_lib",
+        "//third_party/clang:analysis",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/base:nullability",
+        "@absl//absl/container:btree",
+        "@absl//absl/container:flat_hash_map",
+        "@absl//absl/container:flat_hash_set",
+        "@absl//absl/strings",
+    ],
+)
+
 # What the kernel holds the daemon's answers to (replies.h).
 cc_library(
     name = "replies_lib",
@@ -1797,6 +1819,7 @@ cc_library(
         ":path_runner_lib",
         ":program_lib",
         ":read_functions_lib",
+        ":refusals_lib",
         ":reply_runner_lib",
         ":said_lib",
         ":written_lib",
