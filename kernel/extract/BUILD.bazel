@@ -786,6 +786,8 @@ cc_test(
     size = "small",
     timeout = "short",
     srcs = ["end_once_test.cc"],
+    # Each test function alone: under ASan they take over a minute together.
+    shard_count = 7,
     tags = ["clang_libraries"],
     deps = [
         ":analysis_lib",

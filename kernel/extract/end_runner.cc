@@ -1152,8 +1152,6 @@ std::optional<EndValue> Walk::ComputeCast(const CastExpr &cast,
     case clang::CK_ArrayToPointerDecay:
     case clang::CK_FunctionToPointerDecay:
       return AddressOf(sub, state);
-    case clang::CK_NullToPointer:
-      return EndValue{.kind = Kind::kNull};
     case clang::CK_BitCast:
     case clang::CK_NoOp: {
       EndValue value = ValueOf(sub, state);
@@ -1201,7 +1199,6 @@ std::optional<EndValue> Walk::ComputeUnary(const UnaryOperator &u,
       std::optional<bool> truth = TruthOf(value, state);
       return truth.has_value() ? Number(!*truth) : EndValue{};
     }
-    case clang::UO_Extension:
     case clang::UO_Plus:
     case clang::UO_Minus:
       return value;
