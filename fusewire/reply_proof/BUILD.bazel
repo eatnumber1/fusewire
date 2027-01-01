@@ -2,7 +2,7 @@
 # The proofs that no request on /dev/fuse itself waits for ever: one that Refuse
 # refuses, and the INIT. A package apart, because all that a proof builds is
 # testonly.
-load("@bedrock//bedrock/equivalence:equivalence.bzl", "program_text", "property_test")
+load("@bedrock//bedrock/equivalence:equivalence.bzl", "program_text", "property_mutants_test", "property_test")
 load("@rules_cc//cc:defs.bzl", "cc_library")
 
 package(default_testonly = True)
@@ -58,4 +58,21 @@ property_test(
     program = ":init_answered_text.ll",
     spec = "proof_only/init_answered.txt",
     todo = "proof_only/init_answered_todo.txt",
+)
+
+# Each small wrong change of Refuse leaves the request without its answer.
+property_mutants_test(
+    name = "refuse_mutants_test",
+    function = "_ZN8fusewire6RefuseERKN7bedrock14FileDescriptorERKN4dcfs13RequestHeaderERKN4absl12lts_202608176StatusERKNS9_12AnyInvocableIKFvSC_EEE",
+    # The line that the log names.
+    not_found = ["entry 18: 24 is one more"],
+    program = ":refused_text.ll",
+    spec = "proof_only/refused.txt",
+)
+
+property_mutants_test(
+    name = "answer_init_mutants_test",
+    function = "_ZN8fusewire10AnswerInitERKN7bedrock14FileDescriptorEN4absl12lts_2026081711FunctionRefIFNS5_8StatusOrIN4dcfs10InitChoiceEEERKNS8_9InitOfferEEEE",
+    program = ":init_answered_text.ll",
+    spec = "proof_only/init_answered.txt",
 )

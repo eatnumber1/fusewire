@@ -51,7 +51,8 @@ bool MayStillWait(const uintptr_t *absl_nonnull returned,
   if (!is_ok && *returned != status_of_enoent) return true;
   const auto *header = static_cast<const fuse_out_header *>(parts->iov_base);
   return count != 1 || parts->iov_len != sizeof(*header) ||
-         header->unique != awaited;
+         header->unique != awaited || header->len != sizeof(*header) ||
+         header->error != -EIO;
 }
 
 bool AreThere(const bedrock::FileDescriptor *absl_nullable device,
