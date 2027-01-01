@@ -309,6 +309,7 @@ tlc_test(
 )
 
 MORE_PROGRAMS = {
+    "Late = FALSE": "Late = TRUE",
     "Programs = {p1, p2}": "Programs = {p1, p2, p3}",
     "Threads = {t1, t2, t3}": "Threads = {t1, t2}",
 }
@@ -325,6 +326,7 @@ changed_model(
 )
 
 DEVICE = {
+    "Late = FALSE": "Late = TRUE",
     "Device = FALSE": "Device = TRUE",
     "Threads = {t1, t2, t3}": "Threads = {t1, t2}",
 }
@@ -337,6 +339,7 @@ SIGNALS = DEVICE | {
 }
 
 END = {
+    "Late = FALSE": "Late = TRUE",
     "MayEnd = FALSE": "MayEnd = TRUE",
     "Threads = {t1, t2, t3}": "Threads = {t1, t2}",
 }
@@ -390,6 +393,7 @@ ONE = DEVICE | {
             },
             HELD_UP,
         ),
+        ("do not wake itself to read", DEVICE, TEMPORAL),
         (
             "forget what is on the list",
             {
@@ -406,6 +410,8 @@ ONE = DEVICE | {
         ("leave replies to nobody", {}, UNSEEN),
         ("poll during a call", DEVICE, TEMPORAL),
         ("read on before the replies", DEVICE, TEMPORAL),
+        ("sleep on a wake that a look took", DEVICE, TEMPORAL),
+        ("sleep without a poll", DEVICE, TEMPORAL),
         ("stop though woken", END, UNSEEN),
         ("take a message for a slot", DEVICE, TEMPORAL),
         ("tell no thread of an interrupt", SIGNALS, TEMPORAL),

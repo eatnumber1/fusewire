@@ -49,8 +49,8 @@ The file system says what its files are, and nothing about the protocol.
 ## 2. Where it stands
 
 The library has one server, `Connection`, which serves over io_uring and reads
-`/dev/fuse` only for what the kernel does not send on a ring. It has a thread
-for each CPU and is tested on Linux 6.18 and 7.3. Only the examples and
+`/dev/fuse` only for what the kernel does not send on a ring. It has
+threads for each CPU and is tested on Linux 6.18 and 7.3. Only the examples and
 the tests here use it yet.
 
 An older server, which carried every request over `/dev/fuse`, was removed on
@@ -72,7 +72,7 @@ a commit from before that.
       |                          |
       +---------+----------------+
                 |
-            RingServer      one thread, ring and set of slots for each CPU
+            RingServer      8 threads for each CPU, each with a ring
                 |
          FileSystemServer   decodes, finds nodes and files, encodes
             |        |
@@ -173,8 +173,9 @@ A start that fails ends the connection, so no program is left waiting.
 
 The kernel has one queue for each CPU that the machine can have, and puts a
 request on the queue of the CPU that the program ran on. `PlanRingThreads` makes
-one thread for each CPU that the process may use, fixed to that CPU. The queue
-of any other CPU goes to the thread with the nearest number.
+8 threads for each CPU that the process may use, fixed to that CPU, which share
+its queue ([below](#calls-that-block)). The queues of any other CPUs go to one
+thread more on the nearest CPU.
 
 A CPU may go offline and come back. The kernel then has its thread run on any
 CPU, and does not undo that. So a thread that wakes on another CPU than its own
@@ -240,13 +241,14 @@ could still use one that it served just then: two refusals at once are now
 worse. The file never comes if `ustat` is refused, and the requests of its
 lookup's CPU all wait for others before that lookup has a slot.
 
-**A request stays on one thread.** A coroutine runs only on the thread that its
-request came to. A call on the
-`BlockingPool` runs on another thread, but its answer comes back through the
-first thread's `co::Inbox`, and the coroutine goes on there. So the reply goes
-over the ring that the request came on. The kernel needs that too: a slot
-belongs to one queue and was handed over on one ring. The program that waits for
-the reply may have moved to another CPU meanwhile, which changes nothing here.
+**A request stays on one thread.** A coroutine runs only on the thread that
+started it, which may be another thread of the CPU than the one whose ring the
+request came on. A call that the `BlockingPool` makes runs on another thread,
+but its answer comes back through the first thread's `co::Inbox`, and the
+coroutine goes on there. The reply goes over the ring of a thread of the same
+CPU, and the slot is then that ring's. The kernel needs the CPU to be the same:
+a slot belongs to one queue. The program that waits for the reply may have moved
+to another CPU meanwhile, which changes nothing here.
 
 ### The life of a request
 
@@ -259,8 +261,10 @@ the reply may have moved to another CPU meanwhile, which changes nothing here.
 3. `FileSystemServer` decodes it, and finds the node and the open file that it
    names. A number that the server does not hold is `ESTALE` or `EBADF`, and no
    method is called.
-4. The method runs, on the thread that the request came to, and must not block
-   that thread. It awaits io_uring operations, or calls on the `BlockingPool`.
+4. The method runs, on the thread that claimed the request, and must not block
+   that thread. It awaits io_uring operations, or calls that may block
+   (`co::Blocking`): that thread makes those itself when another can serve the
+   rest, and else the `BlockingPool` does.
 5. The result is checked, recorded and encoded into the slot. After each
    `RunOnce` the thread looks which of its requests have ended, and sends their
    replies with the next one.
@@ -299,7 +303,8 @@ Every thread does, through its own ring. It waits with a poll that is
 `EPOLLEXCLUSIVE`, so the kernel wakes one thread for a message, and then reads
 without blocking. The kernel gives each message to one reader, under a lock of
 its own, so the server needs none. A thread serves 64 forgets at most before its
-requests get a turn.
+requests get a turn. It ends its wait before it makes a call itself, and begins
+another before it sleeps.
 
 On 4 CPUs this did as well as one reader while one program made the kernel
 forget, and also while four did. A read by the ring itself
@@ -384,8 +389,8 @@ waits. These locks are shared by threads:
 | Lock | Guards | May then take |
 | --- | --- | --- |
 | `DeviceMessages`, two for each thread | Whether the thread has read a message and still serves it | None |
-| `RingServer` | The list of threads | That of a thread's `Lane` |
-| `Lane` | Interrupts for one thread, and the list of its slots | None |
+| `RingServer` | The list of threads | That of a `Queue` |
+| `Queue` | The slots of a CPU's queue, their interrupts, and what its threads share (`CpuShare`) | None |
 | `KernelHolds`, one for each of 64 parts | The nodes and open files of the connection | None |
 | `Connection` | The first failure | None |
 
@@ -618,7 +623,7 @@ What the ring server lacks for it is not all known until it is tried. These are
 the differences that the code shows:
 
 - **Threads.** Its state is written for one thread, and a file system's methods
-  run on one for each CPU. It gets its locks first.
+  run on 8 for each CPU. It gets its locks first.
 - **Notices that take locks.** They need a queue, and a thread that serves no
   request to send them. This is to be built when a file system needs one.
 
@@ -703,15 +708,15 @@ with and without passthrough.
 
 ### Calls that block
 
-A create, an unlink and some lookups may wait for the disk. Today a ring's
-thread has the pool make the call, and waits for its answer: on one CPU that is
-four switches for one request, where libfuse has two.
+A create, an unlink and some lookups may wait for the disk. If a ring's thread
+had the pool make the call, and waited for its answer, that would be four
+switches for one request on one CPU, where libfuse has two.
 
-**Chosen, not built** (russ, 2026-12-30: "it looks like the stealing approach is
-the way I want to go"). Each CPU has several ring threads, at most 8, bound to
-it, each with a ring of its own and slots of the CPU's queue. A thread makes the
-blocking call of its request itself, and another one steals what is left. The
-ring's threads so become the pool of threads for what blocks.
+So each CPU has 8 ring threads, bound to it, each with a ring of its own and
+slots of the CPU's queue (russ, 2026-12-30: "it looks like the stealing approach
+is the way I want to go"). A thread makes the blocking call of its request
+itself, and another one steals what is left. The ring's threads so are the pool
+of threads for what blocks.
 
 ![The threads of one CPU, their list, and the five steps of a request that may
 block](docs/ring_threads.svg)
@@ -744,7 +749,13 @@ slot is then that ring's (`fuse_uring_commit_fetch`).
    sends them. Else two threads that messages of `/dev/fuse` keep awake could
    leave them to each other for ever.
 6. A no-op is answered when no thread outside a call has an empty slot. Only if
-   there is no such no-op is a slot added.
+   there is no such no-op is a slot added. One is answered too when a request
+   waited for a slot: a thread that has sent replies looks whether their slots
+   got one at once, and again as long as they do. Else the no-ops of old calls
+   would keep the slots, and so the batches, few. Both lesser rules were built
+   and rejected: with no such look, 32 `stat`s took 15% longer than with the
+   pool, with twice the switches, and with one look only, 64 creates took 10%
+   longer than with this rule.
 
 How a thread knows whether another one runs: each has a state beside the list,
 under the same lock. It runs, waits or is in a call. Who wakes a thread sets its
@@ -756,24 +767,44 @@ why every call that may block goes through that.
 A thread waits for messages of `/dev/fuse` only while it is in no call. If one
 has woken it and it is about to make a call, it leaves the reading to another,
 as it does with a request. But a message brings no slot, so step 6 holds as if
-the list were empty. A thread reads once each time that it wakes. If there
-is more, it sends its replies first and then wakes itself: with messages that
-keep coming, they would else never be sent. An interrupt also finds a request
-that is still on the list, which then ends once it waits.
+the list were empty. A thread reads once each time that it wakes. If there is
+more, it sends its replies first and then wakes itself: with messages that keep
+coming, they would else never be sent. That it wakes itself, only the model
+shows (the step `End` of `formal/cpu_ring.tla`, with the mistake "do not wake
+itself to read"). No test does: the order in which it matters is the kernel's to
+make, and in all that we could run, the thread's next look found the message
+anyway. An interrupt also finds a request that is still on the list, which then
+ends once it waits.
 
-The call goes to the shared pool, as today, if it would leave no thread of the
+The call goes to the shared pool if it would leave no thread of the
 CPU outside a call, or if the thread still waits for an answer of that pool. So
 it doesn't matter which calls never return: each keeps a thread, and the last
 one uses the pool. What computes for long goes to the shared pool too, whose
 threads aren't bound. A request that has started never changes its thread, file
 systems see no difference, and there is no timer and no new knob.
 
-**How fast it is.** The first form of this handed a thread's work over before
-each call, instead of having it on the list always. This is a prototype of that
-form on zeniba, in a guest with Linux 7.3 and 4 CPUs, with 32 slots for a CPU at
-first, as today. Medians of nine rounds, in microseconds. A create is one with
-its close and unlink, each program in a directory of its own. libfuse switches
-to the caller's user, as fusewire does:
+**How fast it is.** The server as built, beside the one before, whose pool made
+each call. Medians of 30 rounds in a guest with Linux 7.3 and 4 CPUs, in
+microseconds, without zero copy (2027-01-01). The machine had other work too, so
+what counts is each round's own comparison, in which the three took turns. The
+rounds were half in the one order and half in the other:
+
+| | With the pool | Stealing | libfuse | Stealing to the pool | Rounds faster |
+| --- | --- | --- | --- | --- | --- |
+| Create, 1 at once | 556 | 520 | 392 | 0.92 | 25 of 30 |
+| Create, 4 at once | 250 | 204 | 149 | 0.78 | 23 of 30 |
+| Create, 16 at once | 198 | 187 | 119 | 0.94 | 19 of 30 |
+| Create, 64 at once | 137 | 135 | 106 | 0.98 | 16 of 30 |
+| `stat`, 32 at once | 15.8 | 16.4 | 14.0 | 1.06 | 11 of 30 |
+
+The last two are within the noise: one of the two orders said the opposite.
+
+It was chosen by prototypes. The first form of this handed a thread's work over
+before each call, instead of having it on the list always. This is a prototype
+of that form on zeniba, in a guest with Linux 7.3 and 4 CPUs, with 32 slots for
+a CPU at first, as today. Medians of nine rounds, in microseconds. A create is
+one with its close and unlink, each program in a directory of its own. libfuse
+switches to the caller's user, as fusewire does:
 
 | | Today | Handing over | libfuse | Rounds slower than today |
 | --- | --- | --- | --- | --- |
@@ -804,15 +835,9 @@ may block. With two such programs it did not finish. It also has the messages of
 `/dev/fuse`, interrupts and the end, in smaller cases
 ([formal/README.md](formal/README.md#what-is-not-modelled)).
 
-**What the build needs besides.**
-
-- The model in `formal/`, in place of the pool's steps in `ring_server.tla`.
-- An interrupt has to find a request that is on the shared list.
-- A thread in a call must not be the one that the kernel wakes for a message of
-  `/dev/fuse`, such as a forget.
-- With zero copy the threads of a queue have to share its pool of buffers, and
-  each registers it with its own ring. The prototype leaves zero copy off.
-- A test with many calls on one CPU that never return.
+**What is missing.** With zero copy the threads of a queue have to share its
+pool of buffers, and each registers it with its own ring. Until then a queue
+with zero copy has one thread, whose calls go to the shared pool.
 
 **Not chosen.**
 

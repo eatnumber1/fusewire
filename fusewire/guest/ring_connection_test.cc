@@ -28,11 +28,14 @@
 #include <sys/sysmacros.h>
 #include <sys/types.h>
 
+#include <algorithm>
 #include <array>
+#include <atomic>
 #include <cerrno>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <span>
@@ -45,6 +48,7 @@
 #include "absl/base/nullability.h"
 #include "absl/base/thread_annotations.h"
 #include "absl/cleanup/cleanup.h"
+#include "absl/container/flat_hash_set.h"
 #include "absl/log/scoped_mock_log.h"
 #include "absl/status/status.h"
 #include "absl/status/status_macros.h"
@@ -75,6 +79,7 @@
 #include "fusewire/backing_file.h"
 #include "fusewire/connection.h"
 #include "fusewire/connection_end.h"
+#include "fusewire/cpu_share.h"
 #include "fusewire/fuse_device.h"
 #include "fusewire/fuse_wire.h"
 #include "fusewire/guest/ring_mount.h"
@@ -142,6 +147,13 @@ constexpr std::string_view kTogetherLookup = "together";
 constexpr int kTogether = static_cast<int>(kSlotsOfQueue);
 // A name whose lookup blocks its ring thread, which a server must not do.
 constexpr std::string_view kBlockName = "block";
+// A lookup of a name that begins so makes a call that blocks until
+// ReleaseCalls.
+constexpr std::string_view kCallLookup = "call";
+// Does the one and then the other.
+constexpr std::string_view kBlockThenCall = "call after block";
+// Lookups that block their threads, of which the first then makes a call.
+constexpr std::string_view kBlockInTurn = "turn";
 
 mode_t TypeOf(uint64_t node) {
   return node == FUSE_ROOT_ID || node == kStuckDirectory ? S_IFDIR : S_IFREG;
@@ -199,13 +211,22 @@ class TestFiles final : public RequestServer {
   co::Co<absl::Status> Forget(std::span<const dcfs::ForgetOne> forgets) override
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
     CountForgets(forgets);
-    co_return absl::OkStatus();
+    if (!holds_forgets_) co_return absl::OkStatus();
+    RecordHeldForget();
+    co_return co_await forgets_go_on_.Wait();
   }
 
-  bool ForgetsFirst(const RingSlot &) const override { return true; }
-  // Waits for FailWork. It takes a turn of the ring to end once it is
-  // cancelled.
+  bool ForgetsFirst(const RingSlot &) const override { return !holds_forgets_; }
+  // Has each forget from then on wait, and no request wait for it.
+  void HoldForgets() { holds_forgets_ = true; }
+  void ReleaseForgets() {
+    holds_forgets_ = false;
+    forgets_go_on_.Set();
+  }
+  // Waits for FailWork, or ends at once without has_work. It takes a turn of
+  // the ring to end once it is cancelled.
   co::Co<absl::Status> Work() override ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    if (!has_work) co_return absl::OkStatus();
     CountWorkBegun();
     absl::Status waited = co_await work_fails_.Wait();
     absl::Status ended = co_await co::Shielded(TakeATurn());
@@ -215,6 +236,8 @@ class TestFiles final : public RequestServer {
     co_return bedrock::ErrnoToStatus(work_errno, "the work of a test");
   }
   void FailWork() { work_fails_.Set(); }
+  // For the next connection.
+  bool has_work = true;
   // What it then fails with.
   int work_errno = EUCLEAN;
   void WaitUntilWorkBegins() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
@@ -243,14 +266,45 @@ class TestFiles final : public RequestServer {
     return std::exchange(reads_and_writes_, {});
   }
 
-  // Waits until a lookup blocks its thread.
-  void WaitUntilBlocked() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+  // Waits for that many calls of a kCallLookup, none of which returns. How many
+  // of them the thread of the request makes itself.
+  int WaitForCalls(int count) ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
     absl::MutexLock lock(mutex_);
-    mutex_.Await(absl::Condition(&blocked_));
+    auto enough = [&]() ABSL_SHARED_LOCKS_REQUIRED(mutex_) {
+      return calls_ == count;
+    };
+    mutex_.Await(absl::Condition(&enough));
+    return own_calls_;
   }
+  // Whether a thread has made a call itself while a forget that it serves was
+  // held.
+  bool called_beside_forget() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    absl::MutexLock lock(mutex_);
+    return called_beside_forget_;
+  }
+  void ReleaseCalls() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    absl::MutexLock lock(mutex_);
+    calls_released_ = std::numeric_limits<int>::max();
+  }
+  // Only the first `count`.
+  void ReleaseCalls(int count) ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    absl::MutexLock lock(mutex_);
+    calls_released_ = count;
+  }
+
+  // Waits until `count` lookups have blocked their threads, those of before
+  // Unblock too.
+  void WaitUntilBlocked(int count) ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    absl::MutexLock lock(mutex_);
+    auto enough = [&]() ABSL_SHARED_LOCKS_REQUIRED(mutex_) {
+      return blocks_ >= count;
+    };
+    mutex_.Await(absl::Condition(&enough));
+  }
+  // Lets the longest blocked one go on.
   void Unblock() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
     absl::MutexLock lock(mutex_);
-    blocked_ = false;
+    ++unblocked_;
   }
 
   // The CPU that each request since the last call was served on.
@@ -379,7 +433,14 @@ class TestFiles final : public RequestServer {
       absl::Status waited = co_await together_.Wait();
       if (!waited.ok()) co_return waited;
     }
-    if (name == kBlockName) BlockThread();
+    if (BlocksAndCalls(name)) {
+      pid_t thread = bedrock::syscalls::gettid();
+      absl::StatusOr<int> called = co_await co::Blocking([this, thread] {
+        Call(bedrock::syscalls::gettid() == thread);
+        return 0;
+      });
+      if (!called.ok()) co_return called.status();
+    }
     uint64_t node = NodeOf(name);
     if (node == 0) co_return bedrock::ErrnoToStatus(ENOENT, name);
     fuse_entry_out entry = {};
@@ -435,11 +496,41 @@ class TestFiles final : public RequestServer {
   }
   void BlockThread() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
     absl::MutexLock lock(mutex_);
-    blocked_ = true;
-    auto unblocked = [this]() ABSL_SHARED_LOCKS_REQUIRED(mutex_) {
-      return !blocked_;
+    int number = ++blocks_;
+    auto unblocked = [&]() ABSL_SHARED_LOCKS_REQUIRED(mutex_) {
+      return unblocked_ >= number;
     };
     mutex_.Await(absl::Condition(&unblocked));
+  }
+  // Blocks the thread if the lookup of `name` does. Whether it then calls.
+  bool BlocksAndCalls(std::string_view name)
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    bool in_turn = name.starts_with(kBlockInTurn);
+    bool calls = in_turn ? IsFirstTurn() : name.starts_with(kCallLookup);
+    if (in_turn || name == kBlockName || name == kBlockThenCall) BlockThread();
+    return calls;
+  }
+  // Whether it is the first kBlockInTurn.
+  bool IsFirstTurn() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    absl::MutexLock lock(mutex_);
+    return !std::exchange(had_turn_, true);
+  }
+  void Call(bool is_own) ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    absl::MutexLock lock(mutex_);
+    int number = ++calls_;
+    if (is_own) {
+      ++own_calls_;
+      called_beside_forget_ |=
+          forget_threads_.contains(bedrock::syscalls::gettid());
+    }
+    auto released = [&]() ABSL_SHARED_LOCKS_REQUIRED(mutex_) {
+      return calls_released_ >= number;
+    };
+    mutex_.Await(absl::Condition(&released));
+  }
+  void RecordHeldForget() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    absl::MutexLock lock(mutex_);
+    forget_threads_.insert(bedrock::syscalls::gettid());
   }
   bool HoldsRoot() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
     absl::MutexLock lock(mutex_);
@@ -494,6 +585,14 @@ class TestFiles final : public RequestServer {
   co::Event work_fails_;
   absl::Mutex mutex_;
   std::vector<int> cpus_ ABSL_GUARDED_BY(mutex_);
+  int calls_ ABSL_GUARDED_BY(mutex_) = 0;
+  int own_calls_ ABSL_GUARDED_BY(mutex_) = 0;
+  // Those that serve a forget that is held.
+  absl::flat_hash_set<pid_t> forget_threads_ ABSL_GUARDED_BY(mutex_);
+  bool called_beside_forget_ ABSL_GUARDED_BY(mutex_) = false;
+  int calls_released_ ABSL_GUARDED_BY(mutex_) = 0;
+  std::atomic<bool> holds_forgets_ = false;
+  co::Event forgets_go_on_;
   uint64_t lookups_ ABSL_GUARDED_BY(mutex_) = 0;
   bool forgot_own_node_ ABSL_GUARDED_BY(mutex_) = false;
   bool hold_root_ ABSL_GUARDED_BY(mutex_) = false;
@@ -502,7 +601,9 @@ class TestFiles final : public RequestServer {
   std::optional<absl::Status> unmounted_ ABSL_GUARDED_BY(mutex_);
   int statfs_ ABSL_GUARDED_BY(mutex_) = 0;
   int stuck_stats_ ABSL_GUARDED_BY(mutex_) = 0;
-  bool blocked_ ABSL_GUARDED_BY(mutex_) = false;
+  int blocks_ ABSL_GUARDED_BY(mutex_) = 0;
+  int unblocked_ ABSL_GUARDED_BY(mutex_) = 0;
+  bool had_turn_ ABSL_GUARDED_BY(mutex_) = false;
   int stuck_lookups_ ABSL_GUARDED_BY(mutex_) = 0;
   bool polled_ ABSL_GUARDED_BY(mutex_) = false;
   uint64_t poll_handle_ ABSL_GUARDED_BY(mutex_) = 0;
@@ -582,6 +683,15 @@ class OwnFileOutcome {
   absl::Notification known_;
   absl::ScopedMockLog log_{absl::MockLogDefault::kIgnoreUnexpected};
 };
+
+// Has the kernel forget the names and inodes that nothing uses
+// (proc_sys_vm(5)). The first time it may only take note of a name that was
+// used twice (fs/dcache.c:dentry_lru_isolate, Linux v6.18).
+absl::Status DropCaches() {
+  constexpr std::string_view kSwitch = "/proc/sys/vm/drop_caches";
+  RETURN_IF_ERROR(bedrock::WriteStringToFile(kSwitch, "2"));
+  return bedrock::WriteStringToFile(kSwitch, "2");
+}
 
 // A program that calls stat once, on a thread of its own.
 class StatProgram {
@@ -805,6 +915,21 @@ class RingConnectionTest : public ::testing::Test {
     }
   }
 
+  // Has the kernel send forgets until it has woken each thread for one that
+  // waited for a message: it wakes those in turn. All forgets are read but what
+  // came after the last that a blocked thread was woken for.
+  void SendAMessageToEachThread() {
+    size_t threads = 0;
+    for (const RingThread &planned : plan_) threads += planned.threads;
+    for (size_t i = 0; i <= threads; ++i) {
+      // The tests block threads of other CPUs.
+      StatProgram program(Path(kFileName));
+      ASSERT_THAT(program.Start(signal_, OnlyCpu(plan_[0].cpu)), IsOk());
+      EXPECT_EQ(program.Errno(), 0);
+      ASSERT_THAT(DropCaches(), IsOk());
+    }
+  }
+
   sigset_t signal_ = {};
   std::string mountpoint_;
   bedrock::FileDescriptor device_;
@@ -862,6 +987,207 @@ TEST_F(RingConnectionTest, ABurstOfRequestsThatWaitDoesNotHoldUpItsCpu) {
   }
 }
 
+// On the CPU of this place in the plan. On the first, a thread has the server's
+// Work. It makes no call, and is the last one that is woken.
+class CallsTest : public RingConnectionTest,
+                  public ::testing::WithParamInterface<size_t> {};
+
+// No proof tried: crux-llvm runs no coroutine and no kernel.
+// formal/cpu_ring.tla has the protocol, and nothing of the calls themselves.
+// NOLINTNEXTLINE(misc-override-with-different-visibility): gtest macro code
+TEST_P(CallsTest, ThatNeverReturnHoldUpNobodyElse) {
+  // Not SIG_DFL, which ends the process.
+  ASSERT_THAT(bedrock::syscalls::sigaction(SIGUSR1, [](int) {}), IsOk());
+  files_.WaitUntilWorkBegins();
+  ASSERT_GT(plan_.size(), GetParam());
+  cpu_set_t cpu = OnlyCpu(plan_[GetParam()].cpu);
+  constexpr int kOwn = CpuShare::kMostThreads - 1;
+  std::vector<std::unique_ptr<StatProgram>> calling;
+  // The pool makes the last one, whose program alone gets a signal.
+  for (int i = 1; i <= kOwn + 1; ++i) {
+    calling.push_back(
+        std::make_unique<StatProgram>(Path(absl::StrCat(kCallLookup, i))));
+    ASSERT_THAT(calling.back()->Start(i > kOwn ? signal_ : sigset_t{}, cpu),
+                IsOk());
+    EXPECT_EQ(files_.WaitForCalls(i), std::min(i, kOwn));
+  }
+  ASSERT_THAT(bedrock::syscalls::kill(bedrock::syscalls::getpid(), SIGUSR1),
+              IsOk());
+  // The first is served after the signal's message, and the second by the
+  // thread that the message is for: no other is left.
+  for (int i = 0; i < 2; ++i) {
+    StatProgram program(Path(kFileName));
+    ASSERT_THAT(program.Start(sigset_t{}, cpu), IsOk());
+    EXPECT_EQ(program.Errno(), 0);
+  }
+  files_.ReleaseCalls();
+  for (const std::unique_ptr<StatProgram> &each : calling) {
+    EXPECT_THAT(each->Errno(), AnyOf(ENOENT, EINTR));
+  }
+}
+
+// NOLINTNEXTLINE(modernize-type-traits): gtest macro code
+INSTANTIATE_TEST_SUITE_P(Cpus, CallsTest, ::testing::Values(0, 1));
+
+// The forget could not go on while its thread is in a call. No proof tried, as
+// above.
+TEST_F(RingConnectionTest, AThreadThatServesAForgetMakesNoCall) {
+  ASSERT_EQ(StatErrno(Path(kFileName)), 0);
+  files_.HoldForgets();
+  ASSERT_THAT(DropCaches(), IsOk());
+  files_.WaitUntilForgotten();
+  // On each CPU, as any thread may serve it, and until each thread of it had
+  // one.
+  std::vector<std::unique_ptr<StatProgram>> calling;
+  for (const RingThread &thread : plan_) {
+    for (size_t i = 0; i < CpuShare::kMostThreads; ++i) {
+      calling.push_back(std::make_unique<StatProgram>(
+          Path(absl::StrCat(kCallLookup, calling.size()))));
+      ASSERT_THAT(calling.back()->Start(signal_, OnlyCpu(thread.cpu)), IsOk());
+      files_.WaitForCalls(static_cast<int>(calling.size()));
+    }
+  }
+  EXPECT_FALSE(files_.called_beside_forget());
+  files_.ReleaseCalls();
+  files_.ReleaseForgets();
+  for (const std::unique_ptr<StatProgram> &each : calling) {
+    EXPECT_EQ(each->Errno(), ENOENT);
+  }
+}
+
+// The kernel wakes one thread for a message. No proof tried, as above.
+TEST_F(RingConnectionTest, AMessageForAThreadInACallIsReadByAnother) {
+  ASSERT_GT(plan_.size(), 1);
+  cpu_set_t cpu = OnlyCpu(plan_[1].cpu);
+  StatProgram calls(Path(kBlockThenCall));
+  ASSERT_THAT(calls.Start(signal_, cpu), IsOk());
+  files_.WaitUntilBlocked(1);
+  ASSERT_NO_FATAL_FAILURE(SendAMessageToEachThread());
+  files_.Unblock();
+  files_.WaitForCalls(1);
+  files_.WaitUntilForgotten();
+  StatProgram program(Path(kFileName));
+  ASSERT_THAT(program.Start(signal_, cpu), IsOk());
+  EXPECT_EQ(program.Errno(), 0);
+  files_.ReleaseCalls();
+  EXPECT_EQ(calls.Errno(), ENOENT);
+}
+
+// They have come to the slots of the thread that is about to make a call. A
+// message for a thread in a call is read then too, but the kernel also shows it
+// to the thread that runs, so this does not pin that one wakes itself for it:
+// DESIGN.md, "Calls that block". No proof tried, as above.
+TEST_F(RingConnectionTest, RequestsBeforeACallGoToTheOtherThreads) {
+  ASSERT_GT(plan_.size(), 1);
+  cpu_set_t cpu = OnlyCpu(plan_[1].cpu);
+  StatProgram calls(Path(kBlockThenCall));
+  ASSERT_THAT(calls.Start(signal_, cpu), IsOk());
+  files_.WaitUntilBlocked(1);
+  // Both requests have come before that thread makes its call, and it gives
+  // them to the others.
+  constexpr int kTurns = 2;
+  constexpr int kBlocks = kTurns + 1;
+  Gate gate(kTurns);
+  std::vector<std::unique_ptr<StatProgram>> turns;
+  for (int i = 0; i < kTurns; ++i) {
+    turns.push_back(std::make_unique<StatProgram>(
+        Path(absl::StrCat(kBlockInTurn, i)), &gate));
+    ASSERT_THAT(turns.back()->Start(signal_, cpu), IsOk());
+  }
+  ASSERT_THAT(gate.Open(cpu), IsOk());
+  files_.Unblock();
+  // A second thread has the first of them, and the one that called the other.
+  files_.WaitUntilBlocked(2);
+  files_.ReleaseCalls(1);
+  files_.WaitUntilBlocked(kBlocks);
+  ASSERT_NO_FATAL_FAILURE(SendAMessageToEachThread());
+  files_.Unblock();
+  files_.WaitForCalls(2);
+  files_.Unblock();
+  files_.WaitUntilForgotten();
+  files_.ReleaseCalls();
+  EXPECT_EQ(calls.Errno(), ENOENT);
+  for (const std::unique_ptr<StatProgram> &each : turns) {
+    EXPECT_EQ(each->Errno(), ENOENT);
+  }
+}
+
+// Each thread has made a call in its last turn, for which it ended its wait for
+// messages. The thread with the server's Work would make none, so there is no
+// Work. No proof tried, as above.
+TEST_F(RingConnectionTest, AMessageIsReadAfterEachThreadHasMadeACall) {
+  ASSERT_NO_FATAL_FAILURE(EndConnection());
+  files_.has_work = false;
+  ASSERT_NO_FATAL_FAILURE(StartWithOwnFile());
+  ASSERT_EQ(StatErrno(Path(kFileName)), 0);
+  int calls = 0;
+  for (size_t i = 0; i < plan_.size(); ++i) {
+    cpu_set_t cpu = OnlyCpu(plan_[i].cpu);
+    // All threads but one call, and that one is blocked.
+    std::vector<std::unique_ptr<StatProgram>> calling;
+    while (calling.size() + 1 < CpuShare::kMostThreads) {
+      calling.push_back(std::make_unique<StatProgram>(
+          Path(absl::StrCat(kCallLookup, calling.size()))));
+      ASSERT_THAT(calling.back()->Start(signal_, cpu), IsOk());
+      ++calls;
+      ASSERT_EQ(files_.WaitForCalls(calls), calls);
+    }
+    StatProgram blocks(Path(kBlockName));
+    ASSERT_THAT(blocks.Start(signal_, cpu), IsOk());
+    files_.WaitUntilBlocked(static_cast<int>(i) + 1);
+    // All but one of the calls return. They are an even number: a thread leaves
+    // its reply to the blocked one, which runs, and the next one sends both.
+    files_.ReleaseCalls(calls - 1);
+    std::unique_ptr<StatProgram> last = std::move(calling.back());
+    calling.pop_back();
+    for (const std::unique_ptr<StatProgram> &each : calling) {
+      EXPECT_EQ(each->Errno(), ENOENT);
+    }
+    files_.Unblock();
+    EXPECT_EQ(blocks.Errno(), ENOENT);
+    // The kernel gives the next request to the slot that was freed last, that
+    // of the thread that was blocked. So that one calls too.
+    StatProgram also(Path(kCallLookup));
+    ASSERT_THAT(also.Start(signal_, cpu), IsOk());
+    ++calls;
+    ASSERT_EQ(files_.WaitForCalls(calls), calls);
+    files_.ReleaseCalls(calls);
+    EXPECT_EQ(last->Errno(), ENOENT);
+    EXPECT_EQ(also.Errno(), ENOENT);
+  }
+  ASSERT_THAT(DropCaches(), IsOk());
+  files_.WaitUntilForgotten();
+}
+
+// A thread with replies and a held no-op looks at its ring before it waits, and
+// may find there that a message has come. No proof tried, as above.
+TEST_F(RingConnectionTest, AMessageThatComesDuringATurnIsRead) {
+  ASSERT_GT(plan_.size(), 1);
+  cpu_set_t other = OnlyCpu(plan_[0].cpu);
+  cpu_set_t cpu = OnlyCpu(plan_[1].cpu);
+  // A call leaves no-ops with the queue.
+  files_.ReleaseCalls();
+  StatProgram calls(Path(kCallLookup));
+  ASSERT_THAT(calls.Start(signal_, cpu), IsOk());
+  ASSERT_EQ(calls.Errno(), ENOENT);
+  size_t threads = 0;
+  for (const RingThread &planned : plan_) threads += planned.threads;
+  // The kernel wakes those that wait in turn, so one of these messages is for
+  // the thread that is blocked, and there is no other then.
+  for (size_t i = 0; i <= threads; ++i) {
+    StatProgram program(Path(kFileName));
+    ASSERT_THAT(program.Start(signal_, other), IsOk());
+    ASSERT_EQ(program.Errno(), 0);
+    StatProgram blocks(Path(kBlockName));
+    ASSERT_THAT(blocks.Start(signal_, cpu), IsOk());
+    files_.WaitUntilBlocked(static_cast<int>(i) + 1);
+    ASSERT_THAT(DropCaches(), IsOk());
+    files_.Unblock();
+    EXPECT_EQ(blocks.Errno(), ENOENT);
+    files_.WaitUntilForgotten();
+  }
+}
+
 TEST_F(RingConnectionTest, ARequestIsServedHoweverManyOfItsCpuWait) {
   StatWhileOthersWait(kStuckName, plan_.front().cpu);
 }
@@ -897,14 +1223,17 @@ TEST_P(WithoutOwnFileTest, ARequestIsServedHoweverManyWaitForADirectory) {
   EXPECT_EQ(files_.TakeStatfs(), 1);
 
   ASSERT_EQ(StatErrno(Path(kFileName)), 0);
-  // The names and inodes that nothing uses (proc_sys_vm(5)).
-  ASSERT_THAT(bedrock::WriteStringToFile("/proc/sys/vm/drop_caches", "2"),
-              IsOk());
+  ASSERT_THAT(DropCaches(), IsOk());
   // TestFiles::ForgetsFirst, so this is served after every forget that the
   // drop queued. chosen: a name that is not there, so that no lookup counts.
   EXPECT_EQ(StatErrno(Path("other")), ENOENT);
   EXPECT_EQ(files_.lookups(), 0);
   EXPECT_FALSE(files_.forgot_own_node());
+
+  // It can't fill its slots, so the pool makes the call.
+  files_.ReleaseCalls();
+  EXPECT_EQ(StatErrno(Path(kCallLookup)), ENOENT);
+  EXPECT_EQ(files_.WaitForCalls(1), 0);
 
   StatWhileOthersWait(kStuckDirectoryName, plan_.front().cpu);
   EXPECT_EQ(files_.TakeStatfs(), 0);
@@ -1202,9 +1531,7 @@ TEST_F(RingConnectionTest, EachLookupIsForgotten) {
     ASSERT_EQ(StatErrno(Path(kFileName)), 0);
   }
   EXPECT_EQ(files_.lookups(), kStats);
-  // The names and inodes that nothing uses (proc_sys_vm(5)).
-  ASSERT_THAT(bedrock::WriteStringToFile("/proc/sys/vm/drop_caches", "2"),
-              IsOk());
+  ASSERT_THAT(DropCaches(), IsOk());
   files_.WaitUntilForgotten();
 }
 
@@ -1273,9 +1600,7 @@ TEST_F(RingConnectionTest, TheThreadThatWaitsForTheEndSleepsUntilThen) {
   ASSERT_THAT(server.Start(), IsOk());
   for (int i = 0; i < kForgets; ++i) {
     EXPECT_EQ(StatErrno(Path(kFileName)), 0);
-    // The names and inodes that nothing uses (proc_sys_vm(5)).
-    EXPECT_THAT(bedrock::WriteStringToFile("/proc/sys/vm/drop_caches", "2"),
-                IsOk());
+    EXPECT_THAT(DropCaches(), IsOk());
     files_.WaitUntilForgotten();
   }
   EXPECT_THAT(server.Stop(), IsOkAndHolds(Lt(kForgets / 2)));
@@ -1288,10 +1613,8 @@ TEST_F(RingConnectionTest, ARequestIsServedAfterTheForgetsBeforeIt) {
   // The first thread reads the device, and now cannot.
   StatProgram blocks(Path(kBlockName));
   ASSERT_THAT(blocks.Start(signal_, OnlyCpu(plan_[0].cpu)), IsOk());
-  files_.WaitUntilBlocked();
-  // The names and inodes that nothing uses (proc_sys_vm(5)).
-  ASSERT_THAT(bedrock::WriteStringToFile("/proc/sys/vm/drop_caches", "2"),
-              IsOk());
+  files_.WaitUntilBlocked(1);
+  ASSERT_THAT(DropCaches(), IsOk());
   // chosen: a name that is not there, so that the kernel keeps nothing of it.
   StatProgram program(Path("other"));
   ASSERT_THAT(program.Start(signal_, OnlyCpu(plan_[1].cpu)), IsOk());

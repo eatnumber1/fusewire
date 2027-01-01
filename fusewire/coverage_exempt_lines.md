@@ -10,3 +10,6 @@ for a whole file that no measured program links. Write a `|` in a cell as `\|`.
 | File | Text of the line | Reason |
 |---|---|---|
 | fusewire/ring_server.cc | TakeWaitingRequest(device, OwnFile::kNode | it fails only if the write to /dev/fuse does, as the kernel keeps the watched file; a seccomp filter that refuses it also refuses the reply to INIT, unless set later on all threads, for the rest of the test process |
+| fusewire/ring_server.cc | TakeWaitingRequest(device_, OwnFile::kNode, NextNoOp()).ok()) ++asked | as the row above |
+| fusewire/ring_server.cc | held != most && slot->AnswerNoOp() | a no-op more than the thread asked for comes only if the kernel gives it that of another thread, which asks at the same moment: nothing outside the kernel can order the two |
+| fusewire/ring_server.cc | while (noops != 0 && MayGetMore(mine)) | as the row above: the thread runs out of no-ops only if other threads get all of them |

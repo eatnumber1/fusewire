@@ -5,13 +5,11 @@
 #ifndef FUSEWIRE_CPU_SHARE_H_
 #define FUSEWIRE_CPU_SHARE_H_
 
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
 
 #include "absl/base/nullability.h"
-#include "absl/functional/function_ref.h"
 #include "fusewire/shared_list.h"
 
 namespace fusewire {
@@ -30,7 +28,7 @@ class CpuShare {
   static constexpr size_t kMostThreads = 8;
 
   // Init. `threads` is from 1 to kMostThreads. All wait and have no slot.
-  explicit CpuShare(size_t threads) : threads_(threads) {}
+  explicit CpuShare(size_t threads) : waits_(Bit(threads) - 1) {}
   CpuShare(const CpuShare &) = delete;
   CpuShare &operator=(const CpuShare &) = delete;
   CpuShare(CpuShare &&) = delete;
@@ -93,6 +91,8 @@ class CpuShare {
     bool send = false;
     // `t` wakes itself once it has sent, to read the device.
     bool read_again = false;
+    // There is a no-op for Release.
+    bool held = false;
   };
   // End, for a `t` that runs and has claimed all of its own. `answered` has the
   // replies of `t`, `started` counts its requests that have started and are
@@ -100,6 +100,11 @@ class CpuShare {
   // Nullopt, and nothing changed, if a request is on the list: claim again.
   std::optional<Ended> End(size_t t, SharedList &answered, size_t started,
                            size_t open);
+
+  // Release, for a `t` whose turn is next: a request had to wait for one of its
+  // slots. Adds a no-op that is held to `answered`, if there is one: answering
+  // it frees a slot.
+  void Release(SharedList &answered);
 
   // What NeedsSlot decided.
   enum class More : uint8_t {
@@ -116,34 +121,32 @@ class CpuShare {
   // somebody woke it for the list: then it takes one more turn.
   bool Stop(size_t t);
 
-  // For an interrupt: calls `hit` for each request on the list.
-  void ForEachArrived(absl::FunctionRef<void(SharedSlot &)> hit) const;
-
  private:
   friend struct CpuSharePeer;  // The proofs put it into any state.
 
-  // As the model's `state`.
-  enum class State : uint8_t { kRuns, kWaits, kCalls };
+  // Some threads: the bit `t` is the thread `t`. A turn asks for the others'
+  // states more than once, and a look at each thread took a fiftieth of all
+  // that the server does for a `stat`.
+  using Threads = uint32_t;
+  static constexpr Threads Bit(size_t t) { return Threads{1} << t; }
 
-  // What the other threads do.
-  struct Others {
-    // Whether one runs.
-    bool run = false;
-    // One that waits.
-    std::optional<size_t> sleeper;
-  };
-  Others OthersOf(size_t t) const;
+  // The model's `state` of `t`.
+  void SetRuns(size_t t);
+  void SetWaits(size_t t);
+  void SetCalls(size_t t);
+
+  // Whether a thread other than `t` runs.
+  bool AnotherRuns(size_t t) const { return (runs_ & ~Bit(t)) != 0; }
 
   // Whether a thread other than `t` that is in no call has a slot: the model's
   // `others`, and what NeedsSlot asks.
   bool OtherHasOpen(size_t t) const;
 
-  const size_t threads_;
-  std::array<State, kMostThreads> state_ = {
-      State::kWaits, State::kWaits, State::kWaits, State::kWaits,
-      State::kWaits, State::kWaits, State::kWaits, State::kWaits};
+  // Those that run, and those that wait. One in neither is in a call.
+  Threads runs_ = 0;
+  Threads waits_;
   // As the model's `open`, of which only whether it is 0 is asked.
-  std::array<bool, kMostThreads> open_ = {};
+  Threads open_ = 0;
   SharedList arrived_;
   SharedList answered_;
   SharedList held_;

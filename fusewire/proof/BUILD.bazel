@@ -254,7 +254,6 @@ cc_test(
         ":cpu_share_give_named",
         ":cpu_share_moves_named",
         ":cpu_share_others_named",
-        ":cpu_share_walk_named",
         ":shared_slots",
         "//fusewire:cpu_share",
         "//fusewire:shared_list_header",
@@ -263,30 +262,6 @@ cc_test(
         "@bedrock//bedrock/proof:proved_test_native",
         "@googletest//:gtest",
         "@googletest//:gtest_main",
-    ],
-)
-
-proof(
-    name = "cpu_share_walk",
-    plants = [
-        planted(
-            name = "walk_past_the_first",
-            src = "//fusewire:cpu_share.cc",
-            check = "seen.hits == count",
-            library = "//fusewire:cpu_share",
-            new = "slot != nullptr && slot->next != nullptr;",
-            old = "slot != nullptr;",
-        ),
-    ],
-    sometimes = ["count == 2"],
-    source = "cpu_share_test.cc",
-    test = "CpuShareProof.Walk",
-    deps = [
-        ":shared_slots",
-        "//fusewire:cpu_share",
-        "//fusewire:shared_list_header",
-        "@absl//absl/functional:function_ref",
-        "@googletest//:gtest",
     ],
 )
 
@@ -315,7 +290,7 @@ proof(
             check = "w.GivenIsSeen()",
             library = "//fusewire:cpu_share",
             new = "",
-            old = "state_[*sleeper] = State::kRuns;",
+            old = "SetRuns(sleeper);",
         ),
         planted(
             name = "take_a_message_for_a_slot",
@@ -378,8 +353,8 @@ proof(
             src = "//fusewire:cpu_share.cc",
             check = "out->send == !left",
             library = "//fusewire:cpu_share",
-            new = "replies && (OthersOf(t).run || true)",
-            old = "replies && OthersOf(t).run",
+            new = "replies && (AnotherRuns(t) || true)",
+            old = "replies && AnotherRuns(t)",
         ),
         planted(
             name = "leave_replies_again_and_again",
@@ -417,8 +392,8 @@ proof(
             src = "//fusewire:cpu_share.cc",
             check = "Peer::Open(share, o) == want.threads[o].open",
             library = "//fusewire:cpu_share",
-            new = "if (claimed != nullptr) open_[t] = false;",
-            old = "if (claimed != nullptr) open_[t] = true;",
+            new = "if (claimed != nullptr) open_ &= ~Bit(t);",
+            old = "if (claimed != nullptr) open_ |= Bit(t);",
         ),
         planted(
             name = "leave_the_held_no_op",
@@ -459,7 +434,7 @@ proof(
             check = "w.share.Stop(t) == !woken",
             library = "//fusewire:cpu_share",
             new = "",
-            old = "if (state_[t] == State::kRuns) return false;",
+            old = "if ((runs_ & Bit(t)) != 0) return false;",
         ),
     ],
     replaced = _LIST,
