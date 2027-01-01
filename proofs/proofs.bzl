@@ -13,6 +13,7 @@ load("@bedrock//bedrock/proof:bitcode.bzl", "bitcode")
 load("@bedrock//bedrock/proof:crux.bzl", "crux_module", "crux_run")
 load("@bedrock//bedrock/proof:verdict_test.bzl", "plant_source", "verdict_test")
 load("@rules_cc//cc:defs.bzl", "cc_library")
+load(":facts.bzl", "TABLE", "wrong_fact")
 
 # What fuse_wire.cc includes, and so each copy of it with a break.
 _FUSE_WIRE_DEPS = [
@@ -29,7 +30,14 @@ _FUSE_WIRE_DEPS = [
     "@bedrock//bedrock:status",
 ]
 
-def _harness(name, source, defines, overrides, deps = [], keep = None):
+def _harness(
+        name,
+        source,
+        defines,
+        overrides,
+        deps = [],
+        keep = None,
+        row_shapes = ":row_shapes_lib"):
     cc_library(
         name = name + "_lib",
         srcs = [source],
@@ -38,7 +46,7 @@ def _harness(name, source, defines, overrides, deps = [], keep = None):
         deps = [
             "@bedrock//bedrock/proof:crucible",
             ":expectations",
-            ":row_shapes_lib",
+            row_shapes,
             "//fusewire:fuse_wire",
             "//fusewire:linux_uapi_fuse",
             "@bedrock//bedrock:span_of",
@@ -139,3 +147,32 @@ def canary(
         name,
         [mode] + ([what] if what else []),
     )
+
+def wrong_shape_canary(name, opcode, plant, what):
+    """The proof of `opcode` with a wrong fact: the table with a row changed.
+
+    `plant` is the dict of substitutions in the table. The test is green only if
+    the tool disproves the check `what` names: a proof that holds whatever the
+    table says would rest on a person's word and not on the kernel's.
+    """
+    plant_source(
+        name = name + "_table",
+        src = TABLE,
+        substitutions = plant,
+    )
+    wrong_fact(
+        name = name + "_fact",
+        fact = "row_shapes",
+        kind = "shapes",
+        plant_table = ":" + name + "_table",
+        deps = ["//fusewire:decoder_reference_lib"],
+    )
+    _harness(
+        name,
+        "proof_only/harness_ops.cc",
+        ["OPCODE=" + opcode],
+        [],
+        keep = _kept(what),
+        row_shapes = ":" + name + "_fact_lib",
+    )
+    verdict_test(name + "_canary_test", name, ["found", what])

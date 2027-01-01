@@ -78,8 +78,10 @@ request exactly as the table says, for every message of any length, and that
 the encoders write what each kernel takes. For each there are planted mistakes
 that the tool must find. `//proofs:shapes_test` fails when a request that
 fusewire decodes has neither a proof nor a reason in
-[unproved.txt](proofs/unproved.txt). `//fusewire/proof` has tests that are proofs
-as well.
+[unproved.txt](proofs/unproved.txt). What a proof takes for granted of a kernel
+is made from the table where a row says it ([facts.bzl](proofs/facts.bzl)), and
+`NAME_rests_on.txt` beside it says what is still owed. `//fusewire/proof` has
+tests that are proofs as well.
 
 ## Models
 

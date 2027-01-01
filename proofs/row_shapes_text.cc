@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #include "proofs/row_shapes_text.h"
 
+#include <linux/fuse.h>
+
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "absl/algorithm/container.h"
@@ -14,11 +18,15 @@
 #include "absl/status/status_macros.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/ascii.h"
+#include "absl/strings/match.h"
+#include "absl/strings/numbers.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_join.h"
 #include "absl/strings/str_split.h"
+#include "absl/strings/strip.h"
 #include "bedrock/status.h"
 #include "fusewire/decoder_reference.h"
+#include "kernel/extract/releases.h"
 
 namespace dcfs {
 namespace {
@@ -56,6 +64,7 @@ std::string_view OpName(std::string_view field) {
 constexpr std::string_view kOpField = "op=";
 constexpr std::string_view kInField = "in=";
 constexpr std::string_view kOpcodeField = "opcode=";
+constexpr std::string_view kGuardField = "guard=";
 
 // The two kinds of the table's "rows naming no opcode", both of fuse_file_put:
 // the object is sent as it was made, or with an OPEN's reply in it. No op's
@@ -67,15 +76,23 @@ bool IsKnownUnnamedOpcode(std::string_view field) {
          field == "opcode=any[fuse_open_out.open_flags]";
 }
 
+// A shape that a kernel sends, and its row.
 struct DerivedRow {
+  uint32_t opcode = 0;
   std::string op;
   RowShape shape;
+  std::string_view guard;
+  // The payload of no bytes that the guard says the request has.
+  std::optional<RowItem> no_bytes;
+  std::string_view line;
 };
 
 // What the fields of a derived row say of its shape.
 struct Fields {
+  uint32_t opcode = 0;
   std::string op;
   std::string_view in;
+  std::string_view guard;
   bool names_no_op = false;
 };
 
@@ -84,8 +101,16 @@ absl::StatusOr<Fields> ReadFields(std::string_view line,
                                   const std::vector<std::string_view> &fields) {
   Fields read;
   for (std::string_view field : fields) {
-    if (field.starts_with(kOpField)) read.op = OpName(field);
+    if (field.starts_with(kOpField)) {
+      std::string_view number = field.substr(kOpField.size());
+      if (absl::SimpleAtoi(number.substr(0, number.find('[')), &read.opcode)) {
+        read.op = OpName(field);
+      }
+    }
     if (field.starts_with(kInField)) read.in = field.substr(kInField.size());
+    if (field.starts_with(kGuardField)) {
+      read.guard = field.substr(kGuardField.size());
+    }
     if (!field.starts_with(kOpcodeField)) continue;
     if (!IsKnownUnnamedOpcode(field)) {
       return InvalidArgumentErrorBuilder()
@@ -96,18 +121,15 @@ absl::StatusOr<Fields> ReadFields(std::string_view line,
   return read;
 }
 
-// The shape of a derived row of the table, or none for a line that is no such
-// row or a row that names no opcode; an error for a row that would hide a
-// shape.
-absl::StatusOr<std::optional<DerivedRow>> ReadRow(std::string_view line) {
-  if (line.starts_with('#')) return std::nullopt;
-  std::vector<std::string_view> fields = absl::StrSplit(line, " | ");
-  if (!fields[0].ends_with(" derived")) return std::nullopt;
+// The shape of a derived row, or none for a row that names no opcode; an error
+// for a row that would hide a shape.
+absl::StatusOr<std::optional<DerivedRow>> ReadRow(
+    std::string_view line, const std::vector<std::string_view> &fields) {
   ASSIGN_OR_RETURN(Fields read, ReadFields(line, fields));
   if (read.names_no_op) return std::nullopt;
-  if (read.op.empty() || read.in.empty()) {
+  if (read.op.empty() || read.in.empty() || read.guard.empty()) {
     return InvalidArgumentErrorBuilder()
-           << "a derived row with no op= or no in=: " << line;
+           << "a derived row with no op=, no in= or no guard=: " << line;
   }
   absl::StatusOr<RowShape> shape = ParseRowShape(read.in);
   if (!shape.ok()) {
@@ -115,35 +137,208 @@ absl::StatusOr<std::optional<DerivedRow>> ReadRow(std::string_view line) {
            << "a derived row ParseRowShape refuses (" << read.op
            << "): " << read.in << ": " << shape.status();
   }
-  return DerivedRow{.op = read.op, .shape = *shape};
+  return DerivedRow{.opcode = read.opcode,
+                    .op = read.op,
+                    .shape = *shape,
+                    .guard = read.guard,
+                    .no_bytes = std::nullopt,
+                    .line = line};
 }
 
-// The shapes of each op, by name: those with no extension, and apart those with
-// one (the request sent with `total_extlen` not 0, which the header's check
-// refuses for every opcode: counted, not given).
-struct Shapes {
-  absl::btree_map<std::string, std::vector<RowShape>> plain;
-  absl::btree_map<std::string, std::vector<RowShape>> extension;
+// What the rows of a release say that decides which of its shapes come.
+struct Kernel {
+  std::string name;
+  std::vector<DerivedRow> rows;
+  // Of each field of the connection that the answer to INIT may set, whether
+  // one of the daemon's answers does.
+  absl::btree_map<std::string, bool> set_by_init;
+  bool minor_is_the_answers = false;
+  bool has_compat = false;
 };
 
-absl::StatusOr<Shapes> ReadShapes(std::string_view table) {
-  Shapes shapes;
-  for (std::string_view line : absl::StrSplit(table, '\n')) {
-    ASSIGN_OR_RETURN(std::optional<DerivedRow> row, ReadRow(line));
-    if (!row.has_value()) continue;
-    bool extension = absl::c_any_of(row->shape.items, [](const RowItem &item) {
-      return item.kind == RowItemKind::kExtension;
+// Whether an answer of the daemon may meet `when`, `(A && B) || (C)`. It may
+// not where each part needs a flag that the daemon never grants; a part that
+// this knows nothing of may hold.
+bool MayHold(std::string_view when, const InitAnswers &answers) {
+  // The flags that a guard leads to. One that is missing may be granted.
+  static constexpr auto kFlags =
+      std::to_array<std::pair<std::string_view, uint64_t>>(
+          {{"FUSE_SETXATTR_EXT", FUSE_SETXATTR_EXT}});
+  absl::ConsumePrefix(&when, "if ");
+  auto never_granted = [&](std::string_view condition) {
+    while (absl::ConsumePrefix(&condition, "(")) {
+    }
+    while (absl::ConsumeSuffix(&condition, ")")) {
+    }
+    return absl::c_any_of(kFlags, [&](const auto &flag) {
+      return condition == flag.first && (answers.granted & flag.second) == 0;
     });
-    std::vector<RowShape> &known =
-        extension ? shapes.extension[row->op] : shapes.plain[row->op];
-    if (!absl::c_linear_search(known, row->shape)) known.push_back(row->shape);
-  }
-  return shapes;
+  };
+  return absl::c_any_of(
+      absl::StrSplit(when, " || "), [&](std::string_view part) {
+        return absl::c_none_of(absl::StrSplit(part, " && "), never_granted);
+      });
 }
 
-// The array of one shape: `kFuseGetattrShape0`.
-std::string ShapeArray(const std::string &name, size_t index,
-                       const RowShape &shape) {
+// `init sets FILE:FUNC | STRUCT.FIELD=VALUE | always`, or `if WHEN` last.
+absl::Status ReadInitSets(std::string_view line,
+                          const std::vector<std::string_view> &fields,
+                          const InitAnswers &answers, Kernel &kernel) {
+  constexpr size_t kFewestParts = 3;  // a VALUE may have ` | ` in it
+  if (fields.size() < kFewestParts) {
+    return InvalidArgumentErrorBuilder()
+           << "an `init sets` row this cannot read: " << line;
+  }
+  std::pair<std::string_view, std::string_view> set =
+      absl::StrSplit(fields[1], absl::MaxSplits('=', 1));
+  if (absl::EndsWith(set.first, ".minor")) {
+    if (set.second != "fuse_init_out.minor" || fields.back() != "always") {
+      return InvalidArgumentErrorBuilder()
+             << "a minor that is not the one of the answer: " << line;
+    }
+    kernel.minor_is_the_answers = true;
+  }
+  bool &may_be_set = kernel.set_by_init[set.first];
+  may_be_set = may_be_set || MayHold(fields.back(), answers);
+  return absl::OkStatus();
+}
+
+// `FILE:FUNC compat minor < 4;9;12`: below which minors the kernel rewrites a
+// request after its row. Each has to be no more than the daemon's.
+absl::Status ReadCompat(std::string_view line, const InitAnswers &answers,
+                        Kernel &kernel) {
+  constexpr std::string_view kMinors = " compat minor < ";
+  size_t at = line.find(kMinors);
+  bool rewrites = at == std::string_view::npos;
+  if (!rewrites) {
+    std::string_view minors = line.substr(at + kMinors.size());
+    rewrites = absl::c_any_of(
+        absl::StrSplit(minors, ';'), [&](std::string_view minor) {
+          uint32_t below = 0;
+          return !absl::SimpleAtoi(minor, &below) || answers.minor < below;
+        });
+  }
+  if (rewrites) {
+    return InvalidArgumentErrorBuilder()
+           << "a kernel may rewrite what it sends at minor " << answers.minor
+           << ": " << kernel.name << " " << line;
+  }
+  kernel.has_compat = true;
+  return absl::OkStatus();
+}
+
+absl::StatusOr<Kernel> ReadKernel(const ReleaseTable &table,
+                                  const InitAnswers &answers) {
+  Kernel kernel;
+  kernel.name = Name(table.releases.front());
+  for (std::string_view line : table.rows) {
+    std::vector<std::string_view> fields = absl::StrSplit(line, " | ");
+    if (absl::EndsWith(fields[0], " derived")) {
+      ASSIGN_OR_RETURN(std::optional<DerivedRow> row, ReadRow(line, fields));
+      if (row.has_value()) kernel.rows.push_back(*std::move(row));
+    } else if (absl::StartsWith(line, "init sets ")) {
+      RETURN_IF_ERROR(ReadInitSets(line, fields, answers, kernel));
+    } else if (absl::StrContains(line, " compat ")) {
+      RETURN_IF_ERROR(ReadCompat(line, answers, kernel));
+    }
+  }
+  std::string_view lacks;
+  if (kernel.rows.empty()) lacks = "what it sends";
+  if (!kernel.minor_is_the_answers) lacks = "the minor that INIT sets";
+  if (!kernel.has_compat) lacks = "what it rewrites for a minor";
+  if (!lacks.empty()) {
+    return InvalidArgumentErrorBuilder()
+           << kernel.name << " lacks the rows of " << lacks;
+  }
+  return kernel;
+}
+
+// Whether the request of `row` may come where `literal`, one of its guard, has
+// to hold.
+absl::StatusOr<bool> MayComeWhere(std::string_view literal,
+                                  const Kernel &kernel,
+                                  const InitAnswers &answers, DerivedRow &row) {
+  if (literal == "-" || literal == "opaque") return true;
+  std::string_view asked = literal;
+  bool negated =
+      absl::ConsumePrefix(&asked, "!(") && absl::ConsumeSuffix(&asked, ")");
+  std::string_view minor = asked;
+  uint32_t below = 0;
+  if (absl::ConsumePrefix(&minor, "fuse_conn.minor < ") &&
+      absl::SimpleAtoi(minor, &below)) {
+    return (answers.minor < below) != negated;
+  }
+  if (absl::StartsWith(asked, "fuse_conn.") && !absl::StrContains(asked, ' ')) {
+    // No flag has to be granted, so each field may also be as it was.
+    auto set = kernel.set_by_init.find(asked);
+    return negated || set == kernel.set_by_init.end() || set->second;
+  }
+  if (negated && absl::ConsumePrefix(&asked, "arg0.") &&
+      !row.shape.items.empty()) {
+    row.no_bytes = PayloadCountedBy(asked, row.shape.items.front());
+    if (row.no_bytes.has_value()) return true;
+  }
+  return InvalidArgumentErrorBuilder()
+         << "a guard this cannot read, `" << literal << "`: " << row.line;
+}
+
+absl::StatusOr<bool> MayCome(const Kernel &kernel, const InitAnswers &answers,
+                             DerivedRow &row) {
+  bool comes = true;
+  for (std::string_view literal : absl::StrSplit(row.guard, " && ")) {
+    ASSIGN_OR_RETURN(bool may, MayComeWhere(literal, kernel, answers, row));
+    comes = comes && may;
+  }
+  return comes;
+}
+
+// The requests of one opcode that may come. Those with an extension are sent
+// with `total_extlen` not 0, which the header's check refuses for every opcode:
+// they are counted, not given.
+struct Sent {
+  std::string op;
+  std::vector<DerivedRow> plain;
+  std::vector<RowShape> extension;
+};
+
+void Add(DerivedRow row, Sent &sent) {
+  sent.op = row.op;
+  if (absl::c_any_of(row.shape.items, [](const RowItem &item) {
+        return item.kind == RowItemKind::kExtension;
+      })) {
+    if (!absl::c_linear_search(sent.extension, row.shape)) {
+      sent.extension.push_back(std::move(row.shape));
+    }
+  } else {
+    sent.plain.push_back(std::move(row));
+  }
+}
+
+// Whether `row` is `other` with no bytes in its last payload.
+bool IsWithNoBytes(const DerivedRow &row, const DerivedRow &other) {
+  if (!row.no_bytes.has_value()) return false;
+  RowShape whole = row.shape;
+  whole.items.push_back(*row.no_bytes);
+  return whole == other.shape;
+}
+
+// The one shape that all of `rows` have.
+absl::StatusOr<RowShape> OneShape(const std::vector<DerivedRow> &rows) {
+  const DerivedRow &one =
+      *absl::c_max_element(rows, [](const DerivedRow &a, const DerivedRow &b) {
+        return a.shape.items.size() < b.shape.items.size();
+      });
+  for (const DerivedRow &row : rows) {
+    if (row.shape == one.shape || IsWithNoBytes(row, one)) continue;
+    return InvalidArgumentErrorBuilder()
+           << "two shapes of " << one.op << " may come: " << one.line
+           << "\nand: " << row.line;
+  }
+  return one.shape;
+}
+
+// The array of one shape: `kFuseGetattrShape`.
+std::string ShapeArray(const std::string &name, const RowShape &shape) {
   std::vector<std::string> items;
   items.reserve(shape.items.size());
   for (const RowItem &item : shape.items) {
@@ -152,34 +347,89 @@ std::string ShapeArray(const std::string &name, size_t index,
                                  ", .count_at = ", item.count_at, "}"));
   }
   return absl::StrCat("inline constexpr std::array<RowItem, ",
-                      shape.items.size(), "> ", name, "Shape", index, " = {{",
+                      shape.items.size(), "> ", name, "Shape = {{",
                       absl::StrJoin(items, ", "), "}};\n");
+}
+
+// The header of the shapes' `arrays`, and of a `case` for each opcode: in the
+// one switch to say that it is sent, and in the other for its shape.
+std::string HeaderText(std::string_view arrays, std::string_view sent_cases,
+                       std::string_view shape_cases) {
+  return absl::StrCat(
+      R"(// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Generated by table_header_gen from kernel/extract/table.txt: do not edit.
+#ifndef PROOFS_ROW_SHAPES_H_
+#define PROOFS_ROW_SHAPES_H_
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <span>
+
+#include "fusewire/decoder_reference.h"
+
+namespace dcfs {
+
+)",
+      arrays, R"(
+// Whether any kernel sends fusewire the opcode `op`, with no extension.
+constexpr bool IsSentByAnyKernel(uint32_t op) {
+  switch (op) {
+)",
+      sent_cases, R"(      return true;
+    default:
+      return false;
+  }
+}
+
+// The shape of each request `op` that any kernel sends fusewire, with no
+// extension: none has another.
+constexpr std::span<const RowItem> ShapeFromAnyKernel(uint32_t op) {
+  switch (op) {
+)",
+      shape_cases, R"(    default:
+      return {};
+  }
+}
+
+}  // namespace dcfs
+
+#endif  // PROOFS_ROW_SHAPES_H_
+)");
 }
 
 }  // namespace
 
-absl::StatusOr<std::string> RowShapesHeader(std::string_view table) {
-  ASSIGN_OR_RETURN(Shapes shapes, ReadShapes(table));
-  std::string out = absl::StrCat(
-      "// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0\n",
-      "// Generated by table_header_gen from kernel/extract/table.txt: do "
-      "not edit.\n#ifndef PROOFS_ROW_SHAPES_H_\n",
-      "#define PROOFS_ROW_SHAPES_H_\n\n#include <array>\n",
-      "#include <cstddef>\n\n", "#include \"fusewire/decoder_reference.h\"\n\n",
-      "namespace dcfs {\n\n");
-  for (const auto &[op, known] : shapes.plain) {
-    std::string name = ConstantName(op);
-    for (size_t i = 0; i < known.size(); ++i) {
-      absl::StrAppend(&out, ShapeArray(name, i, known[i]));
+absl::StatusOr<std::string> RowShapesHeader(std::string_view file,
+                                            const InitAnswers &answers) {
+  ASSIGN_OR_RETURN(std::vector<ReleaseTable> tables, SplitTables(file));
+  absl::btree_map<uint32_t, Sent> requests;
+  for (const ReleaseTable &table : tables) {
+    ASSIGN_OR_RETURN(Kernel kernel, ReadKernel(table, answers));
+    for (DerivedRow &row : kernel.rows) {
+      ASSIGN_OR_RETURN(bool comes, MayCome(kernel, answers, row));
+      if (comes) Add(row, requests[row.opcode]);
     }
-    absl::StrAppend(&out, "inline constexpr size_t ", name,
-                    "Shapes = ", known.size(), ";\n");
-    absl::StrAppend(&out, "inline constexpr size_t ", name,
-                    "ExtensionShapes = ", shapes.extension[op].size(), ";\n\n");
   }
-  absl::StrAppend(&out, "\n}  // namespace dcfs\n\n",
-                  "#endif  // PROOFS_ROW_SHAPES_H_\n");
-  return out;
+  if (requests.empty()) {
+    return InvalidArgumentErrorBuilder() << "no kernel sends anything";
+  }
+  std::string arrays;
+  std::string sent_cases;
+  std::string shape_cases;
+  for (const auto &[opcode, sent] : requests) {
+    std::string name = ConstantName(sent.op);
+    absl::StrAppend(&arrays, "inline constexpr size_t ", name,
+                    "ExtensionShapes = ", sent.extension.size(), ";\n");
+    if (sent.plain.empty()) continue;
+    ASSIGN_OR_RETURN(RowShape shape, OneShape(sent.plain));
+    absl::StrAppend(&arrays, ShapeArray(name, shape));
+    std::string label =
+        absl::StrCat("    case ", opcode, ":  // ", sent.op, "\n");
+    absl::StrAppend(&sent_cases, label);
+    absl::StrAppend(&shape_cases, label, "      return ", name, "Shape;\n");
+  }
+  return HeaderText(arrays, sent_cases, shape_cases);
 }
 
 }  // namespace dcfs

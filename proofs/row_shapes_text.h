@@ -2,6 +2,7 @@
 #ifndef PROOFS_ROW_SHAPES_TEXT_H_
 #define PROOFS_ROW_SHAPES_TEXT_H_
 
+#include <cstdint>
 #include <string>
 #include <string_view>
 
@@ -9,10 +10,21 @@
 
 namespace dcfs {
 
-// The text of row_shapes.h for `table` (kernel/extract/table.txt). An
-// error, not a header, for a derived row ParseRowShape refuses or that has no
-// `op=` or no `in=`: such a row would be a shape the proofs never see.
-absl::StatusOr<std::string> RowShapesHeader(std::string_view table);
+// What a daemon may say in its answer to INIT.
+struct InitAnswers {
+  uint32_t minor = 0;    // always this one
+  uint64_t granted = 0;  // each flag that it may grant, the upper 32 included
+};
+
+// The text of row_shapes.h for `file` (kernel/extract/table.txt): the shape of
+// each request that any kernel of the file sends a daemon with such `answers`.
+// A shape is left out only where the kernel's own rows say that it does not
+// come after them; what the rows leave open may come. An error, not a smaller
+// header, for a row that this cannot read, for a release that lacks a row which
+// this rests on, for one that rewrites requests at that minor, and for a
+// request that may come in two shapes: the decoder takes one.
+absl::StatusOr<std::string> RowShapesHeader(std::string_view file,
+                                            const InitAnswers &answers);
 
 }  // namespace dcfs
 
