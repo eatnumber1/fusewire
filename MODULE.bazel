@@ -16,7 +16,7 @@ bazel_dep(name = "rules_cc", version = "0.2.25")
 # to write this override too: Bazel reads only the root module's.
 git_override(
     module_name = "bedrock",
-    commit = "ad5aff216b6a9bd7b859eecddb32493d79fb88c9",
+    commit = "0f6131bff02df5e1573db13b940c1eaf9095e9cb",
     remote = "https://github.com/eatnumber1/bedrock.git",
 )
 
