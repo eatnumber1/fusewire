@@ -28,6 +28,7 @@
 #include "fusewire/decoder_reference.h"
 #include "fusewire/fuse_wire.h"
 #include "proofs/expectations.h"
+#include "proofs/zero_fields.h"
 
 namespace dcfs {
 
@@ -49,6 +50,11 @@ inline void Check(bool condition, std::string_view what) {
 struct Disproof {
   void operator()(bool condition, std::string_view what) const {
     Check(condition, what);
+  }
+  // No request holds `fields`, as each kernel leaves them 0.
+  template <auto... fields>
+  void EachIsZero(LeftOutAsZero<fields...>) const {
+    Check((kIsZeroInEveryKernel<fields> && ...), "left-out");
   }
   // `body` of one index below `count`, which is any of them: what is proved of
   // it is proved of each, without a loop that would have to end.

@@ -34,6 +34,7 @@
 #include "proofs/reply_rules_text.h"
 #include "proofs/request_len_text.h"
 #include "proofs/row_shapes_text.h"
+#include "proofs/zero_fields_text.h"
 
 namespace {
 
@@ -43,9 +44,9 @@ constexpr size_t kKind = 1;
 constexpr size_t kTable = 2;
 constexpr size_t kArchitectures = 3;  // after kTable
 constexpr size_t kOutput = 4;         // the last of kArguments
-constexpr auto kKinds =
-    std::to_array<std::string_view>({"shapes", "rules", "names", "enosys",
-                                     "init", "lookups", "len", "interrupts"});
+constexpr auto kKinds = std::to_array<std::string_view>(
+    {"shapes", "rules", "names", "enosys", "init", "lookups", "len",
+     "interrupts", "zeros"});
 constexpr int kBadRow = 1;
 constexpr int kUsage = 2;
 
@@ -68,6 +69,7 @@ absl::StatusOr<std::string> HeaderOf(std::string_view kind,
   if (kind == "interrupts") return dcfs::KernelInterruptsModule(tables);
   if (kind == "len") return dcfs::RequestLenHeader(tables);
   if (kind == "lookups") return dcfs::KernelLookupsModule(tables);
+  if (kind == "zeros") return dcfs::ZeroFieldsHeader(tables);
   return dcfs::ReplyRulesHeader(tables);
 }
 
