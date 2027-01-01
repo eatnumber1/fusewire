@@ -10,9 +10,11 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "absl/status/status.h"
+#include "absl/status/status_macros.h"
 #include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/match.h"
@@ -137,7 +139,9 @@ absl::StatusOr<std::vector<std::string>> WholeRowsOf(
   std::vector<clang::ASTContext *> contexts = {&(*unit)->getASTContext()};
   std::vector<Opcode> opcodes = {
       {.name = "FUSE_GETATTR", .value = FUSE_GETATTR}};
-  return ReplyRows("k", contexts, "", read, requests, opcodes);
+  ASSIGN_OR_RETURN(Replies replies,
+                   ReplyRows("k", contexts, "", read, requests, opcodes));
+  return std::move(replies.rows);
 }
 
 // The same without the values of an architecture, and whose answer each is

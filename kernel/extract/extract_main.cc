@@ -2,6 +2,7 @@
 // The rows of one kernel (analysis.h):
 //   fuse_extract --kernel=LABEL --bundle=FILE --excluded=FILE --read=FILE
 //       --rules=FILE --callers=FILE,FILE --out=FILE --stats=FILE
+//       --claims=DIRECTORY
 // `--bundle` has what is read of the kernel (gather.h). `--read` and `--rules`
 // are for read_functions.h, `--callers` sources outside fs/fuse whose functions
 // call back its own with a reference to a file (references.h). `--excluded`
@@ -35,9 +36,9 @@
 #include "clang/AST/DeclBase.h"
 #include "clang/Frontend/ASTUnit.h"
 #include "kernel/extract/analysis.h"
-#include "kernel/extract/caller_locks.h"
 #include "kernel/extract/answers.h"
 #include "kernel/extract/bundle.h"
+#include "kernel/extract/caller_locks.h"
 #include "kernel/extract/copies.h"
 #include "kernel/extract/copy_whole.h"
 #include "kernel/extract/counts.h"
@@ -68,12 +69,14 @@
 #include "llvm/Support/raw_ostream.h"
 
 // `--synchronous` is the funnel member that waits for the reply (analysis.h).
-// The rows go to `--out`, facts of the run to `--stats`.
+// The rows go to `--out`, facts of the run to `--stats`, and the claims about
+// the source that prove rows to `--claims` (claims.h).
 namespace {
 
 constexpr char kUsage[] =
     "usage: fuse_extract --kernel=LABEL --bundle=FILE --excluded=FILE "
-    "--read=FILE --rules=FILE --callers=FILE,FILE --out=FILE --stats=FILE\n";
+    "--read=FILE --rules=FILE --callers=FILE,FILE --out=FILE --stats=FILE "
+    "--claims=DIRECTORY\n";
 
 // The funnel members that wait for the reply before they return (analysis.h,
 // SliceOptions::synchronous), as read from fs/fuse: each calls
@@ -107,6 +110,7 @@ struct Flags {
   std::string callers;  // sources in the kernel's tree, by commas
   std::string out;
   std::string stats;
+  std::string claims;
 };
 
 absl::StatusOr<Flags> ParseFlags(const std::vector<std::string> &arguments) {
@@ -125,13 +129,13 @@ absl::StatusOr<Flags> ParseFlags(const std::vector<std::string> &arguments) {
         !value("--excluded=", flags.excluded) &&
         !value("--read=", flags.read) && !value("--rules=", flags.rules) &&
         !value("--callers=", flags.callers) && !value("--out=", flags.out) &&
-        !value("--stats=", flags.stats)) {
+        !value("--stats=", flags.stats) && !value("--claims=", flags.claims)) {
       return absl::InvalidArgumentError(absl::StrCat("unknown ", argument));
     }
   }
   if (flags.kernel.empty() || flags.bundle.empty() || flags.excluded.empty() ||
       flags.read.empty() || flags.rules.empty() || flags.callers.empty() ||
-      flags.out.empty() || flags.stats.empty()) {
+      flags.out.empty() || flags.stats.empty() || flags.claims.empty()) {
     return absl::InvalidArgumentError("every flag is required");
   }
   return flags;
@@ -318,8 +322,15 @@ absl::StatusOr<std::vector<std::string>> Run(const Flags &flags) {
   ASSIGN_OR_RETURN(std::vector<dcfs::Opcode> declared,
                    dcfs::DeclaredOpcodes(flags.kernel, contexts));
   ASSIGN_OR_RETURN(
-      std::vector<std::string> replies,
+      dcfs::Replies replies,
       dcfs::ReplyRows(flags.kernel, contexts, kRoot, rules, rows, declared));
+  RETURN_IF_ERROR(
+      WriteFile(absl::StrCat(flags.claims, "/list.txt"),
+                absl::StrCat(absl::StrJoin(replies.claims.list, "\n"), "\n")));
+  for (const auto &[source, text] : replies.claims.files) {
+    RETURN_IF_ERROR(WriteFile(
+        absl::StrCat(flags.claims, source.substr(source.rfind('/'))), text));
+  }
   std::vector<std::string> lookups =
       dcfs::LookupRows(flags.kernel, contexts, kRoot, rows, declared);
   std::vector<std::string> opens =
@@ -340,7 +351,7 @@ absl::StatusOr<std::vector<std::string>> Run(const Flags &flags) {
         dcfs::CompatRows(flags.kernel, contexts, kRoot, kCompatStage),
         dcfs::RingRows(flags.kernel, contexts, kRoot), std::move(whole.rows),
         dcfs::ReadRequestRows(flags.kernel, contexts, kRoot),
-        std::move(by_hand), std::move(headers), std::move(replies),
+        std::move(by_hand), std::move(headers), std::move(replies.rows),
         std::move(lookups), std::move(opens), std::move(enosys),
         std::move(init), std::move(locks)}) {
     rows.insert(rows.end(), more.begin(), more.end());

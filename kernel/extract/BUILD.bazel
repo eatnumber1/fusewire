@@ -1396,6 +1396,52 @@ cc_test(
     ],
 )
 
+# The rows of a reply as claims for bedrock's prover (claims.h).
+cc_library(
+    name = "claims_lib",
+    srcs = ["claims.cc"],
+    hdrs = ["claims.h"],
+    tags = ["clang_libraries"],
+    visibility = ["//visibility:private"],
+    deps = [
+        ":kinds_lib",
+        ":outcomes_lib",
+        ":program_lib",
+        "//third_party/clang:analysis",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/base:nullability",
+        "@absl//absl/container:btree",
+        "@absl//absl/container:flat_hash_map",
+        "@absl//absl/container:flat_hash_set",
+        "@absl//absl/status",
+        "@absl//absl/status:status_macros",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:status",
+    ],
+)
+
+cc_test(
+    name = "claims_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["claims_test.cc"],
+    tags = ["clang_libraries"],
+    deps = [
+        ":analysis_lib",
+        ":claims_lib",
+        ":replies_lib",
+        "//third_party/clang:analysis",
+        "//third_party/clang:tooling",
+        "@absl//absl/status:status_macros",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
 # What the kernel holds the daemon's answers to (replies.h).
 cc_library(
     name = "replies_lib",
@@ -1405,6 +1451,7 @@ cc_library(
     visibility = ["//visibility:private"],
     deps = [
         ":askers_lib",
+        ":claims_lib",
         ":kinds_lib",
         ":opcodes_lib",
         ":outcomes_lib",
@@ -1442,6 +1489,7 @@ cc_test(
         "//third_party/clang:analysis",
         "//third_party/clang:tooling",
         "@absl//absl/status",
+        "@absl//absl/status:status_macros",
         "@absl//absl/status:status_matchers",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
