@@ -13,10 +13,13 @@
 
 #include "absl/base/nullability.h"
 #include "absl/status/status.h"
+#include "absl/status/status_macros.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/str_format.h"
 #include "bedrock/span_of.h"
 #include "bedrock/testonly/files.h"
+#include "fusewire/fuse_wire.h"
+#include "fusewire/served.h"
 #include "kernel/extract/releases.h"
 #include "proofs/reply_rules_text.h"
 #include "proofs/row_shapes_text.h"
@@ -29,6 +32,17 @@ constexpr size_t kTable = 2;
 constexpr size_t kOutput = 3;  // the last of kArguments
 constexpr int kBadRow = 1;
 constexpr int kUsage = 2;
+
+// Of what fusewire itself answers an INIT with.
+absl::StatusOr<std::string> ShapesHeader(std::string_view file) {
+  return dcfs::RowShapesHeader(file, {.minor = dcfs::kFuseProtocolMinor,
+                                      .granted = dcfs::GrantedFlags()});
+}
+
+absl::StatusOr<std::string> RulesHeader(std::string_view file) {
+  ASSIGN_OR_RETURN(std::string table, dcfs::RowsOfEachTable(file));
+  return dcfs::ReplyRulesHeader(table);
+}
 
 }  // namespace
 
@@ -46,14 +60,8 @@ int main(int argc, char *absl_nonnull *absl_nonnull argv) {
     absl::FPrintF(stderr, "%s\n", file.status().ToString());
     return kUsage;
   }
-  absl::StatusOr<std::string> table = dcfs::RowsOfEachTable(*file);
-  if (!table.ok()) {
-    absl::FPrintF(stderr, "%s\n", table.status().ToString());
-    return kBadRow;
-  }
-  absl::StatusOr<std::string> header = kind == "shapes"
-                                           ? dcfs::RowShapesHeader(*table)
-                                           : dcfs::ReplyRulesHeader(*table);
+  absl::StatusOr<std::string> header =
+      kind == "shapes" ? ShapesHeader(*file) : RulesHeader(*file);
   if (!header.ok()) {
     absl::FPrintF(stderr, "%s\n", header.status().ToString());
     return kBadRow;

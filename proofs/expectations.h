@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-// The expectation of a decoded request: the table's row of each opcode and what
-// each field must hold of the message's bytes. `check(condition, tag)` is the
+// The expectation of a decoded request: what each field must hold of the
+// message's bytes, at the parts where the table's row of its opcode
+// (row_shapes.h) has placed them. `check(condition, tag)` is the
 // caller's: a disproof for the crux-llvm harnesses, a test failure for
 // expectations_test (every build, the proofs' skipped ones too). Each request
 // is bound whole: a field added to it fails the build here. This is the one
@@ -25,7 +26,6 @@
 #include "bedrock/span_of.h"
 #include "fusewire/decoder_reference.h"
 #include "fusewire/fuse_wire.h"
-#include "proofs/row_shapes.h"
 
 namespace dcfs {
 
@@ -239,180 +239,6 @@ void CheckHeaderWith(Checker check, const RequestHeader &decoded,
   check(uid == header.uid, "header.uid");
   check(gid == header.gid, "header.gid");
   check(pid == header.pid, "header.pid");
-}
-
-// The shapes the proofs take, each one for its opcode: the table's, with the
-// struct sizes of the UAPI (and of the compat prefix of SETXATTR, which
-// fusewire asks for: it grants no FUSE_SETXATTR_EXT).
-static_assert(kFuseWriteShapes == 2);
-static_assert(kFuseWriteShape1[0].size == sizeof(fuse_write_in));
-static_assert(kFuseSetxattrShapes == 2);
-static_assert(kFuseSetxattrShape1[0].size == FUSE_COMPAT_SETXATTR_IN_SIZE);
-static_assert(kFuseInitShapes == 1);
-static_assert(kFuseDestroyShapes == 1);
-static_assert(kFuseForgetShapes == 1);
-static_assert(kFuseBatchForgetShapes == 1);
-static_assert(kFuseBatchForgetShape0.size() == 2 &&
-              kFuseBatchForgetShape0[0].size == sizeof(fuse_batch_forget_in) &&
-              kFuseBatchForgetShape0[1].kind == RowItemKind::kPayload &&
-              kFuseBatchForgetShape0[1].size == sizeof(fuse_forget_one) &&
-              kFuseBatchForgetShape0[1].count_at ==
-                  offsetof(fuse_batch_forget_in, count));
-static_assert(kFuseInterruptShapes == 1);
-static_assert(kFuseInterruptShape0.size() == 1 &&
-              kFuseInterruptShape0[0].size == sizeof(fuse_interrupt_in));
-static_assert(kFuseGetattrShapes == 1);
-static_assert(kFuseStatxShapes == 1);
-static_assert(kFuseSetattrShapes == 1);
-static_assert(kFuseReadlinkShapes == 1);
-static_assert(kFuseStatfsShapes == 1);
-static_assert(kFuseSyncfsShapes == 1);
-static_assert(kFuseAccessShapes == 1);
-static_assert(kFuseLookupShapes == 1);
-static_assert(kFuseUnlinkShapes == 1);
-static_assert(kFuseRmdirShapes == 1);
-static_assert(kFuseRemovexattrShapes == 1);
-static_assert(kFuseSymlinkShapes == 1);
-static_assert(kFuseMknodShapes == 1);
-static_assert(kFuseMkdirShapes == 1);
-static_assert(kFuseRenameShapes == 1);
-static_assert(kFuseRename2Shapes == 1);
-static_assert(kFuseLinkShapes == 1);
-static_assert(kFuseCreateShapes == 1);
-static_assert(kFuseTmpfileShapes == 1);
-static_assert(kFuseOpenShapes == 1);
-static_assert(kFuseOpendirShapes == 1);
-static_assert(kFuseReadShapes == 1);
-static_assert(kFuseReaddirShapes == 1);
-static_assert(kFuseReaddirplusShapes == 1);
-static_assert(kFuseReleaseShapes == 1 && kFuseReleasedirShapes == 1);
-static_assert(kFuseReleaseShape0.size() == 1 &&
-              kFuseReleaseShape0[0].size == sizeof(fuse_release_in));
-static_assert(kFuseReleasedirShape0.size() == 1 &&
-              kFuseReleasedirShape0[0].size == sizeof(fuse_release_in));
-static_assert(kFuseFsyncShapes == 1);
-static_assert(kFuseFsyncdirShapes == 1);
-static_assert(kFuseFlushShapes == 1);
-static_assert(kFuseGetlkShapes == 1);
-static_assert(kFuseSetlkShapes == 1);
-static_assert(kFuseSetlkwShapes == 1);
-static_assert(kFusePollShapes == 1);
-static_assert(kFuseIoctlShapes == 2);
-static_assert(kFuseIoctlShape0.size() == 1 && kFuseIoctlShape1.size() == 2 &&
-              kFuseIoctlShape0[0].kind == kFuseIoctlShape1[0].kind &&
-              kFuseIoctlShape0[0].size == kFuseIoctlShape1[0].size &&
-              kFuseIoctlShape1[1].kind == RowItemKind::kPayload);
-static_assert(kFuseFallocateShapes == 1);
-static_assert(kFuseLseekShapes == 1);
-static_assert(kFuseCopyFileRangeShapes == 1);
-static_assert(kFuseCopyFileRange64Shapes == 1);
-static_assert(kFuseGetxattrShapes == 1);
-static_assert(kFuseListxattrShapes == 1);
-
-// The table's shape of opcode `op`. Where the kernels send two, fusewire asks
-// for one: WRITE's struct is 40 bytes, SETXATTR's the 8 of the compat prefix
-// (fusewire grants no FUSE_SETXATTR_EXT), IOCTL's carries the payload its
-// `in_size` counts (the struct alone is that, for 0); the other is refused
-// wherever it is not also a message of that one.
-constexpr std::span<const RowItem> Row(uint32_t op) {
-  switch (op) {
-    case FUSE_WRITE:
-      return kFuseWriteShape1;
-    case FUSE_SETXATTR:
-      return kFuseSetxattrShape1;
-    case FUSE_INIT:
-      return kFuseInitShape0;
-    case FUSE_DESTROY:
-      return kFuseDestroyShape0;
-    case FUSE_FORGET:
-      return kFuseForgetShape0;
-    case FUSE_BATCH_FORGET:
-      return kFuseBatchForgetShape0;
-    case FUSE_INTERRUPT:
-      return kFuseInterruptShape0;
-    case FUSE_GETATTR:
-      return kFuseGetattrShape0;
-    case FUSE_STATX:
-      return kFuseStatxShape0;
-    case FUSE_SETATTR:
-      return kFuseSetattrShape0;
-    case FUSE_READLINK:
-      return kFuseReadlinkShape0;
-    case FUSE_STATFS:
-      return kFuseStatfsShape0;
-    case FUSE_SYNCFS:
-      return kFuseSyncfsShape0;
-    case FUSE_ACCESS:
-      return kFuseAccessShape0;
-    case FUSE_LOOKUP:
-      return kFuseLookupShape0;
-    case FUSE_UNLINK:
-      return kFuseUnlinkShape0;
-    case FUSE_RMDIR:
-      return kFuseRmdirShape0;
-    case FUSE_REMOVEXATTR:
-      return kFuseRemovexattrShape0;
-    case FUSE_SYMLINK:
-      return kFuseSymlinkShape0;
-    case FUSE_MKNOD:
-      return kFuseMknodShape0;
-    case FUSE_MKDIR:
-      return kFuseMkdirShape0;
-    case FUSE_RENAME:
-      return kFuseRenameShape0;
-    case FUSE_RENAME2:
-      return kFuseRename2Shape0;
-    case FUSE_LINK:
-      return kFuseLinkShape0;
-    case FUSE_CREATE:
-      return kFuseCreateShape0;
-    case FUSE_TMPFILE:
-      return kFuseTmpfileShape0;
-    case FUSE_OPEN:
-      return kFuseOpenShape0;
-    case FUSE_OPENDIR:
-      return kFuseOpendirShape0;
-    case FUSE_READ:
-      return kFuseReadShape0;
-    case FUSE_READDIR:
-      return kFuseReaddirShape0;
-    case FUSE_READDIRPLUS:
-      return kFuseReaddirplusShape0;
-    case FUSE_FSYNC:
-      return kFuseFsyncShape0;
-    case FUSE_FSYNCDIR:
-      return kFuseFsyncdirShape0;
-    case FUSE_GETLK:
-      return kFuseGetlkShape0;
-    case FUSE_SETLK:
-      return kFuseSetlkShape0;
-    case FUSE_SETLKW:
-      return kFuseSetlkwShape0;
-    case FUSE_POLL:
-      return kFusePollShape0;
-    case FUSE_FLUSH:
-      return kFuseFlushShape0;
-    case FUSE_IOCTL:
-      return kFuseIoctlShape1;
-    case FUSE_FALLOCATE:
-      return kFuseFallocateShape0;
-    case FUSE_LSEEK:
-      return kFuseLseekShape0;
-    case FUSE_COPY_FILE_RANGE:
-      return kFuseCopyFileRangeShape0;
-    case FUSE_COPY_FILE_RANGE_64:
-      return kFuseCopyFileRange64Shape0;
-    case FUSE_GETXATTR:
-      return kFuseGetxattrShape0;
-    case FUSE_LISTXATTR:
-      return kFuseListxattrShape0;
-    case FUSE_RELEASE:
-      return kFuseReleaseShape0;
-    case FUSE_RELEASEDIR:
-      return kFuseReleasedirShape0;
-    default:
-      return {};
-  }
 }
 
 // The name of a part of the request that is a view into the message.
