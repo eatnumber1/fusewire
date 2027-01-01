@@ -13,10 +13,17 @@
 
 #include "absl/status/statusor.h"
 #include "clang/AST/ASTContext.h"
+#include "kernel/extract/claims.h"
 #include "kernel/extract/opcodes.h"
 #include "kernel/extract/read_functions.h"
 
 namespace dcfs {
+
+struct Replies {
+  std::vector<std::string> rows = {};
+  // Those rows as claims for a proof, and which are none (claims.h).
+  Claims claims = {};
+};
 
 // A row for each condition whose sides come to different ends, the Nth of its
 // function, and for each function that says whether something holds of what the
@@ -27,10 +34,12 @@ namespace dcfs {
 // `opcodes` say whose answer a condition is about (askers.h). Fails on a struct
 // of the kernel's include/uapi/linux/fuse.h whose name does not say who writes
 // it, and that said.cc does not list.
-absl::StatusOr<std::vector<std::string>> ReplyRows(
-    std::string_view kernel, std::span<clang::ASTContext *const> units,
-    std::string_view root, const ReadFunctions &read,
-    std::span<const std::string> requests, std::span<const Opcode> opcodes);
+absl::StatusOr<Replies> ReplyRows(std::string_view kernel,
+                                  std::span<clang::ASTContext *const> units,
+                                  std::string_view root,
+                                  const ReadFunctions &read,
+                                  std::span<const std::string> requests,
+                                  std::span<const Opcode> opcodes);
 
 }  // namespace dcfs
 

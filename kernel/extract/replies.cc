@@ -26,6 +26,7 @@
 #include "clang/AST/OperationKinds.h"
 #include "clang/AST/Stmt.h"
 #include "kernel/extract/askers.h"
+#include "kernel/extract/claims.h"
 #include "kernel/extract/opcodes.h"
 #include "kernel/extract/outcomes.h"
 #include "kernel/extract/path_body.h"
@@ -394,10 +395,22 @@ std::vector<const Expr *> KeptConditions(const FuseFunction &f,
   return kept;
 }
 
-// Adds the rows of `f`.
+// Adds how often `f`, which `head` names, asks each other condition.
+void AddAsked(std::string_view head,
+              const absl::btree_map<std::string, int> &asked,
+              absl::btree_set<std::string> &rows) {
+  for (const auto &[text, times] : asked) {
+    std::string often = times == 1 ? "" : absl::StrCat(", ", times, " times");
+    rows.insert(absl::StrCat(head, " asks ", text, often));
+  }
+}
+
+// Adds the rows of `f`, and its claims: once, as each unit has a function that
+// a header has.
 void AddRows(std::string_view kernel, const FuseFunction &f, Said &said,
-             const Askers &askers, absl::btree_set<std::string> &rows,
-             Values &values) {
+             const Askers &askers, std::string_view root,
+             absl::btree_set<std::string> &rows, Values &values,
+             Claims &claims) {
   std::string head = absl::StrCat(kernel, " ", f.where);
   std::string tail =
       absl::StrCat(" | for=", absl::StrJoin(askers.For(f.where), ", "));
@@ -412,9 +425,13 @@ void AddRows(std::string_view kernel, const FuseFunction &f, Said &said,
   for (const Stmt *s : f.stmts) {
     if (const Expr *value = PredicateOf(s, f, said)) {
       AddValues(*value, f.decl->getASTContext(), values);
-      rows.insert(absl::StrCat(head, " reply#", ++rules, " holds if ",
-                               WrittenAs(*value, f.decl->getASTContext()),
-                               tail));
+      std::string text = WrittenAs(*value, f.decl->getASTContext());
+      if (rows.insert(absl::StrCat(head, " reply#", ++rules, " holds if ", text,
+                                   tail))
+              .second) {
+        AddClaimsOfPredicate(f, rules, *llvm::cast<clang::ReturnStmt>(s),
+                             *value, said.program(), root, claims);
+      }
     }
     std::optional<Condition> condition = ConditionOn(s, f, said, paths);
     if (!condition.has_value()) {
@@ -423,27 +440,27 @@ void AddRows(std::string_view kernel, const FuseFunction &f, Said &said,
     AddValues(*ConditionOf(s), f.decl->getASTContext(), values);
     if (condition->ends.empty()) {
       ask(condition->text, *ConditionOf(s));
-    } else {
-      rows.insert(absl::StrCat(head, " reply#", ++rules, " if ",
-                               condition->text, condition->ends, tail));
+    } else if (rows.insert(absl::StrCat(head, " reply#", ++rules, " if ",
+                                        condition->text, condition->ends, tail))
+                   .second) {
+      AddClaims(f, rules, *s, paths, said.program(), root, claims);
     }
   }
   for (const Expr *kept : KeptConditions(f, said)) {
     AddValues(*kept, f.decl->getASTContext(), values);
     ask(WrittenAs(*kept, f.decl->getASTContext()), *kept);
   }
-  for (const auto &[text, times] : asked) {
-    std::string often = times == 1 ? "" : absl::StrCat(", ", times, " times");
-    rows.insert(absl::StrCat(head, " asks ", text, often));
-  }
+  AddAsked(head, asked, rows);
 }
 
 }  // namespace
 
-absl::StatusOr<std::vector<std::string>> ReplyRows(
-    std::string_view kernel, std::span<ASTContext *const> units,
-    std::string_view root, const ReadFunctions &read,
-    std::span<const std::string> requests, std::span<const Opcode> opcodes) {
+absl::StatusOr<Replies> ReplyRows(std::string_view kernel,
+                                  std::span<ASTContext *const> units,
+                                  std::string_view root,
+                                  const ReadFunctions &read,
+                                  std::span<const std::string> requests,
+                                  std::span<const Opcode> opcodes) {
   FuseProgram program(units, root);
   Askers askers(program, requests, opcodes);
   ASSIGN_OR_RETURN(absl::flat_hash_set<std::string> records,
@@ -452,8 +469,9 @@ absl::StatusOr<std::vector<std::string>> ReplyRows(
   Said said(program, std::move(records), errors);
   absl::btree_set<std::string> rows;
   Values values;
+  Replies replies;
   for (const auto &f : program.functions()) {
-    AddRows(kernel, *f, said, askers, rows, values);
+    AddRows(kernel, *f, said, askers, root, rows, values, replies.claims);
   }
   errors.AddNamed(rows, values);
   for (const auto &[name, value] : values) {
@@ -464,7 +482,8 @@ absl::StatusOr<std::vector<std::string>> ReplyRows(
                              absl::StrJoin(rule.sources, " "), " | ",
                              rule.words));
   }
-  return std::vector<std::string>(rows.begin(), rows.end());
+  replies.rows.assign(rows.begin(), rows.end());
+  return replies;
 }
 
 }  // namespace dcfs

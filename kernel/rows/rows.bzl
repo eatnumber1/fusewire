@@ -103,6 +103,7 @@ def kernel_bundle(name, release, arch = "x86_64"):
 def _kernel_rows_impl(ctx):
     rows = ctx.actions.declare_file(ctx.label.name + ".txt")
     stats = ctx.actions.declare_file(ctx.label.name + ".stats")
+    claims = ctx.actions.declare_directory(ctx.label.name + ".claims")
     args = ctx.actions.args()
     args.add(ctx.attr.kernel, format = "--kernel=%s")
     args.add_joined(
@@ -120,17 +121,22 @@ def _kernel_rows_impl(ctx):
         args.add(file, format = "--" + flag + "=%s")
     args.add(rows, format = "--out=%s")
     args.add(stats, format = "--stats=%s")
+    args.add_all(
+        [claims],
+        expand_directories = False,
+        format_each = "--claims=%s",
+    )
     ctx.actions.run(
         arguments = [args],
         executable = ctx.file._tool,
         inputs = inputs.values(),
         mnemonic = "KernelRows",
-        outputs = [rows, stats],
+        outputs = [rows, stats, claims],
         progress_message = "Analysing fs/fuse of %{label}",
     )
     return [
         DefaultInfo(files = depset([rows])),
-        OutputGroupInfo(stats = depset([stats])),
+        OutputGroupInfo(claims = depset([claims]), stats = depset([stats])),
     ]
 
 kernel_rows = rule(
@@ -158,6 +164,8 @@ kernel_rows = rule(
             default = "//kernel/extract:fuse_extract_asserted",
         ),
     },
-    doc = "The rows of one kernel, `NAME.txt`, and facts of the run, " +
-          "`NAME.stats` (the output group `stats`).",
+    doc = "The rows of one kernel, `NAME.txt`, facts of the run, " +
+          "`NAME.stats` (the output group `stats`), and claims about its " +
+          "source that prove rows, in the directory `NAME.claims` (the " +
+          "output group `claims`).",
 )
