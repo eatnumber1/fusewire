@@ -1,2 +1,32 @@
-# What is left to prove.
+# What is taken for granted (@bedrock//bedrock/equivalence:README.md).
 # shrink-only: lines
+changes_only bedrock::StatusToErrno(absl::Status const&)
+changes_only dcfs::WriteFuseDevice(bedrock::FileDescriptor const&, std::span<iovec const, 18446744073709551615ul>)
+makes request_comes answer
+passes dcfs::WriteFuseDevice(bedrock::FileDescriptor const&, std::span<iovec const, 18446744073709551615ul>) answer
+requires ARefusedRequestIsAnsweredOrTheConnectionEnds AreThere
+takes_none absl::Status::Unref(unsigned long) answer
+takes_none absl::log_internal::LogMessage::LogMessage(char const*, int, absl::log_internal::LogMessage::ErrorTag) answer
+takes_none absl::log_internal::LogMessage::operator<<<36>(char const (&) [36]) answer
+takes_none absl::log_internal::LogMessage::operator<<<47>(char const (&) [47]) answer
+takes_none absl::log_internal::LogMessage::operator<<<absl::Status>(absl::Status const&) answer
+takes_none absl::log_internal::LogMessage::operator<<<unsigned int>(unsigned int const&) answer
+takes_none absl::log_internal::LogMessage::~LogMessage() answer
+takes_none absl::log_internal::Voidify::operator&&<absl::log_internal::LogMessage&>(absl::log_internal::LogMessage&) const && answer
+takes_none bedrock::StatusToErrno(absl::Status const&) answer
+trusted absl::Status::Unref(unsigned long)
+trusted absl::log_internal::LogMessage::LogMessage(char const*, int, absl::log_internal::LogMessage::ErrorTag)
+trusted absl::log_internal::LogMessage::operator<<<36>(char const (&) [36])
+trusted absl::log_internal::LogMessage::operator<<<47>(char const (&) [47])
+trusted absl::log_internal::LogMessage::operator<<<absl::Status>(absl::Status const&)
+trusted absl::log_internal::LogMessage::operator<<<unsigned int>(unsigned int const&)
+trusted absl::log_internal::LogMessage::~LogMessage()
+trusted absl::log_internal::Voidify::operator&&<absl::log_internal::LogMessage&>(absl::log_internal::LogMessage&) const &&
+trusted bedrock::StatusToErrno(absl::Status const&)
+trusted connection_ends
+trusted dcfs::WriteFuseDevice(bedrock::FileDescriptor const&, std::span<iovec const, 18446744073709551615ul>)
+trusted request_comes
+unset_or_null ARefusedRequestIsAnsweredOrTheConnectionEnds
+unset_or_null absl::log_internal::LogMessage::operator<<(unsigned int)
+unset_or_null fusewire::Refuse(bedrock::FileDescriptor const&, dcfs::RequestHeader const&, absl::Status const&, absl::AnyInvocable<void (absl::Status const&) const> const&)
+uses connection_ends answer

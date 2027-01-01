@@ -2,7 +2,12 @@
 # The proofs that no request on /dev/fuse itself waits for ever: one that Refuse
 # refuses, and the INIT. A package apart, because all that a proof builds is
 # testonly.
-load("@bedrock//bedrock/equivalence:equivalence.bzl", "program_text", "property_mutants_test", "property_test")
+load(
+    "@bedrock//bedrock/equivalence:equivalence.bzl",
+    "program_text",
+    "property_mutants_test",
+    "property_test",
+)
 load("@rules_cc//cc:defs.bzl", "cc_library")
 
 package(default_testonly = True)
@@ -45,6 +50,7 @@ cc_library(
         "@absl//absl/status:status_builder",
         "@absl//absl/status:statusor",
         "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock:unforked_memory",
     ],
 )
 
@@ -60,7 +66,8 @@ property_test(
     todo = "proof_only/init_answered_todo.txt",
 )
 
-# Each small wrong change of Refuse leaves the request without its answer.
+# Each small wrong change leaves the request without its answer, or gives it
+# another. What is not found says why.
 property_mutants_test(
     name = "refuse_mutants_test",
     function = "_ZN8fusewire6RefuseERKN7bedrock14FileDescriptorERKN4dcfs13RequestHeaderERKN4absl12lts_202608176StatusERKNS9_12AnyInvocableIKFvSC_EEE",
@@ -73,6 +80,53 @@ property_mutants_test(
 property_mutants_test(
     name = "answer_init_mutants_test",
     function = "_ZN8fusewire10AnswerInitERKN7bedrock14FileDescriptorEN4absl12lts_2026081711FunctionRefIFNS5_8StatusOrIN4dcfs10InitChoiceEEERKNS8_9InitOfferEEEE",
+    not_found = [
+        # What clang writes for a debugger, and a number of its own that says
+        # where a clean-up goes on: nothing reads it on these ways, or 2 goes
+        # the same way as 1.
+        "entry 43: the store is left out",
+        "if.then 13: 1 is one more",
+        "if.then 13: the store is left out",
+        "if.then8 13: 1 is one more",
+        "if.then8 13: the store is left out",
+        "if.then25 13: 1 is one more",
+        "if.then25 13: the store is left out",
+        "if.else 18: 1 is one more",
+        "if.else 18: the store is left out",
+        "if.then49 13: 1 is one more",
+        "if.then49 13: the store is left out",
+        "if.then61 10: 1 is one more",
+        "if.then61 10: the store is left out",
+        "if.else87 5: 1 is one more",
+        "cleanup.cont 7: 1 is one more",
+        "cleanup.cont 7: the store is left out",
+        # Which way is the likely one.
+        "entry 54: 0 is one more",
+        "if.end 9: 0 is one more",
+        "if.end13 33: 0 is one more",
+        "if.end30 10: 1 is one more",
+        "if.end43 7: 0 is one more",
+        # The line that an error names.
+        "if.then 4: the store is left out",
+        "if.then8 4: the store is left out",
+        "if.then25 4: the store is left out",
+        "if.else 3: the store is left out",
+        "if.then49 4: the store is left out",
+        "if.then61 2: the store is left out",
+        "if.end66 43: the store is left out",
+        # What is granted, and whether the ring has to be. Of that
+        # init_answer_test.cc says more.
+        "if.end54 4: 1073741824 is one more",
+        "if.end54 6: 262144 is one more",
+        "if.end54 8: 2199023255552 is one more",
+        "if.end54 9: the branch goes the other way",
+        # The size of the buffer, of which the decoder gets what was read, and
+        # of a payload, which is returned.
+        "entry 50: 8192 is one more",
+        "if.end13 13: the store is left out",
+        "cleanup.cont 3: the store is left out",
+        "cleanup.cont 4: 9 is one more",
+    ],
     program = ":init_answered_text.ll",
     spec = "proof_only/init_answered.txt",
 )
