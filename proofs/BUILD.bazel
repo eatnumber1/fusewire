@@ -135,6 +135,55 @@ proof(
     deps = _FILE_SYSTEM_PROOF_DEPS,
 )
 
+# What the kernel asks of a reply, as the table's `reply#` rows have it.
+cc_library(
+    name = "reply_rows",
+    srcs = ["reply_rows.cc"],
+    hdrs = ["reply_rows.h"],
+    deps = [
+        "//kernel/extract:releases_lib",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/status",
+        "@absl//absl/status:status_macros",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:status",
+    ],
+)
+
+# The names at which a kernel refuses the list of a directory.
+cc_library(
+    name = "dirent_names_text",
+    srcs = ["dirent_names_text.cc"],
+    hdrs = ["dirent_names_text.h"],
+    deps = [
+        ":reply_rows",
+        "//kernel/extract:releases_lib",
+        "@absl//absl/container:btree",
+        "@absl//absl/status",
+        "@absl//absl/status:status_macros",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:status",
+    ],
+)
+
+cc_test(
+    name = "dirent_names_text_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["dirent_names_text_test.cc"],
+    deps = [
+        ":dirent_names_text",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
 # The rules of an answer's write, as the table's rows give them, written as a
 # header harness_reply.cc includes.
 cc_library(
@@ -142,6 +191,7 @@ cc_library(
     srcs = ["reply_rules_text.cc"],
     hdrs = ["reply_rules_text.h"],
     deps = [
+        ":reply_rows",
         "//kernel/extract:releases_lib",
         "@absl//absl/algorithm:container",
         "@absl//absl/base:nullability",
@@ -180,6 +230,7 @@ cc_binary(
     testonly = True,
     srcs = ["table_header_gen.cc"],
     deps = [
+        ":dirent_names_text",
         ":reply_rules_text",
         ":row_shapes_text",
         "//fusewire:fuse_wire",
@@ -210,6 +261,14 @@ kernel_fact(
     owed = "G5 (what code outside fs/fuse refuses), G15 (a row says what its " +
            "function returns, not what the write does)",
     deps = ["//fusewire:linux_uapi_fuse"],
+)
+
+kernel_fact(
+    name = "dirent_names",
+    kind = "names",
+    owed = "G5 (what code outside fs/fuse refuses), G15 (a row says what its " +
+           "function returns, not what readdir(2) does)",
+    deps = ["@absl//absl/strings"],
 )
 
 # What the tool takes for a copy whose length is a symbol (proofs.bzl). It is
@@ -372,6 +431,16 @@ REPLY_PROOFS = {
     )
     for name, defines in DIRENT_PROOFS.items()
 ]
+
+# The name of an entry, which the server checks before it is written.
+_NAME_DEPS = ["//fusewire:replies"]
+
+proof_shape(
+    name = "entry_name",
+    errnos = True,
+    source = "proof_only/harness_name.cc",
+    deps = _NAME_DEPS + [":dirent_names_lib"],
+)
 
 # Their names, for dircachefs, which says why no answer of its own breaks a rule.
 write_file(
@@ -1085,6 +1154,19 @@ wrong_fact_canary(
     source = "proof_only/harness_reply.cc",
     what = "refused",
     deps = ["//fusewire:linux_uapi_fuse"],
+)
+
+# The kernels have another limit than the server.
+wrong_fact_canary(
+    name = "plant_a_shorter_longest_name",
+    errnos = True,
+    fact = "dirent_names",
+    harness_deps = _NAME_DEPS,
+    kind = "names",
+    plant = {"dirent->namelen > (4096 - 1)": "dirent->namelen > (256 - 1)"},
+    source = "proof_only/harness_name.cc",
+    what = "name",
+    deps = ["@absl//absl/strings"],
 )
 
 # One release marks the unique of an INTERRUPT with another bit. Then no bit is

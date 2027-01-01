@@ -37,7 +37,8 @@ def _harness(
         overrides,
         deps = [],
         keep = None,
-        row_shapes = ":row_shapes_lib"):
+        row_shapes = ":row_shapes_lib",
+        errnos = False):
     cc_library(
         name = name + "_lib",
         srcs = [source],
@@ -62,8 +63,9 @@ def _harness(
             "@bedrock//bedrock/proof:stubs",
             "@bedrock//bedrock/proof:heap_stubs",
         ] + overrides,
-        # Its copies go over those of bedrock's stubs.
-        last = [":whole_copy_stubs"],
+        # Their copies go over those of bedrock's stubs.
+        last = [":whole_copy_stubs"] +
+               (["@bedrock//bedrock/proof:errno_stubs"] if errnos else []),
         only_needed = True,
     )
     crux_module(name + "_module", ":" + name + "_bc", extract = False)
@@ -75,7 +77,8 @@ def proof_shape(
         opcode = None,
         defines = [],
         vacuity = True,
-        deps = []):
+        deps = [],
+        errnos = False):
     """A shape proved: `source` for the opcode, one run, messages of any length.
 
     `opcode` is the FUSE_ name of the one opcode the shape proves: the harness
@@ -85,11 +88,13 @@ def proof_shape(
     `check(false)` on the accepting side and one on the refusing side (of an
     answer's header: a success and an error), are
     tests that must find them: a proof with no message on a side is no proof.
+    `errnos` is for code that makes a status of an errno (ErrnoToStatus), as in
+    bedrock's proved_test.bzl.
     """
     all_defines = defines
     if opcode:
         all_defines = all_defines + ["OPCODE=" + opcode]
-    _harness(name, source, all_defines, [], deps)
+    _harness(name, source, all_defines, [], deps, errnos = errnos)
     verdict_test(name + "_proof_test", name, ["valid"])
     if vacuity:
         for side in ["accept", "refuse"]:
@@ -100,6 +105,7 @@ def proof_shape(
                 all_defines + ["VACUITY_%s=1" % side.upper()],
                 [],
                 deps,
+                errnos = errnos,
             )
             verdict_test(vacuous + "_test", vacuous, ["found", "vacuity-" + side])
 
@@ -148,13 +154,25 @@ def canary(
         [mode] + ([what] if what else []),
     )
 
-def wrong_fact_canary(name, fact, kind, source, plant, what, deps, defines = []):
+def wrong_fact_canary(
+        name,
+        fact,
+        kind,
+        source,
+        plant,
+        what,
+        deps,
+        harness_deps = [],
+        defines = [],
+        errnos = False):
     """A proof with a wrong fact: the table with rows changed.
 
-    `fact` and `kind` are as in facts.bzl, `deps` are of its header, and `plant`
-    is the dict of substitutions in the table. The test is green only if the
-    tool disproves the check `what` names: a proof that holds whatever the table
-    says would rest on a person's word and not on the kernel's.
+    `fact` and `kind` are as in facts.bzl, `deps` are of its header,
+    `harness_deps` are what the harness needs beside the fact, `errnos` is as in
+    `proof_shape`, and `plant` is the dict of substitutions in the table. The
+    test is green only if the tool disproves the check `what` names: a proof
+    that holds whatever the table says would rest on a person's word and not on
+    the kernel's.
     """
     plant_source(
         name = name + "_table",
@@ -174,8 +192,9 @@ def wrong_fact_canary(name, fact, kind, source, plant, what, deps, defines = [])
         source,
         defines,
         [],
-        deps = [] if fact == "row_shapes" else [wrong],
+        deps = harness_deps + ([] if fact == "row_shapes" else [wrong]),
         keep = _kept(what),
         row_shapes = wrong if fact == "row_shapes" else ":row_shapes_lib",
+        errnos = errnos,
     )
     verdict_test(name + "_canary_test", name, ["found", what])

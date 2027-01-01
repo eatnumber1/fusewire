@@ -1466,37 +1466,6 @@ TEST(DecoderCheckTest, ThePayloadsThatMustFillTheirRoomAreTheseAlone) {
                                               "OPENDIR", "TMPFILE"));
 }
 
-// The longest name that a READDIRPLUS's entry may have is the same on each
-// kernel.
-// No proof: this compares a constant with the table, which is a file. None
-// tried.
-TEST(DecoderCheckTest, TheLongestNameIsTheKernels) {
-  absl::btree_map<std::string, std::string> refused;
-  std::string table = TableText();
-  for (std::string_view line : absl::StrSplit(table, '\n')) {
-    std::vector<std::string_view> words =
-        absl::StrSplit(line, absl::MaxSplits(' ', 1));
-    if (words.size() != 2 ||
-        !absl::ConsumePrefix(&words[1],
-                             "fs/fuse/readdir.c:parse_dirplusfile reply#1 "
-                             "if `!dirent->namelen || dirent->namelen > "
-                             "FUSE_NAME_MAX`, which is `!dirent->namelen || "
-                             "dirent->namelen > ")) {
-      continue;
-    }
-    refused.emplace(words[0], words[1].substr(0, words[1].find('`')));
-  }
-  absl::btree_set<std::string> kernels;
-  absl::btree_set<std::string> limits;
-  for (const auto &[kernel, limit] : refused) {
-    kernels.insert(kernel);
-    limits.insert(limit);
-  }
-  EXPECT_THAT(kernels, testing::Eq(LoadTable().kernels));
-  EXPECT_THAT(limits, testing::ElementsAre("(4096 - 1)"));
-  EXPECT_THAT(kLongestName, testing::Eq(4096 - 1));
-}
-
 TEST(DecoderCheckTest, AnOpOfTheTableFusewireDoesNotServeIsAnsweredEnosys) {
   Table table = LoadTable();
   absl::btree_map<std::string, uint32_t> served = ServedOps(table);
