@@ -1,0 +1,17 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment __do_sys_close
+alignment close_tells_what_flush_does
+alignment filp_flush
+alignment flushes
+alignment puts_file
+alignment takes_file
+changes_only any_file
+changes_only any_memory
+memory __do_sys_close
+memory filp_flush
+memory references
+memory takes_file
+trusted any_file
+trusted any_memory
+trusted elsewhere

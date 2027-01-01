@@ -1,6 +1,6 @@
 # Claims about the kernel's own code
 
-Each `fuse_*.c` here is compiled as a part of a source of `fs/fuse`, in each
+Each `.c` here is compiled as a part of a source of the kernel's `fs`, in each
 release, and has claims: functions that return true whatever they are given. The
 prover of bedrock
 ([its README](https://github.com/eatnumber1/bedrock/blob/main/bedrock/equivalence/README.md))

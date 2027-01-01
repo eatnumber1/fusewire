@@ -3,6 +3,7 @@
 # role | provenance.
 # An inventory, checked against the tree.
 # shrink-only: no
+kernel/claims/__do_sys_close.c | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_copy_out_args.c
 kernel/claims/fuse_backing_open.c | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_copy_out_args.c
 kernel/claims/fuse_copy_out_args.c | GPL-2.0-only | test-only | ours: compiled as a file of the kernel's fs/fuse, which it includes, for the proofs of kernel/claims alone
 kernel/claims/fuse_file_io_release.c | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_copy_out_args.c
