@@ -20,6 +20,12 @@
 // What the file system chooses, or an error. It has no body.
 absl::StatusOr<dcfs::InitChoice> Chosen(const dcfs::InitOffer &offer);
 
+// The parts of the one write.
+struct ReplyParts {
+  struct iovec header;
+  struct iovec body;
+};
+
 // The names that init_answered.txt has.
 extern "C" {
 // These have no body. The INIT waits from the mount on, with the id `unique`.
@@ -30,7 +36,7 @@ void connection_ends(const bedrock::FileDescriptor *absl_nonnull device);
 
 bool IsNotAnswered(const uintptr_t *absl_nonnull returned,
                    const void *absl_nonnull given,
-                   const struct iovec *absl_nonnull parts, size_t count,
+                   const ReplyParts *absl_nonnull parts, size_t count,
                    uint64_t awaited);
 bool FitsTheBuffer(const absl::StatusOr<size_t> *absl_nonnull returned,
                    const void *absl_nonnull device,
@@ -67,13 +73,18 @@ bool IsAtAMultiple(const void *absl_nullable place, size_t of) {
 // `awaited` is that of the claim, by its name.
 bool IsNotAnswered(const uintptr_t *absl_nonnull returned,
                    const void *absl_nonnull /*given*/,
-                   const struct iovec *absl_nonnull parts, size_t count,
+                   const ReplyParts *absl_nonnull parts, size_t count,
                    uint64_t awaited) {
   // source: absl's status.h, where OK is the number 1.
   if (*returned != 1) return true;
-  const auto *header = static_cast<const fuse_out_header *>(parts->iov_base);
-  return count == 0 || parts->iov_len != sizeof(*header) ||
-         header->unique != awaited;
+  const auto *header =
+      static_cast<const fuse_out_header *>(parts->header.iov_base);
+  const auto *body = static_cast<const fuse_init_out *>(parts->body.iov_base);
+  return count != 2 || parts->header.iov_len != sizeof(*header) ||
+         parts->body.iov_len != sizeof(fuse_init_out) ||
+         header->unique != awaited || header->error != 0 ||
+         header->len != sizeof(*header) + sizeof(fuse_init_out) ||
+         body->major != FUSE_KERNEL_VERSION;
 }
 
 // fs/fuse/dev.c:fuse_dev_do_read gives no more than it is asked for.
