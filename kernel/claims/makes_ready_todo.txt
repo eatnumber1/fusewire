@@ -1,0 +1,14 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment __list_del
+alignment fuse_prepare_release
+memory __list_del
+memory __list_del_entry
+memory asks_for_none
+memory fuse_file_passthrough
+memory fuse_prepare_release
+memory list_del
+memory makes_ready
+requires makes_ready args_are_apart
+trusted elsewhere
+trusted of_inode
