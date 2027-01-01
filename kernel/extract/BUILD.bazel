@@ -999,6 +999,7 @@ cc_library(
         ":counted_code_lib",
         ":kernel_functions_lib",
         ":kinds_lib",
+        ":opened_files_lib",
         ":outside_slots_lib",
         ":path_runner_lib",
         ":program_lib",
@@ -1010,6 +1011,24 @@ cc_library(
         "@absl//absl/container:flat_hash_map",
         "@absl//absl/container:flat_hash_set",
         "@absl//absl/functional:function_ref",
+        "@absl//absl/strings",
+    ],
+)
+
+# Which files the VFS releases (opened_files.h).
+cc_library(
+    name = "opened_files_lib",
+    srcs = ["opened_files.cc"],
+    hdrs = ["opened_files.h"],
+    tags = ["clang_libraries"],
+    visibility = ["//visibility:private"],
+    deps = [
+        ":path_runner_lib",
+        ":program_lib",
+        "//third_party/clang:analysis",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/base:nullability",
+        "@absl//absl/container:btree",
         "@absl//absl/strings",
     ],
 )
@@ -1303,6 +1322,25 @@ cc_test(
     deps = [
         ":analysis_lib",
         ":counts_lib",
+        "//third_party/clang:analysis",
+        "//third_party/clang:tooling",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "opened_files_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["opened_files_test.cc"],
+    tags = ["clang_libraries"],
+    deps = [
+        ":analysis_lib",
+        ":opened_files_lib",
+        ":program_lib",
         "//third_party/clang:analysis",
         "//third_party/clang:tooling",
         "@absl//absl/status:statusor",

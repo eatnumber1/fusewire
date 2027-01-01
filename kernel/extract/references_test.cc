@@ -54,7 +54,7 @@ void *ERR_PTR(long e);
 _Bool IS_ERR(const void *p);
 int PTR_ERR_OR_ZERO(const void *p);
 struct inode { struct fuse_file *files; };
-struct file { int flags; void *private_data; };
+struct file { int flags; unsigned f_mode; const struct file_operations *f_op; void *private_data; };
 struct file_operations {
   int (*open)(struct inode *, struct file *);
   int (*release)(struct inode *, struct file *);
@@ -64,7 +64,7 @@ struct address_space_operations {
   int (*writepages)(struct file *);
   int (*direct_IO)(struct file *);
 };
-int finish_open(struct file *file);
+int finish_open(struct file *file), do_dentry_open(struct file *f);
 struct fuse_args { int opcode; int nodeid; void (*end)(struct fuse_args *, int); };
 struct fuse_release_args { struct fuse_args args; int flags; };
 struct fuse_file { int id; struct fuse_release_args *args; refcount_t count; };
@@ -212,6 +212,23 @@ static const struct address_space_operations fuse_file_aops = {
 };
 )";
 
+// What fs/open.c and fs/file_table.c say of an opened file (opened_files.h).
+constexpr std::string_view kVfs = R"(
+int finish_open(struct file *file) {
+  if (file->f_mode & 524288) __builtin_unreachable();
+  int error = ask();
+  if (error) return error;
+  return do_dentry_open(file);
+}
+int do_dentry_open(struct file *f) {
+  f->f_mode |= 524288;
+  return 0;
+}
+void __fput(struct file *file) {
+  if (file->f_mode & 524288) file->f_op->release(0, file);
+}
+)";
+
 constexpr std::string_view kIomap = R"(
 int iomap_writepages(struct wpc *wpc) {
   int error = 0;
@@ -235,17 +252,19 @@ const clang::FieldDecl *absl_nonnull CountOf(const clang::ASTContext &unit) {
   LOG(FATAL) << "no fuse_file.count";
 }
 
-// What is followed in a file.c of `file` and an outer unit of `iomap`.
-References Follow(std::string_view file, std::string_view iomap = kIomap,
-                  std::string_view types = kTypes, int max_steps = kMaxSteps,
-                  std::string_view target = "x86_64-linux-gnu",
-                  std::optional<std::span<const KernelFunction>> known =
-                      std::nullopt) {
+// What is followed in a file.c of `file` and outer units of `iomap` and `vfs`.
+References Follow(
+    std::string_view file, std::string_view iomap = kIomap,
+    std::string_view types = kTypes, int max_steps = kMaxSteps,
+    std::string_view target = "x86_64-linux-gnu",
+    std::optional<std::span<const KernelFunction>> known = std::nullopt,
+    std::string_view vfs = kVfs) {
   std::vector<std::unique_ptr<clang::ASTUnit>> units;
   std::vector<clang::ASTContext *> contexts;
   for (const auto &[text, name] :
        {std::pair(file, std::string("/src/fs/fuse/file.c")),
-        std::pair(iomap, std::string("/src/fs/iomap/buffered-io.c"))}) {
+        std::pair(iomap, std::string("/src/fs/iomap/buffered-io.c")),
+        std::pair(vfs, std::string("/src/fs/open.c"))}) {
     absl::StatusOr<std::unique_ptr<clang::ASTUnit>> unit =
         ParseUnit(absl::StrCat(types, text),
                   {"-std=gnu11", absl::StrCat("--target=", target)}, name);
@@ -256,7 +275,7 @@ References Follow(std::string_view file, std::string_view iomap = kIomap,
     units.push_back(*std::move(unit));
   }
   std::span<clang::ASTContext *const> all = contexts;
-  return FollowReferences(CountOf(*contexts[0]), all.first(1), all.last(1),
+  return FollowReferences(CountOf(*contexts[0]), all.first(1), all.subspan(1),
                           "/src", max_steps, known);
 }
 
@@ -390,6 +409,15 @@ TEST(ReferencesTest, EachOtherReferenceIsDroppedByWhoTookIt) {
        "static void again(struct fuse_file *ff, int n) { more(ff); }",
        kNotTaken},
   });
+}
+
+// No proof: what the analysis makes of C has no model to prove against. None
+// tried.
+TEST(ReferencesTest, WhichFilesTheVfsReleasesIsRead) {
+  EXPECT_THAT(Follow(kFile, kIomap, kTypes, kMaxSteps, "x86_64-linux-gnu",
+                     std::nullopt, With(kVfs, "  f->f_mode |= 524288;\n", ""))
+                  .refused,
+              Contains(HasSubstr("finish_open: it may return 0")));
 }
 
 TEST(ReferencesTest, OneThatIsTakenMayBeDropped) {

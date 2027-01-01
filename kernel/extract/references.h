@@ -19,7 +19,8 @@
 //   request's `end` runs at most once, and never when to send it failed, is
 //   derived (end_once.h).
 //   the VFS calls `release` once for a file whose `open` returned 0, or whose
-//   finish_open did, and for no other. An O_DIRECT open of a file with no
+//   finish_open did, and for no other. Which those are is derived for the
+//   latter (opened_files.h), but that an O_DIRECT open of a file with no
 //   direct_IO fails after that and is released still, so a file with none is
 //   refused.
 //   kzalloc gives zeroed memory, and refcount_t's functions do as they say.

@@ -34,10 +34,10 @@
 
 // What is taken for granted of the kernel, and of no function of fs/fuse:
 // - the VFS calls `release` once for a file whose `open` returned 0, or whose
-//   finish_open did, and for no other: FMODE_OPENED is in the mode of the
-//   latter alone. One that finish_open opened and then fails, an O_DIRECT open
-//   of a file with no direct_IO, is none of fs/fuse's: references.h refuses
-//   such a file;
+//   finish_open did, and for no other. That FMODE_OPENED is in the mode of the
+//   latter alone is derived (opened_files.h). One that finish_open opened and
+//   then fails, an O_DIRECT open of a file with no direct_IO, is none of
+//   fs/fuse's: references.h refuses such a file;
 // - nobody else stores in a struct fuse_file, or in a file's private_data;
 // - what reply_runner.cc does.
 // That the last reference to a struct fuse_file sends what was made of it by
