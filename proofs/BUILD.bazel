@@ -11,7 +11,7 @@ load("@bedrock//bedrock/proof:proved_test.bzl", "planted", "proof")
 load("@bedrock//tools:style_checks.bzl", "style_findings_here")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
 load(":facts.bzl", "kernel_fact")
-load(":proofs.bzl", "canary", "proof_shape", "wrong_fact_canary")
+load(":proofs.bzl", "canary", "proof_shape", "wrong_fact_canary", "wrong_fact_proof_canary")
 
 package(default_testonly = True)
 
@@ -92,10 +92,12 @@ cc_test(
 
 # What the file system's server answers by itself: the test, and the proof of
 # the same file.
+# What the proof needs beside its fact.
 _FILE_SYSTEM_PROOF_DEPS = [
     "//fusewire:file_system",
     "//fusewire:file_system_server",
     "//fusewire:fuse_wire",
+    "//fusewire:linux_uapi_fuse",
     "@absl//absl/base:nullability",
     "@absl//absl/status",
     "@absl//absl/status:statusor",
@@ -111,6 +113,7 @@ cc_test(
     timeout = "short",
     srcs = ["file_system_proof_test.cc"],
     deps = _FILE_SYSTEM_PROOF_DEPS + [
+        ":after_enosys_lib",
         ":without_poll_named",
         "@bedrock//bedrock/proof:proved_test",
         "@bedrock//bedrock/proof:proved_test_native",
@@ -132,7 +135,29 @@ proof(
     source = "file_system_proof_test.cc",
     strategy = "split-dfs",
     test = "FileSystemProof.WithoutPollTheAnswerIsThatNobodyServesIt",
-    deps = _FILE_SYSTEM_PROOF_DEPS,
+    deps = _FILE_SYSTEM_PROOF_DEPS + [":after_enosys_lib"],
+)
+
+# One release asks again after an ENOSYS.
+_ASKS = "fs/fuse/poll.c:fuse_file_poll | FUSE_POLL | sent"
+
+_NO_MORE = " no more, by fuse_conn.no_poll=1 | then returns 325"
+
+wrong_fact_proof_canary(
+    name = "plant_a_release_that_polls_again",
+    fact = "after_enosys",
+    harness_deps = _FILE_SYSTEM_PROOF_DEPS,
+    kind = "enosys",
+    plant = {
+        "7.2- enosys " + _ASKS + _NO_MORE: "7.2 enosys " + _ASKS +
+                                           " again | then returns 325\n" +
+                                           "7.2.1- enosys " + _ASKS + _NO_MORE,
+    },
+    source = "file_system_proof_test.cc",
+    strategy = "split-dfs",
+    test = "FileSystemProof.WithoutPollTheAnswerIsThatNobodyServesIt",
+    what = "'dcfs::IsStoppedAtEnosysByEveryKernel(FUSE_POLL)'",
+    deps = ["//fusewire:linux_uapi_fuse"],
 )
 
 # What the kernel asks of a reply, as the table's `reply#` rows have it.
@@ -175,6 +200,39 @@ cc_test(
     srcs = ["dirent_names_text_test.cc"],
     deps = [
         ":dirent_names_text",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
+# The requests that the kernels send no more after an ENOSYS.
+cc_library(
+    name = "enosys_text",
+    srcs = ["enosys_text.cc"],
+    hdrs = ["enosys_text.h"],
+    deps = [
+        "//kernel/extract:releases_lib",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/container:btree",
+        "@absl//absl/status",
+        "@absl//absl/status:status_macros",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:status",
+    ],
+)
+
+cc_test(
+    name = "enosys_text_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["enosys_text_test.cc"],
+    deps = [
+        ":enosys_text",
         "@absl//absl/status",
         "@absl//absl/status:status_matchers",
         "@absl//absl/status:statusor",
@@ -231,13 +289,16 @@ cc_binary(
     srcs = ["table_header_gen.cc"],
     deps = [
         ":dirent_names_text",
+        ":enosys_text",
         ":reply_rules_text",
         ":row_shapes_text",
         "//fusewire:fuse_wire",
         "//fusewire:served_lib",
+        "@absl//absl/algorithm:container",
         "@absl//absl/base:nullability",
         "@absl//absl/status",
         "@absl//absl/status:statusor",
+        "@absl//absl/strings",
         "@absl//absl/strings:str_format",
         "@bedrock//bedrock:span_of",
         "@bedrock//bedrock/testonly:files",
@@ -260,6 +321,15 @@ kernel_fact(
     kind = "rules",
     owed = "G5 (what code outside fs/fuse refuses), G15 (a row says what its " +
            "function returns, not what the write does)",
+    deps = ["//fusewire:linux_uapi_fuse"],
+)
+
+kernel_fact(
+    name = "after_enosys",
+    kind = "enosys",
+    owed = "G16 (nobody outside fs/fuse sets a connection's bit), " +
+           "G23 (a field that a helper sets, and a request whose opcode is a " +
+           "variable, have no row)",
     deps = ["//fusewire:linux_uapi_fuse"],
 )
 

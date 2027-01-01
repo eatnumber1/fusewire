@@ -26,6 +26,10 @@ constexpr auto kParsers = std::to_array<std::string_view>(
 // The words of a condition of a name alone.
 constexpr auto kWords = std::to_array<std::string_view>(
     {"absl::StrContains", "dirent.name", "dirent.namelen"});
+// The words of where it is asked: how much of the answer is left.
+constexpr auto kLeft = std::to_array<std::string_view>(
+    {"nbytes", "reclen", "__builtin_offsetof", "struct", "fuse_dirent", "name",
+     "fuse_direntplus", "dirent.name"});
 
 // The condition of a row as C++: a byte that memchr finds is one that the name
 // contains. HasOnly takes no other call.
@@ -48,6 +52,7 @@ absl::StatusOr<absl::btree_set<std::string>> RefusalsOf(
       if (side.errors.empty() || side.may_go_on) continue;
       Guard guard = {.condition = condition, .holds = holds};
       RETURN_IF_ERROR(HasOnly(kWords, {&guard, 1}, rule));
+      RETURN_IF_ERROR(HasOnly(kLeft, rule.where, rule));
       refusals.insert(Text(guard));
     }
   }

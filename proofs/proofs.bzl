@@ -9,8 +9,9 @@ that is green only if the tool finds it: a tool that stops finding things turns
 the canary red. The rules and the stand-ins are bedrock's (bedrock/proof).
 """
 
-load("@bedrock//bedrock/proof:bitcode.bzl", "bitcode")
+load("@bedrock//bedrock/proof:bitcode.bzl", "NOT_BUILT_NATIVELY", "bitcode")
 load("@bedrock//bedrock/proof:crux.bzl", "crux_module", "crux_run")
+load("@bedrock//bedrock/proof:proved_test.bzl", "ERRNOS_NOT_INLINED", "EVERY_PROOF_STUBS", "entry_of")
 load("@bedrock//bedrock/proof:verdict_test.bzl", "plant_source", "verdict_test")
 load("@rules_cc//cc:defs.bzl", "cc_library")
 load(":facts.bzl", "TABLE", "wrong_fact")
@@ -154,6 +155,21 @@ def canary(
         [mode] + ([what] if what else []),
     )
 
+def _wrong_fact_lib(name, fact, kind, plant, deps):
+    plant_source(
+        name = name + "_table",
+        src = TABLE,
+        substitutions = plant,
+    )
+    wrong_fact(
+        name = name + "_fact",
+        fact = fact,
+        kind = kind,
+        plant_table = ":" + name + "_table",
+        deps = deps,
+    )
+    return ":" + name + "_fact_lib"
+
 def wrong_fact_canary(
         name,
         fact,
@@ -174,19 +190,7 @@ def wrong_fact_canary(
     that holds whatever the table says would rest on a person's word and not on
     the kernel's.
     """
-    plant_source(
-        name = name + "_table",
-        src = TABLE,
-        substitutions = plant,
-    )
-    wrong_fact(
-        name = name + "_fact",
-        fact = fact,
-        kind = kind,
-        plant_table = ":" + name + "_table",
-        deps = deps,
-    )
-    wrong = ":" + name + "_fact_lib"
+    wrong = _wrong_fact_lib(name, fact, kind, plant, deps)
     _harness(
         name,
         source,
@@ -196,5 +200,46 @@ def wrong_fact_canary(
         keep = _kept(what),
         row_shapes = wrong if fact == "row_shapes" else ":row_shapes_lib",
         errnos = errnos,
+    )
+    verdict_test(name + "_canary_test", name, ["found", what])
+
+def wrong_fact_proof_canary(
+        name,
+        fact,
+        kind,
+        source,
+        test,
+        plant,
+        what,
+        deps,
+        harness_deps,
+        strategy):
+    """`wrong_fact_canary` for the body of `test`, which a `proof` proves.
+
+    `source`, `test` and `strategy` are as in bedrock's `proof`, here always
+    with `errnos`, and `harness_deps` are its deps but for the fact.
+    """
+    wrong = _wrong_fact_lib(name, fact, kind, plant, deps)
+    cc_library(
+        name = name + "_lib",
+        srcs = [source],
+        local_defines = ["BEDROCK_PROOF"],
+        deps = ["@bedrock//bedrock/proof:proved_test", wrong] + harness_deps,
+        tags = NOT_BUILT_NATIVELY,
+    )
+    bitcode(
+        name = name + "_bc",
+        dep = ":" + name + "_lib",
+        last = ["@bedrock//bedrock/proof:errno_stubs"],
+        not_inlined = ERRNOS_NOT_INLINED,
+        only_needed = True,
+        overrides = EVERY_PROOF_STUBS,
+    )
+    crux_module(name + "_module", ":" + name + "_bc", extract = False)
+    crux_run(
+        name + "_crux",
+        ":" + name + "_module",
+        entry = entry_of(test),
+        strategy = strategy,
     )
     verdict_test(name + "_canary_test", name, ["found", what])
