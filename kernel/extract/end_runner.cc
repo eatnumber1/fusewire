@@ -626,6 +626,7 @@ class Walk {
   bool TakesAlone(const EndRun &run, const EndOutcome &outcome) const;
   bool IsForwarded(const EndValue &args) const;
   void CallEnd(const CallExpr &call, EndState state, States &after);
+  bool OnlyReads(const CallExpr &call, const FunctionDecl &callee) const;
   void CallOther(const CallExpr &call, const FunctionDecl &callee,
                  const std::vector<EndValue> &args, EndState state,
                  States &after);
@@ -2633,23 +2634,26 @@ std::vector<EndValue> ResultsOf(const std::vector<int64_t> &constants) {
   return results;
 }
 
+// Whether nobody has more of what `call` is given after it than before, where
+// an address that it returns is not used.
+bool Walk::OnlyReads(const CallExpr &call, const FunctionDecl &callee) const {
+  if (const KernelFunction *row = runner_.ours().RowOf(callee)) {
+    return row->does == Handling::kReads || row->does == Handling::kGivesOn;
+  }
+  return !body_.path->used.contains(&call) &&
+         runner_.ours().OnlyReads(callee);
+}
+
 void Walk::CallOther(const CallExpr &call, const FunctionDecl &callee,
                      const std::vector<EndValue> &args, EndState state,
                      States &after) {
   std::string_view name = NameOf(&callee);
   if (name == "kmem_cache_free" && args[1].Is(Kind::kObject)) {
     Free(call, args[1], state);
-  } else if (!CallOnObject(call, name, args, state)) {
-    const KernelFunction *row = runner_.ours().RowOf(callee);
-    bool only_reads =
-        row == nullptr
-            ? !body_.path->used.contains(&call) &&
-                  runner_.ours().OnlyReads(callee)
-            : row->does == Handling::kReads || row->does == Handling::kGivesOn;
+  } else if (!CallOnObject(call, name, args, state) &&
+             !OnlyReads(call, callee)) {
     for (const EndValue &arg : args) {
-      if (!only_reads) {
-        Escape(&call, arg, state);
-      }
+      Escape(&call, arg, state);
     }
   }
   EndValue result = name == "__builtin_expect"
