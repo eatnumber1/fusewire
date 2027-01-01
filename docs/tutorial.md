@@ -247,8 +247,9 @@ absl::StatusOr<dcfs::InitChoice> Hello::Init(const dcfs::InitOffer &offer) {
 }
 ```
 
-`main.cc` puts the parts together. `FileSystemServer` calls the methods of your
-class, and keeps the nodes and the open files:
+`main.cc` puts the parts together. `bedrock::Init` comes first: without it a
+crash says nothing. `FileSystemServer` calls the methods of your class, and
+keeps the nodes and the open files:
 
 ```cpp
   hello::Hello file_system;
@@ -339,7 +340,7 @@ cc_binary(
         "@absl//absl/strings:str_format",
         "@absl//absl/time",
         "@bedrock//bedrock:blocking_pool",
-        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:init",
         "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
         "@fusewire//fusewire:connection",
