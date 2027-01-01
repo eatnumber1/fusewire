@@ -7,7 +7,10 @@
 (*                                                                         *)
 (* The server: fusewire/kernel_holds.h, file_system_server.h and           *)
 (* device_messages.cc.  The kernel: fs/fuse/dir.c, inode.c, readdir.c and  *)
-(* dev.c, Linux v6.18.                                                     *)
+(* dev.c, Linux v6.18.  What the kernels do with the lookup of an entry,   *)
+(* and with those of an inode that they let go of, is not written here: it *)
+(* is in kernel_lookups, which is made from kernel/extract/table.txt, of   *)
+(* each release that it has.                                               *)
 (*                                                                         *)
 (* There is one node beside the root: nothing that is counted for one node *)
 (* depends on another.  Each program makes one request at a time, which    *)
@@ -15,7 +18,7 @@
 (* slots may be of one thread or of several: the steps are those between   *)
 (* which another thread can come.                                          *)
 (***************************************************************************)
-EXTENDS Naturals, Sequences, FiniteSets, TLC
+EXTENDS Naturals, Sequences, FiniteSets, TLC, kernel_lookups
 
 CONSTANTS
   Programs,
@@ -29,6 +32,7 @@ ASSUME /\ MaxRequests \in Nat
        /\ ForgetsFirst \in BOOLEAN
        /\ Mistake \in {"none", "count after the reply",
                        "do not wait for a reader", "take any entry",
+                       "count no invalid entry",
                        "read beside another of the thread",
                        "drop a forget of the ring", "drop a cancelled request",
                        "do not wait for the file system"}
@@ -72,6 +76,10 @@ Readers == Threads \cup Programs
 
 Kinds == {"lookup", "entry", "id", "use", "forget"}
 GivesNode == {"lookup", "entry", "id"}
+\* The request whose reply has the node.
+RequestOf(k) == IF k = "entry" THEN "FUSE_READDIRPLUS" ELSE "FUSE_LOOKUP"
+ASSUME \A k \in GivesNode :
+         RequestOf(k) \in DropsInvalidAnyKernel \cup TakesInvalidAnyKernel
 
 RECURSIVE Sum(_)
 Sum(queue) == IF queue = <<>> THEN 0 ELSE Head(queue).count + Sum(Tail(queue))
@@ -136,41 +144,42 @@ Send(p, k) ==
 Evict ==
   /\ nlookup > 0
   /\ \A p \in Programs : pc[p] = "idle" \/ kind[p] # "use"
-  /\ QueueForget(nlookup)
+  /\ \E count \in IF EvictForgetsAllEveryKernel THEN {nlookup} ELSE 1..nlookup :
+       QueueForget(count)
   /\ nlookup' = 0
   /\ UNCHANGED <<made, pc, kind, gives, before, lookups, deviceVars>>
 
 \* The program goes on with its reply.  With a node the kernel counts a lookup,
 \* or cannot use the reply and gives it back: in a forget
 \* (fuse_lookup_name, fuse_dentry_revalidate), or for an entry of a READDIRPLUS
-\* in a request (fuse_force_forget).  It drops an invalid entry of a lookup
-\* without a word.
+\* in a request (fuse_force_forget).  An invalid entry it drops without a word
+\* (fuse_lookup_name), or does the same with as with a valid one
+\* (fuse_dentry_revalidate counts its lookup before it looks at the attributes):
+\* so no count of the server's for it is right.
 TakeReply(p) ==
   /\ pc[p] = "answered"
-  /\ LET Done == pc' = [pc EXCEPT ![p] = "idle"]
-         GiveBack ==
-           /\ pc' = [pc EXCEPT ![p] = "sent"]
-           /\ kind' = [kind EXCEPT ![p] = "forget"]
-           /\ before' = [before EXCEPT ![p] = Unserved]
-           /\ UNCHANGED <<nlookup, forgets, numbered>>
+  /\ LET request == RequestOf(kind[p])
+         Done == pc' = [pc EXCEPT ![p] = "idle"] /\ UNCHANGED <<kind, before>>
+         Drop == Done /\ UNCHANGED <<nlookup, forgets, numbered>>
+         Take ==
+           \/ /\ nlookup' = nlookup + 1
+              /\ Done
+              /\ UNCHANGED <<forgets, numbered>>
+           \/ /\ request \in ForgetsByQueueAnyKernel
+              /\ QueueForget(1)
+              /\ Done
+              /\ UNCHANGED nlookup
+           \/ /\ request \in ForgetsByRequestAnyKernel
+              /\ pc' = [pc EXCEPT ![p] = "sent"]
+              /\ kind' = [kind EXCEPT ![p] = "forget"]
+              /\ before' = [before EXCEPT ![p] = Unserved]
+              /\ UNCHANGED <<nlookup, forgets, numbered>>
      IN
-     CASE gives[p] = "none" ->
-            /\ Done
-            /\ UNCHANGED <<nlookup, forgets, numbered, kind, before>>
-       [] gives[p] = "node" ->
-            \/ /\ nlookup' = nlookup + 1
-               /\ Done
-               /\ UNCHANGED <<forgets, numbered, kind, before>>
-            \/ /\ kind[p] # "entry"
-               /\ QueueForget(1)
-               /\ Done
-               /\ UNCHANGED <<nlookup, kind, before>>
-            \/ /\ kind[p] = "entry"
-               /\ GiveBack
+     CASE gives[p] = "none" -> Drop
+       [] gives[p] = "node" -> Take
        [] gives[p] = "invalid" ->
-            IF kind[p] = "entry" THEN GiveBack
-            ELSE /\ Done
-                 /\ UNCHANGED <<nlookup, forgets, numbered, kind, before>>
+            \/ request \in DropsInvalidAnyKernel /\ Drop
+            \/ request \in TakesInvalidAnyKernel /\ Take
   /\ gives' = [gives EXCEPT ![p] = "none"]
   /\ UNCHANGED <<made, lookups, deviceVars>>
 
@@ -275,23 +284,29 @@ Method(p) ==
        gives' = [gives EXCEPT ![p] =
                    IF /\ given = "invalid"
                       /\ kind[p] # "entry"
-                      /\ Mistake # "take any entry"
+                      /\ Mistake \notin {"take any entry",
+                                         "count no invalid entry"}
                      THEN "none"
                      ELSE given]
   /\ pc' = [pc EXCEPT ![p] = "record"]
   /\ UNCHANGED <<kernelVars, kind, before, lookups, deviceVars>>
 
+\* Whether the server counts a lookup for the reply.
+Counted(p) == \/ gives[p] = "node"
+              \/ /\ gives[p] = "invalid"
+                 /\ kind[p] = "entry" \/ Mistake # "count no invalid entry"
+
 \* KernelHolds::AddLookup.
 Record(p) ==
   /\ pc[p] = "record"
   /\ pc' = [pc EXCEPT ![p] = "reply"]
-  /\ lookups' = IF gives[p] = "none" \/ Mistake = "count after the reply"
+  /\ lookups' = IF ~Counted(p) \/ Mistake = "count after the reply"
                   THEN lookups ELSE lookups + 1
   /\ UNCHANGED <<kernelVars, kind, gives, before, deviceVars>>
 Reply(p) ==
   /\ pc[p] = "reply"
   /\ pc' = [pc EXCEPT ![p] = "answered"]
-  /\ late' = IF gives[p] # "none" /\ Mistake = "count after the reply"
+  /\ late' = IF Counted(p) /\ Mistake = "count after the reply"
                THEN late + 1 ELSE late
   /\ UNCHANGED <<kernelVars, kind, gives, before, lookups, message, thread, begun,
                  waits>>
@@ -343,7 +358,7 @@ NodeFound ==
 \* so it keeps no node for ever, and lets go of none that the kernel has.
 UnderWay ==
   Cardinality({p \in Programs :
-                 \/ pc[p] \in {"reply", "answered"} /\ gives[p] # "none"
+                 \/ pc[p] \in {"reply", "answered"} /\ Counted(p)
                  \/ /\ kind[p] = "forget"
                     /\ pc[p] \in {"sent", "forgets", "wait", "find"}})
   + Sum(forgets) + SumOf(Readers)

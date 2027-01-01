@@ -3,6 +3,7 @@
 # run of TLC, the model checker of TLA+, on the host. The rule comes from
 # dircachefs, as Clang's libraries do; only fusewire's own build has it.
 load("@dircachefs//third_party/tlaplus:tlc.bzl", "tlc_test")
+load("//proofs:facts.bzl", "wrong_model_fact")
 load(":model.bzl", "broken_model", "changed_model")
 
 package(default_testonly = True)
@@ -20,11 +21,33 @@ UNSEEN = "Invariant GivenIsSeen is violated"
 
 STALE = "Invariant NoStaleInterrupt is violated"
 
+# Rows of the table.
+_EVICT = " forget fs/fuse/inode.c:fuse_evict_inode | `fi->nodeid` | "
+
+_ENTRY = " lookup fs/fuse/readdir.c:parse_dirplusfile | one; "
+
+# The table with what one release does changed.
+KERNELS_PLANTED = {
+    # It sends no FORGET for an entry of a READDIRPLUS with invalid attributes.
+    "a_kernel_that_drops_an_entry": {
+        "6.18-" + _ENTRY: "7.4- lookup fs/fuse/readdir.c:parse_dirfile | " +
+                          "one; none if `fuse_invalid_attr(&outarg.attr)` | " +
+                          "forgets=request | for=FUSE_READDIRPLUS\n" +
+                          "6.18-" + _ENTRY,
+    },
+    # It gives back one lookup of an inode, whatever it has counted.
+    "a_kernel_that_forgets_one": {
+        "7.3.11-" + _EVICT: "7.4-" + _EVICT + "`1` | after asking " +
+                            "`fi->nlookup`\n7.3.11" + _EVICT,
+    },
+}
+
 # The lookups, replies and forgets of a node.
 tlc_test(
     name = "kernel_holds_test",
     size = "medium",
     timeout = "moderate",
+    srcs = ["//proofs:kernel_lookups"],
     config = "kernel_holds.cfg",
     resources = "default",
     spec = "kernel_holds.tla",
@@ -35,6 +58,7 @@ changed_model(
     name = "kernel_holds_any_order_test",
     size = "medium",
     timeout = "moderate",
+    srcs = ["//proofs:kernel_lookups"],
     change = {"ForgetsFirst = TRUE": "ForgetsFirst = FALSE"},
     config = "kernel_holds.cfg",
     resources = "default",
@@ -47,6 +71,7 @@ changed_model(
         name = "kernel_holds_%s_test" % mistake.replace(" ", "_"),
         size = "medium",
         timeout = "moderate",
+        srcs = ["//proofs:kernel_lookups"],
         change = {'Mistake = "none"': 'Mistake = "%s"' % mistake},
         config = "kernel_holds.cfg",
         resources = "small",
@@ -55,6 +80,7 @@ changed_model(
     )
     for mistake, invariant in {
         "count after the reply": "CountsAgree",
+        "count no invalid entry": "CountsAgree",
         "do not wait for a reader": "ForgetsServedFirst",
         "do not wait for the file system": "ForgetsServedFirst",
         "drop a cancelled request": "CountsAgree",
@@ -69,6 +95,7 @@ broken_model(
     name = "kernel_holds_node_lost_test",
     size = "medium",
     timeout = "moderate",
+    srcs = ["//proofs:kernel_lookups"],
     change = {
         "CountsAgree ": "",
         'Mistake = "none"': 'Mistake = "count after the reply"',
@@ -78,6 +105,32 @@ broken_model(
     spec = "kernel_holds.tla",
     violation = "Invariant NodeFound is violated",
 )
+
+# Without a mistake of the server's, but for a kernel that the table does not
+# have: what the model takes from the table it needs.
+[
+    wrong_model_fact(
+        name = "plant_%s" % name,
+        fact = "kernel_lookups",
+        kind = "lookups",
+        plant = plant,
+    )
+    for name, plant in KERNELS_PLANTED.items()
+]
+
+[
+    tlc_test(
+        name = "plant_%s_test" % name,
+        size = "medium",
+        timeout = "moderate",
+        srcs = [":plant_" + name],
+        config = "kernel_holds.cfg",
+        expect_violation = "Invariant CountsAgree is violated",
+        resources = "small",
+        spec = "kernel_holds.tla",
+    )
+    for name in KERNELS_PLANTED
+]
 
 # The threads and their slots. Each configuration says what it is for.
 [
