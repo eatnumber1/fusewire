@@ -773,6 +773,28 @@ TEST(RepliesTest, AConditionThatIsKeptIsListed) {
                                Row("f asks `o->nodeid <= 9 && raw()`"))));
 }
 
+// So is one that is but a call. No proof: what the analysis makes of C has no
+// model to prove against. None tried.
+TEST(RepliesTest, ACallThatIsKeptIsListed) {
+  constexpr std::string_view kOthers =
+      "extern _Bool valid(int mode); extern int size_of(int mode);"
+      "int is_dir(int mode) { return mode == 4; }"
+      "int mixed(int mode) { if (mode) return mode; return !mode; }"
+      "void nothing(int mode) { if (mode) return; }"
+      "extern void set(int ok);";
+  EXPECT_THAT(RowsIn(kOthers,
+                     "int ok = valid(o->attr.mode); set(is_dir(o->attr.mode));"
+                     " set(size_of(o->attr.mode)); ok = mixed(o->attr.mode);"
+                     " valid(o->attr.mode + 1); nothing(o->attr.mode);"
+                     " raw(), nothing(o->attr.mode + 3);"
+                     " if (raw()) valid(o->attr.mode + 2);"),
+              IsOkAndHolds(ElementsAre(
+                  Row("f asks `is_dir(o->attr.mode)`"),
+                  Row("f asks `valid(o->attr.mode)`"),
+                  HasSubstr("is_dir reply#1"), HasSubstr("mixed asks"),
+                  HasSubstr("mixed reply#1"), HasSubstr("nothing asks"))));
+}
+
 // The names that min() makes are numbered over a unit: not in a row.
 TEST(RepliesTest, ANumberedNameIsNotInARow) {
   EXPECT_THAT(
@@ -1175,12 +1197,25 @@ TEST(RepliesTest, AStructThatIsCopiedInIsTheDaemons) {
   EXPECT_THAT(rows_with("fuse_backing_create_in"), IsOk());
   // include/linux/uaccess.h has more that do.
   for (std::string_view copies :
-       {"copy_struct_from_user", "copy_from_user_nofault"}) {
+       {"copy_struct_from_user", "copy_from_user_nofault",
+        "__copy_from_user"}) {
     EXPECT_THAT(rows_with("fuse_new_in", copies),
                 StatusIs(absl::StatusCode::kFailedPrecondition))
         << copies;
   }
   EXPECT_THAT(rows_with("fuse_new_in", "copy_to_kernel"), IsOk());
+  // One that gives it is not read, whatever it is of.
+  for (std::string_view gives : {"memdup_user", "strndup_user"}) {
+    EXPECT_THAT(
+        RowsOf(absl::Substitute("void *$0(const void *from, unsigned long n);\n"
+                                "void *f(void *argp) { return $0(argp, 8); }",
+                                gives)),
+        StatusIs(absl::StatusCode::kFailedPrecondition,
+                 HasSubstr(absl::StrCat("f copies what ", gives, " gives"))));
+  }
+  EXPECT_THAT(RowsOf("void *kmemdup(const void *from, unsigned long n);\n"
+                     "void *f(void *argp) { return kmemdup(argp, 8); }"),
+              IsOk());
 }
 
 }  // namespace

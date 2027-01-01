@@ -1004,6 +1004,7 @@ cc_library(
         ":program_lib",
         ":table_lib",
         "//third_party/clang:analysis",
+        "@absl//absl/algorithm:container",
         "@absl//absl/base:nullability",
         "@absl//absl/container:btree",
         "@absl//absl/container:flat_hash_set",
