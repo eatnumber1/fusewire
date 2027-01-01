@@ -702,6 +702,77 @@ TEST(RepliesTest, AConditionThatRefusesNothingIsListed) {
           Row("f asks `o->nodeid`, 3 times"))));
 }
 
+// A number of the daemon's is no error, though it is asked for as one is.
+// No proof: what the analysis makes of C has no model to prove against. None
+// tried.
+TEST(RepliesTest, ANumberOfTheDaemonsIsNoError) {
+  for (std::string_view made :
+       {"int n = o->attr.mode;", "int n; n = o->attr.mode & 7;"}) {
+    EXPECT_THAT(RowsIn("", absl::StrCat(made, " if (!n) return -5;")),
+                IsOkAndHolds(ElementsAre(Row(
+                    "f reply#1 if `!n` | then returns -EIO | else returns 0"))))
+        << made;
+  }
+  EXPECT_THAT(RowsIn("extern int valid(int mode);",
+                     "int n = valid(o->attr.mode); if (n) return -5;"),
+              IsOkAndHolds(ElementsAre(Row("f asks `n`"))));
+  // Nor is one that an error may be in.
+  EXPECT_THAT(
+      RowsIn("", "int n = o->attr.mode; if (raw()) n = -2; if (n) return n;"),
+      IsOkAndHolds(ElementsAre(Row("f asks `n`"))));
+}
+
+// Which error it is that a condition under one on the answer decides, and what
+// is done but for want of memory.
+// No proof: what the analysis makes of C has no model to prove against. None
+// tried.
+TEST(RepliesTest, EachRefusalIsSaid) {
+  EXPECT_THAT(
+      RowsIn("", "if (o->nodeid & 1) { if (raw()) return -2; return -5; }"),
+      IsOkAndHolds(Contains(
+          Row("f reply#2 if `raw()` where `o->nodeid & 1` | then returns "
+              "-ENOENT | else returns -EIO"))));
+  constexpr std::string_view kFind =
+      "extern void *find(unsigned long id); extern struct inode *inode;";
+  EXPECT_THAT(
+      RowsIn(kFind,
+             "if (o->nodeid & 1) { void *p = find(o->nodeid);"
+             " if (!p) { fuse_make_bad(inode); return -5; }"
+             " return -12; }"),
+      IsOkAndHolds(Contains(HasSubstr(
+          "if `!p` where `o->nodeid & 1` | then returns -EIO, and the inode is "
+          "bad | else returns -ENOMEM"))));
+  EXPECT_THAT(RowsIn(kFind,
+                     "if (o->nodeid & 1) { void *p = find(o->nodeid);"
+                     " if (!p) return -12; return -5; }"),
+              IsOkAndHolds(Contains(
+                  HasSubstr("if `!p` where `o->nodeid & 1` | then returns "
+                            "-ENOMEM | else returns -EIO"))));
+  // An error that is asked for around one is not said; a number that is less
+  // than another is no error.
+  EXPECT_THAT(RowsIn("",
+                     "int e = raw() + o->nodeid; if (e) {"
+                     " if (o->nodeid & 1) return -5; }"),
+              IsOkAndHolds(Contains(
+                  HasSubstr("if `o->nodeid & 1` | then returns -EIO | else"))));
+  EXPECT_THAT(RowsIn("", "int e = raw(); if (e < o->attr.mode) return -5;"),
+              IsOkAndHolds(Contains(HasSubstr(
+                  "if `e < o->attr.mode` | then returns -EIO | else"))));
+}
+
+// A condition that is kept, or given to another, is asked too.
+// No proof: what the analysis makes of C has no model to prove against. None
+// tried.
+TEST(RepliesTest, AConditionThatIsKeptIsListed) {
+  EXPECT_THAT(
+      RowsIn("extern void set(int ok);",
+             "int ok = o->nodeid <= 9 && raw(); set(!o->attr.mode); set(ok);"
+             " _Bool is; is = o->nodeid; WARN_ON(o->nodeid == 7);"),
+      IsOkAndHolds(ElementsAre(Row("f asks `!o->attr.mode`"),
+                               Row("f asks `WARN_ON(o->nodeid == 7)`"),
+                               Row("f asks `o->nodeid <= 9 && raw()`"))));
+}
+
 // The names that min() makes are numbered over a unit: not in a row.
 TEST(RepliesTest, ANumberedNameIsNotInARow) {
   EXPECT_THAT(
@@ -922,12 +993,11 @@ TEST(RepliesTest, WhatIsAskedOfTheKernelsOwnForWhatIsKeptHasNoRow) {
 // answer was a success.
 TEST(RepliesTest, WhatIsAskedElsewhereHasNoRow) {
   for (std::string_view body :
-       {"if (o->nodeid & 1) { if (raw()) return -5; return -12; }",
-        "if (o->nodeid & 1) { if (raw()) return 2; }",
+       {"if (o->nodeid & 1) { if (raw()) return 2; }",
         "int e = raw(); if (o->nodeid & 1) { if (e) return -5; }",
         "int e = raw(); if (o->nodeid & 1) { if (e < 0) return -5; }",
         "int e = raw(); if (o->nodeid & 1) { if (!e) return -5; }",
-        "int err = o->nodeid; if (!err) { if (raw() == 3) return -5; }",
+        "int e = same_page(raw()+o->nodeid); if (!e) if (raw()==3) return -5;",
         "while (o->nodeid & 1) raw(); if (raw()) return -5;",
         "switch (o->nodeid) { case 1: if (raw()) return -5; }"}) {
     EXPECT_THAT(RowsIn("", body),

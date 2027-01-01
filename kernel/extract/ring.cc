@@ -703,6 +703,27 @@ std::string RowOf(std::string_view kernel, const FuseProgram &program,
       zero_copy);
 }
 
+// Each function that puts some of a request on the ring, and what it calls.
+using Puts = std::vector<
+    std::pair<const FuseFunction *, absl::flat_hash_set<const FuseFunction *>>>;
+
+// Refuses each that copies to an entry of the ring and that none of `puts`
+// calls.
+void AddStray(std::string_view kernel, const FuseProgram &program,
+              const Puts &puts, std::vector<std::string> &rows) {
+  for (const auto &f : program.functions()) {
+    if (ParameterOf(*f, "fuse_ring_ent") != nullptr &&
+        CopiesToUser({f.get()}) && absl::c_none_of(puts, [&](const auto &put) {
+          return put.second.contains(f.get());
+        })) {
+      rows.push_back(absl::StrCat(
+          kernel, " ", f->where,
+          " not derived: where a request goes on the ring: it copies to the "
+          "ring, and no request is given to it"));
+    }
+  }
+}
+
 }  // namespace
 
 std::vector<std::string> RingRows(std::string_view kernel,
@@ -710,10 +731,7 @@ std::vector<std::string> RingRows(std::string_view kernel,
                                   std::string_view root) {
   FuseProgram program(units, root);
   std::vector<std::string> rows;
-  // Each function that puts some of a request on the ring, and what it calls.
-  std::vector<std::pair<const FuseFunction *,
-                        absl::flat_hash_set<const FuseFunction *>>>
-      puts;
+  Puts puts;
   // What those that have its header call.
   absl::flat_hash_set<const FuseFunction *> parts;
   for (const auto &f : program.functions()) {
@@ -744,6 +762,7 @@ std::vector<std::string> RingRows(std::string_view kernel,
           "one, and not its header"));
     }
   }
+  AddStray(kernel, program, puts, rows);
   return rows;
 }
 

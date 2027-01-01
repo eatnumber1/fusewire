@@ -21,14 +21,17 @@
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_join.h"
 #include "clang/AST/ASTContext.h"
+#include "clang/AST/Decl.h"
 #include "clang/AST/Expr.h"
 #include "clang/AST/OperationKinds.h"
 #include "clang/AST/Stmt.h"
 #include "kernel/extract/askers.h"
 #include "kernel/extract/opcodes.h"
 #include "kernel/extract/outcomes.h"
+#include "kernel/extract/path_body.h"
 #include "kernel/extract/program.h"
 #include "kernel/extract/read_functions.h"
+#include "kernel/extract/reply_runner.h"
 #include "kernel/extract/said.h"
 #include "kernel/extract/written.h"
 #include "llvm/Support/Casting.h"
@@ -171,9 +174,38 @@ std::string EndsOf(const clang::SwitchStmt &choice, const Paths &paths,
   return text;
 }
 
-// Whether `e` asks only whether a number is an error or none, as `if (err)`: it
-// is the caller's of whoever refused, not a rule of its own.
-bool AsksForAnError(const Expr *absl_nonnull e, const ASTContext &context) {
+// Whether `f` makes `v` of numbers that the daemon wrote alone, and by no call;
+// but the error of its answer is one.
+bool IsTheDaemons(const clang::VarDecl *absl_nonnull v, const FuseFunction &f,
+                  const Said &said) {
+  auto is = [&](const Expr *absl_nonnull made) {
+    Statements parts;
+    parts.TraverseStmt(const_cast<Expr *>(made));
+    return said.Has(made, f) &&
+           absl::c_none_of(parts.all, [](const Stmt *absl_nonnull s) {
+             const auto *e = llvm::dyn_cast<clang::MemberExpr>(s);
+             return llvm::isa<clang::CallExpr>(s) ||
+                    (e != nullptr &&
+                     NameOfLvalue(e) == "fuse_out_header.error");
+           });
+  };
+  const Expr *begins = v->getInit();
+  bool any = begins != nullptr;
+  bool all = begins == nullptr || is(begins);
+  for (const Stmt *s : f.stmts) {
+    const clang::BinaryOperator *assign = AssignmentOf(s);
+    if (assign != nullptr && NamedVariable(assign->getLHS()) == v) {
+      any = true;
+      all = all && is(assign->getRHS());
+    }
+  }
+  return any && all;
+}
+
+// Whether `e` of `f` asks only whether a number is an error or none, as
+// `if (err)`: it is the caller's of whoever refused, not a rule of its own.
+bool AsksForAnError(const Expr *absl_nonnull e, const FuseFunction &f,
+                    const Said &said) {
   const Expr *bare = e->IgnoreParenCasts();
   if (const auto *no = llvm::dyn_cast<clang::UnaryOperator>(bare);
       no != nullptr && no->getOpcode() == clang::UO_LNot) {
@@ -182,13 +214,14 @@ bool AsksForAnError(const Expr *absl_nonnull e, const ASTContext &context) {
   const auto *less = llvm::dyn_cast<clang::BinaryOperator>(bare);
   Expr::EvalResult than;
   if (less != nullptr && less->getOpcode() == clang::BO_LT &&
-      less->getRHS()->EvaluateAsInt(than, context) &&
+      less->getRHS()->EvaluateAsInt(than, f.decl->getASTContext()) &&
       than.Val.getInt().isZero()) {
     bare = less->getLHS()->IgnoreParenCasts();
   }
   // The kernel's errors are below 0.
-  return NamedVariable(bare) != nullptr &&
-         bare->getType()->isSignedIntegerType();
+  const clang::VarDecl *named = NamedVariable(bare);
+  return named != nullptr && bare->getType()->isSignedIntegerType() &&
+         !IsTheDaemons(named, f, said);
 }
 
 // Whether `outcome` is that there was no memory.
@@ -208,15 +241,16 @@ bool AsksForAPointer(const Expr *absl_nonnull e) {
 }
 
 // What the sides of `s`, an `if` or a `?:`, come to: ` | then END | else END`;
-// empty for the same, and for a pointer that there was no memory for.
+// empty for the same, and for a pointer that there was but no memory for.
 std::string SidesOf(const Stmt *absl_nonnull s, const Expr *absl_nonnull asks,
                     const Paths &paths, bool refuses) {
   std::optional<Outcome> then = paths.After(*s, true);
   std::optional<Outcome> otherwise = paths.After(*s, false);
   if (!then.has_value() || !otherwise.has_value() ||
       (AsksForAPointer(asks) &&
-       (LacksMemory(*then) || LacksMemory(*otherwise))) ||
-      (refuses && then->Refuses() == otherwise->Refuses()) ||
+       ((LacksMemory(*then) && !otherwise->Refuses()) ||
+        (LacksMemory(*otherwise) && !then->Refuses()))) ||
+      (refuses && !then->Refuses() && !otherwise->Refuses()) ||
       !Differ(*then, *otherwise)) {
     return "";
   }
@@ -232,7 +266,7 @@ std::string WhereOf(const Stmt *absl_nonnull branch,
   const ASTContext &context = f.decl->getASTContext();
   absl::btree_set<std::string> around;
   for (const Paths::Side &each : said.Around(branch, asks, f)) {
-    if (!AsksForAnError(each.condition, context)) {
+    if (!AsksForAnError(each.condition, f, said)) {
       around.insert(absl::StrCat(each.holds ? "" : "not ",
                                  WrittenAs(*each.condition, context)));
     }
@@ -249,7 +283,7 @@ std::optional<Condition> ConditionUnder(const Stmt *absl_nonnull s,
   const auto *branch = llvm::dyn_cast<clang::IfStmt>(s);
   const ASTContext &context = f.decl->getASTContext();
   if (branch == nullptr || said.Has(branch->getCond(), f) ||
-      AsksForAnError(branch->getCond(), context)) {
+      AsksForAnError(branch->getCond(), f, said)) {
     return std::nullopt;
   }
   std::string ends = SidesOf(s, branch->getCond(), paths, /*refuses=*/true);
@@ -260,12 +294,12 @@ std::optional<Condition> ConditionUnder(const Stmt *absl_nonnull s,
   // A said refusal before this condition is past, and still says that this
   // condition is of the answer at hand: ext_map.c's dax_error after a
   // missing backing.
-  bool of_this = absl::c_any_of(
-      said.Around(s, branch->getCond(), f, /*past=*/true),
-      [&](const Paths::Side &each) {
-        return !AsksForAnError(each.condition, context) &&
-               said.KeptIn(each.condition).empty();
-      });
+  bool of_this =
+      absl::c_any_of(said.Around(s, branch->getCond(), f, /*past=*/true),
+                     [&](const Paths::Side &each) {
+                       return !AsksForAnError(each.condition, f, said) &&
+                              said.KeptIn(each.condition).empty();
+                     });
   if (!of_this) {
     return std::nullopt;
   }
@@ -289,7 +323,7 @@ std::optional<Condition> ConditionAt(const Stmt *absl_nonnull s,
     return found;
   }
   if (!llvm::isa<clang::IfStmt, clang::ConditionalOperator>(s) ||
-      AsksForAnError(condition, context)) {
+      AsksForAnError(condition, f, said)) {
     return found;
   }
   found.ends = SidesOf(s, condition, paths, /*refuses=*/false);
@@ -308,6 +342,34 @@ std::optional<Condition> ConditionOn(const Stmt *absl_nonnull s,
                                : ConditionUnder(s, f, said, paths);
 }
 
+// The conditions of `f` on what the daemon wrote that are kept, or given to
+// another, and so not asked where they are written.
+std::vector<const Expr *> KeptConditions(const FuseFunction &f,
+                                         const Said &said) {
+  Statements asked;
+  for (const Stmt *s : f.stmts) {
+    asked.TraverseStmt(const_cast<Expr *>(ConditionOf(s)));
+    asked.TraverseStmt(const_cast<Expr *>(PredicateOf(s, f, said)));
+  }
+  absl::flat_hash_set<const Stmt *> in(asked.all.begin(), asked.all.end());
+  std::vector<const Expr *> kept;
+  // One comes before its parts.
+  for (const Stmt *s : f.stmts) {
+    if (!llvm::isa<clang::BinaryOperator, clang::UnaryOperator>(s) ||
+        in.contains(s) || AssignmentOf(s) != nullptr) {
+      continue;
+    }
+    const auto *e = llvm::cast<Expr>(s);
+    if (IsTruth(e) && said.Has(e, f)) {
+      kept.push_back(e);
+      Statements parts;
+      parts.TraverseStmt(const_cast<Expr *>(e));
+      in.insert(parts.all.begin(), parts.all.end());
+    }
+  }
+  return kept;
+}
+
 // Adds the rows of `f`.
 void AddRows(std::string_view kernel, const FuseFunction &f, Said &said,
              const Askers &askers, absl::btree_set<std::string> &rows,
@@ -318,6 +380,11 @@ void AddRows(std::string_view kernel, const FuseFunction &f, Said &said,
   const Paths &paths = said.PathsOf(f);
   size_t rules = 0;
   absl::btree_map<std::string, int> asked;  // how often each other one is
+  auto ask = [&](const std::string &text, const Expr &condition) {
+    int &times = asked[text];
+    times =
+        IsInAnothersMacro(condition, f.decl->getASTContext()) ? 1 : times + 1;
+  };
   for (const Stmt *s : f.stmts) {
     if (const Expr *value = PredicateOf(s, f, said)) {
       AddValues(*value, f.decl->getASTContext(), values);
@@ -331,14 +398,15 @@ void AddRows(std::string_view kernel, const FuseFunction &f, Said &said,
     }
     AddValues(*ConditionOf(s), f.decl->getASTContext(), values);
     if (condition->ends.empty()) {
-      int &times = asked[condition->text];
-      times = IsInAnothersMacro(*ConditionOf(s), f.decl->getASTContext())
-                  ? 1
-                  : times + 1;
+      ask(condition->text, *ConditionOf(s));
     } else {
       rows.insert(absl::StrCat(head, " reply#", ++rules, " if ",
                                condition->text, condition->ends, tail));
     }
+  }
+  for (const Expr *kept : KeptConditions(f, said)) {
+    AddValues(*kept, f.decl->getASTContext(), values);
+    ask(WrittenAs(*kept, f.decl->getASTContext()), *kept);
   }
   for (const auto &[text, times] : asked) {
     std::string often = times == 1 ? "" : absl::StrCat(", ", times, " times");

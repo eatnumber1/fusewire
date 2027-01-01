@@ -22,6 +22,7 @@
 #include "absl/strings/match.h"
 #include "absl/strings/numbers.h"
 #include "absl/strings/str_cat.h"
+#include "absl/strings/str_join.h"
 #include "absl/strings/strip.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/Decl.h"
@@ -1047,9 +1048,10 @@ std::string Finder::WhyNot(const Copier &c, const FuseFunction &f, Way way,
   return why;
 }
 
+constexpr std::string_view kNot =
+    " not derived: whether it copies all it is told to: ";
+
 std::string Finder::RowOf(const Copier &c, const FuseFunction &f) {
-  constexpr std::string_view kNot =
-      " not derived: whether it copies all it is told to: ";
   if (!IsAsKnown(c, f.decl)) {
     return absl::StrCat(kernel_, " ", f.where, kNot,
                         "its parameters are not as they were known");
@@ -1081,10 +1083,24 @@ std::string Finder::RowOf(const Copier &c, const FuseFunction &f) {
 }
 
 void Finder::Add(const Copier &c) {
+  bool any = false;
   for (const auto &f : program_.functions()) {
     if (absl::c_linear_search(c.names, NameOf(f->decl))) {
       found_.rows.push_back(RowOf(c, *f));
+      any = true;
     }
+  }
+  // A kernel that copies has each.
+  if (!any && absl::c_any_of(program_.functions(), [](const auto &f) {
+        return absl::c_any_of(f->decl->parameters(),
+                              [](const clang::ParmVarDecl *absl_nonnull one) {
+                                return IsRecord(one->getType(),
+                                                "fuse_copy_state");
+                              });
+      })) {
+    found_.rows.push_back(absl::StrCat(kernel_, " fs/fuse/dev.c", kNot,
+                                       "no function is ",
+                                       absl::StrJoin(c.names, " or ")));
   }
 }
 

@@ -24,8 +24,6 @@
 + 6.18 locks fs/fuse/file.c:fuse_writepages | is called | holds what calls inode_switch_wbs_work_fn holds
 + 6.18 locks fs/fuse/inode.c:fuse_evict_inode | is called | holds what calls inode_switch_wbs_work_fn holds
 6.18 mips
-- 6.18 fs/fuse/dir.c:__fuse_release_nowrite asks `BUG_ON(fi->writectr != FUSE_NOWRITE)`
-- 6.18 fs/fuse/dir.c:fuse_set_nowrite asks `BUG_ON(fi->writectr < 0)`
 - 6.18 fs/fuse/ioctl.c:fuse_copy_ioctl_iovec reply#4 if `is_compat && (ptr_to_compat(dst[i].iov_base) != fiov[i].base || (compat_size_t) dst[i].iov_len != fiov[i].len)` where `i < count`, not `fc->minor < 16` | then returns -EIO | else returns -EIO or 0 | for=FUSE_IOCTL
 - 6.18 fs/fuse/ioctl.c:fuse_copy_ioctl_iovec_old asks `i < count`
 - 6.18 fs/fuse/ioctl.c:fuse_copy_ioctl_iovec_old reply#1 if `count * sizeof(struct compat_iovec) == transferred` | then returns -EINVAL or 0 | else returns -EIO or 0 | for=FUSE_IOCTL
@@ -91,8 +89,6 @@
 + 7.4 locks fs/fuse/file.c:fuse_writepages | is called | holds what calls inode_switch_wbs_work_fn holds
 + 7.4 locks fs/fuse/inode.c:fuse_evict_inode | is called | holds what calls inode_switch_wbs_work_fn holds
 7.4 mips
-- 7.4 fs/fuse/dir.c:__fuse_release_nowrite asks `BUG_ON(fi->writectr != FUSE_NOWRITE)`
-- 7.4 fs/fuse/dir.c:fuse_set_nowrite asks `BUG_ON(fi->writectr < 0)`
 - 7.4 fs/fuse/ioctl.c:fuse_copy_ioctl_iovec reply#4 if `is_compat && (ptr_to_compat(dst[i].iov_base) != fiov[i].base || (compat_size_t) dst[i].iov_len != fiov[i].len)` where `i < count`, not `fc->minor < 16` | then returns -EIO | else returns -EIO or 0 | for=FUSE_IOCTL
 - 7.4 fs/fuse/ioctl.c:fuse_copy_ioctl_iovec_old asks `i < count`
 - 7.4 fs/fuse/ioctl.c:fuse_copy_ioctl_iovec_old reply#1 if `count * sizeof(struct compat_iovec) == transferred` | then returns -EINVAL or 0 | else returns -EIO or 0 | for=FUSE_IOCTL
