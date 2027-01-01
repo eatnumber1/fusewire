@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+load("@bedrock//tools:style_checks.bzl", "style_findings_here")
 load("@bedrock//tools:style_checks_test.bzl", "style_checks_test")
+load("@rules_cc//cc:defs.bzl", "cc_test")
 
 # clang-tidy and bedrock's own checks over every C++ target here. A new package
 # has to be named in `findings`.
@@ -27,8 +29,31 @@ style_checks_test(
         "//kernel/observed:style_findings",
         "//kernel/rows:style_findings",
         "//proofs:style_findings",
+        "//tools:style_findings",
     ],
     thin_syscall_twin_sites = "thin_syscall_twin_sites.txt",
     unordered_walk_sites = "unordered_walk_sites.txt",
     unstable_element_directories = "unstable_element_directories.txt",
 )
+
+# That .bazelrc's handle_ioctl reaches a host test under ASan.
+cc_test(
+    name = "asan_ioctl_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["asan_ioctl_test.cc"],
+    target_compatible_with = select({
+        "@bedrock//tools/build_settings:asan_build": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
+    deps = [
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:backing_syscalls",
+        "@bedrock//bedrock:syscalls",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
+style_findings_here()

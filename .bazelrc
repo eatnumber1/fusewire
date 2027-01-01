@@ -172,6 +172,9 @@ build:sanitize --linkopt=-fsanitize-link-c++-runtime
 # The proofs read the code as it is compiled without sanitizers: with this,
 # bedrock's rules skip them.
 build:sanitize --@bedrock//tools/build_settings:sanitizer=asan
+# ASan checks an ioctl(2)'s buffer only with this (off by default). For host
+# tests: a guest takes its options from bedrock's guest/init_main.cc.
+test:sanitize --test_env=ASAN_OPTIONS=handle_ioctl=1
 # Clang's libraries, instrumented, would be thousands of actions of code that is
 # not ours.
 # Nor is libfuse, which does not start with them.
@@ -208,4 +211,4 @@ test:sanitize_extract --test_tag_filters=clang_libraries
 # the mark (container-overflow in gtest, on a vector<string>). Lost with it, in
 # our code: a use of an element between size() and capacity().
 test:sanitize_extract --test_env=\
-ASAN_OPTIONS=allow_user_poisoning=0:detect_container_overflow=0
+ASAN_OPTIONS=allow_user_poisoning=0:detect_container_overflow=0:handle_ioctl=1
