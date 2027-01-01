@@ -5,6 +5,7 @@
 
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <utility>
 
@@ -21,17 +22,19 @@
 #include "fusewire/init_choice.h"
 #include "fusewire/ring_server.h"
 #include "fusewire/ring_slot.h"
+#include "fusewire/ring_threads.h"
 
 namespace fusewire {
 
-// Serves a mount with a ring on each CPU that the caller may run on:
+// Serves a mount with the rings of `plan`, which RingThreadsHere makes, or
+// OneRingThreadHere:
 //
 //   RETURN_IF_ERROR(RequireKernelRing());
 //   ... opens /dev/fuse as `device`, and mounts it at `mountpoint` ...
 //   FileSystemServer server(file_system);
 //   ASSIGN_OR_RETURN(std::unique_ptr<Connection> connection,
-//                    Connection::Start(device, mountpoint, choose, server,
-//                                      pool));
+//                    Connection::Start(device, mountpoint, choose, plan,
+//                                      server, pool));
 //   ... shows the mount to other programs ...
 //   ASSIGN_OR_RETURN(EndedBy ended_by, connection->Serve(stop));
 //
@@ -41,9 +44,9 @@ namespace fusewire {
 class Connection {
  public:
   // Answers INIT with what `choose` returns (AnswerInit), and returns when the
-  // kernel can send requests for every CPU. `server` answers them, on several
-  // threads at once, and `pool` carries out what a ring cannot (RingServer).
-  // They and `device` outlive the connection.
+  // kernel can send requests for every CPU. `server` answers them, on all
+  // threads of `plan` at once, and `pool` carries out what a ring cannot
+  // (RingServer). They and `device` outlive the connection.
   //
   // Around when it returns, `server` may get requests about the root that no
   // program sent: a process looks a name up there (OwnFile), through a copy of
@@ -55,7 +58,8 @@ class Connection {
       absl::FunctionRef<
           absl::StatusOr<dcfs::InitChoice>(const dcfs::InitOffer &)>
           choose,
-      RequestServer &server, bedrock::BlockingPool &pool);
+      std::span<const RingThread> plan, RequestServer &server,
+      bedrock::BlockingPool &pool);
   Connection(const Connection &) = delete;
   Connection &operator=(const Connection &) = delete;
   Connection(Connection &&) = delete;

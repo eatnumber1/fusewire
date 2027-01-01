@@ -46,6 +46,7 @@
 #include "fusewire/init_choice.h"
 #include "fusewire/kernel_ring.h"
 #include "fusewire/node_ref.h"
+#include "fusewire/ring_threads.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "ringwork/co.h"
@@ -359,10 +360,11 @@ class HeldNodesTest : public ::testing::Test {
     ASSERT_OK_AND_ASSIGN(mountpoint_, Mount(device_));
     ASSERT_OK_AND_ASSIGN(pool_, bedrock::BlockingPool::Create("blocking"));
     ASSERT_OK_AND_ASSIGN(stop_, bedrock::syscalls::eventfd(0));
+    ASSERT_OK_AND_ASSIGN(std::vector<RingThread> plan, RingThreadsHere());
     ASSERT_OK_AND_ASSIGN(
         connection_,
         Connection::Start(device_, mountpoint_, &GrantReaddirplusExportAndLocks,
-                          server_, *pool_));
+                          plan, server_, *pool_));
   }
   void TearDown() override {
     if (connection_ != nullptr) {

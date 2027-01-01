@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "absl/base/nullability.h"
 #include "absl/cleanup/cleanup.h"
@@ -31,6 +32,7 @@
 #include "fusewire/init_choice.h"
 #include "fusewire/kernel_ring.h"
 #include "fusewire/ring_slot.h"
+#include "fusewire/ring_threads.h"
 
 namespace examples {
 namespace {
@@ -105,14 +107,16 @@ absl::Status ServeMount(
   ASSIGN_OR_RETURN(absl_nonnull std::unique_ptr<bedrock::BlockingPool> pool,
                    bedrock::BlockingPool::Create("pool"));
 
+  ASSIGN_OR_RETURN(std::vector<fusewire::RingThread> plan,
+                   fusewire::RingThreadsHere());
   ASSIGN_OR_RETURN(uint64_t served, MountDevice(mount, device));
   absl::Cleanup unmount = [&mount, served] {
     bedrock::LogIfFailed(Unmount(mount, served), "the unmount");
   };
   ASSIGN_OR_RETURN(
       absl_nonnull std::unique_ptr<fusewire::Connection> connection,
-      fusewire::Connection::Start(device, mount.mountpoint, choose, server,
-                                  *pool));
+      fusewire::Connection::Start(device, mount.mountpoint, choose, plan,
+                                  server, *pool));
   RETURN_IF_ERROR(on_served());
   // Whatever ended it, Unmount looks whether the mount is still there.
   return connection->Serve(stop).status();
