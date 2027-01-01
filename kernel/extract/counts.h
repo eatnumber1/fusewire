@@ -31,6 +31,14 @@ std::vector<std::string> Counted(std::string_view kernel,
                                  std::string_view root,
                                  std::vector<std::string> rows);
 
+// What `rows`, with the `end` rows of `kernel`, lack for its `counted` rows,
+// which take for granted that kSendsInBackground never runs `end` where it
+// fails (references.h):
+//   KERNEL FILE:NAME not derived: the references it counts: WHY
+// for each row `counted FILE:NAME`; nothing where a row `end` says that.
+std::vector<std::string> SendsNotShown(std::string_view kernel,
+                                       std::span<const std::string> rows);
+
 }  // namespace dcfs
 
 #endif  // KERNEL_EXTRACT_COUNTS_H_

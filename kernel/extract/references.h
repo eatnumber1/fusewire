@@ -85,6 +85,10 @@
 
 namespace dcfs {
 
+// The function that sends a request and does not wait. It is not followed: that
+// it never runs `end` where it fails is asked of its `end` row (counts.h).
+inline constexpr std::string_view kSendsInBackground = "fuse_simple_background";
+
 // The kernels' own take some 1'100'000.
 inline constexpr int kMaxSteps = 4'000'000;
 
