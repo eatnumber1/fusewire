@@ -1,0 +1,10 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment fuse_get_unique_locked
+alignment fuse_request_assign_unique
+alignment request_gets_a_unique
+memory fuse_get_unique_locked
+memory fuse_request_assign_unique
+memory request_gets_a_unique
+requires request_gets_a_unique has_numbers
+trusted elsewhere

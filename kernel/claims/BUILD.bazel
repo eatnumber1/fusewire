@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Proofs about the kernel's own fs/fuse, for any input: what the rows of
 # //kernel/extract:table.txt say of fuse_copy_out_args, and what those take for
-# granted of fuse_file_put, what fuse_backing_open returns,
-# and what close(2) does of a file with a flush.
+# granted of fuse_file_put, what fuse_backing_open returns, what close(2) does of
+# a file with a flush, and what the `unique` of a request is.
 #
 # The claims are files of the kernel's (*.c, GPL-2.0-only). Only these
 # proofs read them, and their text is in no program.
@@ -105,6 +105,7 @@ SOURCES = {
     "fuse_copy_out_args": "fs/fuse/dev.c",
     "fuse_file_io_release": "fs/fuse/iomode.c",
     "fuse_file_put": "fs/fuse/file.c",
+    "fuse_request_assign_unique": "fs/fuse/dev.c",
 }
 
 [
@@ -177,11 +178,24 @@ _OPENS = [
 
 _OPENS_ONE = _OPENS + ["requires gives_id gives_id_first"]
 
+_NUMBERS = ["requires {claim} has_numbers"]
+
+_IN_QUEUE = ["requires {claim} queue_is_there"]
+
+_IN_BOTH = ["requires {claim} both_are_there"]
+
+# Under no lock, and with the counter of other threads.
+_NUMBERS_ALONE = _NUMBERS + ["trusted elsewhere has_numbers"]
+
 # Each claim, of what function it is, and what else its proof has.
 CLAIMS = {
     "backing_open_asks_for_admin": ("fuse_backing_open", _OPENS_ONE),
     "backing_open_gives_no_zero": ("fuse_backing_open", _OPENS_ONE),
     "close_tells_what_flush_does": ("__do_sys_close", _CLOSES),
+    "forget_gets_a_unique": (
+        "fuse_request_assign_unique",
+        _IN_QUEUE + _NUMBERS,
+    ),
     "goes_on_short_of_one": ("fuse_copy_out_args", _GOES_ON),
     "goes_on_short_of_two": ("fuse_copy_out_args", _GOES_ON),
     "goes_on_whole": ("fuse_copy_out_args", _GOES_ON),
@@ -194,11 +208,18 @@ CLAIMS = {
     "granted_of_a_file_that_is_in_the_list": ("fuse_file_put", _GRANTED),
     "granted_of_a_file_that_was_in_the_list": ("fuse_file_put", _GRANTED),
     "granted_of_a_file_without_an_inode": ("fuse_file_put", _GRANTED),
+    "granted_of_a_new_queue": ("fuse_request_assign_unique", _IN_QUEUE),
     "granted_of_a_release": ("fuse_file_io_release", _GRANTED),
     "granted_of_references": ("fuse_file_put", _GRANTED),
+    "granted_of_the_next_number": ("fuse_request_assign_unique", _IN_QUEUE),
     "io_release_leaves_args": ("fuse_file_io_release", _LEAVES),
     "makes_ready": ("fuse_file_put", _PREPARES),
     "passthrough_release_leaves_args": ("fuse_file_io_release", _LEAVES),
+    "request_gets_a_unique": ("fuse_request_assign_unique", _NUMBERS_ALONE),
+    "request_gets_a_unique_locked": (
+        "fuse_request_assign_unique",
+        _IN_BOTH + _NUMBERS,
+    ),
     "sends_what_is_ready": (
         "fuse_file_put",
         _PUTS + ["requires sends sends_first"],
@@ -262,6 +283,19 @@ WRONG = {
     "close_does_not_flush": ("close_does_not_flush", "__do_sys_close", _CLOSES, _DIFFERS),
     "close_tells_it_as_it_is": ("close_tells_it_as_it_is", "__do_sys_close", _CLOSES, _DIFFERS),
     "close_tells_nothing": ("close_tells_nothing", "__do_sys_close", _CLOSES, _DIFFERS),
+    # As if a queue could number requests without end.
+    "forget_after_any_number": (
+        "forget_gets_a_unique",
+        "fuse_request_assign_unique",
+        _IN_QUEUE + ["requires {claim} has_any_numbers"],
+        _DIFFERS,
+    ),
+    "forget_gets_an_interrupts": (
+        "forget_gets_an_interrupts",
+        "fuse_request_assign_unique",
+        _IN_QUEUE + _NUMBERS,
+        _DIFFERS,
+    ),
     "goes_on_but_too_short": (
         "goes_on_but_too_short",
         "fuse_copy_out_args",
@@ -308,6 +342,30 @@ WRONG = {
         "fuse_file_io_release",
         _LEAVES[1:],
         _IS_KEPT,
+    ),
+    "request_after_any_number": (
+        "request_gets_a_unique",
+        "fuse_request_assign_unique",
+        _NUMBERS + ["trusted elsewhere has_any_numbers"],
+        _DIFFERS,
+    ),
+    "request_after_any_number_locked": (
+        "request_gets_a_unique_locked",
+        "fuse_request_assign_unique",
+        _IN_BOTH + ["requires {claim} has_any_numbers"],
+        _DIFFERS,
+    ),
+    "request_gets_an_interrupts": (
+        "request_gets_an_interrupts",
+        "fuse_request_assign_unique",
+        _NUMBERS_ALONE,
+        _DIFFERS,
+    ),
+    "request_gets_an_interrupts_locked": (
+        "request_gets_an_interrupts_locked",
+        "fuse_request_assign_unique",
+        _IN_BOTH + _NUMBERS,
+        _DIFFERS,
     ),
     # As if the last reference could be dropped before fuse_prepare_release.
     "sends_what_is_not_ready": (
@@ -439,6 +497,11 @@ PROVEN = {
         "7.1",
         "7.2",
         "7.3",
+        "7.4",
+    ],
+    "fuse_request_assign_unique": [
+        "6.18",
+        "7.2",
         "7.4",
     ],
 }

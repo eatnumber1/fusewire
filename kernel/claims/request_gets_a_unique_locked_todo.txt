@@ -1,0 +1,4 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+requires request_gets_a_unique_locked both_are_there
+requires request_gets_a_unique_locked has_numbers

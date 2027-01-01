@@ -1,0 +1,5 @@
+# All that the proofs about fuse_request_assign_unique come to, but for what the
+# stand-in stands for: same_program_test compares it.
+# shrink-only: no
+true every_claim
+trusted elsewhere has_numbers
