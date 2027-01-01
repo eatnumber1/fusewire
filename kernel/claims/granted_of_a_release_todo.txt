@@ -1,0 +1,6 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+memory elsewhere_then
+memory granted_of_a_release
+memory has_kept
+memory parts_are_apart

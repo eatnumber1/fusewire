@@ -4,9 +4,9 @@
  * fuse_file_put, which sends it. This is compiled as a file of the kernel's
  * fs/fuse and is in no program of fusewire.
  *
- * Two things are left to prove: that the last reference is dropped after the
- * one (drops_then), and that fuse_passthrough_release and fuse_file_io_release,
- * for which stand-ins are here, leave the args as they are.
+ * That the last reference is dropped after the one, drops_then, is left to
+ * prove. Two functions of fs/fuse for which stand-ins are here leave the args as
+ * they are: fuse_file_io_release.c claims it.
  */
 #include "fuse_i.h"
 #if __has_include("dev.h")
