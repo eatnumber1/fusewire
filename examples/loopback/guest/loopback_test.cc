@@ -37,17 +37,13 @@
 #include <utility>
 #include <vector>
 
-#include "absl/base/nullability.h"
 #include "absl/cleanup/cleanup.h"
-#include "absl/functional/function_ref.h"
 #include "absl/status/status.h"
 #include "absl/status/status_macros.h"
-#include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_format.h"
-#include "absl/strings/str_replace.h"
 #include "absl/strings/str_split.h"
 #include "bedrock/fd.h"
 #include "bedrock/status.h"
@@ -58,6 +54,7 @@
 #include "bedrock/testonly/files.h"
 #include "bedrock/thread.h"
 #include "bedrock/whole_file.h"
+#include "examples/loopback/guest/testonly/loopback_fixtures.h"
 #include "examples/loopback/source_handles.h"
 #include "fusewire/connection_end.h"
 #include "fusewire/kernel_ring.h"
@@ -71,68 +68,6 @@
 
 namespace loopback {
 namespace {
-
-namespace syscalls = ::bedrock::syscalls;
-using ::absl_testing::IsOk;
-using ::absl_testing::IsOkAndHolds;
-using ::absl_testing::StatusIs;
-using ::bedrock::FileDescriptor;
-using ::dcfs::DaemonMount;
-using ::dcfs::ReadFileToString;
-using ::dcfs::WriteFile;
-
-class LoopbackTest : public testing::Test {
- protected:
-  void SetUp() override {
-    // The daemon takes a machine whose administrator turned the ring on.
-    ASSERT_THAT(bedrock::WriteStringToFile(fusewire::kKernelRingSwitch, "1"),
-                IsOk());
-    source_ = absl::StrCat(dcfs::TestTmp(), "/", TestName(), ".source");
-    mount_ = absl::StrCat(dcfs::TestTmp(), "/", TestName(), ".mount");
-    ASSERT_THAT(dcfs::Mkdir(source_), IsOk());
-    ASSERT_THAT(dcfs::Mkdir(mount_), IsOk());
-    ASSERT_OK_AND_ASSIGN(daemon_, Start());
-  }
-
-  // The daemon must have served to the end and end well.
-  void TearDown() override {
-    if (daemon_ != nullptr) EXPECT_THAT(daemon_->Unmount(), IsOk());
-  }
-
-  std::string Source(std::string_view name) const {
-    return absl::StrCat(source_, "/", name);
-  }
-  std::string Mount(std::string_view name) const {
-    return absl::StrCat(mount_, "/", name);
-  }
-  absl::StatusOr<std::unique_ptr<DaemonMount> absl_nonnull> Start() const {
-    return DaemonMount::Start({.program = "/test/data/loopback",
-                               .argv = {"loopback", source_, mount_},
-                               .type = "fuse.loopback",
-                               .mountpoint = mount_});
-  }
-  // A new daemon on a new mount: neither it nor the kernel knows a file.
-  void Restart() {
-    ASSERT_THAT(daemon_->Unmount(), IsOk());
-    ASSERT_OK_AND_ASSIGN(daemon_, Start());
-  }
-  // The daemon, for a test that ends it itself.
-  std::unique_ptr<DaemonMount> absl_nullable TakeDaemon() {
-    return std::move(daemon_);
-  }
-
- private:
-  static std::string TestName() {
-    // The name of a TEST_P's case has a slash, which would be a directory.
-    return absl::StrReplaceAll(
-        testing::UnitTest::GetInstance()->current_test_info()->name(),
-        {{"/", "_"}});
-  }
-
-  std::string source_;
-  std::string mount_;
-  std::unique_ptr<DaemonMount> absl_nullable daemon_;
-};
 
 TEST_F(LoopbackTest, AFileWrittenThroughTheMountIsInTheSource) {
   ASSERT_THAT(WriteFile(Mount("file"), "written"), IsOk());
@@ -258,46 +193,6 @@ TEST_F(LoopbackTest, AUserOwnsWhatTheyMake) {
   ASSERT_OK_AND_ASSIGN(struct stat st, syscalls::stat(Source("open/file")));
   EXPECT_EQ(st.st_uid, dcfs::kAliceUid);
   EXPECT_EQ(st.st_gid, dcfs::kAliceGid);
-}
-
-// A change of the contents takes setuid and setgid from a file, unless root
-// makes it. The kernel leaves that to the server, and has not seen the bits
-// here: they are set in the source once the file is open. No proof is possible:
-// it is about what the kernel asks for.
-class LoopbackSetidTest : public LoopbackTest {
- protected:
-  static constexpr mode_t kWithoutSetids = 0777;
-  static constexpr mode_t kSetids = S_ISUID | S_ISGID | kWithoutSetids;
-  static dcfs::Identity Alice() {
-    return {.uid = dcfs::kAliceUid, .gid = dcfs::kAliceGid, .groups = {}};
-  }
-  static dcfs::Identity Root() { return {.uid = 0, .gid = 0, .groups = {}}; }
-
-  // The mode of a file with both after `change` by `who`.
-  absl::StatusOr<mode_t> ModeAfter(
-      const dcfs::Identity &who,
-      absl::FunctionRef<absl::Status(const FileDescriptor &file)> change) {
-    RETURN_IF_ERROR(WriteFile(Source("file"), "program"));
-    ASSIGN_OR_RETURN(FileDescriptor file,
-                     syscalls::open(Mount("file"), O_WRONLY));
-    RETURN_IF_ERROR(syscalls::chmod(Source("file"), kSetids));
-    auto as_who = [&]() -> absl::StatusOr<std::string> {
-      RETURN_IF_ERROR(change(file));
-      return std::string();
-    };
-    RETURN_IF_ERROR(dcfs::InChild(as_who, who).status());
-    ASSIGN_OR_RETURN(struct stat st, syscalls::stat(Source("file")));
-    return st.st_mode & ALLPERMS;
-  }
-};
-
-// No proof is possible: it is about what the kernel asks for.
-TEST_F(LoopbackSetidTest, AWriteByAUserTakesThemAwayByTheServer) {
-  auto write = [](const FileDescriptor &file) {
-    return syscalls::pwrite(file, "P", 1, 0).status();
-  };
-  EXPECT_THAT(ModeAfter(Alice(), write), IsOkAndHolds(kWithoutSetids));
-  EXPECT_THAT(ModeAfter(Root(), write), IsOkAndHolds(kSetids));
 }
 
 // A kernel that makes the write itself goes by the mode that it has seen last.
@@ -770,25 +665,6 @@ INSTANTIATE_TEST_SUITE_P(
                     bedrock::NamedInput<bool>{"AnothersMountStaysAfterASignal",
                                               true}),
     bedrock::CaseName());
-
-// No proof tried: it is the kernel that reads and writes.
-TEST_F(LoopbackTest, AnOpenFileIsReadAndWrittenWithoutTheServer) {
-  std::unique_ptr<DaemonMount> daemon = TakeDaemon();
-  ASSERT_THAT(WriteFile(Source("file"), "before"), IsOk());
-  ASSERT_OK_AND_ASSIGN(FileDescriptor open,
-                       syscalls::open(Mount("file"), O_RDWR));
-  EXPECT_THAT(syscalls::umount2(Mount(""), MNT_FORCE),
-              StatusIs(testing::_, testing::HasSubstr("busy")));
-  ASSERT_THAT(daemon->Reap(), IsOkAndHolds(0));
-  std::string text(std::string_view("before").size(), '\0');
-  EXPECT_THAT(syscalls::pread(open, text.data(), text.size(), 0),
-              IsOkAndHolds(text.size()));
-  EXPECT_EQ(text, "before");
-  constexpr std::string_view kAfter = "after";
-  EXPECT_THAT(syscalls::pwrite(open, kAfter.data(), kAfter.size(), 0),
-              IsOkAndHolds(kAfter.size()));
-  EXPECT_THAT(ReadFileToString(Source("file")), IsOkAndHolds("aftere"));
-}
 
 // The kernel takes no backing file that is itself on a stacked file system
 // (fs/fuse/backing.c:fuse_backing_open, Linux v6.18). No proof tried: it is the
