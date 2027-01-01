@@ -3,8 +3,8 @@
 # //kernel/extract:table.txt say of fuse_copy_out_args, and what those take for
 # granted of fuse_file_put.
 #
-# The claims are files of the kernel's (fuse_copy_out_args.c, fuse_file_put.c,
-# GPL-2.0-only). Only these proofs read them, and their text is in no program.
+# The claims are files of the kernel's (fuse_*.c, GPL-2.0-only). Only these
+# proofs read them, and their text is in no program.
 load("@bedrock//bedrock/equivalence:equivalence.bzl", "property_canary_test", "property_test")
 load("@bedrock//bedrock/proof:rests_on.bzl", "rests_on", "stand_in")
 load("@bedrock//tools:run_program.bzl", "run_program")
@@ -100,6 +100,7 @@ cc_test(
 # Each function with claims, and the source that it is in.
 SOURCES = {
     "fuse_copy_out_args": "fs/fuse/dev.c",
+    "fuse_file_io_release": "fs/fuse/iomode.c",
     "fuse_file_put": "fs/fuse/file.c",
 }
 
@@ -145,6 +146,12 @@ _PUTS = [
 # What the proofs take for granted holds in a state that a kernel has.
 _GRANTED = ["requires {claim} are_allocations"]
 
+_LEAVES = [
+    "requires {claim} parts_are_apart",
+    "trusted elsewhere elsewhere_then",
+    "requires elsewhere elsewhere_first",
+]
+
 # Each claim, of what function it is, and what else its proof has.
 CLAIMS = {
     "goes_on_short_of_one": ("fuse_copy_out_args", _GOES_ON),
@@ -154,8 +161,11 @@ CLAIMS = {
     "granted_of_a_file_that_is_in_the_list": ("fuse_file_put", _GRANTED),
     "granted_of_a_file_that_was_in_the_list": ("fuse_file_put", _GRANTED),
     "granted_of_a_file_without_an_inode": ("fuse_file_put", _GRANTED),
+    "granted_of_a_release": ("fuse_file_io_release", _GRANTED),
     "granted_of_references": ("fuse_file_put", _GRANTED),
+    "io_release_leaves_args": ("fuse_file_io_release", _LEAVES),
     "makes_ready": ("fuse_file_put", _PREPARES),
+    "passthrough_release_leaves_args": ("fuse_file_io_release", _LEAVES),
     "sends_what_is_ready": (
         "fuse_file_put",
         _PUTS + ["requires sends sends_first"],
@@ -183,6 +193,19 @@ WRONG = {
         _GOES_ON,
         _DIFFERS,
     ),
+    "io_release_leaves_mode": (
+        "io_release_leaves_mode",
+        "fuse_file_io_release",
+        _LEAVES,
+        _DIFFERS,
+    ),
+    # As if the args could be a part of the file or of the inode.
+    "io_release_with_any_args": (
+        "io_release_leaves_args",
+        "fuse_file_io_release",
+        _LEAVES[1:],
+        _DIFFERS,
+    ),
     # As if the next file in the list could be a part of this one's args.
     "makes_ready_with_any_list": (
         "makes_ready",
@@ -198,6 +221,18 @@ WRONG = {
         "fuse_file_put",
         _PREPARES,
         _DIFFERS,
+    ),
+    "passthrough_release_leaves_cred": (
+        "passthrough_release_leaves_cred",
+        "fuse_file_io_release",
+        _LEAVES,
+        _DIFFERS,
+    ),
+    "passthrough_release_with_any_args": (
+        "passthrough_release_leaves_args",
+        "fuse_file_io_release",
+        _LEAVES[1:],
+        _IS_KEPT,
     ),
     # As if the last reference could be dropped before fuse_prepare_release.
     "sends_what_is_not_ready": (
@@ -278,6 +313,15 @@ PROVEN = {
         "7.2",
         "7.4",
     ],
+    "fuse_file_io_release": [
+        "6.18",
+        "6.18.51",
+        "6.19",
+        "7.1",
+        "7.2",
+        "7.3",
+        "7.4",
+    ],
     "fuse_file_put": [
         "6.18",
         "6.18.3",
@@ -293,6 +337,9 @@ PROVEN = {
 # Where a release has other functions on the way than the rest.
 TODO = {
     "makes_ready_7.4": "makes_ready_7.4_todo.txt",
+    "passthrough_release_leaves_args_7.4": (
+        "passthrough_release_leaves_args_7.4_todo.txt"
+    ),
 }
 
 [
