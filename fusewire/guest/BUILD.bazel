@@ -133,6 +133,8 @@ ring_guest_test(
         "//fusewire:caller",
         "//fusewire:fuse_wire",
         "//fusewire:proc_dir",
+        "//fusewire:ring_slot",
+        "//fusewire/testonly:fake_queue",
         "@absl//absl/base:log_severity",
         "@absl//absl/log:log_entry",
         "@absl//absl/log:log_sink",

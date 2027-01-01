@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // What Caller says of threads and processes that the test makes, by their real
-// /proc.
+// /proc. And what such a process has of a slot's memory.
 #include "fusewire/caller.h"
 
 #include <fcntl.h>
@@ -53,6 +53,8 @@
 #include "bedrock/testonly/thread_at_fsuid.h"
 #include "fusewire/fuse_wire.h"
 #include "fusewire/proc_dir.h"
+#include "fusewire/ring_slot.h"
+#include "fusewire/testonly/fake_queue.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 
@@ -541,6 +543,44 @@ TEST_F(CallerTest, ReadsTheThreadsMemoryOrNothing) {
   EXPECT_EQ(read, there);
   EXPECT_THAT(caller.ReadMemory(0, read),
               StatusIs(absl::StatusCode::kOutOfRange));
+}
+
+// What a slot tells it is not looked at.
+class Ignorer final : public SlotOwner {
+ public:
+  void Fetched(RingSlot &, const absl::Status &) override {}
+};
+
+// The kernel copies a request to a page that it has not pinned, and a fork in
+// that moment would have this process go on with another (bedrock/
+// unforked_memory.h). What a child does not have, a fork did not touch. No
+// proof tried: what a fork leaves out is the kernel's, whose code none here
+// reads. In a guest, as some machines refuse clone3(2), and here, as no other
+// thread has the lock that an error's text may need in the child.
+TEST(RingSlotTest, AChildDoesNotHaveThePayload) {
+  // Any file: nothing reads it.
+  std::string path = ::testing::TempDir() + "/device.XXXXXX";
+  ASSERT_OK_AND_ASSIGN(FileDescriptor device, syscalls::mkstemp(path));
+  FakeQueue queue;
+  Ignorer owner;
+  constexpr uint16_t kQueue = 3;         // chosen: any.
+  constexpr size_t kPayloadSize = 8192;  // chosen: two pages.
+  RingSlot slot(device, kQueue, kPayloadSize, owner);
+  slot.Fetch(queue);
+  // The kernel only reads the address.
+  void *payload = const_cast<char *>(queue.payload_buffer().data());
+  // Not fork(2), after which a sanitizer may start a thread in the child, and
+  // that map memory in the hole.
+  ASSERT_OK_AND_ASSIGN(pid_t child, syscalls::clone3({}));
+  if (child == 0) {
+    unsigned char resident = 0;
+    absl::Status mapped = syscalls::mincore(payload, 1, &resident);
+    syscalls::_exit(bedrock::StatusToErrno(mapped) == ENOMEM ? 0 : 1);
+  }
+  int ended = -1;
+  ASSERT_THAT(syscalls::waitpid(child, &ended, 0), IsOkAndHolds(child));
+  EXPECT_EQ(ended, 0) << bedrock::DescribeWaitStatus(ended);
+  queue.Fail(ENOTCONN);
 }
 
 }  // namespace

@@ -11,7 +11,7 @@ cc_library(
     name = "fake_queue",
     srcs = ["fake_queue.cc"],
     hdrs = ["fake_queue.h"],
-    visibility = ["//fusewire:__pkg__"],
+    visibility = ["//fusewire:__subpackages__"],
     deps = [
         "//fusewire:linux_uapi_fuse",
         "@absl//absl/base:nullability",
