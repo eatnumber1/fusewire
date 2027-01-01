@@ -840,6 +840,47 @@ calls, no-ops, wakes and switches. libfuse just blocks. Its example answers a
 FLUSH for each create, which the example here never gets, so the true difference
 is a little larger.
 
+Where stealing still loses to libfuse was counted on 2027-01-01, in a guest with
+Linux 7.3 and 4 CPUs, without zero copy. One traced run each, for each create
+with its close and unlink, and for each `stat`. Tracing makes the times longer:
+
+| | Create, 1 at once | libfuse | `stat`, 32 at once | libfuse |
+| --- | --- | --- | --- | --- |
+| Requests | 14.1 | 15.0 | 3 | 3 |
+| The server's CPU time, us | 683 | 372 | 48.6 | 43.4 |
+| Its threads slept | 14.3 | 15.0 | 0.19 | 0.61 |
+| Its threads were preempted | 6.4 | 0 | 0.85 | 0.15 |
+| Its system calls | 88.5 | 57.0 | 6.07 | 5.77 |
+| `io_uring_enter` among them | 32.1 | 14.0 | 1.06 | 0.75 |
+
+What was tried on that, as rough prototypes:
+
+- **A create's two closes** go from the example to a thread of a pool
+  (`Closer`), as the last close of a deleted file may take long. Made in place,
+  they save 10% of a create (44 rounds in two boots), but hold up the thread's
+  other requests. Made by the thread after the reply, as a call that another
+  thread covers, they save nothing: 1.005 of the time with 1 create at once,
+  0.98 with 16 and 0.98 with 32 `stat`s, all within the noise. To fill the slots
+  for each close costs what the pool's thread does.
+- **The look for a request that waited for a slot** (step 6) is 16 of the
+  `io_uring_enter`s of a create. Without it a create took 8% less time in one
+  boot and no less in another, and 32 `stat`s 8 to 10% more, with 1.7 times the
+  switches. To look less often after looks that found nothing gained nothing.
+- **Calls that go to the pool** are not it: both blocking calls of a create that
+  reach the server were made by its own threads, each time.
+- **`stat`** has no single cause that was found.
+
+A create took 1.3 to 1.4 times as long as libfuse's. With the closes in place
+and without the look it took 1.15 times as long, in one boot, and each of the
+two was part of that. What stays was not split. Known parts of it are the
+`unlinkat`, which the kernel gives to a thread of its own, with two wakes, and
+the no-ops before each of the two blocking calls.
+
+One thing that the prototype of the closes got wrong: requests may come while a
+thread fills its slots, and `RunOnce` does not tell of them again. So whoever
+has a thread call from outside `StartArrived` has to start them before the
+thread waits, also if the call then went to the pool. Else they wait for ever.
+
 A TLA+ model of stealing, with calls that may never return, shows that nothing
 is tied to a thread in a call, that one thread stays out of calls, and that each
 request is answered unless its own call doesn't return. TLC went through 3
