@@ -230,12 +230,15 @@ Sources Left(const Sources &all, const Question &asked, bool yes) {
 
 class Walk {
  public:
+  // Of the paths that take none of `but`, each up to the first of `steps`.
   Walk(const FuseFunction &f, const Paths &paths,
-       std::span<const RefusingSide> but)
+       std::span<const RefusingSide> but,
+       const absl::flat_hash_set<const Stmt *> &steps)
       : context_(f.decl->getASTContext()),
         paths_(paths),
         returns_nothing_(f.decl->getReturnType()->isVoidType()),
-        cfg_(CfgOf(*f.decl)) {
+        cfg_(CfgOf(*f.decl)),
+        steps_(steps) {
     for (const Stmt *absl_nonnull s : f.stmts) {
       NoteChange(s);
     }
@@ -255,7 +258,7 @@ class Walk {
     for (const RefusingSide &side : but) {
       BanSide(side);
     }
-    Run();
+    in_ = RunFrom(cfg_->getEntry(), given_);
   }
 
   Refusals Found() const {
@@ -280,7 +283,93 @@ class Walk {
     return found;
   }
 
+  std::vector<GivenUp> GivenUps() const {
+    std::vector<GivenUp> found;
+    absl::flat_hash_set<const CFGBlock *> come = ComeToAStep();
+    for (const auto &[block, known] : in_) {
+      if (!come.contains(block) || HasAStep(*block)) {
+        continue;
+      }
+      Known at = Past(*block, known);
+      for (unsigned edge = 0; edge < block->succ_size(); ++edge) {
+        const CFGBlock *next = NextOf(*block, edge);
+        if (next == nullptr || come.contains(next)) {
+          continue;
+        }
+        if (std::optional<Known> then = Along(*block, edge, at)) {
+          found.push_back(SideOf(*block, edge, *next));
+          AddEnds(RunFrom(*next, *then), found.back());
+        }
+      }
+    }
+    return found;
+  }
+
  private:
+  // What is known where a path comes to each block.
+  using In = absl::flat_hash_map<const CFGBlock *, Known>;
+
+  bool HasAStep(const CFGBlock &block) const {
+    return absl::c_any_of(block, [&](const clang::CFGElement &element) {
+      return steps_.contains(element.castAs<clang::CFGStmt>().getStmt());
+    });
+  }
+
+  // The blocks that a path may come to a step from.
+  absl::flat_hash_set<const CFGBlock *> ComeToAStep() const {
+    absl::flat_hash_set<const CFGBlock *> come;
+    for (bool grew = true; grew;) {
+      grew = false;
+      for (const CFGBlock *absl_nonnull block : *cfg_) {
+        bool comes = HasAStep(*block);
+        for (unsigned edge = 0; edge < block->succ_size(); ++edge) {
+          comes = comes || come.contains(NextOf(*block, edge));
+        }
+        grew = (comes && come.insert(block).second) || grew;
+      }
+    }
+    return come;
+  }
+
+  // The `edge` of `block`, which leads to `next`, as its condition has it.
+  static GivenUp SideOf(const CFGBlock &block, unsigned edge,
+                        const CFGBlock &next) {
+    const auto *choice =
+        llvm::dyn_cast_or_null<clang::SwitchStmt>(block.getTerminatorStmt());
+    if (choice == nullptr) {
+      return {.asks = block.getLastCondition(),
+              .holds = edge == 0,
+              .is_switch = false,
+              .of = nullptr};
+    }
+    return {.asks = choice->getCond(),
+            .holds = true,
+            .is_switch = true,
+            .of = llvm::dyn_cast_or_null<clang::CaseStmt>(next.getLabel())};
+  }
+
+  // Gives `side` what the paths of `in` return.
+  void AddEnds(const In &in, GivenUp &side) const {
+    for (const auto &[block, known] : in) {
+      Known at = known;
+      for (const clang::CFGElement &element : *block) {
+        const Stmt *s = element.castAs<clang::CFGStmt>().getStmt();
+        Step(*s, at);
+        const auto *end = llvm::dyn_cast<clang::ReturnStmt>(s);
+        if (end == nullptr || end->getRetValue() == nullptr) {
+          continue;
+        }
+        for (const Source &one : ValueOf(*end->getRetValue(), at)) {
+          if (one.number.has_value()) {
+            side.returns.insert(*one.number);
+          } else {
+            side.gives.insert(one.text);
+          }
+        }
+      }
+    }
+  }
+
   // A variable that something else than `=` changes may be anything.
   void NoteChange(const Stmt *absl_nonnull s) {
     const auto *unary = llvm::dyn_cast<clang::UnaryOperator>(s);
@@ -475,32 +564,42 @@ class Walk {
     return known;
   }
 
-  void Run() {
-    std::vector<const CFGBlock *> work = {&cfg_->getEntry()};
-    in_.try_emplace(work.front(), given_);
+  // `known` of the start of `block`, at its end.
+  Known Past(const CFGBlock &block, Known known) const {
+    for (const clang::CFGElement &element : block) {
+      Step(*element.castAs<clang::CFGStmt>().getStmt(), known);
+    }
+    return known;
+  }
+
+  In RunFrom(const CFGBlock &start, const Known &known) const {
+    In in;
+    in.try_emplace(&start, known);
+    std::vector<const CFGBlock *> work = {&start};
     while (!work.empty()) {
       const CFGBlock &block = *work.back();
       work.pop_back();
-      Known at = in_.at(&block);
-      for (const clang::CFGElement &element : block) {
-        Step(*element.castAs<clang::CFGStmt>().getStmt(), at);
+      if (HasAStep(block)) {
+        continue;
       }
+      Known at = Past(block, in.at(&block));
       for (unsigned edge = 0; edge < block.succ_size(); ++edge) {
         const CFGBlock *next = NextOf(block, edge);
         if (next == nullptr || banned_.contains({&block, next})) {
           continue;
         }
         std::optional<Known> then = Along(block, edge, at);
-        if (then.has_value() && Comes(*next, *then)) {
+        if (then.has_value() && Comes(*next, *then, in)) {
           work.push_back(next);
         }
       }
     }
+    return in;
   }
 
-  // Takes a path that knows `then` to `next`. Whether that is new there.
-  bool Comes(const CFGBlock &next, const Known &then) {
-    auto [it, added] = in_.try_emplace(&next, then);
+  // Takes a path that knows `then` to `next`. Whether that is new in `in`.
+  static bool Comes(const CFGBlock &next, const Known &then, In &in) {
+    auto [it, added] = in.try_emplace(&next, then);
     Known before = it->second;
     it->second.Add(then);
     return added || it->second != before;
@@ -584,6 +683,7 @@ class Walk {
   const Paths &paths_;
   bool returns_nothing_;
   absl_nonnull std::unique_ptr<clang::CFG> cfg_;
+  const absl::flat_hash_set<const Stmt *> &steps_;
   absl::flat_hash_set<const VarDecl *> changed_;
   Known given_;  // at its start
   // The block that each branch ends.
@@ -591,20 +691,27 @@ class Walk {
   // The side of a `?:` that each edge to it takes.
   absl::flat_hash_map<Edge, std::pair<const Stmt *, bool>> takes_;
   absl::flat_hash_set<Edge> banned_;
-  absl::flat_hash_map<const CFGBlock *, Known> in_;
+  In in_;
 };
 
 }  // namespace
 
 Refusals RefusalsBut(const FuseFunction &f, const Paths &paths,
                      std::span<const RefusingSide> but) {
-  Refusals found = Walk(f, paths, but).Found();
+  absl::flat_hash_set<const Stmt *> none;
+  Refusals found = Walk(f, paths, but, none).Found();
   // The one number that a function returns where it does not refuse says
   // nothing.
   if (absl::c_count_if(found.returns, [](int64_t n) { return n >= 0; }) == 1) {
     absl::erase_if(found.returns, [](int64_t n) { return n >= 0; });
   }
   return found;
+}
+
+std::vector<GivenUp> GivenUpBefore(
+    const FuseFunction &f, const Paths &paths,
+    const absl::flat_hash_set<const Stmt *> &steps) {
+  return Walk(f, paths, {}, steps).GivenUps();
 }
 
 }  // namespace dcfs

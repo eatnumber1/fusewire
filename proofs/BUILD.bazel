@@ -625,7 +625,6 @@ kernel_fact(
     kind = "shapes",
     not_owed = {
         "G6": "when an INTERRUPT comes is not in its shape",
-        "G29": "what is not sent has no shape",
     },
     owed = {
         "G9": "nobody changes a request while the daemon reads it",
