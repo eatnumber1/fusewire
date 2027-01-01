@@ -4,7 +4,6 @@
 #ifndef KERNEL_EXTRACT_SAID_H_
 #define KERNEL_EXTRACT_SAID_H_
 
-#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -61,7 +60,7 @@ class Said {
   std::vector<Paths::Side> Around(const clang::Stmt *absl_nonnull branch,
                                   const clang::Expr *absl_nonnull asks,
                                   const FuseFunction &f, bool past = false);
-  const Paths &PathsOf(const FuseFunction &f);
+  const Paths &PathsOf(const FuseFunction &f) { return paths_.Of(f); }
 
  private:
   bool IsSaidRecord(clang::QualType type) const {
@@ -127,7 +126,7 @@ class Said {
     const FuseFunction *absl_nonnull by;
   };
   absl::flat_hash_map<const FuseFunction *, std::vector<Call>> calls_;
-  absl::flat_hash_map<const FuseFunction *, std::unique_ptr<Paths>> paths_;
+  AllPaths paths_;
   absl::flat_hash_map<const clang::Stmt *, std::vector<const clang::Expr *>>
       deciding_;
 };

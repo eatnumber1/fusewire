@@ -474,7 +474,6 @@ releases 7.4
 6.18- fs/fuse/inode.c:fuse_change_attributes_i asks `!fc->explicit_inval_data`
 6.18- fs/fuse/inode.c:fuse_change_attributes_i asks `!timespec64_equal(&old_mtime, &new_mtime)`
 6.18- fs/fuse/inode.c:fuse_change_attributes_i asks `fc->auto_inval_data`
-7.4- fs/fuse/inode.c:fuse_change_attributes_i asks `oldsize != attr->size && !fuse_size_change_allowed(inode)`
 6.18- fs/fuse/inode.c:fuse_change_attributes_i asks `oldsize != attr->size`
 6.18-7.1.13 fs/fuse/inode.c:fuse_conn_put asks `fc->timeout.req_timeout`
 6.18- fs/fuse/inode.c:fuse_evict_inode asks `S_ISREG(inode->i_mode) && !fuse_is_bad(inode)`, which is `(((inode->i_mode) & 61440) == 32768) && !fuse_is_bad(inode)`

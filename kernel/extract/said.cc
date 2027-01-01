@@ -3,7 +3,6 @@
 
 #include <array>
 #include <iterator>
-#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -278,7 +277,8 @@ Said::Said(const FuseProgram &program, absl::flat_hash_set<std::string> records,
            ErrorNames errors)
     : program_(program),
       records_(std::move(records)),
-      errors_(std::move(errors)) {
+      errors_(std::move(errors)),
+      paths_(program, errors_) {
   absl::flat_hash_set<const FuseFunction *> handed;
   for (const auto &f : program_.functions()) {
     NoteCalls(f->stmts, f.get(), handed);
@@ -351,14 +351,6 @@ std::vector<Paths::Side> Said::Around(const Stmt *absl_nonnull branch,
   return around;
 }
 
-const Paths &Said::PathsOf(const FuseFunction &f) {
-  std::unique_ptr<Paths> &paths = paths_[&f];
-  if (paths == nullptr) {
-    paths = std::make_unique<Paths>(f, errors_);
-  }
-  return *paths;
-}
-
 absl::btree_set<std::string> Said::KeptIn(const Expr *absl_nonnull e) const {
   Statements parts;
   parts.TraverseStmt(e);
@@ -392,10 +384,9 @@ bool Said::IsUnder(const Stmt *absl_nonnull s, const FuseFunction &f) {
 }
 
 bool Said::UnderAll(const Stmt *absl_nonnull s, const FuseFunction &f) {
-  return absl::c_any_of(PathsOf(f).DecidingAll(s),
-                        [&](const Expr *absl_nonnull each) {
-                          return Tells(each, f);
-                        });
+  return absl::c_any_of(
+      PathsOf(f).DecidingAll(s),
+      [&](const Expr *absl_nonnull each) { return Tells(each, f); });
 }
 
 // Whether `pointer` is one that a function gave for a value that the daemon

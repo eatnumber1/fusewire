@@ -743,7 +743,8 @@ std::string EnosysTable::RowOfField(const FuseFunction &f,
         kernel_, f,
         absl::StrCat("no request has the answer that it asks: ", asked));
   }
-  Paths paths(f, errors_);
+  AllPaths all(program_, errors_);
+  const Paths &paths = all.Of(f);
   Names stores;
   Names also;
   Names lookers;

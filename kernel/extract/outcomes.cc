@@ -33,6 +33,9 @@ using clang::Expr;
 using clang::Stmt;
 using clang::VarDecl;
 
+constexpr std::string_view kInodeIsBad = "the inode is bad";
+constexpr std::string_view kConnectionFailed = "the connection has an error";
+
 constexpr int64_t kLastErrno = 511;  // what fuse_dev_do_write takes for one
 
 bool IsError(int64_t value) { return value < 0 && value >= -kLastErrno; }
@@ -150,8 +153,10 @@ bool Outcome::Refuses() const {
          (!goes_on && !returns.empty() && absl::c_all_of(returns, IsError));
 }
 
-Paths::Paths(const FuseFunction &f, const ErrorNames &errors)
+Paths::Paths(const FuseFunction &f, const ErrorNames &errors,
+             const AllPaths &all)
     : errors_(errors),
+      all_(all),
       context_(f.decl->getASTContext()),
       returns_nothing_(f.decl->getReturnType()->isVoidType()),
       cfg_(CfgOf(*f.decl)),
@@ -330,7 +335,7 @@ void Paths::Assign(const clang::BinaryOperator &assign, State &state) const {
           llvm::dyn_cast<clang::MemberExpr>(assign.getLHS()->IgnoreParens());
       member != nullptr && FieldOf(member)->getName() == "conn_error" &&
       TruthOf(ValueOf(assign.getRHS(), state)).value_or(false)) {
-    state.marks.insert("the connection has an error");
+    state.marks.insert(std::string(kConnectionFailed));
   }
   if (assign.getOpcode() == clang::BO_Assign) {
     Store(var, assign.getRHS(), state);
@@ -357,8 +362,9 @@ void Paths::Call(const clang::CallExpr &call, State &state) const {
     return;
   }
   if (NameOf(callee) == "fuse_make_bad") {
-    state.marks.insert("the inode is bad");
+    state.marks.insert(std::string(kInodeIsBad));
   }
+  state.marks.merge(all_.MarksWhere(callee, std::nullopt));
   for (const Expr *argument : call.arguments()) {
     auto known = state.values.find(NamedVariable(argument));
     // -1 is a position that is not known, or a length: no error's name.
@@ -369,6 +375,20 @@ void Paths::Call(const clang::CallExpr &call, State &state) const {
                                       errors_.TextOf(*known->second.begin())));
     }
   }
+}
+
+// What is known by the side that a path takes at the end of `block`, whose
+// condition `holds`, of a function that the condition asks: what it did where
+// it returned that.
+void Paths::Ask(const clang::CFGBlock &block, bool holds, State &state) const {
+  // The last part that is run of one with && or ||.
+  const Expr *asks = block.getLastCondition();
+  if (asks == nullptr) {
+    return;
+  }
+  Signed at = PastSigns(asks);
+  bool negates = absl::c_count(at.signs, clang::UO_LNot) % 2 != 0;
+  state.marks.merge(all_.MarksWhere(CalleeOf(at.e), holds != negates));
 }
 
 // Runs `s`, one step of a block: its parts have run.
@@ -429,6 +449,11 @@ std::optional<Paths::State> Paths::Along(const clang::CFGBlock &block,
   }
   if (const Stmt *decides = block.getTerminatorStmt(); IsChoice(decides)) {
     at.taken[decides] = edge == 0;
+  }
+  constexpr unsigned kTwo = 2;  // the first is taken when it holds
+  if (block.succ_size() == kTwo &&
+      !llvm::isa_and_nonnull<clang::SwitchStmt>(block.getTerminatorStmt())) {
+    Ask(block, edge == 0, at);
   }
   return at;
 }
@@ -543,6 +568,59 @@ std::optional<Outcome> Paths::OutcomeFrom(const clang::CFGBlock &start,
   // One that never returns.
   outcome.goes_on = outcome.goes_on || ends.empty();
   return outcome;
+}
+
+absl::btree_set<std::string> Paths::MarksWhere(
+    std::optional<bool> holds) const {
+  std::optional<absl::btree_set<std::string>> common;
+  for (const End &end : whole_.ends) {
+    std::optional<bool> is = TruthOf(end.values);
+    if (holds.has_value() && is.has_value() && is != holds) {
+      continue;
+    }
+    absl::btree_set<std::string> marks;
+    // What it gives another is no more than what its caller sees it return.
+    for (std::string_view one : {kInodeIsBad, kConnectionFailed}) {
+      if (end.marks.contains(one) &&
+          (!common.has_value() || common->contains(one))) {
+        marks.insert(std::string(one));
+      }
+    }
+    common = std::move(marks);
+  }
+  return std::move(common).value_or(absl::btree_set<std::string>{});
+}
+
+const Paths &AllPaths::Of(const FuseFunction &f) {
+  // Those that wait, each for the one after it.
+  std::vector<const FuseFunction *> work;
+  auto begin = [&](const FuseFunction *absl_nullable one) {
+    bool is_new = one != nullptr && made_.try_emplace(one).second;
+    if (is_new) {
+      work.push_back(one);
+    }
+    return is_new;
+  };
+  begin(&f);
+  while (!work.empty()) {
+    const FuseFunction *at = work.back();
+    if (absl::c_none_of(at->stmts, [&](const Stmt *absl_nonnull s) {
+          return begin(program_.Ours(CalleeOf(s)));
+        })) {
+      made_[at] = std::make_unique<Paths>(*at, errors_, *this);
+      work.pop_back();
+    }
+  }
+  return *made_.at(&f);
+}
+
+absl::btree_set<std::string> AllPaths::MarksWhere(
+    const clang::FunctionDecl *absl_nullable callee,
+    std::optional<bool> holds) const {
+  auto it = made_.find(program_.Ours(callee));
+  return it == made_.end() || it->second == nullptr
+             ? absl::btree_set<std::string>{}
+             : it->second->MarksWhere(holds);
 }
 
 std::optional<Outcome> Paths::After(const Stmt &branch, bool holds) const {

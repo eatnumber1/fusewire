@@ -345,7 +345,7 @@ std::string Row(std::string_view kernel, const FuseFunction &f, bool reply,
 // The row of `f`, which drops references to open files: what it asks before it
 // sends what was made of one.
 std::string LastRow(std::string_view kernel, const FuseFunction &f,
-                    const ReplyFunctions &known, const ErrorNames &errors) {
+                    const ReplyFunctions &known, AllPaths &paths) {
   absl::btree_set<std::string> asked;
   bool sends = false;
   for (const Stmt *s : f.stmts) {
@@ -354,8 +354,7 @@ std::string LastRow(std::string_view kernel, const FuseFunction &f,
       continue;
     }
     sends = true;
-    for (const Expr *each :
-         Paths(f, errors).Deciding(llvm::cast<CallExpr>(s))) {
+    for (const Expr *each : paths.Of(f).Deciding(llvm::cast<CallExpr>(s))) {
       asked.insert(WrittenAs(*each, f.decl->getASTContext()));
     }
   }
@@ -376,6 +375,7 @@ std::vector<std::string> OpenRows(std::string_view kernel,
   ReplyFunctions known(program, requests, opcodes, OpensItself);
   Askers askers(program, requests, opcodes);
   ErrorNames errors(units);
+  AllPaths paths(program, errors);
   // Those that lead to who is `so`, and which no other of them leads to.
   auto first = [&](absl::FunctionRef<bool(const FuseFunction &)> so) {
     std::vector<const FuseFunction *> firsts;
@@ -410,7 +410,7 @@ std::vector<std::string> OpenRows(std::string_view kernel,
   }
   for (const auto &f : program.functions()) {
     if (absl::c_any_of(f->stmts, Drops)) {
-      rows.push_back(LastRow(kernel, *f, known, errors));
+      rows.push_back(LastRow(kernel, *f, known, paths));
     }
   }
   absl::c_sort(rows);
