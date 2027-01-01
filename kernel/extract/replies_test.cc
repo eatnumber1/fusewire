@@ -191,7 +191,7 @@ int fuse_do_getattr(struct inode *inode) {
 })"),
       IsOkAndHolds(ElementsAre(
           Row("fuse_do_getattr reply#1 if `fuse_invalid_attr(&outarg.attr) || "
-              "is_old(inode)` | then returns -EIO, and the inode is bad | else "
+              "is_old(inode)` | then returns -EIO, and `inode` is bad | else "
               "goes on"),
           Row("fuse_invalid_attr reply#1 holds if "
               "`!fuse_valid_type(attr->mode) || !fuse_valid_size(attr->size)`"),
@@ -367,7 +367,7 @@ TEST(RepliesTest, ARefusalAfterTheInodeIsBadIsARow) {
       {.others = "",
        .code = "int f(struct inode *inode, struct fuse_entry_out *o) {"
                " if (o->nodeid) return (fuse_make_bad(inode), -5); return 0; }",
-       .row = "f reply#1 if `o->nodeid` | then returns -EIO, and the inode is "
+       .row = "f reply#1 if `o->nodeid` | then returns -EIO, and `inode` is "
               "bad | else returns 0"},
       {.others = kMacro,
        .code = "int f(struct fuse_entry_out *o) { int err = 0;"
@@ -391,8 +391,8 @@ int f(struct inode *inode, struct fuse_entry_out *o) {
 })"),
       IsOkAndHolds(ElementsAre(
           Row("f reply#1 if `!o->nodeid` | then returns -EIO | else returns "
-              "-EIO or 0"),
-          Row("f reply#2 if `raw()` | then returns -EIO, and the inode is bad "
+              "-EIO or 0, and `inode` may be bad"),
+          Row("f reply#2 if `raw()` | then returns -EIO, and `inode` is bad "
               "| else returns -EIO or 0"),
           Row("f reply#3 if `raw()` | then returns -EIO | else returns 0"))));
 }
@@ -480,15 +480,15 @@ TEST(RepliesTest, AValueThatMayChangeIsNotKnown) {
             "then returns 1 | else goes on");
 }
 
-// The inode is bad only where every path made it so.
+// The inode is bad only where every path made it so; it may be where one did.
 TEST(RepliesTest, AnInodeIsBadOnEveryPath) {
   EXPECT_EQ(EndsOf("", "{ fuse_make_bad(inode); return raw(); }", " return 0;"),
-            "then goes on, and the inode is bad | else returns 0");
+            "then goes on, and `inode` is bad | else returns 0");
   for (std::string_view then :
        {"{ if (raw()) fuse_make_bad(inode); return -5; }",
         "{ if (raw()) raw(); else fuse_make_bad(inode); return -5; }"}) {
     EXPECT_EQ(EndsOf("", then, " return 0;"),
-              "then returns -EIO | else returns 0")
+              "then returns -EIO, and `inode` may be bad | else returns 0")
         << then;
   }
 }
@@ -523,7 +523,7 @@ TEST(RepliesTest, WhatACalledFunctionRefusesIsAnEnd) {
     return RowsOf(absl::StrCat(kOthers, body, " raw(); }"));
   };
   constexpr std::string_view kIsBad =
-      " | then goes on, and the inode is bad | else goes on";
+      " | then goes on, and `inode` is bad | else goes on";
   struct Case {
     std::string_view asks;
     std::string_view then;
@@ -534,7 +534,11 @@ TEST(RepliesTest, WhatACalledFunctionRefusesIsAnEnd) {
       {.asks = "o->nodeid && __builtin_expect(!!(!allowed(inode)), 0)",
        .then = "return;"},
       {.asks = "o->nodeid", .then = "bad(inode);"},
-      {.asks = "o->nodeid", .then = "again(inode, 3);"},
+      {.asks = "o->nodeid",
+       .then = "again(inode, 3);",
+       .ends = " | then goes on, and `inode` is bad, and an inode of "
+               "allowed's may be bad, and an inode of bad's may be bad | else "
+               "goes on"},
       {.asks = "o->nodeid", .then = "both(inode);"},
       {.asks = "o->nodeid",
        .then = "{ if (allowed(inode)) fuse_make_bad(inode); }"},
@@ -556,18 +560,140 @@ TEST(RepliesTest, WhatACalledFunctionRefusesIsAnEnd) {
                                      one.ends.empty() ? kIsBad : one.ends)))))
         << one.asks << one.then;
   }
-  // It may have refused, or has not; and what it gives another is its own.
+  // It may have refused.
+  constexpr std::string_view kThenMay =
+      " | then goes on, and `inode` may be bad | else goes on";
+  constexpr std::string_view kElseMay =
+      " | then goes on | else goes on, and `inode` may be bad";
   for (Case one :
-       {Case{.asks = "o->nodeid", .then = "allowed(inode);"},
-        Case{.asks = "o->nodeid && allowed(inode)", .then = "return;"},
-        Case{.asks = "o->nodeid && either(inode)", .then = "return;"},
-        Case{.asks = "o->nodeid && !either(inode)", .then = "return;"},
-        Case{.asks = "o->nodeid", .then = "first(inode);"},
-        Case{.asks = "o->nodeid", .then = "fails(inode);"}}) {
-    EXPECT_THAT(
-        rows(absl::StrCat("if (", one.asks, ") ", one.then)),
-        IsOkAndHolds(ElementsAre(Row(absl::StrCat("f asks `", one.asks, "`")))))
+       {Case{.asks = "o->nodeid", .then = "allowed(inode);", .ends = kThenMay},
+        Case{.asks = "o->nodeid && allowed(inode)",
+             .then = "return;",
+             .ends = kElseMay},
+        Case{.asks = "o->nodeid && either(inode)",
+             .then = "return;",
+             .ends = kElseMay},
+        Case{.asks = "o->nodeid && !either(inode)",
+             .then = "return;",
+             .ends = kThenMay},
+        Case{.asks = "o->nodeid", .then = "first(inode);", .ends = kThenMay},
+        Case{.asks = "o->nodeid",
+             .then = "while (raw()) first(inode);",
+             .ends = kThenMay}}) {
+    EXPECT_THAT(rows(absl::StrCat("if (", one.asks, ") ", one.then)),
+                IsOkAndHolds(ElementsAre(Row(
+                    absl::StrCat("f reply#1 if `", one.asks, "`", one.ends)))))
         << one.asks << one.then;
+  }
+  // What it gives another is its own.
+  EXPECT_THAT(rows("if (o->nodeid) fails(inode);"),
+              IsOkAndHolds(ElementsAre(Row("f asks `o->nodeid`"))));
+}
+
+// Which error a condition asks for says what the function did that gave it,
+// also where the error was kept. No proof: what the analysis makes of C has no
+// model to prove against. None tried.
+TEST(RepliesTest, AConditionOnAnErrorSaysWhatWasDone) {
+  // The rows of a condition that has `asks`, after `before`.
+  auto rows = [](std::string_view before, std::string_view asks) {
+    return RowsOf(absl::StrCat(
+        "int refuses(struct inode *inode) {"
+        " if (raw()) { fuse_make_bad(inode); return -5; } return 0; }"
+        "void f(struct inode *inode, struct fuse_entry_out *o) { int n;",
+        before, " if (", asks, " && o->nodeid) return; raw(); }"));
+  };
+  auto is_bad = [](std::string_view asks) {
+    return IsOkAndHolds(ElementsAre(
+        Row(absl::StrCat("f reply#1 if `", asks,
+                         " && o->nodeid` | then goes on, and `inode` is "
+                         "bad | else goes on, and `inode` may be bad"))));
+  };
+  for (std::string_view asks :
+       {"refuses(inode)", "refuses(inode) < 0", "refuses(inode) <= -5",
+        "refuses(inode) == -5", "refuses(inode) != 0", "!(refuses(inode) >= 0)",
+        "!(refuses(inode) > -5)", "(n = refuses(inode)) < 0"}) {
+    EXPECT_THAT(rows("", asks), is_bad(asks));
+  }
+  // It may have refused on both sides, whatever these ask.
+  auto none = [](std::string_view asks) {
+    return IsOkAndHolds(
+        ElementsAre(Row(absl::StrCat("f asks `", asks, " && o->nodeid`"))));
+  };
+  for (std::string_view asks : {"-refuses(inode) > 0", "refuses(inode) < raw()",
+                                "(unsigned)refuses(inode) > 5",
+                                "refuses(inode) != 0xffffffffffffffffUL"}) {
+    EXPECT_THAT(rows("", asks), none(asks));
+  }
+  for (std::string_view before :
+       {"n = refuses(inode);", "int m = refuses(inode); n = m;"}) {
+    EXPECT_THAT(rows(before, "n"), is_bad("n")) << before;
+  }
+  for (std::string_view before :
+       {"n = refuses(inode); n += raw();", "n = refuses(inode); n = raw();",
+        "n = raw(); if (raw()) n = refuses(inode);"}) {
+    EXPECT_THAT(rows(before, "n"), none("n")) << before;
+  }
+}
+
+// Which inode is bad is said; and of functions that call one another, what one
+// may do. No proof: what the analysis makes of C has no model to prove against.
+// None tried.
+TEST(RepliesTest, WhichInodeIsBadIsSaid) {
+  constexpr std::string_view kOthers =
+      "struct conn { int conn_error; }; extern struct conn *conn;"
+      "extern struct inode *other; struct inode **held(void);"
+      "extern void take(struct inode **inode);"
+      "void bad(struct inode *inode) { fuse_make_bad(inode); }"
+      "void moved(struct inode *inode) { inode = other; fuse_make_bad(inode); }"
+      "void taken(struct inode *inode) { take(&inode); fuse_make_bad(inode); }"
+      "void pong(struct inode *inode);"
+      "void ping(struct inode *inode) { if (raw()) pong(inode); }"
+      "void pong(struct inode *inode) {"
+      " ping(inode); fuse_make_bad(inode); conn->conn_error = 1; }"
+      "void fuse_chan_abort(void);"
+      "void called(int n) { if (n) fuse_make_bad(other); }"
+      "void aborts(int n) { fuse_chan_abort(); }"
+      "void request_wait_answer(void) { if (raw()) fuse_chan_abort(); }"
+      "void sends(void) { request_wait_answer(); }"
+      "struct ends { void (*one)(int); int (*many)(void); void (*wait)(void);};"
+      "struct ends ends[] = {{ called, 0, sends }, { aborts }};"
+      "int a(void) { fuse_chan_abort(); return 1; }"
+      "int b(void) { return 2; } int c(void) { return 3; }"
+      "int d(void) { return 4; } int e(void) { return 5; }"
+      "int (*all[])(void) = { a, b, c, d, e };"
+      "void uncalled(int n, int m) { fuse_chan_abort(); }"
+      "extern void (*none)(int, int);"
+      "void f(struct inode *inode, struct fuse_entry_out *o) {";
+  struct Case {
+    std::string_view then;
+    std::string_view ends;
+  };
+  constexpr Case kCases[] = {
+      {.then = "fuse_make_bad(other);", .ends = "`other` is bad"},
+      {.then = "bad(other);", .ends = "`other` is bad"},
+      {.then = "bad(*held());", .ends = "`*held()` is bad"},
+      {.then = "moved(inode);", .ends = "an inode of moved's is bad"},
+      {.then = "taken(inode);", .ends = "an inode of taken's is bad"},
+      {.then = "ping(inode);",
+       .ends = "an inode of pong's may be bad, and the connection may have an "
+               "error"},
+      {.then = "ends->one(1);",
+       .ends = "an inode of called's may be bad, and the connection may be "
+               "aborted"}};
+  for (const Case &one : kCases) {
+    EXPECT_THAT(
+        RowsOf(absl::StrCat(kOthers, "if (o->nodeid) { ", one.then, " } }")),
+        IsOkAndHolds(ElementsAre(
+            Row(absl::StrCat("f reply#1 if `o->nodeid` | then goes on, and ",
+                             one.ends, " | else goes on")))))
+        << one.then;
+  }
+  // One of too many, or of none; and who is killed as it waits for an answer.
+  for (std::string_view then :
+       {"ends->many();", "none(1, 2);", "sends();", "ends->wait();"}) {
+    EXPECT_THAT(RowsOf(absl::StrCat(kOthers, "if (o->nodeid) ", then, " }")),
+                IsOkAndHolds(ElementsAre(Row("f asks `o->nodeid`"))))
+        << then;
   }
 }
 
@@ -587,14 +713,23 @@ TEST(RepliesTest, AnErrorThatIsGivenOrKeptIsAnEnd) {
               IsOkAndHolds(ElementsAre(
                   Row("f reply#1 if `o->nodeid` | then goes on, and end is "
                       "given -EIO | else goes on"))));
+  EXPECT_THAT(ends("if (raw()) { pos = -5; end(inode, pos); }"),
+              IsOkAndHolds(Contains(
+                  Row("f reply#1 if `o->nodeid` | then goes on, and end may be "
+                      "given -EIO | else goes on"))));
   EXPECT_THAT(ends("conn->conn_error = 1;"),
               IsOkAndHolds(ElementsAre(
                   Row("f reply#1 if `o->nodeid` | then goes on, and the "
                       "connection has an error | else goes on"))));
+  // What is stored may be one.
+  EXPECT_THAT(ends("conn->conn_error = raw();"),
+              IsOkAndHolds(ElementsAre(
+                  Row("f reply#1 if `o->nodeid` | then goes on, and the "
+                      "connection may have an error | else goes on"))));
   for (std::string_view then :
        {"end(inode, pos);", "pos = -1; end(inode, pos);",
         "pos = raw() ? -5 : -12; end(inode, pos);", "later(-5);",
-        "conn->conn_error = 0;", "conn->conn_error = raw();"}) {
+        "conn->conn_error = 0;"}) {
     EXPECT_THAT(ends(then), IsOkAndHolds(ElementsAre(Row("f asks "
                                                          "`o->nodeid`"))))
         << then;
@@ -613,13 +748,13 @@ TEST(RepliesTest, AConditionThatIsNotRunIsOnlyListed) {
   }
 }
 
-// A function with no value to return only says whether the inode is bad.
+// A function with no value to return only says whether `inode` is bad.
 TEST(RepliesTest, AFunctionWithNoValueGoesOn) {
   EXPECT_THAT(
       RowsOf("void f(struct inode *inode, struct fuse_entry_out *o) {"
              " if (o->nodeid) { fuse_make_bad(inode); return; } raw(); }"),
       IsOkAndHolds(ElementsAre(
-          Row("f reply#1 if `o->nodeid` | then goes on, and the inode is bad | "
+          Row("f reply#1 if `o->nodeid` | then goes on, and `inode` is bad | "
               "else goes on"))));
 }
 
@@ -740,7 +875,7 @@ TEST(RepliesTest, EachRefusalIsSaid) {
              " if (!p) { fuse_make_bad(inode); return -5; }"
              " return -12; }"),
       IsOkAndHolds(Contains(HasSubstr(
-          "if `!p` where `o->nodeid & 1` | then returns -EIO, and the inode is "
+          "if `!p` where `o->nodeid & 1` | then returns -EIO, and `inode` is "
           "bad | else returns -ENOMEM"))));
   EXPECT_THAT(RowsIn(kFind,
                      "if (o->nodeid & 1) { void *p = find(o->nodeid);"
@@ -1073,6 +1208,14 @@ TEST(RepliesTest, WhatIsFoundByANumberIsAskedFor) {
              "struct inode *i = ilookup5(o->nodeid, 0); if (!i) return -12;"
              " if (i) return 0; else return -12;"),
       IsOkAndHolds(ElementsAre(Row("f asks `!i`"), Row("f asks `i`"))));
+  EXPECT_THAT(
+      RowsIn(kOthers,
+             "struct inode *i = ilookup5(o->nodeid, 0); if (i) return raw();"
+             " if (!i) { if (raw()) fuse_make_bad(i); return 0; }"
+             " return 1;"),
+      IsOkAndHolds(Contains(
+          Row("f reply#1 if `i` | then goes on | else returns 0 or 1, and "
+              "`i` may be bad"))));
 }
 
 // The code of a notification is the error of its header: dev.c's fuse_notify.

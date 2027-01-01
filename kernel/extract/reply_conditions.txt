@@ -162,7 +162,6 @@ releases 7.4
 7.3- fs/fuse/dev_uring.c:zero_copy_unregister asks `ent->zero_copied`
 7.3- fs/fuse/dev_uring.c:zero_copy_unregister asks `err`
 6.18- fs/fuse/dir.c:__fuse_release_nowrite asks `BUG_ON(fi->writectr != FUSE_NOWRITE)`
-6.18- fs/fuse/dir.c:create_new_entry asks `!inode`
 6.18- fs/fuse/dir.c:create_new_entry asks `args->opcode != FUSE_LINK`
 6.18- fs/fuse/dir.c:create_new_entry asks `err == -EEXIST`
 6.18- fs/fuse/dir.c:create_new_entry asks `err`, 2 times
@@ -176,7 +175,6 @@ releases 7.4
 6.18-7.3.11 fs/fuse/dir.c:fuse_create_open asks `!(ff->open_flags & FOPEN_KEEP_CACHE)`, which is `!(ff->open_flags & (1 << 1))`
 6.18- fs/fuse/dir.c:fuse_create_open asks `!err`
 6.18- fs/fuse/dir.c:fuse_create_open asks `!fm->fc->dont_mask`
-6.18- fs/fuse/dir.c:fuse_create_open asks `!inode`
 7.4- fs/fuse/dir.c:fuse_create_open asks `err < 0`
 7.4- fs/fuse/dir.c:fuse_create_open asks `err`, 2 times
 6.18-7.3.11 fs/fuse/dir.c:fuse_create_open asks `err`, 3 times
@@ -205,7 +203,7 @@ releases 7.4
 6.18.61-6.18.71,7.3- fs/fuse/dir.c:fuse_do_setattr asks `outarg.attr.size > oldsize`
 6.18- fs/fuse/dir.c:fuse_do_setattr asks `trust_local_cmtime && attr->ia_size != inode->i_size`
 6.18- fs/fuse/dir.c:fuse_do_setattr asks `trust_local_cmtime`
-6.18- fs/fuse/dir.c:fuse_do_statx asks `(sx->mask & STATX_BASIC_STATS) == STATX_BASIC_STATS`, which is `(sx->mask & 2047U) == 2047U`
+6.18-7.3.11 fs/fuse/dir.c:fuse_do_statx asks `(sx->mask & STATX_BASIC_STATS) == STATX_BASIC_STATS`, which is `(sx->mask & 2047U) == 2047U`
 6.18- fs/fuse/dir.c:fuse_do_statx asks `err`
 6.18- fs/fuse/dir.c:fuse_do_statx asks `file && S_ISREG(inode->i_mode)`, which is `file && (((inode->i_mode) & 61440) == 32768)`
 6.18- fs/fuse/dir.c:fuse_do_statx asks `min_t(u32, sx->btime.tv_nsec, NSEC_PER_SEC - 1)`
@@ -219,7 +217,6 @@ releases 7.4
 6.18- fs/fuse/dir.c:fuse_link asks `!err`
 6.18- fs/fuse/dir.c:fuse_link asks `err == -EINTR`
 6.18- fs/fuse/dir.c:fuse_link asks `err == -ENOSYS`
-6.18- fs/fuse/dir.c:fuse_link asks `fm->fc->no_link`
 6.18- fs/fuse/dir.c:fuse_lookup asks `err == -ENOENT`
 6.18- fs/fuse/dir.c:fuse_lookup asks `err`
 6.18- fs/fuse/dir.c:fuse_lookup_name asks `outarg->nodeid == FUSE_ROOT_ID && outarg->generation != 0`, which is `outarg->nodeid == 1 && outarg->generation != 0`
@@ -239,7 +236,6 @@ releases 7.4
 6.18- fs/fuse/dir.c:fuse_rmdir asks `err == -EINTR || err == -ENOENT`
 6.18- fs/fuse/dir.c:fuse_set_nowrite asks `BUG_ON(fi->writectr < 0)`
 6.18- fs/fuse/dir.c:fuse_set_nowrite asks `wait_event(fi->page_waitq, fi->writectr == FUSE_NOWRITE)`, which is `fi->writectr == (-((int)(~0U >> 1)) - 1)`, 3 times
-6.18- fs/fuse/dir.c:fuse_setattr asks `!fc->handle_killpriv && !fc->handle_killpriv_v2`
 6.18- fs/fuse/dir.c:fuse_setattr asks `!ret`
 6.18- fs/fuse/dir.c:fuse_setattr asks `(inode->i_mode & (S_ISGID | S_IXGRP)) == (S_ISGID | S_IXGRP)`, which is `(inode->i_mode & (1024 | 8)) == (1024 | 8)`
 6.18- fs/fuse/dir.c:fuse_setattr asks `fc->posix_acl`
@@ -279,7 +275,6 @@ releases 7.4
 6.18-6.18.62,6.19-7.3.3 fs/fuse/file.c:__fuse_copy_file_range asks `fc->no_copy_file_range_64`, 2 times
 6.18- fs/fuse/file.c:__fuse_copy_file_range asks `is_unstable`, 2 times
 7.3.10- fs/fuse/file.c:__fuse_direct_IO asks `(iov_iter_rw(iter) == WRITE) && async && !inode->i_sb->s_dio_done_wq`, which is `(iov_iter_rw(iter) == 1) && async && !inode->i_sb->s_dio_done_wq`
-6.18.69-6.18.71,7.3.10- fs/fuse/file.c:__fuse_direct_IO asks `exclusive && ret < 0 && offset + count > i_size`
 6.18.69-6.18.71,7.3.10- fs/fuse/file.c:__fuse_direct_IO asks `io->async && !io->write && offset + count > i_size`
 6.18.69-6.18.71,7.3.10- fs/fuse/file.c:__fuse_direct_IO asks `io->async && io->blocking`
 6.18.69-6.18.71 fs/fuse/file.c:__fuse_direct_IO asks `ret < 0`
@@ -295,11 +290,9 @@ releases 7.4
 6.18- fs/fuse/file.c:fuse_bmap asks `err == -ENOSYS`
 6.18- fs/fuse/file.c:fuse_bmap asks `err`
 6.18- fs/fuse/file.c:fuse_cache_read_iter asks `err`
-6.18- fs/fuse/file.c:fuse_cache_read_iter asks `fc->auto_inval_data || (iocb->ki_pos + iov_iter_count(to) > i_size_read(inode))`
 6.18- fs/fuse/file.c:fuse_cache_write_iter asks `!fc->handle_killpriv_v2 || !setattr_should_drop_suidgid(idmap, file_inode(file))`
 6.18- fs/fuse/file.c:fuse_cache_write_iter asks `err <= 0`
 6.18- fs/fuse/file.c:fuse_cache_write_iter asks `err`, 2 times
-6.18- fs/fuse/file.c:fuse_cache_write_iter asks `fc->writeback_cache`
 6.18- fs/fuse/file.c:fuse_cache_write_iter asks `written < 0 || !iov_iter_count(from)`
 6.18- fs/fuse/file.c:fuse_cache_write_iter asks `written > 0`
 6.18- fs/fuse/file.c:fuse_cache_write_iter asks `written`
@@ -307,7 +300,6 @@ releases 7.4
 7.2-7.3.9 fs/fuse/file.c:fuse_direct_IO asks `(iov_iter_rw(iter) == WRITE) && async && !inode->i_sb->s_dio_done_wq`, which is `(iov_iter_rw(iter) == 1) && async && !inode->i_sb->s_dio_done_wq`
 6.18-6.18.68,6.19-7.3.9 fs/fuse/file.c:fuse_direct_IO asks `io->async && !io->write && offset + count > i_size`
 6.18-6.18.68,6.19-7.3.9 fs/fuse/file.c:fuse_direct_IO asks `io->async && io->blocking`
-6.18-6.18.68,6.19-7.3.9 fs/fuse/file.c:fuse_direct_IO asks `ret < 0 && offset + count > i_size`
 6.18-6.18.68,6.19-7.1.13 fs/fuse/file.c:fuse_direct_IO asks `ret < 0`
 7.2-7.3.9 fs/fuse/file.c:fuse_direct_IO asks `ret < 0`, 2 times
 6.18-7.3.11 fs/fuse/file.c:fuse_direct_io asks `!cuse && filemap_range_has_writeback(mapping, pos, (pos + count - 1))`
@@ -325,7 +317,6 @@ releases 7.4
 6.18-7.3.11 fs/fuse/file.c:fuse_direct_io asks `res > 0`, 2 times
 6.18-7.3.11 fs/fuse/file.c:fuse_direct_io asks `res`, 2 times
 7.2- fs/fuse/file.c:fuse_direct_write_iter asks `res > 0 && mapping->nrpages`
-6.18- fs/fuse/file.c:fuse_direct_write_iter asks `res > 0`
 7.4- fs/fuse/file.c:fuse_do_direct_io asks `!cuse && filemap_range_has_writeback(mapping, pos, (pos + count - 1))`
 7.4- fs/fuse/file.c:fuse_do_direct_io asks `!io->async || nres < 0`
 7.4- fs/fuse/file.c:fuse_do_direct_io asks `WARN_ON(nres > nbytes)`
@@ -359,12 +350,8 @@ releases 7.4
 6.18- fs/fuse/file.c:fuse_file_open asks `open`
 6.18-7.1.13 fs/fuse/file.c:fuse_file_poll asks `!err`
 6.18.3- fs/fuse/file.c:fuse_file_put asks `args->opcode == FUSE_RELEASE && ff->fm->fc->no_open`
-6.18- fs/fuse/file.c:fuse_file_read_iter asks `ff->open_flags & FOPEN_DIRECT_IO`, which is `ff->open_flags & (1 << 0)`
-7.4- fs/fuse/file.c:fuse_file_read_iter asks `fuse_is_passthrough(ff)`
 6.18- fs/fuse/file.c:fuse_file_release asks `isdir`
 6.18- fs/fuse/file.c:fuse_file_release asks `ra && ff->flock`
-6.18- fs/fuse/file.c:fuse_file_write_iter asks `ff->open_flags & FOPEN_DIRECT_IO`, which is `ff->open_flags & (1 << 0)`
-7.4- fs/fuse/file.c:fuse_file_write_iter asks `fuse_is_passthrough(ff)`
 6.18-7.0.14 fs/fuse/file.c:fuse_fill_write_pages asks `!fc->big_writes || offset != 0`
 7.1- fs/fuse/file.c:fuse_fill_write_pages asks `!fc->big_writes`
 6.18- fs/fuse/file.c:fuse_fill_write_pages asks `!tmp`
@@ -405,7 +392,6 @@ releases 7.4
 6.19- fs/fuse/file.c:fuse_iomap_writeback_range asks `send`
 6.18.39-6.18.71,7.1.4- fs/fuse/file.c:fuse_iomap_writeback_submit asks `WARN_ON(!data->wpa->ia.ap.num_folios)`
 6.18- fs/fuse/file.c:fuse_lseek asks `!err`
-6.18- fs/fuse/file.c:fuse_lseek asks `err == -ENOSYS`
 6.18- fs/fuse/file.c:fuse_lseek asks `err`
 6.18- fs/fuse/file.c:fuse_lseek asks `fm->fc->no_lseek`
 7.4- fs/fuse/file.c:fuse_open asks `!(ff->open_flags & FOPEN_KEEP_CACHE) && !IS_DAX(inode)`, which is `!(ff->open_flags & (1 << 1)) && !((inode)->i_flags & 0)`
@@ -497,13 +483,12 @@ releases 7.4
 6.18- fs/fuse/inode.c:fuse_evict_inode asks `S_ISREG(inode->i_mode) && !fuse_is_bad(inode)`, which is `(((inode->i_mode) & 61440) == 32768) && !fuse_is_bad(inode)`
 6.18- fs/fuse/inode.c:fuse_evict_inode asks `WARN_ON(fi->iocachectr != 0)`
 6.18- fs/fuse/inode.c:fuse_evict_inode asks `fi->nlookup`
-6.18.52-6.18.71,7.2.6- fs/fuse/inode.c:fuse_fill_super_submount asks `!root`
 6.18- fs/fuse/inode.c:fuse_get_dentry asks `!IS_ERR(entry) && get_node_id(inode) != FUSE_ROOT_ID`, which is `!IS_ERR(entry) && get_node_id(inode) != 1`
 6.18- fs/fuse/inode.c:fuse_get_parent asks `!IS_ERR(parent) && get_node_id(inode) != FUSE_ROOT_ID`, which is `!IS_ERR(parent) && get_node_id(inode) != 1`
 6.18- fs/fuse/inode.c:fuse_get_parent asks `err`
 7.3.11- fs/fuse/inode.c:fuse_get_root_inode asks `inode`
 6.18- fs/fuse/inode.c:fuse_iget asks `!fc->writeback_cache || !S_ISREG(attr->mode)`, which is `!fc->writeback_cache || !(((attr->mode) & 61440) == 32768)`
-6.18- fs/fuse/inode.c:fuse_iget asks `fc->auto_submounts && (attr->flags & FUSE_ATTR_SUBMOUNT) && S_ISDIR(attr->mode)`, which is `fc->auto_submounts && (attr->flags & (1 << 0)) && (((attr->mode) & 61440) == 16384)`
+7.4- fs/fuse/inode.c:fuse_iget asks `fc->auto_submounts && (attr->flags & FUSE_ATTR_SUBMOUNT) && S_ISDIR(attr->mode)`, which is `fc->auto_submounts && (attr->flags & (1 << 0)) && (((attr->mode) & 61440) == 16384)`
 6.18- fs/fuse/inode.c:fuse_iget asks `inode != d_inode(sb->s_root)`
 6.18- fs/fuse/inode.c:fuse_ilookup asks `inode`
 6.18- fs/fuse/inode.c:fuse_init_inode asks `!fc->posix_acl`
@@ -539,12 +524,10 @@ releases 7.4
 6.18-7.3.11 fs/fuse/inode.c:process_init_reply asks `IS_ENABLED(CONFIG_FUSE_PASSTHROUGH) && (flags & FUSE_PASSTHROUGH) && arg->max_stack_depth > 0 && arg->max_stack_depth <= FILESYSTEM_MAX_STACK_DEPTH && !(flags & FUSE_WRITEBACK_CACHE)`, which is `1 && (flags & (1ULL << 37)) && arg->max_stack_depth > 0 && arg->max_stack_depth <= 2 && !(flags & (1 << 16))`
 6.18- fs/fuse/inode.c:process_init_reply asks `arg->minor < 5`
 6.18- fs/fuse/inode.c:process_init_reply asks `arg->minor >= 17`
-6.18- fs/fuse/inode.c:process_init_reply asks `arg->minor >= 6`
 6.18- fs/fuse/inode.c:process_init_reply asks `arg->minor >= 9`
 6.18- fs/fuse/inode.c:process_init_reply asks `arg->time_gran && arg->time_gran <= 1000000000`
 6.18- fs/fuse/inode.c:process_init_reply asks `fc->max_pages > 1`
 6.18- fs/fuse/inode.c:process_init_reply asks `flags & FUSE_ABORT_ERROR`, which is `flags & (1 << 21)`
-6.18- fs/fuse/inode.c:process_init_reply asks `flags & FUSE_ALLOW_IDMAP`, which is `flags & (1ULL << 40)`
 6.18- fs/fuse/inode.c:process_init_reply asks `flags & FUSE_ASYNC_DIO`, which is `flags & (1 << 15)`
 6.18- fs/fuse/inode.c:process_init_reply asks `flags & FUSE_ASYNC_READ`, which is `flags & (1 << 0)`
 6.18- fs/fuse/inode.c:process_init_reply asks `flags & FUSE_ATOMIC_O_TRUNC`, which is `flags & (1 << 3)`
@@ -648,7 +631,7 @@ releases 7.4
 6.18- fs/fuse/readdir.c:fuse_add_dirent_to_cache asks `offset`
 6.18.25-6.18.71,7.0.2- fs/fuse/readdir.c:fuse_add_dirent_to_cache asks `reclen > PAGE_SIZE`
 6.18-7.3.11 fs/fuse/readdir.c:fuse_direntplus_link asks `!dentry`
-6.18- fs/fuse/readdir.c:fuse_direntplus_link asks `!inode`
+6.18-6.18.66,6.19-7.3.7 fs/fuse/readdir.c:fuse_direntplus_link asks `!inode`
 6.18- fs/fuse/readdir.c:fuse_direntplus_link asks `fc->readdirplus_auto`
 6.18- fs/fuse/readdir.c:fuse_direntplus_link asks `inode && get_node_id(inode) != o->nodeid`
 6.18- fs/fuse/readdir.c:fuse_direntplus_link asks `name.name[0] == '.'`
@@ -657,8 +640,6 @@ releases 7.4
 6.18- fs/fuse/readdir.c:fuse_parse_cache asks `WARN_ON(memchr(dirent->name, '/', dirent->namelen) != NULL)`
 6.18- fs/fuse/readdir.c:fuse_parse_cache asks `WARN_ON(offset >= size)`
 6.18- fs/fuse/readdir.c:fuse_parse_cache asks `WARN_ON(reclen > nbytes)`
-6.18- fs/fuse/readdir.c:fuse_readdir asks `err == UNCACHED`, which is `err == 1`
-6.18- fs/fuse/readdir.c:fuse_readdir asks `ff->open_flags & FOPEN_CACHE_DIR`, which is `ff->open_flags & (1 << 3)`
 6.18.39-6.18.71,7.1.4- fs/fuse/readdir.c:fuse_readdir_alloc_buf asks `i < nr_pages`
 6.18.39-6.18.71,7.1.4- fs/fuse/readdir.c:fuse_readdir_alloc_buf asks `min_t(size_t, *bufsize - (size_t)i * PAGE_SIZE, PAGE_SIZE)`
 6.18.69-6.18.71,7.3.10- fs/fuse/readdir.c:fuse_readdir_alloc_buf asks `nr_alloc < nr_min`
@@ -677,14 +658,12 @@ releases 7.4
 6.18- fs/fuse/readdir.c:fuse_readdir_cached asks `index == (fi->rdc.size >> PAGE_SHIFT)`
 7.2- fs/fuse/readdir.c:fuse_readdir_cached asks `inode_peek_iversion(inode) != fi->rdc.iversion || !timespec64_equal(&fi->rdc.mtime, &mtime) || fi->rdc.epoch != atomic_read(&fc->epoch)`
 6.18-7.3.11 fs/fuse/readdir.c:fuse_readdir_cached asks `page && !PageUptodate(page)`
-7.3- fs/fuse/readdir.c:fuse_readdir_uncached asks `!pages`
 6.18- fs/fuse/readdir.c:fuse_readdir_uncached asks `!res`
 6.18-6.18.68,6.19-7.3.9 fs/fuse/readdir.c:fuse_readdir_uncached asks `clamp((unsigned int) ctx->count, PAGE_SIZE, fc->max_pages << PAGE_SHIFT)`
 6.18.69-6.18.71,7.3.10- fs/fuse/readdir.c:fuse_readdir_uncached asks `clamp((unsigned int) ctx->count, minsize, fc->max_pages << PAGE_SHIFT)`
 6.18- fs/fuse/readdir.c:fuse_readdir_uncached asks `ff->open_flags & FOPEN_CACHE_DIR`, which is `ff->open_flags & (1 << 3)`
 6.18.69-6.18.71,7.3.10- fs/fuse/readdir.c:fuse_readdir_uncached asks `max(PAGE_SIZE, FUSE_DIRENT_ALIGN(FUSE_NAME_OFFSET_DIRENTPLUS + fc->name_max))`
 6.18.39-6.18.71,7.1.4- fs/fuse/readdir.c:fuse_readdir_uncached asks `res < 0`
-6.18-6.18.38,6.19-7.1.3 fs/fuse/readdir.c:fuse_readdir_uncached asks `res >= 0`
 6.18- fs/fuse/readdir.c:parse_dirfile asks `nbytes >= FUSE_NAME_OFFSET`, which is `nbytes >= __builtin_offsetof(struct fuse_dirent, name)`
 6.18- fs/fuse/readdir.c:parse_dirplusfile asks `!fuse_emit(file, ctx, dirent)`
 6.18- fs/fuse/readdir.c:parse_dirplusfile asks `!over`, 2 times
