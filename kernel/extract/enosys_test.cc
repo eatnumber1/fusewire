@@ -33,6 +33,7 @@ using ::testing::AllOf;
 using ::testing::Contains;
 using ::testing::ElementsAre;
 using ::testing::HasSubstr;
+using ::testing::Not;
 
 constexpr std::string_view kErrors = R"(
 #define EPERM 1
@@ -424,6 +425,32 @@ TEST(EnosysTest, WhatIsNotKnownIsRefused) {
                                HasSubstr(why))))
         << to;
   }
+}
+
+// What another function does after an ENOSYS is in no row: not that it stops
+// the request, nor anything else.
+TEST(EnosysTest, WhatIsCalledAfterAnEnosysIsRefused) {
+  std::string code = absl::StrCat(
+      "static void stop(struct fuse_conn *fc) { fc->no_access = 1; }"
+      "static void stop_by(struct fuse_conn *fc) { stop(fc); }",
+      kAccess, kWrite);
+  for (std::string_view stops : {"stop", "stop_by"}) {
+    EXPECT_THAT(
+        RowsWith(code, "fc->no_access = 1;\n", absl::StrCat(stops, "(fc);\n")),
+        Contains(HasSubstr(absl::StrCat(
+            "fuse_access not derived: what it does after an ENOSYS: ", stops,
+            ", which it calls then, changes `fuse_conn.no_access`"))));
+  }
+  EXPECT_THAT(
+      RowsWith(code, "fc->no_interrupt = 1;",
+               "{ fc->no_interrupt = 1; stop(fc); }"),
+      Contains(HasSubstr("fuse_dev_do_write not derived: what it does after an "
+                         "ENOSYS: stop, which it calls then, changes "
+                         "`fuse_conn.no_access`")));
+  // One that sends a request has rows of its own.
+  EXPECT_THAT(RowsWith(absl::StrCat(kSync, kAccess), "err = 0;",
+                       "err = fuse_sync_fs(fc);"),
+              Not(Contains(HasSubstr("which it calls then"))));
 }
 
 // Whoever asks for the request beside the one that asks for ENOSYS may send it

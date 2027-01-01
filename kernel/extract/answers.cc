@@ -636,6 +636,7 @@ class Answers {
     }
   };
 
+  void ReadPut(const FuseFunction &f, const CallExpr &call);
   void Read();
   void ReadOp(const FuseFunction &f, const BitOp &op,
               const Expr *absl_nonnull flags);
@@ -742,6 +743,25 @@ void Answers::ReadFlags(const FuseFunction &f) {
   }
 }
 
+// Notes what `call` of `f` says of `f` by the list that it puts a request in.
+void Answers::ReadPut(const FuseFunction &f, const CallExpr &call) {
+  if (PutsInList(&call, "fuse_req.list")) {
+    // `processing` is known by its name, and a variable has none of it.
+    const clang::VarDecl *head =
+        NamedVariable(call.getArg(call.getNumArgs() - 1));
+    if (head != nullptr) {
+      NotDerived(f.where, absl::StrCat("it puts a request in a list that `",
+                                       head->getName().str(), "` has"));
+    }
+  }
+  if (PutsWithGiven(&call)) {
+    awaiting_.insert(&f);
+  }
+  if (PutsInList(&call, "fuse_req.intr_entry")) {
+    senders_.insert(&f);
+  }
+}
+
 void Answers::Read() {
   for (const auto &f : program_.functions()) {
     ReadFlags(*f);
@@ -752,11 +772,8 @@ void Answers::Read() {
         Hold(*f, assign->getLHS(), "gives arguments to", made_);
       }
       const auto *call = llvm::dyn_cast<CallExpr>(s);
-      if (call != nullptr && PutsWithGiven(call)) {
-        awaiting_.insert(f.get());
-      }
-      if (call != nullptr && PutsInList(call, "fuse_req.intr_entry")) {
-        senders_.insert(f.get());
+      if (call != nullptr) {
+        ReadPut(*f, *call);
       }
     }
   }

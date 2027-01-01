@@ -386,11 +386,25 @@ void AddForgets(std::string_view kernel, const FuseFunction &f,
 }
 
 // The rows of `f`, which has no reply and is run with none that has: the
-// inodes that it looks up itself, and the FORGETs that it sends.
+// inodes that it looks up itself, and the FORGETs that it sends. `run` are
+// those that are run with one that has a reply.
 void AddOthers(std::string_view kernel, const FuseFunction &f,
                const ReplyFunctions &known, const Askers &askers,
+               const absl::flat_hash_set<const FuseFunction *> &run,
                AllPaths &paths, std::vector<std::string> &rows) {
   AddForgets(kernel, f, known.program(), paths, rows);
+  for (const Stmt *s : f.stmts) {
+    const FuseFunction *callee = known.program().Ours(CalleeOf(s));
+    // Any other has a row or a refusal of its own.
+    if (run.contains(callee) && HasStoreOf(*callee, "fuse_inode.nlookup") &&
+        Given(llvm::cast<CallExpr>(s), "nodeid") == nullptr) {
+      rows.push_back(
+          Refusal(kernel, f,
+                  absl::StrCat("it calls ", NameOf(callee->decl),
+                               ", which counts one that no `nodeid` says")));
+      return;
+    }
+  }
   std::optional<std::string> looked = LookedUp(f, known.program());
   if (!looked.has_value()) {
     if (HasStoreOf(f, "fuse_inode.nlookup") && !StartsOnly(f, askers)) {
@@ -443,7 +457,7 @@ std::vector<std::string> LookupRows(std::string_view kernel,
   AllPaths paths(program, errors);
   for (const auto &f : program.functions()) {
     if (known.Matters(*f) && !run.contains(f.get())) {
-      AddOthers(kernel, *f, known, askers, paths, rows);
+      AddOthers(kernel, *f, known, askers, run, paths, rows);
     }
   }
   absl::c_sort(rows);

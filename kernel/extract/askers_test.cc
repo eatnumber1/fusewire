@@ -29,7 +29,8 @@ namespace {
 using ::testing::ElementsAre;
 
 constexpr std::string_view kKernel = R"(
-enum { FUSE_NOTIFY_POLL = 1, FUSE_NOTIFY_STORE, FUSE_NOTIFY_DELETE, OTHER };
+enum { FUSE_NOTIFY_POLL = 1, FUSE_NOTIFY_STORE, FUSE_NOTIFY_DELETE,
+       FUSE_NOTIFY_RESEND, FUSE_NOTIFY_PRUNE, FUSE_NOTIFY_INC_EPOCH, OTHER };
 int outside(void);
 int rule(int n) { return n; }
 int by_via(int n) { return rule(n); }
@@ -48,6 +49,9 @@ int asks_unknown(void) { return rule(2); }
 int of_callee(void) { return getattr(); }
 int poll(int n) { return n; }
 int store(int n) { return n; }
+int resend(int n) { return n; }
+int prune(int n) { return n; }
+int only(int n) { return n; }
 int also(int n) { return n; }
 int notify(int code) {
   int err = 0;
@@ -55,9 +59,13 @@ int notify(int code) {
   switch (code) {
     case FUSE_NOTIFY_POLL: return poll(1);
     case FUSE_NOTIFY_STORE: case FUSE_NOTIFY_DELETE: err = store(1); break;
+    case FUSE_NOTIFY_RESEND: err = 1; resend(1); break;
+    case FUSE_NOTIFY_INC_EPOCH: {}
+    case FUSE_NOTIFY_PRUNE: { prune(1); break; }
     case OTHER: return also(1);
     case 9: return also(2);
   }
+  switch (code) case FUSE_NOTIFY_POLL: only(1);
   return err;
 }
 long do_write(int n) { return notify(n) + again(n); }
@@ -129,6 +137,12 @@ TEST(AskersTest, ANotificationAndAnEntryAreNamed) {
   EXPECT_THAT(For("poll"), ElementsAre("FUSE_NOTIFY_POLL"));
   EXPECT_THAT(For("store"),
               ElementsAre("FUSE_NOTIFY_DELETE", "FUSE_NOTIFY_STORE"));
+  // What follows the first statement of a case is of it too.
+  EXPECT_THAT(For("resend"), ElementsAre("FUSE_NOTIFY_RESEND"));
+  // So is the next case, where the first does not leave.
+  EXPECT_THAT(For("prune"),
+              ElementsAre("FUSE_NOTIFY_INC_EPOCH", "FUSE_NOTIFY_PRUNE"));
+  EXPECT_THAT(For("only"), ElementsAre("FUSE_NOTIFY_POLL"));
   EXPECT_THAT(For("also"), ElementsAre("dev_operations.write"));
   EXPECT_THAT(For("notify"), ElementsAre("dev_operations.write"));
   EXPECT_THAT(For("later"), ElementsAre("second.write"));

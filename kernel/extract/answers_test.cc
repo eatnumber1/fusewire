@@ -451,6 +451,10 @@ TEST(AnswersTest, WhatIsNotFollowedIsSaidAndMayBeAnything) {
             "void *waits(void) { return request_wait_answer; }\n"
             "static void __fuse_request_send(",
             "is not only called by name"},
+           {"req->args = args;",
+            "req->args = args; struct list_head *to = (void *)args;"
+            " list_add_tail(&req->list, to);",
+            "it puts a request in a list that `to` has"},
            {"  request_wait_answer(fiq, req);\n",
             "  request_wait_answer(fiq, (struct fuse_req *)fiq->bg.next);\n",
             "a request that is in no variable"},

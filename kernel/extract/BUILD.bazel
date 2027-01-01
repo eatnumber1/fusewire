@@ -1174,6 +1174,7 @@ cc_library(
     tags = ["clang_libraries"],
     visibility = ["//visibility:private"],
     deps = [
+        ":bit_ops_lib",
         ":kinds_lib",
         ":outcomes_lib",
         ":path_runner_lib",

@@ -26,6 +26,7 @@
 #include "clang/AST/Expr.h"
 #include "clang/AST/OperationKinds.h"
 #include "clang/AST/Stmt.h"
+#include "kernel/extract/bit_ops.h"
 #include "kernel/extract/kinds.h"
 #include "kernel/extract/outcomes.h"
 #include "kernel/extract/path_body.h"
@@ -865,6 +866,7 @@ class InitTable {
   void AddOffered(const FuseFunction &f);
   void AddTaken(const FuseFunction &f);
   void AddField(const FuseFunction &f, const std::string &name);
+  void RefuseOtherLooks(const FuseFunction &f, const Names &ignored);
 
   std::string kernel_;
   const FuseProgram &program_;
@@ -1015,6 +1017,54 @@ Names FieldsOf(const FuseFunction &f) {
   return fields;
 }
 
+// The flag of `flags` that `s` is; empty for none.
+std::string FlagNamed(const Stmt *absl_nonnull s, const Names &flags,
+                      const clang::ASTContext &context) {
+  const auto *e = llvm::dyn_cast<Expr>(s);
+  // The text of a static_assert has no type.
+  std::optional<int64_t> n = e == nullptr || e->getType().isNull()
+                                 ? std::nullopt
+                                 : ConstantOf(e, context);
+  if (!n.has_value() || !llvm::isPowerOf2_64(static_cast<uint64_t>(*n))) {
+    return "";
+  }
+  std::string name = ConstantAs(*e, context);
+  return flags.contains(name) ? name : "";
+}
+
+// The field of the connection that `s`, a call of a function of bitops.h,
+// changes a bit of; empty for anything else.
+std::string BitChangedBy(const Stmt *absl_nonnull s) {
+  const clang::FunctionDecl *callee = CalleeOf(s);
+  std::optional<BitOp> op =
+      callee == nullptr ? std::nullopt : BitOpOf(NameOf(callee));
+  const auto *call = llvm::dyn_cast<CallExpr>(s);
+  if (!op.has_value() || !op->to.has_value()) {
+    return "";
+  }
+  // The last says where.
+  const Expr *in =
+      AddressedBy(call->getArg(call->getNumArgs() - 1)->IgnoreParenCasts());
+  std::string name = in == nullptr ? "" : NameOfLvalue(in);
+  return IsKept(name) ? name : "";
+}
+
+// Refuses what `f`, which takes the answer or is called for that, does with a
+// flag or a bit that no row has: a flag of `ignored` that it names, as where it
+// gives it to a function that asks for it; and a bit that it changes by a
+// function of bitops.h.
+void InitTable::RefuseOtherLooks(const FuseFunction &f, const Names &ignored) {
+  for (const Stmt *s : f.stmts) {
+    if (std::string flag = FlagNamed(s, ignored, f.decl->getASTContext());
+        !flag.empty()) {
+      Refuse(f, flag, "it is named in no operation on bits");
+    }
+    if (std::string field = BitChangedBy(s); !field.empty()) {
+      Refuse(f, field, "a bit of it is changed by a function of bitops.h");
+    }
+  }
+}
+
 void InitTable::AddTaken(const FuseFunction &f) {
   Names fields;
   Names ignored = offered_;
@@ -1023,6 +1073,9 @@ void InitTable::AddTaken(const FuseFunction &f) {
       ignored.erase(name);
     }
     fields.merge(FieldsOf(*each));
+  }
+  for (const FuseFunction *each : program_.LedToBy(f)) {
+    RefuseOtherLooks(*each, ignored);
   }
   if (!ignored.empty()) {
     Add("ignores", f, absl::StrJoin(ignored, ","));

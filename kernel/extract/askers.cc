@@ -6,6 +6,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "absl/base/nullability.h"
@@ -45,6 +46,53 @@ std::string NotificationOf(const clang::CaseStmt &s) {
   return absl::StartsWith(name, "FUSE_NOTIFY_") ? name : "";
 }
 
+// Whether nothing after `s`, a statement of a `switch`, is run because it was:
+// not known, and so said not to be, of an `if` that leaves on both sides.
+bool Leaves(const clang::Stmt *absl_nullable s) {
+  for (;;) {
+    if (const auto *label = llvm::dyn_cast_or_null<clang::SwitchCase>(s)) {
+      s = label->getSubStmt();
+    } else if (const auto *block =
+                   llvm::dyn_cast_or_null<clang::CompoundStmt>(s)) {
+      s = block->body_empty() ? nullptr : block->body_back();
+    } else {
+      return llvm::isa_and_nonnull<clang::BreakStmt, clang::ReturnStmt,
+                                   clang::GotoStmt, clang::ContinueStmt>(s);
+    }
+  }
+}
+
+// The statements of `choice`, each with the notifications that it is run for:
+// those of the cases before it, back to one that leaves.
+std::vector<std::pair<const clang::Stmt *, absl::btree_set<std::string>>>
+StepsOf(const clang::SwitchStmt &choice) {
+  std::vector<std::pair<const clang::Stmt *, absl::btree_set<std::string>>>
+      steps;
+  std::vector<const clang::Stmt *> body = {choice.getBody()};
+  if (const auto *block = llvm::dyn_cast<clang::CompoundStmt>(body.front())) {
+    body.assign(block->body_begin(), block->body_end());
+  }
+  absl::btree_set<std::string> names;
+  bool left = false;
+  for (const clang::Stmt *s : body) {
+    const auto *label = llvm::dyn_cast<clang::SwitchCase>(s);
+    if (label != nullptr && left) {
+      names.clear();
+    }
+    for (; label != nullptr;
+         label = llvm::dyn_cast<clang::SwitchCase>(label->getSubStmt())) {
+      const auto *of = llvm::dyn_cast<clang::CaseStmt>(label);
+      if (std::string name = of == nullptr ? "" : NotificationOf(*of);
+          !name.empty()) {
+        names.insert(std::move(name));
+      }
+    }
+    left = Leaves(s);
+    steps.emplace_back(s, names);
+  }
+  return steps;
+}
+
 }  // namespace
 
 // `KERNEL FILE:FUNC#N derived | ... | op=N[TEXT] | ...`, or a refusal of that
@@ -64,21 +112,31 @@ void Askers::AddRequest(std::string_view row,
                                                               : name->second);
 }
 
-void Askers::AddCalls(const FuseFunction &f, const FuseProgram &program) {
-  absl::flat_hash_set<const clang::Stmt *> notified;
-  for (const clang::Stmt *s : f.stmts) {
-    const auto *branch = llvm::dyn_cast<clang::CaseStmt>(s);
-    std::string name = branch == nullptr ? "" : NotificationOf(*branch);
-    if (name.empty()) {
+// The functions that are run for a notification, each with that; `notified`
+// gets where `choice` names them.
+void Askers::AddCases(const clang::SwitchStmt &choice,
+                      const FuseProgram &program,
+                      absl::flat_hash_set<const clang::Stmt *> &notified) {
+  for (const auto &[step, names] : StepsOf(choice)) {
+    if (names.empty()) {
       continue;
     }
     Statements parts;
-    parts.TraverseStmt(branch->getSubStmt());
+    parts.TraverseStmt(const_cast<clang::Stmt *>(step));
     for (const clang::Stmt *part : parts.all) {
       if (const FuseFunction *callee = program.Ours(Named(part))) {
-        entries_[callee->where].insert(name);
+        entries_[callee->where].insert(names.begin(), names.end());
         notified.insert(part);
       }
+    }
+  }
+}
+
+void Askers::AddCalls(const FuseFunction &f, const FuseProgram &program) {
+  absl::flat_hash_set<const clang::Stmt *> notified;
+  for (const clang::Stmt *s : f.stmts) {
+    if (const auto *choice = llvm::dyn_cast<clang::SwitchStmt>(s)) {
+      AddCases(*choice, program, notified);
     }
   }
   for (const clang::Stmt *s : f.stmts) {

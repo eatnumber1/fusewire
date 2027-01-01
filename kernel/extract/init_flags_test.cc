@@ -55,6 +55,9 @@ struct box { struct lim more[2]; struct lim lim; };
 struct box *spare(void);
 void *alloc(unsigned size);
 _Bool capable(int what);
+void set_bit(long nr, volatile unsigned long *addr);
+_Bool test_bit(long nr, const volatile unsigned long *addr);
+static inline _Bool has(u64 flags, u64 flag) { return (flags & flag) != 0; }
 struct fuse_init_in { u32 major; u32 flags; u32 flags2; };
 struct fuse_init_out {
   u32 major; u32 minor; u32 max_readahead; u32 flags; u32 max_write;
@@ -66,6 +69,7 @@ struct fuse_conn {
   unsigned writeback_cache:1; unsigned passthrough:1; unsigned io_uring:1;
   unsigned is_virtiofs:1; unsigned old:1; unsigned deep:1; unsigned dirty:1; unsigned max_write; unsigned max_pages;
   unsigned limit; unsigned timeout; unsigned least; int initialized; void *ring;
+  unsigned long bits;
   struct super_block *sb;
   struct box box; union { struct { unsigned low; }; unsigned high; };
 };
@@ -104,6 +108,11 @@ void process_init_reply(struct fuse_conn *fc, struct fuse_init_out *arg,
   __attribute__((cleanup(look))) int held = 0;
   int seen[2];
   seen[error] = 1;
+  _Static_assert(sizeof(seen) == 8, "a string that has no type");
+  unsigned long own = 0, *bits = &own;
+  set_bit(1, &own);
+  set_bit(2, bits);
+  if (test_bit(3, &fc->bits)) look(bits);
   __asm__("" : : "r"(ok));
   if (__builtin_expect(error, 0) || arg->major != FUSE_KERNEL_VERSION) {
     ok = 0;
@@ -336,6 +345,13 @@ TEST(InitFlagsTest, WhatIsNotKnownIsRefused) {
            {.from = "fc->least = seconds * HZ;",
             .to = "look(&fc->least); if (fc->least) fc->deep = 1;",
             .why = "it gives `fuse_conn.least` to look"},
+           {.from = "if (!(flags & FUSE_POSIX_LOCKS)) fc->no_lock = 1;",
+            .to = "if (!has(flags, FUSE_POSIX_LOCKS)) fc->no_lock = 1;",
+            .why = "FUSE_POSIX_LOCKS: it is named in no operation on bits"},
+           {.from = "fc->least = seconds * HZ;",
+            .to = "set_bit(3, &fc->bits);",
+            .why = "fuse_conn.bits: a bit of it is changed by a function of "
+                   "bitops.h"},
            {.from = "limit_it(&max_user);",
             .to = "max_user = 9;",
             .why = "it changes `max_user`, which it asks too"},
