@@ -17,8 +17,8 @@ before | G15 | what the program gets, which is not what a function returns
 compat | - | no gap but those of `*` is known
 consumer | - | no gap but those of `*` is known
 copy | - | no gap but those of `*` is known
-counted | G8 | the VFS releases each handle once
-counted | G22 | the count comes to its end
+counted | G8 | the VFS releases each handle once, and makes a file that fs/fuse opens without FMODE_OPENED, which nobody else changes
+counted | G22 | a reference in memory that somebody else has is dropped: where a function that is not followed was given it and does not keep it, as where a send fails; by the `end` of a request; and by who takes the memory from a list
 counted | G25 | the memory of kzalloc is new and all 0
 derived | G6 | where interrupt=may, an INTERRUPT comes only for a request that is not answered yet
 derived | G9 | the arguments do not change while the server reads them
@@ -44,7 +44,7 @@ lookup | G16 | a bit of the connection that no function sets is 0
 op | - | no gap but those of `*` is known
 open | G8 | the VFS releases each handle once
 open | G16 | nobody else stores in a fuse_file
-open | G22 | the count of a handle comes to its end
+open | G22 | a reference in memory that somebody else has is dropped: where a function that is not followed was given it and does not keep it, as where a send fails; by the `end` of a request; and by who takes the memory from a list
 outside | G21 | a function that `is not read`, or what a row of it or of `locks` `may call`, waits for nothing that the server's own request has locked
 read | G7 | a request given up is not read, and none is read twice
 read | G9 | the request does not change while it is copied

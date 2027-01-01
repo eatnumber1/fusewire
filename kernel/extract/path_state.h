@@ -71,6 +71,14 @@ struct PathBase {
   bool dropped = false;  // the reference it was made with was, on this path
   bool in_file = false;  // it was stored in a file's private_data
   bool own = false;      // nobody else stores in this memory
+  // Of a file, or of its f_mode: whether it has FMODE_OPENED (opened_files.h).
+  std::optional<bool> opened = std::nullopt;
+  // Of memory that is `allocated`, as others' is asked none of this: whether
+  // somebody else has it now, whether a reference may ever have been stored in
+  // it, and whether one is in it that nobody else has.
+  bool given = false;
+  bool may_hold = false;
+  bool holds = false;
   bool was_read = false;  // on this path, which an error cannot be
   int sent_by = -1;       // of what such an object sends, that object
   // Where in memory that others have it was loaded from, and the field.
@@ -106,11 +114,17 @@ struct PathState {
   std::vector<std::string> copied = {};  // what was copied out, in order
   int next = 0;
   bool gave = false;    // a reference is left with who called
+  bool filed = false;   // one is left with a file
   bool closed = false;  // an object of a file's was dropped
 
   int NewBase(PathBase b = {});
   PathValue New(PathBase b = {});
   bool IsLocal(int base) const { return bases.at(base).var != nullptr; }
+  // Whether `b`, which nothing leads to or a path ends with, has a reference
+  // that is nobody's then, or whoever calls has it.
+  static bool IsLeft(const PathBase &b) {
+    return b.first + b.taken > 0 || b.holds;
+  }
   bool IsShared(int base) const {
     return !IsLocal(base) && !bases.at(base).own;
   }
