@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+//
+// What a function outside fs/fuse does with an address that it is given, from
+// its body, where the unit has that: in place of a row that somebody wrote
+// (kernel_functions.h). It may compare the address, reach fields by their names
+// and keep it, so it changes only fields of the types that it names. All else
+// is refused: another type for it, arithmetic, assembly that has it, a copy of a
+// struct, and a call of what has neither a body nor a row.
+#ifndef KERNEL_EXTRACT_READ_BODIES_H_
+#define KERNEL_EXTRACT_READ_BODIES_H_
+
+#include <functional>
+#include <string>
+#include <utility>
+
+#include "absl/base/nullability.h"
+#include "absl/container/flat_hash_map.h"
+#include "clang/AST/Decl.h"
+#include "kernel/extract/kernel_functions.h"
+
+namespace dcfs {
+
+struct BodyUse {
+  // Else `does` is kReads or kKeeps.
+  bool is_known = false;
+  Handling does = Handling::kReads;
+  std::string why_not = {};  // who does what, by the way there
+};
+
+class ReadBodies {
+ public:
+  using Row = std::function<const KernelFunction *absl_nullable(
+      const clang::FunctionDecl &)>;
+
+  // `row` is what is written of a function that is not to be read.
+  explicit ReadBodies(Row row) : row_(std::move(row)) {}
+
+  BodyUse Of(const clang::FunctionDecl &f);
+
+ private:
+  Row row_;
+  absl::flat_hash_map<const clang::FunctionDecl *, BodyUse> uses_ = {};
+};
+
+}  // namespace dcfs
+
+#endif  // KERNEL_EXTRACT_READ_BODIES_H_

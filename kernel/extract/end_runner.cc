@@ -454,6 +454,7 @@ class Walk {
   void Keep(const Stmt *absl_nonnull s, EndState state, const EndValue &value,
             States &after) const;
   void Declare(const clang::DeclStmt &declared, EndState &state);
+  bool IsOfDeclaredStruct(const clang::InitListExpr &list) const;
   void DeclareStruct(const VarDecl &variable, EndState &state);
   void InitFields(const clang::InitListExpr &list, const EndValue &object,
                   EndState &state);
@@ -481,6 +482,8 @@ class Walk {
              const EndValue &value, EndState &state);
   void StoreField(const Expr *absl_nonnull at, const EndPlace &place,
                   const EndValue &value, EndState &state);
+  void StoreStruct(const Expr *absl_nonnull at, const EndValue &base,
+                   QualType type, EndState &state);
   EndValue Found(QualType pointee, EndState &state) const;
   EndValue Named(const EndValue &value, QualType pointer,
                  EndState &state) const;
@@ -822,9 +825,42 @@ void Walk::Step(const Stmt *absl_nonnull s, EndState state, States &after) {
     after.push_back(std::move(state));
     return;
   }
+  if (const auto *list = llvm::dyn_cast<clang::InitListExpr>(e)) {
+    if (IsOfDeclaredStruct(*list)) {
+      // Its operands are still those of DeclareStruct.
+      after.push_back(std::move(state));
+      return;
+    }
+    for (const Expr *each : list->inits()) {
+      Escape(e, ValueOf(each, state), state);
+    }
+  }
   if (std::optional<EndValue> value = Compute(e, state)) {
     Keep(s, std::move(state), *value, after);
   }
+}
+
+// Whether `list` is, or is in, what a local struct is declared with.
+bool Walk::IsOfDeclaredStruct(const clang::InitListExpr &list) const {
+  const Stmt *in = &list;
+  for (auto up = body_.parent.find(in); up != body_.parent.end();
+       up = body_.parent.find(in)) {
+    if (const auto *declared = llvm::dyn_cast<clang::DeclStmt>(up->second)) {
+      return absl::c_any_of(declared->decls(), [&](const clang::Decl *d) {
+        const auto *variable = llvm::dyn_cast<VarDecl>(d);
+        return variable != nullptr && variable->hasLocalStorage() &&
+               IsStruct(variable->getType()) &&
+               variable->getInit() != nullptr &&
+               variable->getInit()->IgnoreParenImpCasts() == in;
+      });
+    }
+    if (!llvm::isa<clang::InitListExpr, clang::DesignatedInitExpr>(
+            up->second)) {
+      return false;
+    }
+    in = up->second;
+  }
+  return false;
 }
 
 void Walk::Declare(const clang::DeclStmt &declared, EndState &state) {
@@ -1341,10 +1377,35 @@ bool Walk::Store(const Expr *absl_nonnull at, const EndPlace &place,
   }
   Escape(at, value, state);
   if (place.base.Is(Kind::kObject)) {
-    // Which part of it was written is not known.
-    Escape(at, place.base, state);
+    // Which part of it was written is not known, but of what type.
+    const auto *assign = llvm::dyn_cast<BinaryOperator>(at);
+    StoreStruct(at, place.base,
+                assign == nullptr ? QualType() : assign->getLHS()->getType(),
+                state);
   }
   return true;
+}
+
+// Something of `type`, null where that is not known, in `base` is written. What
+// was copied there has escaped (ComputeCast).
+void Walk::StoreStruct(const Expr *absl_nonnull at, const EndValue &base,
+                       QualType type, EndState &state) {
+  if (type.isNull() || !IsStruct(type) || RecordNameOf(type).empty() ||
+      runner_.types().IsNonCbTracked(type)) {
+    Escape(at, base, state);
+    return;
+  }
+  // A struct that can have no `end`, request or arguments in it: all it may
+  // change are the other pointers.
+  if (state.At(base).flight == Flight::kFlight) {
+    Refuse(at, "modifies object after async send");
+  }
+  EndObject &object = state.At(base);
+  object.zeroed = false;
+  absl::erase_if(object.fields, [&](const auto &field) {
+    return !runner_.types().records().contains(
+        field.first.substr(0, field.first.find('.')));
+  });
 }
 
 void Walk::StoreField(const Expr *absl_nonnull at, const EndPlace &place,
@@ -1364,6 +1425,10 @@ void Walk::StoreField(const Expr *absl_nonnull at, const EndPlace &place,
   }
   if (state.At(place.base).flight == Flight::kFlight) {
     Refuse(at, "modifies object after async send");
+  }
+  if (IsStruct(place.field->getType())) {
+    StoreStruct(at, place.base, place.field->getType(), state);
+    return;
   }
   if (!place.field->getType()->isPointerType()) {
     return;
