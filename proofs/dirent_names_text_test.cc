@@ -75,6 +75,10 @@ TEST(DirentNamesTextTest, AnErrorThatIsNotOfTheNameIsAnError) {
                            "returns 0")),
               IsRefused("was not written for, by `dirent->type`"));
   EXPECT_THAT(HeaderOf(Row("parse_dirfile",
+                           "`!dirent->namelen` where `fc->strict` | then "
+                           "returns -EIO | else returns 0")),
+              IsRefused("was not written for, by `fc->strict`"));
+  EXPECT_THAT(HeaderOf(Row("parse_dirfile",
                            "`fuse_emit()` | then returns -ENOMEM or 0 | else "
                            "returns 0")),
               IsRefused("no row says when it returns that"));

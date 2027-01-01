@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // What a FileSystemServer answers without a word to its file system:
 // crux-llvm proves it for every such request, and gtest runs it on some.
+#include <linux/fuse.h>
+
 #include <array>
 #include <cerrno>
 #include <cstddef>
@@ -15,6 +17,7 @@
 #include "fusewire/file_system_server.h"
 #include "fusewire/fuse_wire.h"
 #include "gtest/gtest.h"
+#include "proofs/after_enosys.h"
 #include "ringwork/co.h"
 #include "ringwork/io.h"
 
@@ -51,8 +54,7 @@ struct WithoutPoll {
   static absl::Status Unasked() { __builtin_trap(); }
 };
 
-// The kernel asks no more after an ENOSYS (fs/fuse/poll.c:fuse_file_poll, Linux
-// v7.3.9; fs/fuse/file.c in v6.18.68).
+// Each kernel asks no more after that answer (after_enosys.h, from the table).
 PROVED_TEST(FileSystemProof, WithoutPollTheAnswerIsThatNobodyServesIt) {
   NoIo io;
   WithoutPoll file_system;
@@ -74,6 +76,7 @@ PROVED_TEST(FileSystemProof, WithoutPollTheAnswerIsThatNobodyServesIt) {
   absl::StatusOr<int> error = bedrock::GetErrnoFromStatus(answer->status());
   EXPECT_TRUE(error.ok());
   EXPECT_EQ(*error, ENOSYS);
+  EXPECT_TRUE(dcfs::IsStoppedAtEnosysByEveryKernel(FUSE_POLL));
   SOMETIMES(poll.waits);
 }
 
