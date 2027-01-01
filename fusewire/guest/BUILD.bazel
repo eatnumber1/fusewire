@@ -142,6 +142,7 @@ ring_guest_test(
         "@bedrock//bedrock:backing_syscalls",
         "@bedrock//bedrock:capability_set",
         "@bedrock//bedrock:credentials",
+        "@bedrock//bedrock:status",
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock:syscalls_process",
         "@bedrock//bedrock/testonly:assert_ok_and_assign",
