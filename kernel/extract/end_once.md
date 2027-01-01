@@ -26,7 +26,8 @@ its name. There are three layers:
      this path set with an atomic `test_and_set_bit`, and once.
    - Arguments that were or may have been sent with an `end` are not sent again,
      given another `end`, or given to the function that is their `end`. Those
-     that this path sent are not changed or freed either.
+     that this path sent are not changed or freed either, and are not on the
+     stack of a function that returns.
    - Who sends arguments with an `end`, and may get an error back though they
      were sent, is refused.
    - Others may have the arguments in a field of a `counted` struct, as

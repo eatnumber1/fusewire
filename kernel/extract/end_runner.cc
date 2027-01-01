@@ -465,6 +465,7 @@ class Walk {
   void Declare(const clang::DeclStmt &declared, EndState &state);
   bool IsOfDeclaredStruct(const clang::InitListExpr &list) const;
   void DeclareStruct(const VarDecl &variable, EndState &state);
+  void LoseStruct(const EndValue &value, const EndState &state);
   void InitFields(const clang::InitListExpr &list, const EndValue &object,
                   EndState &state);
 
@@ -680,7 +681,22 @@ void Walk::Leave(const CFGBlock &block, EndState state) {
   }
 }
 
+// A struct of the stack is gone, as one that is freed.
+void Walk::LoseStruct(const EndValue &value, const EndState &state) {
+  if (value.Is(Kind::kObject) &&
+      state.heap[static_cast<size_t>(value.object)].flight ==
+          Flight::kFlight) {
+    runner_.Refuse(call_.f->where,
+                   "loses arguments of its stack after async send", called_by_);
+  }
+}
+
 void Walk::Finish(EndState state, const EndValue &result) {
+  for (const auto &[variable, value] : state.variables) {
+    if (IsStruct(variable->getType())) {
+      LoseStruct(value, state);
+    }
+  }
   state.variables.clear();
   state.operands.clear();
   // The result is the only name that is left.
@@ -906,6 +922,11 @@ void Walk::DeclareStruct(const VarDecl &variable, EndState &state) {
           ? nullptr
           : llvm::dyn_cast<clang::InitListExpr>(
                 variable.getInit()->IgnoreParenImpCasts());
+  // That of the last time round a loop.
+  if (auto last = state.variables.find(&variable);
+      last != state.variables.end()) {
+    LoseStruct(last->second, state);
+  }
   EndValue object = state.Add(
       {.record = RecordNameOf(variable.getType()),
        .end_set = list == nullptr,
