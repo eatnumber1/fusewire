@@ -104,7 +104,7 @@ EndValue FromTruth(std::optional<bool> truth) {
 // What is known of a function's body, whatever state it is run in.
 struct EndBody {
   const FuseFunction *absl_nonnull f;
-  std::unique_ptr<PathBody> path;
+  absl_nonnull std::unique_ptr<PathBody> path;
   ParentMap parent = {};
   absl::flat_hash_set<const VarDecl *> addressed = {};  // scalars, by `&x`
   // The expressions of a block before it whose value may still be used, at the
@@ -487,6 +487,9 @@ class Walk {
   void LoseStruct(const EndValue &value, const EndState &state);
   void InitFields(const clang::InitListExpr &list, const EndValue &object,
                   EndState &state);
+  void InitField(const clang::FieldDecl *absl_nullable field,
+                 const Expr *absl_nonnull e, const EndValue &object,
+                 EndState &state);
 
   EndValue ValueOf(const Expr *absl_nonnull e, const EndState &state) const;
   // What `e`, no call, comes to; nothing where the path ends.
@@ -825,36 +828,36 @@ std::optional<Asked> InsideOf(const Asked &asked, const ASTContext &context) {
   const Expr *condition = asked.condition;
   if (const auto *u = llvm::dyn_cast<UnaryOperator>(condition);
       u != nullptr && u->getOpcode() == clang::UO_LNot) {
-    return Asked{u->getSubExpr(), !asked.taken};
+    return Asked{.condition = u->getSubExpr(), .taken = !asked.taken};
   }
   if (const auto *b = llvm::dyn_cast<BinaryOperator>(condition);
       b != nullptr && b->isEqualityOp()) {
     bool is_zero = (b->getOpcode() == clang::BO_EQ) == asked.taken;
     if (IsNullExpr(b->getRHS(), context)) {
-      return Asked{b->getLHS(), !is_zero};
+      return Asked{.condition = b->getLHS(), .taken = !is_zero};
     }
     if (IsNullExpr(b->getLHS(), context)) {
-      return Asked{b->getRHS(), !is_zero};
+      return Asked{.condition = b->getRHS(), .taken = !is_zero};
     }
     return std::nullopt;
   }
   if (const auto *call = llvm::dyn_cast<CallExpr>(condition)) {
     const FunctionDecl *callee = call->getDirectCallee();
     if (callee != nullptr && NameOf(callee) == "__builtin_expect") {
-      return Asked{call->getArg(0), asked.taken};
+      return Asked{.condition = call->getArg(0), .taken = asked.taken};
     }
     return std::nullopt;
   }
   if (const auto *cast = llvm::dyn_cast<CastExpr>(condition);
       cast != nullptr && KeepsTruth(*cast, context)) {
-    return Asked{cast->getSubExpr(), asked.taken};
+    return Asked{.condition = cast->getSubExpr(), .taken = asked.taken};
   }
   return std::nullopt;
 }
 
 bool Walk::Narrow(const Expr *absl_nonnull condition, bool taken,
                   EndState &state) const {
-  std::optional<Asked> asked = Asked{condition, taken};
+  std::optional<Asked> asked = Asked{.condition = condition, .taken = taken};
   while (asked.has_value()) {
     asked->condition = asked->condition->IgnoreParens();
     std::optional<bool> known = TruthOf(ValueOf(asked->condition, state), state);
@@ -1026,8 +1029,7 @@ void Walk::InitFields(const clang::InitListExpr &list, const EndValue &object,
     if (!each->isSemanticForm() && each->getSemanticForm() != nullptr) {
       each = each->getSemanticForm();
     }
-    const clang::RecordDecl *record = RecordOf(each->getType());
-    if (!IsStruct(each->getType()) || record == nullptr) {
+    if (!IsStruct(each->getType())) {
       // An array: which element has what is not known.
       for (const Expr *e : each->inits()) {
         Escape(e, ValueOf(e, state), state);
@@ -1038,17 +1040,21 @@ void Walk::InitFields(const clang::InitListExpr &list, const EndValue &object,
       const Expr *e = value->IgnoreParens();
       if (const auto *inner = llvm::dyn_cast<clang::InitListExpr>(e)) {
         work.push_back(inner);
-        continue;
-      }
-      const clang::FieldDecl *field = FieldNamed(record, name);
-      if (field != nullptr && !llvm::isa<clang::ImplicitValueInitExpr>(e)) {
-        StoreField(e,
-                   {.kind = EndPlace::Kind::kField,
-                    .base = object,
-                    .field = field},
-                   ValueOf(e, state), state);
+      } else {
+        InitField(FieldNamed(RecordOf(each->getType()), name), e, object,
+                  state);
       }
     }
+  }
+}
+
+void Walk::InitField(const clang::FieldDecl *absl_nullable field,
+                     const Expr *absl_nonnull e, const EndValue &object,
+                     EndState &state) {
+  if (field != nullptr && !llvm::isa<clang::ImplicitValueInitExpr>(e)) {
+    StoreField(
+        e, {.kind = EndPlace::Kind::kField, .base = object, .field = field},
+        ValueOf(e, state), state);
   }
 }
 
@@ -2032,7 +2038,7 @@ void Walk::Free(const CallExpr &call, const EndValue &value, EndState &state) {
 }
 
 void Walk::Fill(const CallExpr &call, const EndValue &value, EndState &state) {
-  constexpr unsigned kArgs = 3;
+  constexpr unsigned kArgs = 3;  // what, with what, and how much
   if (call.getNumArgs() != kArgs) {
     Refuse(&call, "memsets with other arguments than memset has");
     return;

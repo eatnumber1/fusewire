@@ -25,6 +25,7 @@
 #include "clang/Basic/SourceLocation.h"
 #include "clang/Basic/SourceManager.h"
 #include "kernel/extract/kernel_functions.h"
+#include "kernel/extract/read_bodies.h"
 #include "llvm/Support/Casting.h"
 
 namespace dcfs {
