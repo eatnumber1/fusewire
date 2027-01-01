@@ -10,6 +10,7 @@
 
 #include <cerrno>
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <span>
@@ -21,8 +22,11 @@
 #include "absl/base/thread_annotations.h"
 #include "absl/container/btree_set.h"
 #include "absl/status/status.h"
+#include "absl/status/status_macros.h"
 #include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
+#include "absl/strings/numbers.h"
+#include "absl/strings/str_cat.h"
 #include "absl/synchronization/mutex.h"
 #include "bedrock/blocking_pool.h"
 #include "bedrock/fd.h"
@@ -30,6 +34,7 @@
 #include "bedrock/syscalls.h"
 #include "bedrock/syscalls_process.h"
 #include "bedrock/testonly/assert_ok_and_assign.h"
+#include "bedrock/whole_file.h"
 #include "fusewire/fuse_wire.h"
 #include "fusewire/init_answer.h"
 #include "fusewire/ring_slot.h"
@@ -44,6 +49,7 @@ namespace {
 
 using ::absl_testing::IsOk;
 using ::absl_testing::IsOkAndHolds;
+using ::testing::Contains;
 using ::testing::Le;
 using ::testing::UnorderedElementsAreArray;
 
@@ -112,6 +118,11 @@ TEST_F(RingServerTest, EachThreadServesOnItsCpuAndReportsItsFailure) {
                        bedrock::syscalls::open("/dev/null", O_RDWR));
   absl::btree_set<int> cpus;
   for (const RingThread &thread : plan_) cpus.insert(thread.cpu);
+  // chosen: one that has the queue's first slots, and more than one other.
+  constexpr size_t kThreads = 3;
+  plan_.front() = {.cpu = plan_.front().cpu,
+                   .queues = {static_cast<uint16_t>(plan_.front().cpu)},
+                   .threads = kThreads};
   absl::Mutex mutex;
   std::vector<int> failures;
   auto on_failure = [&](const absl::Status &status) {
@@ -129,7 +140,7 @@ TEST_F(RingServerTest, EachThreadServesOnItsCpuAndReportsItsFailure) {
   // Each thread also reads the messages, of which /dev/null has none, and that
   // has failed before.
   std::vector<int> expected(plan_.size(), EOPNOTSUPP);
-  expected.insert(expected.end(), plan_.size(), EIO);
+  expected.insert(expected.end(), plan_.size() + kThreads - 1, EIO);
   EXPECT_THAT(failures, UnorderedElementsAreArray(expected));
 }
 
@@ -339,6 +350,47 @@ TEST_F(RingServerTest, AThreadThatWasMovedGoesBackToItsCpu) {
   EXPECT_THAT(server.Wait(), IsOkAndHolds(plan_.front().cpu));
   ASSERT_THAT(bedrock::syscalls::dup2(file_, device), IsOk());
   threads.reset();
+}
+
+// Has the next look of each ring at what wakes it fail.
+absl::Status BreakRings() {
+  ASSIGN_OR_RETURN(bedrock::FileDescriptor not_readable,
+                   bedrock::syscalls::open("/dev/null", O_WRONLY));
+  ASSIGN_OR_RETURN(std::vector<std::string> names,
+                   bedrock::ListDirectory("/proc/self/fd"));
+  for (const std::string &name : names) {
+    absl::StatusOr<std::string> file =
+        bedrock::syscalls::readlink(absl::StrCat("/proc/self/fd/", name));
+    int number = -1;
+    if (file.ok() && *file == "anon_inode:[eventfd]" &&
+        absl::SimpleAtoi(name, &number)) {
+      // The ring still waits for the file that the number had.
+      ASSIGN_OR_RETURN(
+          bedrock::FileDescriptor eventfd,
+          bedrock::syscalls::dup(bedrock::BorrowedFd(number).get()));
+      RETURN_IF_ERROR(bedrock::syscalls::dup2(not_readable, number));
+      RETURN_IF_ERROR(bedrock::syscalls::eventfd_write(eventfd, 1));
+    }
+  }
+  return absl::OkStatus();
+}
+
+// No proof tried: crux-llvm runs no coroutine and no kernel.
+TEST_F(RingServerTest, AThreadWhoseRingFailsReportsItAndEnds) {
+  ASSERT_OK_AND_ASSIGN(bedrock::FileDescriptor device,
+                       bedrock::syscalls::open("/dev/null", O_RDWR));
+  absl::Mutex mutex;
+  std::vector<int> failures;
+  auto on_failure = [&](const absl::Status &status) {
+    absl::MutexLock lock(mutex);
+    failures.push_back(bedrock::StatusToErrno(status));
+  };
+  std::optional<RingServer> threads(std::in_place, device, kNoMount,
+                                    kPayloadSize, server_, *pool_, on_failure);
+  ASSERT_THAT(threads->Start(plan_), IsOk());
+  ASSERT_THAT(BreakRings(), IsOk());
+  threads.reset();
+  EXPECT_THAT(failures, Contains(EBADF).Times(plan_.size()));
 }
 
 TEST_F(RingServerTest, AStartThatTheKernelRefusesFails) {
