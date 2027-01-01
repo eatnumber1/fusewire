@@ -37,6 +37,7 @@
 #include "clang/Frontend/ASTUnit.h"
 #include "kernel/extract/analysis.h"
 #include "kernel/extract/answers.h"
+#include "kernel/extract/argument_fields.h"
 #include "kernel/extract/bundle.h"
 #include "kernel/extract/caller_locks.h"
 #include "kernel/extract/copies.h"
@@ -107,10 +108,10 @@ struct Flags {
   std::string kernel;
   std::string bundle;
   std::string excluded;
-  std::string read;     // user_memory_read.txt (read_functions.h)
-  std::string rules;    // reply_rules_read.txt, the same
-  std::string callers;  // sources in the kernel's tree, by commas
-  std::string bodies;   // the same, of what fs/fuse calls (end_once.h)
+  std::string read;      // user_memory_read.txt (read_functions.h)
+  std::string rules;     // reply_rules_read.txt, the same
+  std::string callers;   // sources in the kernel's tree, by commas
+  std::string bodies;    // the same, of what fs/fuse calls (end_once.h)
   std::string unproved;  // end_unproved.txt
   std::string out;
   std::string stats;
@@ -366,6 +367,7 @@ absl::StatusOr<std::vector<std::string>> Run(const Flags &flags) {
         dcfs::CompatRows(flags.kernel, contexts, kRoot, kCompatStage),
         dcfs::RingRows(flags.kernel, contexts, kRoot), std::move(whole.rows),
         dcfs::ReadRequestRows(flags.kernel, contexts, kRoot),
+        dcfs::ArgumentFieldRows(flags.kernel, contexts, kRoot),
         std::move(by_hand), std::move(headers), std::move(replies.rows),
         std::move(lookups), std::move(opens), std::move(enosys),
         std::move(init), std::move(locks), std::move(end_once)}) {
