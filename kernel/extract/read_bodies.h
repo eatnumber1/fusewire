@@ -9,12 +9,13 @@
 #ifndef KERNEL_EXTRACT_READ_BODIES_H_
 #define KERNEL_EXTRACT_READ_BODIES_H_
 
-#include <functional>
+#include <optional>
 #include <span>
 #include <string>
 
 #include "absl/base/nullability.h"
 #include "absl/container/flat_hash_map.h"
+#include "absl/functional/any_invocable.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/Decl.h"
 #include "kernel/extract/kernel_functions.h"
@@ -32,7 +33,7 @@ struct BodyUse {
 
 class ReadBodies {
  public:
-  using Row = std::function<const KernelFunction *absl_nullable(
+  using Row = absl::AnyInvocable<const KernelFunction *absl_nullable(
       const clang::FunctionDecl &)>;
 
   // `row` is what is written of a function that is not to be read. `more` are
@@ -42,7 +43,16 @@ class ReadBodies {
 
   BodyUse Of(const clang::FunctionDecl &f);
 
+  // What Of has found of `f`; null where it has not looked yet.
+  const BodyUse *absl_nullable Found(const clang::FunctionDecl &f) const;
+
  private:
+  const clang::FunctionDecl *absl_nonnull KeyOf(
+      const clang::FunctionDecl &f) const;
+  // Null where what it returns in `waits_for` is to be looked at first.
+  std::optional<BodyUse> Look(
+      const clang::FunctionDecl &f,
+      const clang::FunctionDecl *absl_nullable &waits_for);
   const clang::FunctionDecl *absl_nullable BodyOf(
       const clang::FunctionDecl &f) const;
 

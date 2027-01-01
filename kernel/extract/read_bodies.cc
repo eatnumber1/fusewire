@@ -2,12 +2,14 @@
 #include "kernel/extract/read_bodies.h"
 
 #include <cstddef>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
+#include "absl/algorithm/container.h"
 #include "absl/base/nullability.h"
 #include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
@@ -15,11 +17,14 @@
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/Attr.h"
 #include "clang/AST/Decl.h"
+#include "clang/AST/DeclBase.h"
 #include "clang/AST/DeclCXX.h"
 #include "clang/AST/Expr.h"
+#include "clang/AST/OperationKinds.h"
 #include "clang/AST/Stmt.h"
 #include "clang/AST/Type.h"
 #include "clang/Basic/Builtins.h"
+#include "kernel/extract/kernel_functions.h"
 #include "llvm/Support/Casting.h"
 
 namespace dcfs {
@@ -44,6 +49,26 @@ std::vector<const Stmt *absl_nonnull> PartsOf(const Stmt *absl_nonnull s) {
     }
   }
   return parts;
+}
+
+// Puts the parts of `s` on `work`, the first of them last.
+void AddParts(const Stmt *absl_nonnull s,
+              std::vector<const Stmt *absl_nonnull> &work) {
+  std::vector<const Stmt *absl_nonnull> parts = PartsOf(s);
+  work.insert(work.end(), parts.rbegin(), parts.rend());
+}
+
+// `s` and all that is in it, each before its parts.
+std::vector<const Stmt *absl_nonnull> AllIn(const Stmt *absl_nonnull s) {
+  std::vector<const Stmt *absl_nonnull> all;
+  std::vector<const Stmt *absl_nonnull> work = {s};
+  while (!work.empty()) {
+    const Stmt *each = work.back();
+    work.pop_back();
+    all.push_back(each);
+    AddParts(each, work);
+  }
+  return all;
 }
 
 // The local that `s` is the name of.
@@ -75,26 +100,22 @@ struct Container {
   const Expr *absl_nullable address = nullptr;
 };
 
-Container ContainerIn(const Expr *absl_nullable e) {
-  const auto *block =
-      e == nullptr ? nullptr
-                   : llvm::dyn_cast<clang::StmtExpr>(e->IgnoreParens());
-  if (block == nullptr) {
-    return {};
-  }
-  std::vector<const Stmt *absl_nonnull> parts = PartsOf(block->getSubStmt());
+// The `(TYPE *)(ADDRESS - offsetof(TYPE, FIELD))` that `last` is.
+struct Subtraction {
+  const clang::FieldDecl *absl_nonnull field;
+  const Expr *absl_nonnull address;
+};
+
+std::optional<Subtraction> SubtractionIn(const Stmt *absl_nonnull last) {
+  const auto *e = llvm::dyn_cast<Expr>(last);
   const auto *cast =
-      parts.empty() ? nullptr
-                    : llvm::dyn_cast<CastExpr>(
-                          llvm::isa<Expr>(parts.back())
-                              ? llvm::cast<Expr>(parts.back())->IgnoreParens()
-                              : parts.back());
-  const auto *less =
-      cast == nullptr ? nullptr
-                      : llvm::dyn_cast<BinaryOperator>(
-                            cast->getSubExpr()->IgnoreParens());
+      e == nullptr ? nullptr : llvm::dyn_cast<CastExpr>(e->IgnoreParens());
+  const auto *less = cast == nullptr
+                         ? nullptr
+                         : llvm::dyn_cast<BinaryOperator>(
+                               cast->getSubExpr()->IgnoreParens());
   if (less == nullptr || less->getOpcode() != clang::BO_Sub) {
-    return {};
+    return std::nullopt;
   }
   const auto *offset = llvm::dyn_cast<clang::OffsetOfExpr>(
       less->getRHS()->IgnoreParenImpCasts());
@@ -103,43 +124,72 @@ Container ContainerIn(const Expr *absl_nullable e) {
       !cast->getType()->isPointerType() ||
       !Same(offset->getTypeSourceInfo()->getType(),
             cast->getType()->getPointeeType())) {
+    return std::nullopt;
+  }
+  return Subtraction{.field = offset->getComponent(0).getField(),
+                     .address = less->getLHS()};
+}
+
+// What `part` declares `from`, if it is not null, to be; nothing where it does
+// something else too.
+std::optional<const Expr *absl_nullable> DeclaredAs(
+    const Stmt *absl_nonnull part, const VarDecl *absl_nullable from) {
+  const auto *declared = llvm::dyn_cast<clang::DeclStmt>(part);
+  if (declared == nullptr) {
+    return std::nullopt;
+  }
+  const Expr *init = nullptr;
+  for (const clang::Decl *d : declared->decls()) {
+    const auto *variable = llvm::dyn_cast<VarDecl>(d);
+    if (variable != nullptr && variable == from &&
+        variable->getInit() != nullptr) {
+      init = variable->getInit();
+    } else if (!llvm::isa<clang::StaticAssertDecl>(d)) {
+      return std::nullopt;
+    }
+  }
+  return init;
+}
+
+Container ContainerIn(const Expr *absl_nullable e) {
+  const auto *block =
+      e == nullptr ? nullptr
+                   : llvm::dyn_cast<clang::StmtExpr>(e->IgnoreParens());
+  if (block == nullptr) {
     return {};
   }
-  Container found{.field = offset->getComponent(0).getField()};
-  const VarDecl *from = LocalNamedBy(less->getLHS()->IgnoreParenImpCasts());
+  std::vector<const Stmt *absl_nonnull> parts = PartsOf(block->getSubStmt());
+  std::optional<Subtraction> less =
+      parts.empty() ? std::nullopt : SubtractionIn(parts.back());
+  if (!less.has_value()) {
+    return {};
+  }
+  // Since 7.3 container_of has no local of its own.
+  const Expr *address = less->address;
+  const VarDecl *from = LocalNamedBy(address->IgnoreParenImpCasts());
   parts.pop_back();
   for (const Stmt *part : parts) {
-    const auto *declared = llvm::dyn_cast<clang::DeclStmt>(part);
-    if (declared == nullptr) {
+    std::optional<const Expr *absl_nullable> init = DeclaredAs(part, from);
+    if (!init.has_value()) {
       return {};
     }
-    for (const clang::Decl *d : declared->decls()) {
-      const auto *variable = llvm::dyn_cast<VarDecl>(d);
-      if (variable != nullptr && variable == from &&
-          variable->getInit() != nullptr) {
-        found.address = variable->getInit()->IgnoreParenCasts();
-      } else if (!llvm::isa<clang::StaticAssertDecl>(d)) {
-        return {};
-      }
+    if (const Expr *is = *init; is != nullptr) {
+      address = is;
     }
   }
-  if (found.address == nullptr) {
-    // Since 7.3 container_of has no local of its own.
-    found.address = less->getLHS()->IgnoreParenCasts();
-  }
-  // IgnoreParenCasts took a load away too, which changes no type.
-  if (!found.address->getType()->isPointerType() ||
-      !Same(found.address->getType()->getPointeeType(),
-            found.field->getType())) {
+  // This takes a load away too, which changes no type.
+  address = address->IgnoreParenCasts();
+  if (!address->getType()->isPointerType() ||
+      !Same(address->getType()->getPointeeType(), less->field->getType())) {
     return {};
   }
-  return found;
+  return {.field = less->field, .address = address};
 }
 
 // One body.
 class Reader {
  public:
-  Reader(ReadBodies &bodies, const FunctionDecl &f)
+  Reader(const ReadBodies &bodies, const FunctionDecl &f)
       : bodies_(bodies), f_(f) {}
 
   BodyUse Read() {
@@ -152,15 +202,27 @@ class Reader {
     }
     // A local has a given address from anywhere in the body on, so a loop is
     // no matter.
+    const Stmt *body = f_.getBody();
+    if (body == nullptr) {
+      Refuse("has no body");
+      return use_;
+    }
+    std::vector<const Stmt *absl_nonnull> all = AllIn(body);
     size_t before = 0;
     while (before != given_.size() + outer_.size()) {
       before = given_.size() + outer_.size();
-      FindGiven(f_.getBody());
+      for (const Stmt *s : all) {
+        FindGiven(*s);
+      }
     }
-    Check(f_.getBody());
+    Check(body);
     use_.is_known = use_.why_not.empty();
     return use_;
   }
+
+  // The first function that it calls of which nothing is found yet, so that
+  // what Read returned says nothing.
+  const FunctionDecl *absl_nullable waits_for() const { return waits_for_; }
 
  private:
   void Refuse(std::string_view why) {
@@ -172,15 +234,11 @@ class Reader {
   // Whether `s` names a local that has an address that was given, or one that
   // was loaded through it.
   bool Names(const Stmt *absl_nonnull s) const {
-    if (const VarDecl *variable = LocalNamedBy(s)) {
-      return given_.contains(variable) || outer_.contains(variable);
-    }
-    for (const Stmt *child : PartsOf(s)) {
-      if (Names(child)) {
-        return true;
-      }
-    }
-    return false;
+    return absl::c_any_of(AllIn(s), [&](const Stmt *absl_nonnull part) {
+      const VarDecl *variable = LocalNamedBy(part);
+      return variable != nullptr &&
+             (given_.contains(variable) || outer_.contains(variable));
+    });
   }
 
   // Whether `e` may come to such an address.
@@ -213,28 +271,29 @@ class Reader {
             (is_read && member->getType()->isIntegralOrEnumerationType()));
   }
 
-  // Whether `s` uses such a local, and only so; no part of it is to be checked.
-  bool CheckOuter(const Stmt &s) {
+  // The address that `s` makes such a local the container of; null for none.
+  const Expr *absl_nullable MadeOuterFrom(const Stmt &s) const {
+    const VarDecl *local = nullptr;
+    const Expr *made = nullptr;
     if (const auto *declared = llvm::dyn_cast<clang::DeclStmt>(&s);
         declared != nullptr && declared->isSingleDecl()) {
-      const auto *local = llvm::dyn_cast<VarDecl>(declared->getSingleDecl());
-      if (local != nullptr && outer_.contains(local)) {
-        Container c = ContainerIn(local->getInit());
-        if (const Expr *address = c.address; address != nullptr) {
-          Check(address);
-          return true;
-        }
-      }
+      local = llvm::dyn_cast<VarDecl>(declared->getSingleDecl());
+      made = local == nullptr ? nullptr : local->getInit();
+    } else if (const auto *assign = llvm::dyn_cast<BinaryOperator>(&s);
+               assign != nullptr && assign->getOpcode() == clang::BO_Assign) {
+      local = LocalNamedBy(assign->getLHS());
+      made = assign->getRHS();
     }
-    if (const auto *assign = llvm::dyn_cast<BinaryOperator>(&s);
-        assign != nullptr && assign->getOpcode() == clang::BO_Assign) {
-      const VarDecl *local = LocalNamedBy(assign->getLHS());
-      Container c = ContainerIn(assign->getRHS());
-      if (const Expr *address = c.address;
-          local != nullptr && outer_.contains(local) && address != nullptr) {
-        Check(address);
-        return true;
-      }
+    return local != nullptr && outer_.contains(local)
+               ? ContainerIn(made).address
+               : nullptr;
+  }
+
+  // Whether `s` uses such a local, and only so; no part of it is to be checked.
+  bool CheckOuter(const Stmt &s) {
+    if (const Expr *address = MadeOuterFrom(s); address != nullptr) {
+      to_check_.push_back(address);
+      return true;
     }
     if (const auto *cast = llvm::dyn_cast<CastExpr>(&s);
         cast != nullptr && cast->getCastKind() == clang::CK_LValueToRValue &&
@@ -254,74 +313,84 @@ class Reader {
 
   // Each local that `s` names may have such an address.
   void GiveLocals(const Stmt *absl_nonnull s) {
-    if (const VarDecl *variable = LocalNamedBy(s);
-        variable != nullptr && (IsPointer(variable->getType()) ||
-                                variable->getType()->isRecordType())) {
-      given_.insert(variable);
-    }
-    for (const Stmt *child : PartsOf(s)) {
-      GiveLocals(child);
+    for (const Stmt *part : AllIn(s)) {
+      if (const VarDecl *variable = LocalNamedBy(part);
+          variable != nullptr && (IsPointer(variable->getType()) ||
+                                  variable->getType()->isRecordType())) {
+        given_.insert(variable);
+      }
     }
   }
 
-  void FindGiven(const Stmt *absl_nonnull s) {
-    if (const auto *declared = llvm::dyn_cast<clang::DeclStmt>(s)) {
+  // `value` is stored in `local`, or for null in what `in` names.
+  void Give(const Expr &value, const VarDecl *absl_nullable local,
+            const Stmt *absl_nullable in) {
+    if (!IsGiven(value)) {
+      return;
+    }
+    Container c = ContainerIn(&value);
+    if (const clang::FieldDecl *field = c.field;
+        field != nullptr && local != nullptr) {
+      MakeOuter(*local, *field);
+    } else if (const Stmt *named = in; named != nullptr) {
+      GiveLocals(named);
+    } else {
+      given_.insert(local);
+    }
+  }
+
+  // The locals that `s`, without its parts, may put such an address in.
+  void FindGiven(const Stmt &s) {
+    if (const auto *declared = llvm::dyn_cast<clang::DeclStmt>(&s)) {
       for (const clang::Decl *d : declared->decls()) {
         const auto *variable = llvm::dyn_cast<VarDecl>(d);
-        if (variable == nullptr || variable->getInit() == nullptr ||
-            !IsGiven(*variable->getInit())) {
-          continue;
-        }
-        if (Container c = ContainerIn(variable->getInit());
-            c.field != nullptr) {
-          MakeOuter(*variable, *c.field);
-        } else {
-          given_.insert(variable);
+        if (variable != nullptr && variable->getInit() != nullptr) {
+          Give(*variable->getInit(), variable, nullptr);
         }
       }
-    }
-    if (const auto *assign = llvm::dyn_cast<BinaryOperator>(s);
-        assign != nullptr && assign->isAssignmentOp() &&
-        IsGiven(*assign->getRHS())) {
-      const VarDecl *local = LocalNamedBy(assign->getLHS());
-      if (Container c = ContainerIn(assign->getRHS());
-          c.field != nullptr && local != nullptr) {
-        MakeOuter(*local, *c.field);
-      } else {
-        GiveLocals(assign->getLHS());
-      }
-    }
-    // Who has the address of a local may put anything in it.
-    if (const auto *u = llvm::dyn_cast<UnaryOperator>(s);
-        u != nullptr && u->getOpcode() == clang::UO_AddrOf &&
-        (IsPointer(u->getSubExpr()->getType()) ||
-         u->getSubExpr()->getType()->isRecordType())) {
+    } else if (const auto *assign = llvm::dyn_cast<BinaryOperator>(&s);
+               assign != nullptr && assign->isAssignmentOp()) {
+      Give(*assign->getRHS(), LocalNamedBy(assign->getLHS()),
+           assign->getLHS());
+    } else if (const auto *u = llvm::dyn_cast<UnaryOperator>(&s);
+               u != nullptr && u->getOpcode() == clang::UO_AddrOf &&
+               (IsPointer(u->getSubExpr()->getType()) ||
+                u->getSubExpr()->getType()->isRecordType())) {
+      // Who has the address of a local may put anything in it.
       GiveLocals(u->getSubExpr());
-    }
-    for (const Stmt *child : PartsOf(s)) {
-      FindGiven(child);
     }
   }
 
   void Check(const Stmt *absl_nonnull s) {
+    to_check_ = {s};
+    while (!to_check_.empty()) {
+      const Stmt *each = to_check_.back();
+      to_check_.pop_back();
+      if (CheckOne(each)) {
+        AddParts(each, to_check_);
+      }
+    }
+  }
+
+  // Whether the parts of `s` are to be checked too.
+  bool CheckOne(const Stmt *absl_nonnull s) {
     if (llvm::isa<clang::UnaryExprOrTypeTraitExpr>(s)) {
-      return;  // sizeof runs nothing
+      return false;  // sizeof runs nothing
     }
     if (CheckOuter(*s)) {
-      return;
+      return false;
     }
     if (const auto *branch = llvm::dyn_cast<clang::IfStmt>(s);
         branch != nullptr && IsNever(*branch)) {
-      return;
+      return false;
     }
     if (const auto *e = llvm::dyn_cast<Expr>(s)) {
       CheckExpr(*e);
     } else if (const auto *declared = llvm::dyn_cast<clang::DeclStmt>(s)) {
       CheckDeclared(*declared);
     } else if (const auto *ret = llvm::dyn_cast<clang::ReturnStmt>(s)) {
-      if (ret->getRetValue() != nullptr && IsGiven(*ret->getRetValue())) {
-        use_.returns = true;
-      }
+      use_.returns |=
+          ret->getRetValue() != nullptr && IsGiven(*ret->getRetValue());
     } else if (llvm::isa<clang::AsmStmt>(s)) {
       if (Names(s)) {
         Refuse("gives an address to assembly");
@@ -334,9 +403,7 @@ class Reader {
                           clang::AttributedStmt>(s)) {
       Refuse(absl::StrCat("has a ", s->getStmtClassName()));
     }
-    for (const Stmt *child : PartsOf(s)) {
-      Check(child);
-    }
+    return true;
   }
 
   // Whether `branch` has nothing that is run, as what a config leaves out.
@@ -348,12 +415,9 @@ class Reader {
   }
 
   static bool HasLabel(const Stmt *absl_nonnull s) {
-    for (const Stmt *part : PartsOf(s)) {
-      if (HasLabel(part)) {
-        return true;
-      }
-    }
-    return llvm::isa<clang::LabelStmt, clang::SwitchCase>(s);
+    return absl::c_any_of(AllIn(s), [](const Stmt *absl_nonnull part) {
+      return llvm::isa<clang::LabelStmt, clang::SwitchCase>(part);
+    });
   }
 
   void CheckDeclared(const clang::DeclStmt &declared) {
@@ -470,19 +534,23 @@ class Reader {
     if (callee->getBuiltinID() == clang::Builtin::BI__builtin_constant_p) {
       return;  // runs nothing
     }
-    const BodyUse use = bodies_.Of(*callee);
-    if (!use.is_known) {
-      Refuse(absl::StrCat("> ", use.why_not));
-    } else if (use.does == Handling::kKeeps) {
+    const BodyUse *use = bodies_.Found(*callee);
+    if (use == nullptr) {
+      waits_for_ = waits_for_ == nullptr ? callee : waits_for_;
+    } else if (!use->is_known) {
+      Refuse(absl::StrCat("> ", use->why_not));
+    } else if (use->does == Handling::kKeeps) {
       use_.does = Handling::kKeeps;
     }
   }
 
-  ReadBodies &bodies_;
+  const ReadBodies &bodies_;
   const FunctionDecl &f_;
   absl::flat_hash_set<const VarDecl *> given_ = {};
   absl::flat_hash_map<const VarDecl *, const clang::FieldDecl *> outer_ = {};
   BodyUse use_ = {};
+  const FunctionDecl *absl_nullable waits_for_ = nullptr;
+  std::vector<const Stmt *absl_nonnull> to_check_ = {};
 };
 
 }  // namespace
@@ -510,30 +578,63 @@ const FunctionDecl *absl_nullable ReadBodies::BodyOf(
   return it == more_.end() ? nullptr : it->second;
 }
 
-BodyUse ReadBodies::Of(const FunctionDecl &f) {
+const FunctionDecl *absl_nonnull ReadBodies::KeyOf(
+    const FunctionDecl &f) const {
   const FunctionDecl *body = BodyOf(f);
-  const FunctionDecl *key = body == nullptr ? f.getCanonicalDecl() : body;
+  return body == nullptr ? f.getCanonicalDecl() : body;
+}
+
+const BodyUse *absl_nullable ReadBodies::Found(const FunctionDecl &f) const {
+  auto it = uses_.find(KeyOf(f));
+  return it == uses_.end() ? nullptr : &it->second;
+}
+
+std::optional<BodyUse> ReadBodies::Look(
+    const FunctionDecl &f, const FunctionDecl *absl_nullable &waits_for) {
+  const FunctionDecl *body = BodyOf(f);
   std::string name(std::string_view(f.getName()));
-  // One that comes back to itself is refused.
-  auto [it, is_new] = uses_.try_emplace(
-      key, BodyUse{.why_not = absl::StrCat(name, " calls itself")});
-  if (!is_new) {
-    return it->second;
-  }
-  BodyUse use;
   if (const KernelFunction *row = row_(f)) {
-    use.is_known =
+    bool is_known =
         row->does == Handling::kReads || row->does == Handling::kKeeps;
-    use.does = row->does;
-    use.why_not = use.is_known ? "" : absl::StrCat(name, " ", row->clause);
-  } else if (body == nullptr || body->getBody() == nullptr) {
-    use.why_not = absl::StrCat(name, " has no body here");
-  } else if (body->hasAttr<clang::WeakAttr>() || body->isVariadic()) {
-    use.why_not = absl::StrCat(name, " is weak or takes any arguments");
-  } else {
-    use = Reader(*this, *body).Read();
+    return BodyUse{
+        .is_known = is_known,
+        .does = row->does,
+        .why_not = is_known ? "" : absl::StrCat(name, " ", row->clause)};
   }
-  return uses_[key] = use;
+  if (body == nullptr || body->getBody() == nullptr) {
+    return BodyUse{.why_not = absl::StrCat(name, " has no body here")};
+  }
+  if (body->hasAttr<clang::WeakAttr>() || body->isVariadic()) {
+    return BodyUse{.why_not =
+                       absl::StrCat(name, " is weak or takes any arguments")};
+  }
+  Reader reader(*this, *body);
+  BodyUse use = reader.Read();
+  waits_for = reader.waits_for();
+  return waits_for == nullptr ? std::optional(std::move(use)) : std::nullopt;
+}
+
+BodyUse ReadBodies::Of(const FunctionDecl &f) {
+  std::vector<const FunctionDecl *absl_nonnull> work;
+  if (Found(f) == nullptr) {
+    work.push_back(&f);
+  }
+  while (!work.empty()) {
+    const FunctionDecl *each = work.back();
+    const FunctionDecl *key = KeyOf(*each);
+    // One that comes back to itself finds this, and is refused.
+    uses_.try_emplace(
+        key, BodyUse{.why_not = absl::StrCat(std::string_view(each->getName()),
+                                             " calls itself")});
+    const FunctionDecl *waits_for = nullptr;
+    if (std::optional<BodyUse> use = Look(*each, waits_for)) {
+      uses_[key] = *std::move(use);
+      work.pop_back();
+    } else if (waits_for != nullptr) {
+      work.push_back(waits_for);
+    }
+  }
+  return uses_.at(KeyOf(f));
 }
 
 }  // namespace dcfs

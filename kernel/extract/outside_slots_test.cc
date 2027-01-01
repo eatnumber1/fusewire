@@ -88,7 +88,7 @@ TEST_P(OutsideSlotsTest, WhatIsGivenIsOnlyGivenBack) {
        .does = Handling::kWritesOver,
        .clause = "writes over it"},
   });
-  const std::array<RootTypeSpec, 1> roots = {{{.name = "ctx"}}};
+  std::array<RootTypeSpec, 1> roots = {{{.name = "ctx"}}};
   std::unique_ptr<clang::ASTUnit> fuse =
       Parse(GetParam().fuse, "/src/fs/fuse/a.c");
   std::unique_ptr<clang::ASTUnit> iomap =
