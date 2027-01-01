@@ -2694,6 +2694,28 @@ TEST(EndOnceTest, RefusesUnfollowedUsesOfEndAndFlags) {
                   "void fuse_retrieve(struct fuse_chan *fch) {",
             .where = "fs/fuse/file.c:bad_direct_io",
             .reason = "frees object after async send"},
+           // Of the stack, as what is freed.
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void bad_stack_async(struct fuse_chan *fch) {\n"
+                  "  struct fuse_args a = {};\n"
+                  "  a.end = fuse_read_end;\n"
+                  "  fuse_simple_background(fch, &a, 0);\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:bad_stack_async",
+            .reason = "loses arguments of its stack after async send"},
+           {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
+            .is = "void bad_stack_loop(struct fuse_chan *fch) {\n"
+                  "  while (ask()) {\n"
+                  "    struct fuse_args a = {};\n"
+                  "    a.end = fuse_read_end;\n"
+                  "    if (!fuse_simple_background(fch, &a, 0)) continue;\n"
+                  "    return;\n"
+                  "  }\n"
+                  "}\n"
+                  "void fuse_retrieve(struct fuse_chan *fch) {",
+            .where = "fs/fuse/file.c:bad_stack_loop",
+            .reason = "loses arguments of its stack after async send"},
            {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
             .is = "void bad_resend_maybe_async(struct fuse_chan *fch) {\n"
                   "  struct fuse_io_args *ia = fuse_io_alloc();\n"
