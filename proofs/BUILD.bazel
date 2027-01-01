@@ -59,6 +59,7 @@ cc_test(
     deps = [
         ":expectations",
         ":row_shapes_lib",
+        ":zero_fields_lib",
         "//fusewire:decoder_reference_lib",
         "//fusewire:fuse_wire",
         "//fusewire:linux_uapi_fuse",
@@ -475,6 +476,40 @@ cc_test(
     ],
 )
 
+# Which fields of the requests' structs each kernel leaves 0.
+cc_library(
+    name = "zero_fields_text",
+    srcs = ["zero_fields_text.cc"],
+    hdrs = ["zero_fields_text.h"],
+    deps = [
+        "//kernel/extract:releases_lib",
+        "@absl//absl/container:btree",
+        "@absl//absl/status",
+        "@absl//absl/status:status_macros",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:status",
+    ],
+)
+
+cc_test(
+    name = "zero_fields_text_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["zero_fields_text_test.cc"],
+    deps = [
+        ":zero_fields_text",
+        "//kernel/extract:releases_lib",
+        "@absl//absl/status",
+        "@absl//absl/status:status_macros",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
 cc_binary(
     name = "table_header_gen",
     testonly = True,
@@ -493,6 +528,7 @@ cc_binary(
         ":reply_rules_text",
         ":request_len_text",
         ":row_shapes_text",
+        ":zero_fields_text",
         "//fusewire:fuse_wire",
         "//fusewire:served_lib",
         "//kernel/extract:releases_lib",
@@ -560,6 +596,16 @@ kernel_fact(
            "R3 (a ring says payload_sz with the pages that it does not copy)",
     visibility = ["//fusewire/proof:__pkg__"],
     deps = [],
+)
+
+# For the decoder, which leaves these fields out of what it gives.
+kernel_fact(
+    name = "zero_fields",
+    kind = "zeros",
+    owed = "G9 (the field does not change while the server reads it), " +
+           "G12 (one configuration of x86-64), " +
+           "G25 (the memory of kzalloc is new and all 0)",
+    deps = ["//fusewire:linux_uapi_fuse"],
 )
 
 # For the models of //formal:MCring_server.tla.
@@ -1400,6 +1446,25 @@ wrong_fact_canary(
     source = "proof_only/harness_ops.cc",
     what = "verdict",
     deps = ["//fusewire:decoder_reference_lib"],
+)
+
+# One release gives a meaning to what was padding, and the decoder would not say
+# so.
+wrong_fact_canary(
+    name = "plant_a_release_that_uses_a_padding",
+    defines = ["OPCODE=FUSE_GETATTR"],
+    fact = "zero_fields",
+    kind = "zeros",
+    plant = {
+        "6.18- field fuse_getattr_in.dummy is 0\n": (
+            "6.18-7.1.13,7.2.1- field fuse_getattr_in.dummy is 0\n" +
+            "7.2 field fuse_getattr_in.dummy is 0 or stored | " +
+            "by=fs/fuse/dir.c:fuse_do_getattr\n"
+        ),
+    },
+    source = "proof_only/harness_ops.cc",
+    what = "left-out",
+    deps = ["//fusewire:linux_uapi_fuse"],
 )
 
 # Which of the two structs of a WRITE comes is by the guard of its rows. Here

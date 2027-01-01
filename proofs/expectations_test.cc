@@ -35,6 +35,7 @@
 #include "fusewire/served.h"
 #include "gtest/gtest.h"
 #include "proofs/row_shapes.h"
+#include "proofs/zero_fields.h"
 
 namespace dcfs {
 namespace {
@@ -164,6 +165,10 @@ class Expectation {
   explicit Expectation(std::string_view label) : label_(label) {}
   void operator()(bool condition, std::string_view field) const {
     EXPECT_TRUE(condition) << label_ << ": " << field;
+  }
+  template <auto... fields>
+  void EachIsZero(LeftOutAsZero<fields...>) const {
+    EXPECT_TRUE((kIsZeroInEveryKernel<fields> && ...)) << label_;
   }
   template <typename Body>
   void ForEach(size_t count, Body body) const {
