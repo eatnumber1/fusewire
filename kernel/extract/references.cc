@@ -29,6 +29,7 @@
 #include "kernel/extract/counted_code.h"
 #include "kernel/extract/kernel_functions.h"
 #include "kernel/extract/kinds.h"
+#include "kernel/extract/opened_files.h"
 #include "kernel/extract/outside_slots.h"
 #include "kernel/extract/path_body.h"
 #include "kernel/extract/path_runner.h"
@@ -920,6 +921,7 @@ References FollowReferences(const clang::FieldDecl *absl_nonnull count,
       Follower(prog, CountedCode(count, units, callers, root), max_steps)
           .Follow();
   absl::btree_set<std::string> all(out.refused.begin(), out.refused.end());
+  all.merge(ReadOpenedFiles(prog, callers).refused);
   bool no_sent_shape =
       out.refused.size() == 1 &&
       (out.refused[0] == "it has no pointer to what is sent" ||
