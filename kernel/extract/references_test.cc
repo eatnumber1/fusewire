@@ -420,6 +420,157 @@ TEST(ReferencesTest, WhichFilesTheVfsReleasesIsRead) {
               Contains(HasSubstr("finish_open: it may return 0")));
 }
 
+// No proof: what the analysis makes of C has no model to prove against. None
+// tried.
+TEST(ReferencesTest, EachReferenceComesToItsEnd) {
+  constexpr std::string_view kLeft = "may end with a reference that nobody has";
+  constexpr std::string_view kFreed =
+      "it frees fuse_io_args.ff, which may hold a reference";
+  ExpectRefused(Changes{
+      // The object that a failed open made, and one whose file is released.
+      {"  if (err) { fuse_file_free(ff); return ERR_PTR(err); }\n",
+       "  if (err) return ERR_PTR(err);\n", kLeft},
+      {"  if (err) fuse_file_release(ff);\n  return err;\n", "  return err;\n",
+       kLeft},
+      {"  struct fuse_file *ff = file->private_data;\n  "
+       "fuse_file_release(ff);\n",
+       "  if (ask()) fuse_file_release(file->private_data);\n", kLeft},
+      // What a write-back took for itself.
+      {"  if (data->ff) fuse_file_put(data->ff);\n", "", kLeft},
+      // The memory that holds one, where that is dropped at all.
+      {"  if (ia->ff) fuse_file_put(ia->ff);\n", "", kLeft},
+      {"  if (ia->ff) fuse_file_put(ia->ff);\n",
+       "  if (err && ia->ff) fuse_file_put(ia->ff);\n", kFreed},
+  });
+  ExpectRefused(Additions{
+      {"void more(struct fuse_file *ff) { fuse_file_get(ff); }", kLeft},
+      {"void more(struct fuse_file *ff) {"
+       "  struct fuse_io_args *ia = kzalloc_noprof(sizeof(*ia), 0);"
+       "  if (ia) ia->ff = fuse_file_get(ff);"
+       "}",
+       kLeft},
+      {"struct fuse_file *more(struct fuse_file *ff) {"
+       "  struct fuse_io_args *ia = kzalloc_noprof(sizeof(*ia), 0);"
+       "  if (ia) ia->ff = fuse_file_get(ff);"
+       "  return ff;"
+       "}",
+       kLeft},
+      // Memory that is in other memory of its own is with nobody yet.
+      {"struct box { struct fuse_args *args; };"
+       "void more(struct fuse_file *ff) {"
+       "  struct box *box = kzalloc_noprof(sizeof(*box), 0);"
+       "  if (!box) return;"
+       "  struct fuse_io_args *ia = kzalloc_noprof(sizeof(*ia), 0);"
+       "  if (!ia) return;"
+       "  ia->ff = fuse_file_get(ff);"
+       "  box->args = &ia->args;"
+       "  schedule();"
+       "}",
+       kLeft},
+      // Another function may have stored one.
+      {"static void note(struct fuse_io_args *ia) {"
+       "  if (ia->ff) refcount_read(&ia->ff->count);"
+       "}"
+       "void more(void) {"
+       "  struct fuse_io_args *ia = kzalloc_noprof(sizeof(*ia), 0);"
+       "  if (ia) note(ia);"
+       "  kfree(ia);"
+       "}",
+       kFreed},
+      {"void more(struct fuse_file *ff) {"
+       "  struct fuse_io_args *ia = kzalloc_noprof(sizeof(*ia), 0);"
+       "  if (!ia) return;"
+       "  ia->ff = fuse_file_get(ff);"
+       "  schedule();"
+       "}",
+       kLeft},
+  });
+  ExpectShown(
+      "void more(struct fuse_file *ff) {"
+      "  fuse_file_get(ff);"
+      "  struct fuse_io_args *ia = kzalloc_noprof(sizeof(*ia), 0);"
+      "  if (ia) schedule();"
+      "  kfree(ia);"
+      "  fuse_file_put(ff);"
+      "}");
+  ExpectShown(
+      "void more(struct fuse_io_args *ia, struct fuse_file *ff) {"
+      "  ia->ff = fuse_file_get(ff);"
+      "  schedule();"
+      "}");
+  ExpectShown(
+      "void more(struct fuse_file *ff, unsigned long at) {"
+      "  fuse_file_get(ff);"
+      "  kfree((void *)at);"
+      "  fuse_file_put(ff);"
+      "}");
+}
+
+// From Linux 7.4 on fs/fuse asks whether the VFS has the file before it drops
+// the reference of one that finish_open failed for.
+TEST(ReferencesTest, AFileThatIsOpenedIsReleasedByTheVfs) {
+  constexpr std::string_view kDrops = "  if (err) fuse_file_release(ff);\nout:";
+  constexpr std::string_view kUnopened =
+      "  if (err && !(file->f_mode & 524288)) fuse_file_release(ff);\nout:";
+  constexpr std::string_view kTable = R"(
+struct inode_operations {
+  int (*atomic_open)(struct file *);
+  int (*tmpfile)(struct inode *, struct file *);
+  int (*permission)(struct inode *);
+};
+static int fuse_permission(struct inode *dir) { return ask(); }
+static int fuse_tmpfile(struct inode *dir, struct file *file) {
+  return fuse_create_open(file);
+}
+static const struct inode_operations fuse_dir_inode_operations = {
+  .atomic_open = fuse_create_open,
+  .tmpfile = fuse_tmpfile,
+  .permission = fuse_permission,
+};
+)";
+  constexpr std::string_view kLeft = "may end with a reference that nobody has";
+  std::string by_mode =
+      absl::StrCat(With(With(kFile, kDrops, kUnopened), "int fuse_create_open(",
+                        "static int fuse_create_open("),
+                   kTable);
+  EXPECT_THAT(Follow(by_mode).refused, IsEmpty());
+  // Nor does one have to ask whether it failed.
+  EXPECT_THAT(Follow(With(by_mode, "err && !(file", "!(file")).refused,
+              IsEmpty());
+  // A file of nobody's is not followed, but it is refused.
+  EXPECT_THAT(Follow(absl::StrCat(by_mode,
+                                  "extern struct file spare;"
+                                  "int more(struct fuse_file *ff) {"
+                                  "  fuse_file_get(ff);"
+                                  "  int err = finish_open(&spare);"
+                                  "  if (spare.f_mode & 524288) err = 0;"
+                                  "  fuse_file_put(ff);"
+                                  "  return err;"
+                                  "}"))
+                  .refused,
+              ElementsAre(HasSubstr("disallowed address-of on tracked object"),
+                          HasSubstr("global variable of tracked type")));
+  // It fails before the file is opened.
+  std::string before = With(by_mode, "  err = finish_open(file);",
+                            "  err = ask() ? -22 : finish_open(file);");
+  EXPECT_THAT(Follow(before).refused, IsEmpty());
+  // One of who calls it may have another file than a new one.
+  EXPECT_THAT(Follow(absl::StrCat(before,
+                                  "int more(struct file *file) {"
+                                  "  return fuse_create_open(file);"
+                                  "}"))
+                  .refused,
+              Contains(HasSubstr(absl::StrCat("more: it ", kLeft))));
+  // The other way round, and by another bit.
+  for (std::string_view asks :
+       {"(file->f_mode & 524288)", "!(file->f_mode & 262144)",
+        "!(file->flags & 524288)"}) {
+    EXPECT_THAT(Follow(With(by_mode, "!(file->f_mode & 524288)", asks)).refused,
+                Contains(HasSubstr(kLeft)))
+        << asks;
+  }
+}
+
 TEST(ReferencesTest, OneThatIsTakenMayBeDropped) {
   ExpectShown(
       "void more(struct fuse_file *ff) {"

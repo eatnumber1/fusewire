@@ -2,6 +2,7 @@
 #include "kernel/extract/counted_code.h"
 
 #include <array>
+#include <cstdint>
 #include <iterator>
 #include <span>
 #include <string>
@@ -307,6 +308,34 @@ void CountedCode::SetHolders(absl::btree_set<std::string> holders) {
       }
     }
   }
+}
+
+std::vector<std::pair<std::string, int64_t>> CountedCode::HoldersIn(
+    clang::QualType pointer) const {
+  std::vector<std::pair<std::string, int64_t>> found;
+  std::vector<std::pair<const clang::RecordDecl *, int64_t>> work;
+  auto add = [&](clang::QualType type, int64_t at) {
+    const clang::RecordDecl *record = type->getAsRecordDecl();
+    record = record == nullptr ? nullptr : record->getDefinition();
+    if (record != nullptr) {
+      work.emplace_back(record, at);
+    }
+  };
+  if (pointer->isPointerType()) {
+    add(pointer->getPointeeType(), 0);
+  }
+  while (!work.empty()) {
+    auto [record, start] = work.back();
+    work.pop_back();
+    for (const clang::FieldDecl *absl_nonnull field : record->fields()) {
+      int64_t at = start + OffsetOf(field);
+      if (std::string name = NameOfField(field); IsHolder(name)) {
+        found.emplace_back(std::move(name), at);
+      }
+      add(field->getType(), at);
+    }
+  }
+  return found;
 }
 
 bool CountedCode::IsObject(clang::QualType pointer) const {

@@ -1,17 +1,27 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //
-// Whether an object that is sent when a count of references ends was always
-// filled by then: RELEASE's, which fuse_file_put sends. No store says so. It is
-// so when
+// Whether a count of references always comes to its end, and the object that is
+// sent then was filled: RELEASE's, which fuse_file_put sends. No store says so.
+// It was when
 //   each reference that is dropped before the object is filled was taken for
 //   that drop, by who drops it or for the memory that holds it; and
 //   the one the object was made with is dropped only once it is filled, and
 //   nobody changes the object who does not have that one.
 // Then the count cannot end while the first is held, and the object is filled
-// when it is dropped. Each path through each function that has to do with the
-// count is run on abstract values, with the functions it calls where what they
-// do with a reference is not a matter of their own, those outside fs/fuse that
-// call it back included.
+// when it is dropped. It does end when
+//   no path ends with a reference that it took, or that the object was made
+//   with, which it neither dropped, nor left in memory that others have, nor
+//   in a file that is opened. Who is given memory, or is called with it and is
+//   not followed, has it from then on. That who has it drops the reference in
+//   it is not derived yet (G22): not where that one did not keep it, as a
+//   request that could not be sent, not of a request's `end`, and not where the
+//   memory is taken from a list; and
+//   memory that holds one is freed only once that one is dropped.
+// A path that comes to a call of what Clang knows not to return has no end.
+// Each path through each function that has to do with the count is run on
+// abstract values, with the functions it calls where what they do with a
+// reference is not a matter of their own, those outside fs/fuse that call it
+// back included.
 //
 // Taken for granted, of every kernel and no function of fs/fuse:
 //   memory is freed once and not used after. A reference that memory holds is
@@ -23,6 +33,11 @@
 //   latter (opened_files.h), but that an O_DIRECT open of a file with no
 //   direct_IO fails after that and is released still, so a file with none is
 //   refused.
+//   each caller of inode_operations.atomic_open and .tmpfile gives it a file
+//   without FMODE_OPENED: one fresh from alloc_empty_file or a variant, whose
+//   f_mode is OPEN_FMODE(flags). fs/namei.c has them all: path_openat by
+//   lookup_open and do_tmpfile, vfs_lookup_open, dentry_create, and by
+//   vfs_tmpfile kernel_tmpfile_open and fs/backing-file.c.
 //   kzalloc gives zeroed memory, and refcount_t's functions do as they say.
 //   a file whose private_data is read as a fuse_dev is one of /dev/fuse, for
 //   whose operations fs/fuse asks first.
