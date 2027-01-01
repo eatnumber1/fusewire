@@ -17,6 +17,7 @@ cc_library(
         "//fusewire:init_choice",
         "//fusewire:kernel_ring",
         "//fusewire:ring_slot",
+        "//fusewire:ring_threads",
         "@absl//absl/base:nullability",
         "@absl//absl/cleanup",
         "@absl//absl/functional:function_ref",

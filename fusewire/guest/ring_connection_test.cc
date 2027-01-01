@@ -835,7 +835,7 @@ class RingConnectionTest : public ::testing::Test {
     ASSERT_THAT(RequireKernelRing(), IsOk());
     ASSERT_OK_AND_ASSIGN(mountpoint_, Mount(device_));
     ASSERT_OK_AND_ASSIGN(pool_, bedrock::BlockingPool::Create("blocking"));
-    ASSERT_OK_AND_ASSIGN(plan_, RingThreadsHere());
+    ASSERT_OK_AND_ASSIGN(plan_, Plan());
     ASSERT_OK_AND_ASSIGN(stop_, bedrock::syscalls::eventfd(0));
     ASSERT_NO_FATAL_FAILURE(StartWithOwnFile());
   }
@@ -859,10 +859,16 @@ class RingConnectionTest : public ::testing::Test {
     ASSERT_OK_AND_ASSIGN(stop_, bedrock::syscalls::eventfd(0));
   }
 
+  // For the CPUs that the calling thread may use.
+  absl::StatusOr<std::vector<RingThread>> Plan() const {
+    return one_thread_ ? OneRingThreadHere() : RingThreadsHere();
+  }
+
   absl::Status StartConnection() {
+    ASSIGN_OR_RETURN(std::vector<RingThread> plan, Plan());
     ASSIGN_OR_RETURN(connection_,
                      Connection::Start(device_, mountpoint_, &GrantNothingMore,
-                                       files_, *pool_));
+                                       plan, files_, *pool_));
     return absl::OkStatus();
   }
 
@@ -936,6 +942,8 @@ class RingConnectionTest : public ::testing::Test {
   bedrock::FileDescriptor stop_;
   TestFiles files_;
   absl_nullable std::unique_ptr<bedrock::BlockingPool> pool_;
+  // Set by a test's constructor.
+  bool one_thread_ = false;
   std::vector<RingThread> plan_;
   absl_nullable std::unique_ptr<Connection> connection_;
 };
@@ -987,10 +995,18 @@ TEST_F(RingConnectionTest, ABurstOfRequestsThatWaitDoesNotHoldUpItsCpu) {
   }
 }
 
-// On the CPU of this place in the plan. On the first, a thread has the server's
-// Work. It makes no call, and is the last one that is woken.
+// The calls of programs on one CPU.
+struct CallsCase {
+  std::string_view name;
+  // The CPU's place in the plan, or among the CPUs without the one thread.
+  size_t place = 0;
+  bool one_thread = false;
+};
 class CallsTest : public RingConnectionTest,
-                  public ::testing::WithParamInterface<size_t> {};
+                  public ::testing::WithParamInterface<CallsCase> {
+ protected:
+  CallsTest() { one_thread_ = GetParam().one_thread; }
+};
 
 // No proof tried: crux-llvm runs no coroutine and no kernel.
 // formal/cpu_ring.tla has the protocol, and nothing of the calls themselves.
@@ -999,17 +1015,24 @@ TEST_P(CallsTest, ThatNeverReturnHoldUpNobodyElse) {
   // Not SIG_DFL, which ends the process.
   ASSERT_THAT(bedrock::syscalls::sigaction(SIGUSR1, [](int) {}), IsOk());
   files_.WaitUntilWorkBegins();
-  ASSERT_GT(plan_.size(), GetParam());
-  cpu_set_t cpu = OnlyCpu(plan_[GetParam()].cpu);
-  constexpr int kOwn = CpuShare::kMostThreads - 1;
+  ASSERT_OK_AND_ASSIGN(std::vector<RingThread> here, RingThreadsHere());
+  if (one_thread_) {
+    std::erase_if(here, [this](const RingThread &each) {
+      return each.cpu == plan_.front().cpu;
+    });
+  }
+  ASSERT_GT(here.size(), GetParam().place);
+  cpu_set_t cpu = OnlyCpu(here[GetParam().place].cpu);
+  // How many calls the threads make themselves.
+  int own = one_thread_ ? 0 : CpuShare::kMostThreads - 1;
   std::vector<std::unique_ptr<StatProgram>> calling;
   // The pool makes the last one, whose program alone gets a signal.
-  for (int i = 1; i <= kOwn + 1; ++i) {
+  for (int i = 1; i <= own + 1; ++i) {
     calling.push_back(
         std::make_unique<StatProgram>(Path(absl::StrCat(kCallLookup, i))));
-    ASSERT_THAT(calling.back()->Start(i > kOwn ? signal_ : sigset_t{}, cpu),
+    ASSERT_THAT(calling.back()->Start(i > own ? signal_ : sigset_t{}, cpu),
                 IsOk());
-    EXPECT_EQ(files_.WaitForCalls(i), std::min(i, kOwn));
+    EXPECT_EQ(files_.WaitForCalls(i), std::min(i, own));
   }
   ASSERT_THAT(bedrock::syscalls::kill(bedrock::syscalls::getpid(), SIGUSR1),
               IsOk());
@@ -1027,7 +1050,17 @@ TEST_P(CallsTest, ThatNeverReturnHoldUpNobodyElse) {
 }
 
 // NOLINTNEXTLINE(modernize-type-traits): gtest macro code
-INSTANTIATE_TEST_SUITE_P(Cpus, CallsTest, ::testing::Values(0, 1));
+INSTANTIATE_TEST_SUITE_P(
+    Cpus, CallsTest,
+    ::testing::Values(
+        // A thread has the server's Work. It makes no call, and is the last one
+        // that is woken.
+        CallsCase{.name = "First"}, CallsCase{.name = "Second", .place = 1},
+        // The thread serves the other requests while the pool makes the call.
+        CallsCase{.name = "OneThreadForAll", .one_thread = true}),
+    [](const ::testing::TestParamInfo<CallsCase> &row) {
+      return std::string(row.param.name);
+    });
 
 // The forget could not go on while its thread is in a call. No proof tried, as
 // above.
@@ -1383,8 +1416,9 @@ TEST_P(LargestWriteTest, WithZeroCopyTheDataIsInPagesWhereTheKernelCan) {
                        bedrock::syscalls::mkstemp(pages_path));
   OfferSeen choose = {.max_write = GetParam()};
   OwnFileOutcome file;
-  ASSERT_OK_AND_ASSIGN(connection_, Connection::Start(device_, mountpoint_,
-                                                      choose, files_, *pool_));
+  ASSERT_OK_AND_ASSIGN(
+      connection_,
+      Connection::Start(device_, mountpoint_, choose, plan_, files_, *pool_));
   ASSERT_TRUE(file.WaitUntilMade());
   std::string data;
   data.reserve(kPagesSize);
@@ -1425,8 +1459,9 @@ TEST_F(RingConnectionTest, AQueueWithoutRoomServesOnceARequestHasEnded) {
       .WillRepeatedly([&full] { full.Notify(); });
   log.StartCapturingLogs();
   OwnFileOutcome file;
-  ASSERT_OK_AND_ASSIGN(connection_, Connection::Start(device_, mountpoint_,
-                                                      choose, files_, *pool_));
+  ASSERT_OK_AND_ASSIGN(
+      connection_,
+      Connection::Start(device_, mountpoint_, choose, plan_, files_, *pool_));
   ASSERT_TRUE(file.WaitUntilMade());
   cpu_set_t cpu = OnlyCpu(plan_.front().cpu);
   std::vector<std::unique_ptr<StatProgram>> stuck;
@@ -1696,10 +1731,11 @@ TEST_F(RingConnectionTest, AStartThatFailsEndsTheConnection) {
     return absl::StatusOr<dcfs::InitChoice>(
         bedrock::ErrnoToStatus(EPROTO, "no choice"));
   };
-  EXPECT_THAT(bedrock::GetErrnoFromStatus(
-                  Connection::Start(device, mountpoint, refuse, files_, *pool_)
-                      .status()),
-              IsOkAndHolds(EPROTO));
+  EXPECT_THAT(
+      bedrock::GetErrnoFromStatus(
+          Connection::Start(device, mountpoint, refuse, plan_, files_, *pool_)
+              .status()),
+      IsOkAndHolds(EPROTO));
   // `device` is still open.
   EXPECT_EQ(StatErrno(mountpoint), ENOTCONN);
   EXPECT_THAT(bedrock::BackingUmount2(mountpoint, MNT_DETACH), IsOk());

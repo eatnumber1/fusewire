@@ -44,6 +44,10 @@ absl::StatusOr<int> PossibleCpus();
 // The plan for this machine and the CPUs that this thread may use.
 absl::StatusOr<std::vector<RingThread>> RingThreadsHere();
 
+// One thread for every queue, on the CPU that this thread is on: for a server
+// that must not run on two threads at once. It makes no call that blocks.
+absl::StatusOr<std::vector<RingThread>> OneRingThreadHere();
+
 // The mask with the one CPU `cpu`, which is below CPU_SETSIZE.
 cpu_set_t OnlyCpu(int cpu);
 
