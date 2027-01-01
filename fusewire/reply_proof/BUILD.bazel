@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-# The proof that a request that Refuse refuses does not wait for ever. A package
-# apart, because all that a proof builds is testonly.
+# The proofs that no request on /dev/fuse itself waits for ever: one that Refuse
+# refuses, and the INIT. A package apart, because all that a proof builds is
+# testonly.
 load("@bedrock//bedrock/equivalence:equivalence.bzl", "program_text", "property_test")
 load("@rules_cc//cc:defs.bzl", "cc_library")
 
@@ -30,4 +31,31 @@ property_test(
     program = ":refused_text.ll",
     spec = "proof_only/refused.txt",
     todo = "proof_only/refused_todo.txt",
+)
+
+cc_library(
+    name = "init_answered",
+    srcs = ["proof_only/init_answered.cc"],
+    deps = [
+        "//fusewire:fuse_wire",
+        "//fusewire:init_answer",
+        "//fusewire:init_choice",
+        "//fusewire:linux_uapi_fuse",
+        "@absl//absl/base:nullability",
+        "@absl//absl/status:status_builder",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:syscalls",
+    ],
+)
+
+program_text(
+    name = "init_answered_text",
+    dep = ":init_answered",
+)
+
+property_test(
+    name = "init_answered_test",
+    program = ":init_answered_text.ll",
+    spec = "proof_only/init_answered.txt",
+    todo = "proof_only/init_answered_todo.txt",
 )
