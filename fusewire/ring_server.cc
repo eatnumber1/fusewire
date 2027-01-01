@@ -60,13 +60,11 @@ constexpr unsigned kRingEntries = 256;
 constexpr size_t kOnlyThread = 0;
 
 // Has `own` and `file` answer their requests of one queue, and `others` serve
-// the rest. Sets `none_free` when all slots of the queue serve one. All four
-// outlive this.
+// the rest. All three outlive this.
 class OwnFirst final : public SlotServer {
  public:
-  OwnFirst(OwnRequests &own, OwnFile &file, AfterForgets &others,
-           bool &none_free)
-      : own_(own), file_(file), others_(others), none_free_(none_free) {}
+  OwnFirst(OwnRequests &own, OwnFile &file, AfterForgets &others)
+      : own_(own), file_(file), others_(others) {}
   OwnFirst(const OwnFirst &) = delete;
   OwnFirst &operator=(const OwnFirst &) = delete;
   OwnFirst(OwnFirst &&) = delete;
@@ -76,28 +74,15 @@ class OwnFirst final : public SlotServer {
   // No coroutine, so that a request costs no other than the server's.
   [[clang::coro_wrapper]] co::Co<absl::StatusOr<size_t>> Serve(
       RingSlot &slot) override {
-    ++serving_;
-    if (serving_ == slots_) none_free_ = true;
     if (own_.IsOurs(slot.header())) return OwnRequests::Answer(slot);
     if (file_.IsOurs(slot.header(), slot.payload())) return file_.Answer(slot);
     return others_.Serve(slot);
   }
-  // A coroutine of Serve has ended.
-  void Answered() { --serving_; }
-
-  // The queue has a slot more.
-  void AddSlot() { ++slots_; }
-  size_t slots() const { return slots_; }
-  // How many requests have started and not ended.
-  size_t serving() const { return serving_; }
 
  private:
   OwnRequests &own_;
   OwnFile &file_;
   AfterForgets &others_;
-  bool &none_free_;
-  size_t slots_ = 0;
-  size_t serving_ = 0;
 };
 
 // The coroutine that reads the device.
@@ -125,11 +110,8 @@ bool IsEnd(const absl::Status &ended) {
 // How the slots of a thread ended that have.
 class SlotEnds {
  public:
-  // The thread has a slot more.
-  void AddSlot() { ++running_; }
   // One has ended with `status`.
   void Add(const absl::Status &status) {
-    --running_;
     first_.Update(status);
     if (IsEnd(status)) {
       met_the_end_ = true;
@@ -144,64 +126,67 @@ class SlotEnds {
   const absl::Status &failure() const { return failure_; }
   // Whether one met the connection's end.
   bool met_the_end() const { return met_the_end_; }
-  // Whether all have ended.
-  bool all() const { return running_ == 0; }
 
  private:
-  size_t running_ = 0;
   absl::Status first_;
   absl::Status failure_;
   bool met_the_end_ = false;
 };
 
-// What a thread has of a queue, and has not given to the queue's CpuShare.
-struct OfQueue {
+// What a thread has of a queue, and has not given to the queue's CpuShare. What
+// the constructor takes is the thread's, and outlives this.
+struct OfThread {
+  OfThread(co::Io &ring, SlotEnds &slot_ends, OwnRequests &own, OwnFile &file,
+           AfterForgets &others)
+      : io(ring), ends(slot_ends), server(own, file, others) {}
+
+  co::Io &io;
+  SlotEnds &ends;
+  OwnFirst server;
   // The slots whose request has not started.
   SharedList arrived;
   // Those whose reply is made and not sent.
   SharedList answered;
-  // How many replies are made and not sent, here or in the CpuShare.
-  size_t unsent = 0;
+  // How many the kernel has: empty, or with a request on its way to `arrived`.
+  size_t fetching = 0;
+  // How many have a request that has started and is not answered.
+  size_t started = 0;
 };
 
-// What the slots of a queue share. The members outlive them.
-struct SlotsOfQueue {
-  co::Io &io;
-  SlotEnds &ends;
-  OfQueue &lists;
-};
-
-// A slot of a queue. `server` and what is in `of` outlive it.
+// A slot of a queue. While the kernel has it, and while its request is served,
+// it is the slot of one thread. In between any thread may take it
+// (fs/fuse/dev_uring.c:fuse_uring_commit_fetch, Linux v6.18).
 class Served final : public SharedSlot {
  public:
-  Served(const SlotsOfQueue &of, const bedrock::FileDescriptor &device,
-         uint16_t queue, size_t payload_size, OwnFirst &server)
-      : of_(of),
-        server_(server),
-        slot_(device, queue, payload_size, arrivals_) {}
-  // With RingSlot's `pool` and `place`.
-  Served(const SlotsOfQueue &of, const bedrock::FileDescriptor &device,
-         uint16_t queue, PayloadPool &pool, uint16_t place, OwnFirst &server)
-      : of_(of),
-        server_(server),
-        slot_(device, queue, pool, place, arrivals_) {}
+  // With RingSlot's arguments.
+  Served(const bedrock::FileDescriptor &device, uint16_t queue,
+         size_t payload_size)
+      : slot_(device, queue, payload_size, arrivals_) {}
+  Served(const bedrock::FileDescriptor &device, uint16_t queue,
+         PayloadPool &pool, uint16_t place)
+      : slot_(device, queue, pool, place, arrivals_) {}
 
-  // Has the server answer the request that has come.
-  void Start() { slot_.Start(of_.io, server_); }
-  // After Start: if the server has answered, lists this among the replies, and
-  // returns true. Send is next.
+  // Has the thread of `by` answer the request that has come. This is in no
+  // list. `by` outlives the request.
+  void Start(OfThread &by) {
+    of_ = &by;
+    ++by.started;
+    slot_.Start(by.io, by.server);
+  }
+  // After Start, on its thread: if the server has answered, lists this among
+  // the replies, and returns true. Fetch is next.
   bool Answer() {
     if (!slot_.TakeReply()) return false;
-    // The server never saw a request of the kernel's own.
-    if (slot_.header().opcode != FUSE_NOTIFY_REPLY) server_.Answered();
-    of_.lists.answered.Add(*this);
-    ++of_.lists.unsent;
+    --of_->started;
+    of_->answered.Add(*this);
     return true;
   }
-  // Sends the reply, and asks for the next request. This is in no list.
-  void Send() {
-    --of_.lists.unsent;
-    slot_.Fetch(of_.io);
+  // Sends the reply, if there is one, and asks for the next request, for the
+  // thread of `by`, which outlives it. This is in no list.
+  void Fetch(OfThread &by) {
+    of_ = &by;
+    ++by.fetching;
+    slot_.Fetch(by.io);
   }
 
   RingSlot &slot() { return slot_; }
@@ -213,10 +198,12 @@ class Served final : public SharedSlot {
     explicit Arrivals(Served &served) : served_(served) {}
 
     void Fetched(RingSlot & /*slot*/, const absl::Status &status) override {
+      OfThread &of = *served_.of_;
+      --of.fetching;
       if (status.ok()) {
-        served_.of_.lists.arrived.Add(served_);
+        of.arrived.Add(served_);
       } else {
-        served_.of_.ends.Add(status);
+        of.ends.Add(status);
       }
     }
 
@@ -224,8 +211,8 @@ class Served final : public SharedSlot {
     Served &served_;
   };
 
-  const SlotsOfQueue of_;
-  OwnFirst &server_;
+  // Whose it is, or was last. Null before the first Fetch.
+  OfThread *absl_nullable of_ = nullptr;
   Arrivals arrivals_{*this};
   RingSlot slot_;
 };
@@ -289,9 +276,9 @@ class RingServer::Lane {
     return absl::OkStatus();
   }
 
-  // Has this serve `queue`. Before AddFirstSlots.
+  // Has this serve `queue`. After Open, and before AddFirstSlots.
   void Add(uint16_t queue) {
-    queues_.emplace_back(queue, requests_, file_, in_order_, look_);
+    queues_.emplace_back(queue, *ring_, ends_, requests_, file_, in_order_);
   }
 
   // Readies its queues for zero copy, as many as the kernel lets and the ring
@@ -334,7 +321,8 @@ class RingServer::Lane {
   // Gives each queue whose slots all serve a request one more. After RunOnce.
   void AddFreeSlots(const bedrock::FileDescriptor &device, size_t payload_size)
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
-    if (cancel_all_) return;
+    // A slot that has ended has met the connection's end, or brings it.
+    if (cancel_all_ || !ends_.first().ok()) return;
     LookForNewFile();
     if (!look_) return;
     look_ = false;
@@ -369,7 +357,7 @@ class RingServer::Lane {
   // from a coroutine.
   void StartArrived() {
     for (Queue &queue : queues_) {
-      if (!queue.lists.arrived.empty() || !queue.lists.answered.empty()) {
+      if (!queue.mine.arrived.empty() || !queue.mine.answered.empty()) {
         TakeTurn(queue);
       }
     }
@@ -482,25 +470,27 @@ class RingServer::Lane {
   }
   // Whether a slot or the reader has met the connection's end.
   bool MetTheEnd() { return ends_.met_the_end() || IsEnd(ReaderEnded()); }
+  // Whether nothing of the thread is in flight any more. After StartArrived.
   bool AllEnded() {
     if (reader_.has_value() && !reader_->request.result().has_value()) {
       return false;
     }
     if (work_.has_value() && !work_->request.result().has_value()) return false;
-    return ends_.all();
+    return absl::c_all_of(queues_, [](const Queue &queue) {
+      return queue.mine.fetching == 0 && queue.mine.started == 0;
+    });
   }
 
  private:
   // One of the kernel's queues, and its slots.
   struct Queue {
-    // OwnFirst's.
-    Queue(uint16_t queue, OwnRequests &own, OwnFile &file, AfterForgets &others,
-          bool &none_free)
-        : number(queue), server(own, file, others, none_free) {}
+    // OfThread's.
+    Queue(uint16_t queue, co::Io &io, SlotEnds &ends, OwnRequests &own,
+          OwnFile &file, AfterForgets &others)
+        : number(queue), mine(io, ends, own, file, others) {}
 
     uint16_t number;
-    OwnFirst server;
-    OfQueue lists;
+    OfThread mine;
     absl::Mutex mutex;
     CpuShare share ABSL_GUARDED_BY(mutex){/*threads=*/1};
     // If it is for zero copy. Before the slots, which use it.
@@ -511,11 +501,6 @@ class RingServer::Lane {
     bool take = false;
   };
 
-  // The slots of `queue` that a request can still come to.
-  static size_t OpenSlots(const Queue &queue) {
-    return queue.server.slots() - queue.server.serving() - queue.lists.unsent;
-  }
-
   // Starts all that has come to `queue`, and sends the replies. It lets go of
   // the lock around each coroutine, and sends without it.
   void TakeTurn(Queue &queue) ABSL_LOCKS_EXCLUDED(queue.mutex) {
@@ -523,29 +508,32 @@ class RingServer::Lane {
     // Nobody has left it the reading of the device: no other thread is there.
     queue.share.Run(kOnlyThread);
     while (SharedSlot *claimed = queue.share.Claim(
-               kOnlyThread, queue.lists.arrived, queue.lists.answered)) {
+               kOnlyThread, queue.mine.arrived, queue.mine.answered)) {
       queue.mutex.unlock();
       auto &slot = static_cast<Served &>(*claimed);
-      slot.Start();
+      slot.Start(queue.mine);
       if (!slot.Answer()) waiting_.Add(slot);
       queue.mutex.lock();
     }
     // Still under the lock of the Claim that found none, which has put the
     // replies on the list: this takes them back, and never asks to claim again.
     // For the only thread `send` is true.
-    queue.share.End(kOnlyThread, queue.lists.answered, queue.server.serving(),
-                    OpenSlots(queue));
+    queue.share.End(kOnlyThread, queue.mine.answered, queue.mine.started,
+                    queue.mine.fetching);
     queue.mutex.unlock();
-    while (Served *slot = TakeFrom(queue.lists.answered)) slot->Send();
+    while (Served *slot = TakeFrom(queue.mine.answered)) {
+      slot->Fetch(queue.mine);
+    }
+    if (queue.mine.fetching == 0) look_ = true;
   }
 
   // Whether each slot of `queue` serves a request.
   static bool NeedsSlot(Queue &queue) ABSL_LOCKS_EXCLUDED(queue.mutex) {
     absl::MutexLock lock(queue.mutex);
     // Not kHeld: only a thread that makes a call itself holds a no-op.
-    return queue.share.NeedsSlot(kOnlyThread, queue.server.slots(),
-                                 queue.server.serving(),
-                                 queue.lists.answered) == CpuShare::More::kNew;
+    return queue.share.NeedsSlot(
+               kOnlyThread, queue.mine.fetching + queue.mine.started,
+               queue.mine.started, queue.mine.answered) == CpuShare::More::kNew;
   }
 
   // Whether `queue` may have a slot more. One without a pool always may.
@@ -558,24 +546,18 @@ class RingServer::Lane {
   // `queue` HasRoom.
   void AddSlot(Queue &queue, const bedrock::FileDescriptor &device,
                size_t payload_size) ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
-    SlotsOfQueue of = {.io = *ring_, .ends = ends_, .lists = queue.lists};
     queue.slots.push_back(
         queue.pool.has_value()
-            ? std::make_unique<Served>(of, device, queue.number, *queue.pool,
-                                       places_++, queue.server)
-            : std::make_unique<Served>(of, device, queue.number, payload_size,
-                                       queue.server));
-    queue.server.AddSlot();
-    ends_.AddSlot();
-    {
-      absl::MutexLock lock(queue.mutex);
-      queue.share.SetOpen(kOnlyThread, OpenSlots(queue));
-    }
+            ? std::make_unique<Served>(device, queue.number, *queue.pool,
+                                       places_++)
+            : std::make_unique<Served>(device, queue.number, payload_size));
     {
       absl::MutexLock lock(mutex_);
       slots_.push_back(&queue.slots.back()->slot());
     }
-    queue.slots.back()->slot().Fetch(*ring_);
+    queue.slots.back()->Fetch(queue.mine);
+    absl::MutexLock lock(queue.mutex);
+    queue.share.SetOpen(kOnlyThread, queue.mine.fetching);
   }
 
   // Has a free slot of `queue` take a request that found none.
@@ -630,8 +612,8 @@ class RingServer::Lane {
   // Those whose coroutine has started and not ended, or has ended within the
   // RunOnce that runs.
   SharedList waiting_;
-  // Whether AddFreeSlots has to look at the queues: a slot was the last free
-  // one, or was added.
+  // Whether AddFreeSlots has to look at the queues: one had no free slot after
+  // a turn, or a slot was added.
   bool look_ = false;
   // Each stays where it is, for its slots know its server.
   std::deque<Queue> queues_;
