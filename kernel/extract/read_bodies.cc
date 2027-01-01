@@ -557,7 +557,7 @@ std::optional<int64_t> AlwaysIs(const Expr *absl_nonnull e,
       !e->EvaluateAsInt(result, context) || result.HasSideEffects) {
     return std::nullopt;
   }
-  return result.Val.getInt().getExtValue();
+  return result.Val.getInt().tryExtValue();
 }
 
 // The local number that `e` is the value of, of the type `type`.
