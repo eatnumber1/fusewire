@@ -150,7 +150,8 @@ WireBytes<kFuseAttrOutSize> EncodeAttr(const struct stat &attr,
 // STATX's reply: every attribute of `attr` and, if it is known, when the object
 // was made. No device number of `attr` is sent: the kernel gives the mount's
 // (fs/fuse/dir.c:fuse_fillattr, Linux v7.3.9).
-// Pinned: HeldNodesTest.AProgramGetsTheTimeAFileWasMade
+// Read, not pinned: HeldNodesTest gets the time from the kernel, but by a
+// server of fusewire, so it is no case of //kernel:fact_cases.txt.
 WireBytes<kFuseStatxOutSize> EncodeStatx(const struct stat &attr,
                                          std::optional<absl::Time> birth_time,
                                          absl::Duration attr_timeout);
@@ -254,7 +255,7 @@ WireBytes<kFusePollWakeupSize> EncodePollWakeup(uint64_t kernel_handle);
 
 // The longest name that a directory's entry may have. The kernel answers a
 // longer one with EIO, and looks at nothing behind it.
-// Pinned: DecoderCheckTest.TheLongestNameIsTheKernels
+// Read, not pinned: decoder_check_test compares it with each kernel's source.
 //
 // fs/fuse/fuse_i.h:FUSE_NAME_MAX, Linux v6.18: PATH_MAX - 1.
 inline constexpr size_t kLongestName = 4095;
