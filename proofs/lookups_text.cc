@@ -27,12 +27,15 @@ namespace {
 using Names = absl::btree_set<std::string_view>;
 
 // Why a function counts no lookup of an entry: what its row has after `none
-// if`, without what the macros stand for. Of its attributes:
-constexpr auto kOfAttributes = std::to_array<std::string_view>({
-    "`(outarg.attr.mode ^ mode) & S_IFMT`",
+// if`, without what the macros stand for. Its attributes are invalid:
+constexpr auto kInvalid = std::to_array<std::string_view>({
     "`fuse_invalid_attr(&outarg.attr)`",
     "`fuse_invalid_attr(&outarg->attr)`",
     "`fuse_invalid_attr(&outentry.attr)`",
+});
+// Or only its type is another than it asked for.
+constexpr auto kOfType = std::to_array<std::string_view>({
+    "`(outarg.attr.mode ^ mode) & S_IFMT`",
     "not `S_ISREG(outentry.attr.mode)`",
 });
 // Or there is no node, or its name is refused.
@@ -68,6 +71,26 @@ std::string_view After(std::string_view part,
   return "";
 }
 
+// What a function does with entries that are invalid in some way.
+struct Invalid {
+  bool dropped = false;
+  bool taken = true;
+};
+
+// Adds what a function refuses an entry for. False if it is not known.
+bool AddRefusal(std::string_view condition, Invalid &invalid) {
+  condition = condition.substr(0, condition.find(", which is "));
+  if (absl::c_linear_search(kInvalid, condition)) {
+    invalid = {.dropped = true, .taken = false};
+    return true;
+  }
+  if (absl::c_linear_search(kOfType, condition)) {
+    invalid.dropped = true;
+    return true;
+  }
+  return absl::c_linear_search(kOfNodeOrName, condition);
+}
+
 // Adds `FILE:FUNC | one; none if COND | forgets=WAYS | for=NAME, NAME`.
 absl::Status AddLookup(std::string_view row, Lookups &lookups) {
   constexpr std::string_view kNone[] = {"none if ",
@@ -89,20 +112,18 @@ absl::Status AddLookup(std::string_view row, Lookups &lookups) {
   if (fields.size() != kFields) return unread("its fields");
   std::vector<std::string_view> parts = absl::StrSplit(fields[kWhat], "; ");
   if (parts.front() != "one") return unread(parts.front());
-  bool drops = false;
+  Invalid invalid;
   for (std::string_view part : std::span(parts).subspan(1)) {
-    std::string_view condition = After(part, kNone);
-    condition = condition.substr(0, condition.find(", which is "));
-    bool of_attributes = absl::c_linear_search(kOfAttributes, condition);
-    if (!of_attributes && !absl::c_linear_search(kOfNodeOrName, condition)) {
-      return unread(part);
-    }
-    drops |= of_attributes;
+    if (!AddRefusal(After(part, kNone), invalid)) return unread(part);
   }
   Names requests = absl::StrSplit(After(fields[kNames], kFor), ", ");
   if (requests.contains("")) return unread(fields[kNames]);
-  (drops ? lookups.drops_invalid : lookups.takes_invalid)
-      .insert(requests.begin(), requests.end());
+  if (invalid.dropped) {
+    lookups.drops_invalid.insert(requests.begin(), requests.end());
+  }
+  if (invalid.taken) {
+    lookups.takes_invalid.insert(requests.begin(), requests.end());
+  }
   for (std::string_view way :
        absl::StrSplit(After(fields[kWays], kForgets), ',')) {
     if (way == "queue") {
