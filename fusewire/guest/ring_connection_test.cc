@@ -22,6 +22,7 @@
 // NOLINTNEXTLINE(modernize-deprecated-headers): the macros' header
 #include <stdlib.h>
 #include <sys/poll.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/sysmacros.h>
@@ -73,6 +74,7 @@
 #include "bedrock/whole_file.h"
 #include "fusewire/backing_file.h"
 #include "fusewire/connection.h"
+#include "fusewire/connection_end.h"
 #include "fusewire/fuse_device.h"
 #include "fusewire/fuse_wire.h"
 #include "fusewire/guest/ring_mount.h"
@@ -764,7 +766,7 @@ class RingConnectionTest : public ::testing::Test {
   }
 
   // Has the connection end, as a daemon's signal does.
-  absl::Status Stop() {
+  absl::StatusOr<EndedBy> Stop() {
     RETURN_IF_ERROR(bedrock::syscalls::eventfd_write(stop_, 1));
     return connection_->Serve(stop_);
   }
@@ -1022,7 +1024,7 @@ TEST_P(FailingWorkTest, EndsTheConnection) {
   EXPECT_EQ(StatErrno(Path(kFileName)), 0);
   files_.work_errno = GetParam();
   files_.FailWork();
-  EXPECT_THAT(bedrock::GetErrnoFromStatus(connection_->Serve(stop_)),
+  EXPECT_THAT(bedrock::GetErrnoFromStatus(connection_->Serve(stop_).status()),
               IsOkAndHolds(GetParam()));
   // It ran on one thread only.
   EXPECT_EQ(files_.works_ended(), 1);
@@ -1249,7 +1251,7 @@ class ServingThread {
   void Serve() {
     before_ = WaitsOfThread();
     serves_.Notify();
-    served_ = connection_.Serve(stop_);
+    served_ = connection_.Serve(stop_).status();
     after_ = WaitsOfThread();
   }
 
@@ -1315,7 +1317,7 @@ TEST_F(RingConnectionTest, ASignalCancelsTheRequestOfItsProgram) {
 
 TEST_F(RingConnectionTest, AStopEndsTheConnectionAndItsThreads) {
   EXPECT_EQ(StatErrno(Path(kFileName)), 0);
-  EXPECT_THAT(Stop(), IsOk());
+  EXPECT_THAT(Stop(), IsOkAndHolds(EndedBy::kStop));
   // Waits for them.
   connection_.reset();
   EXPECT_EQ(StatErrno(Path(kFileName)), ENOTCONN);
@@ -1343,10 +1345,25 @@ TEST_F(RingConnectionTest, AThreadThatFailsEndsTheConnection) {
   EXPECT_EQ(StatErrno(Path(kFileName)), ECONNABORTED);
   // The reader of the device may only start now, and then its failure is first:
   // the file holds no message.
-  EXPECT_THAT(bedrock::GetErrnoFromStatus(Stop()),
+  EXPECT_THAT(bedrock::GetErrnoFromStatus(Stop().status()),
               IsOkAndHolds(AnyOf(EOPNOTSUPP, EIO)));
   EXPECT_EQ(served.Errno(), ECONNABORTED);
   connection_.reset();
+}
+
+// poll(2) refuses more descriptors than the process may have.
+// No proof: what ends with the connection takes a kernel. None tried.
+TEST_F(RingConnectionTest, AWaitThatFailsEndsTheConnection) {
+  ASSERT_OK_AND_ASSIGN(rlimit files,
+                       bedrock::syscalls::getrlimit(RLIMIT_NOFILE));
+  ASSERT_THAT(bedrock::syscalls::setrlimit(
+                  RLIMIT_NOFILE, {.rlim_cur = 1, .rlim_max = files.rlim_max}),
+              IsOk());
+  absl::Status served = connection_->Serve(stop_).status();
+  ASSERT_THAT(bedrock::syscalls::setrlimit(RLIMIT_NOFILE, files), IsOk());
+  EXPECT_THAT(bedrock::GetErrnoFromStatus(served), IsOkAndHolds(EINVAL));
+  connection_.reset();
+  EXPECT_EQ(StatErrno(Path(kFileName)), ENOTCONN);
 }
 
 TEST_F(RingConnectionTest, AStartThatFailsEndsTheConnection) {
@@ -1368,7 +1385,7 @@ TEST_F(RingConnectionTest, AStartThatFailsEndsTheConnection) {
 TEST_F(RingConnectionTest, AnUnmountEndsTheConnectionAndItsThreads) {
   ASSERT_THAT(bedrock::BackingUmount2(mountpoint_, 0), IsOk());
   mountpoint_.clear();
-  EXPECT_THAT(connection_->Serve(stop_), IsOk());
+  EXPECT_THAT(connection_->Serve(stop_), IsOkAndHolds(EndedBy::kOthers));
   connection_.reset();
 }
 

@@ -366,8 +366,10 @@ An unmount ends the connection, and so does writing to its `abort` file.
 kernel would wake it for each message there, such as a forget. A thread that
 fails aborts too, because programs would wait for its queue for ever. The first
 thread that sees the end has all of them cancel what they still serve, and the
-file system's `Work`. `Serve` returns the first failure. The mount itself stays:
-only its owner unmounts it.
+file system's `Work`. `Serve` returns the first failure, and
+without one whether its `stop` or somebody else ended the connection. Somebody
+else need not have unmounted: a write to `abort` looks the same. The mount
+itself stays: only its owner unmounts it.
 
 Only the kernel can end a slot's command. So the threads are joined only once
 the connection has ended or is about to. If a thread's ring itself fails, the

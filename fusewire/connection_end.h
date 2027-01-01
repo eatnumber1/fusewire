@@ -36,13 +36,24 @@ class ConnectionAbort {
   bedrock::FileDescriptor file_;
 };
 
+// What ended a connection that did not fail.
+enum class EndedBy {
+  // The `stop` of whoever serves it. Whether somebody unmounted at the same
+  // time is not known.
+  kStop,
+  // Somebody else: an unmount, or a write to the `abort` file, or an
+  // `umount -f`, which ends the connection also where it then fails. So the
+  // mount may still be there, or a file of it still be open.
+  kOthers,
+};
+
 // Waits until `ended` is readable, which says that the connection has ended
 // (RingServer::ended). Ends the connection itself, with `abort`, once `stop` is
 // readable, which it does not read: a signalfd's signal stays pending. Fails,
 // with the connection perhaps alive, when it cannot wait or cannot end it.
-absl::Status WaitForEnd(const bedrock::FileDescriptor &ended,
-                        const bedrock::FileDescriptor &stop,
-                        const ConnectionAbort &abort);
+absl::StatusOr<EndedBy> WaitForEnd(const bedrock::FileDescriptor &ended,
+                                   const bedrock::FileDescriptor &stop,
+                                   const ConnectionAbort &abort);
 
 }  // namespace fusewire
 
