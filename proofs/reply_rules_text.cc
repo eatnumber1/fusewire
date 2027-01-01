@@ -4,7 +4,6 @@
 #include <array>
 #include <string>
 #include <string_view>
-#include <utility>
 #include <vector>
 
 #include "absl/algorithm/container.h"
@@ -13,14 +12,13 @@
 #include "absl/status/status.h"
 #include "absl/status/status_macros.h"
 #include "absl/status/statusor.h"
-#include "absl/strings/ascii.h"
 #include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_join.h"
 #include "absl/strings/str_split.h"
-#include "absl/strings/strip.h"
 #include "bedrock/status.h"
 #include "kernel/extract/releases.h"
+#include "proofs/reply_rows.h"
 
 namespace dcfs {
 namespace {
@@ -32,7 +30,7 @@ constexpr std::string_view kOfNotifications = "!oh.unique";
 // A row says that the request's `end` may refuse once the write has taken the
 // answer. The proof is of the write alone, and harness_reply.cc says that.
 constexpr std::string_view kEndMayRefuse =
-    ", and what fuse_args.end calls may refuse too";
+    "what fuse_args.end calls may refuse too";
 constexpr std::string_view kUnique = "oh.unique";
 // The words of a condition that the generated function has a meaning for:
 // those of the answer, and those of what the kernel has, which are its
@@ -40,120 +38,6 @@ constexpr std::string_view kUnique = "oh.unique";
 constexpr auto kWords = std::to_array<std::string_view>(
     {"oh", "oh.len", "oh.error", kUnique, "nbytes", "sizeof", "struct",
      "fuse_out_header", "fpq->connected", "req"});
-
-// A condition, with what its macros stand for, and whether it holds.
-struct Guard {
-  std::string_view condition;
-  bool holds = true;
-
-  bool operator==(const Guard &other) const = default;
-};
-
-// What the write comes to on one side of a condition.
-struct Side {
-  std::vector<std::string_view> errors;
-  bool may_go_on = false;  // or returns 0
-};
-
-// `if `C`, which is `D` where W | then ... | else ...`.
-struct Rule {
-  std::string_view condition;
-  std::vector<Guard> where;
-  Side then;
-  Side otherwise;
-  std::string_view row;
-};
-
-// The words of `condition`, but for its numbers and operators.
-std::vector<std::string_view> Words(std::string_view condition) {
-  return absl::StrSplit(
-      condition, absl::ByAnyChar(" ()!<=|&"), [](std::string_view word) {
-        word = absl::StripPrefix(word, "-");
-        return !word.empty() &&
-               absl::ascii_isalpha(static_cast<unsigned char>(word.front()));
-      });
-}
-
-// What `rest` has before the first `end`, which are both taken from it.
-std::string_view TakeTo(std::string_view end, std::string_view &rest) {
-  std::pair<std::string_view, std::string_view> parts =
-      absl::StrSplit(rest, absl::MaxSplits(end, 1));
-  rest = parts.second;
-  return parts.first;
-}
-
-// Takes `C` or `C`, which is `D` after its first quote.
-std::string_view TakeCondition(std::string_view &rest) {
-  std::string_view condition = TakeTo("`", rest);
-  if (absl::ConsumePrefix(&rest, ", which is `")) return TakeTo("`", rest);
-  return condition;
-}
-
-absl::Status CannotRead(std::string_view row) {
-  return InvalidArgumentErrorBuilder()
-         << "a rule of an answer's write this cannot read: " << row;
-}
-
-absl::StatusOr<Side> SideOf(std::string_view text, std::string_view row) {
-  Side side;
-  for (std::string_view end : absl::StrSplit(text, " or ")) {
-    absl::ConsumePrefix(&end, "returns ");
-    if (end == "goes on" || end == "0") {
-      side.may_go_on = true;
-    } else if (absl::StartsWith(end, "-E")) {
-      side.errors.push_back(end);
-    } else {
-      return CannotRead(row);
-    }
-  }
-  return side;
-}
-
-absl::StatusOr<Rule> RuleOf(std::string_view row) {
-  std::string_view rest = row;
-  std::string_view before = TakeTo("`", rest);
-  Rule rule;
-  rule.condition = TakeCondition(rest);
-  rule.row = row;
-  if (absl::ConsumePrefix(&rest, " where ")) {
-    do {
-      bool holds = !absl::ConsumePrefix(&rest, "not ");
-      if (!absl::ConsumePrefix(&rest, "`")) return CannotRead(row);
-      rule.where.push_back({.condition = TakeCondition(rest), .holds = holds});
-    } while (absl::ConsumePrefix(&rest, ", "));
-  }
-  std::string_view then = TakeTo(" | else ", rest);
-  std::string_view otherwise = TakeTo(" | for=", rest);
-  if (!absl::EndsWith(before, " if ") || absl::EndsWith(before, " holds if ") ||
-      !absl::ConsumePrefix(&then, " | then ")) {
-    return CannotRead(row);
-  }
-  bool then_says = absl::ConsumeSuffix(&then, kEndMayRefuse);
-  bool otherwise_says = absl::ConsumeSuffix(&otherwise, kEndMayRefuse);
-  if (!then_says && !otherwise_says) return CannotRead(row);
-  ASSIGN_OR_RETURN(rule.then, SideOf(then, row));
-  ASSIGN_OR_RETURN(rule.otherwise, SideOf(otherwise, row));
-  return rule;
-}
-
-// The rows of the write of an answer, for the kernels of `table`.
-absl::StatusOr<std::vector<Rule>> RulesOf(const ReleaseTable &table) {
-  std::vector<Rule> rules;
-  for (std::string_view row : table.rows) {
-    if (absl::StartsWith(row, "rule ") && absl::StrContains(row, kWrite)) {
-      return InvalidArgumentErrorBuilder()
-             << "a rule of an answer's write that a person read: " << row;
-    }
-    std::string_view rest = row;
-    if (!absl::ConsumePrefix(&rest, kWrite) ||
-        !absl::StartsWith(rest, " reply#")) {
-      continue;
-    }
-    ASSIGN_OR_RETURN(Rule rule, RuleOf(row));
-    rules.push_back(std::move(rule));
-  }
-  return rules;
-}
 
 // Whether a row of `rules` refuses with `error` where `guard` is as it says.
 bool IsSaidWhere(const std::vector<Rule> &rules, const Guard &guard,
@@ -173,10 +57,6 @@ struct Kernel {
   // At which the unique is of something else than a request.
   absl::btree_set<std::string> no_requests;
 };
-
-std::string Text(const Guard &guard) {
-  return absl::StrCat(guard.holds ? "(" : "!(", guard.condition, ")");
-}
 
 // Adds the refusal on the side of `rule` where its condition is `holds`. A side
 // that may also go on is no refusal of its own: other rows must say when.
@@ -203,23 +83,24 @@ absl::Status AddSide(const std::vector<Rule> &rules, const Rule &rule,
     }
     return absl::OkStatus();
   }
-  for (const Guard &each : all) {
-    for (std::string_view word : Words(each.condition)) {
-      if (!absl::c_linear_search(kWords, word)) {
-        return InvalidArgumentErrorBuilder()
-               << "a rule of an answer's write the proof was not written for, "
-               << "by `" << word << "`: " << rule.row;
-      }
-    }
-  }
+  RETURN_IF_ERROR(HasOnly(kWords, all, rule));
   kernel.refusals.insert(where);
   return absl::OkStatus();
 }
 
 absl::StatusOr<Kernel> KernelOf(const ReleaseTable &table) {
-  ASSIGN_OR_RETURN(std::vector<Rule> rules, RulesOf(table));
+  ASSIGN_OR_RETURN(std::vector<Rule> rules, RulesOf(table, kWrite));
   Kernel kernel;
   for (const Rule &rule : rules) {
+    std::string_view then = rule.then.also;
+    std::string_view otherwise = rule.otherwise.also;
+    if ((!then.empty() && then != kEndMayRefuse) ||
+        (!otherwise.empty() && otherwise != kEndMayRefuse) ||
+        (then.empty() && otherwise.empty())) {
+      return InvalidArgumentErrorBuilder()
+             << "a rule of an answer's write that says something else of the "
+             << "request's `end`: " << rule.row;
+    }
     for (const Guard &guard : rule.where) {
       // A row of a request's answer stands where this does not hold.
       if (absl::c_all_of(Words(guard.condition), [](std::string_view word) {

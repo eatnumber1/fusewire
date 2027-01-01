@@ -115,10 +115,15 @@ TEST(ReplyRulesTextTest, ARowOfAnotherFormIsAnError) {
         "nbytes | then returns -EINVAL | else goes on<END>",
         "`nbytes` where req | then returns -EINVAL | else goes on<END>",
         "`nbytes` | then returns -EINVAL or waits | else goes on<END>",
-        "`nbytes` | then returns -EINVAL | else waits<END>",
-        // It says nothing of the request's `end`.
-        "`nbytes` | then returns -EINVAL | else goes on"}) {
+        "`nbytes` | then returns -EINVAL | else waits<END>"}) {
     EXPECT_THAT(HeaderOf(Row(rest)), IsRefused("cannot read")) << rest;
+  }
+  for (std::string_view rest :
+       {"`nbytes` | then returns -EINVAL | else goes on",
+        "`nbytes` | then returns -EINVAL, and waits | else goes on<END>",
+        "`nbytes` | then returns -EINVAL<END> | else goes on, and waits"}) {
+    EXPECT_THAT(HeaderOf(Row(rest)), IsRefused("something else of the"))
+        << rest;
   }
   EXPECT_THAT(HeaderOf(absl::StrReplaceAll(Length(), {{" if ", " holds if "}})),
               IsRefused("cannot read"));

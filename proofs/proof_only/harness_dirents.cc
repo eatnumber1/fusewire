@@ -183,8 +183,9 @@ struct WriterState {
 }  // namespace dcfs
 
 int main() {
-  // Trusted, not proved: that the names are the backing's (none empty, with a
-  // slash or a NUL in it), and that the reply is the first size() bytes.
+  // Trusted, not proved: that the names of a READDIR are the backing's (none
+  // empty, with a slash or a NUL in it), and that the reply is the first size()
+  // bytes. Those of a READDIRPLUS the server has checked (harness_name.cc).
   size_t room = dcfs::AnySize("room");
   size_t used = dcfs::AnySize("used");
   dcfs::Entry entry;

@@ -705,7 +705,7 @@ cc_library(
     name = "replies",
     srcs = ["replies.cc"],
     hdrs = ["replies.h"],
-    visibility = ["//visibility:private"],
+    visibility = ["//proofs:__pkg__"],
     deps = [
         ":file_system",
         ":fuse_wire",

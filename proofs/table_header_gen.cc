@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //
 // Writes row_shapes.h from the table (kernel/extract/table.txt), by
-// row_shapes_text.h and reply_rules_text.h, natively: the proofs include the
-// shapes of the requests and the rules of an answer, type none by
-// hand and never run the parser (crux-llvm cannot: it refuses its read of
-// uninitialised padding). Exits nonzero if a derived row cannot be read.
-// Arguments: `shapes` or `rules`, the table, the output file.
+// row_shapes_text.h, reply_rules_text.h and dirent_names_text.h, natively: the
+// proofs include the shapes of the requests and the rules of an answer, type
+// none by hand and never run the parser (crux-llvm cannot: it refuses its read
+// of uninitialised padding). Exits nonzero if a derived row cannot be read.
+// Arguments: `shapes`, `rules` or `names`, the table, the output file.
 #include <cstddef>
 #include <span>
 #include <string>
@@ -19,6 +19,7 @@
 #include "bedrock/testonly/files.h"
 #include "fusewire/fuse_wire.h"
 #include "fusewire/served.h"
+#include "proofs/dirent_names_text.h"
 #include "proofs/reply_rules_text.h"
 #include "proofs/row_shapes_text.h"
 
@@ -37,15 +38,22 @@ absl::StatusOr<std::string> ShapesHeader(std::string_view file) {
                                       .granted = dcfs::GrantedFlags()});
 }
 
+absl::StatusOr<std::string> HeaderOf(std::string_view kind,
+                                     std::string_view file) {
+  if (kind == "shapes") return ShapesHeader(file);
+  if (kind == "names") return dcfs::DirentNamesHeader(file);
+  return dcfs::ReplyRulesHeader(file);
+}
+
 }  // namespace
 
 int main(int argc, char *absl_nonnull *absl_nonnull argv) {
   std::span<char *absl_nonnull> args =
       dcfs::SpanOf(argv, static_cast<size_t>(argc));
   std::string_view kind = args.size() == kArguments ? args[kKind] : "";
-  if (kind != "shapes" && kind != "rules") {
+  if (kind != "shapes" && kind != "rules" && kind != "names") {
     absl::FPrintF(stderr,
-                  "usage: table_header_gen shapes|rules TABLE OUTPUT\n");
+                  "usage: table_header_gen shapes|rules|names TABLE OUTPUT\n");
     return kUsage;
   }
   absl::StatusOr<std::string> file = dcfs::ReadFileToString(args[kTable]);
@@ -53,8 +61,7 @@ int main(int argc, char *absl_nonnull *absl_nonnull argv) {
     absl::FPrintF(stderr, "%s\n", file.status().ToString());
     return kUsage;
   }
-  absl::StatusOr<std::string> header =
-      kind == "shapes" ? ShapesHeader(*file) : dcfs::ReplyRulesHeader(*file);
+  absl::StatusOr<std::string> header = HeaderOf(kind, *file);
   if (!header.ok()) {
     absl::FPrintF(stderr, "%s\n", header.status().ToString());
     return kBadRow;
