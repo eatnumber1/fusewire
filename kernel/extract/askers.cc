@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 
+#include "absl/algorithm/container.h"
 #include "absl/base/nullability.h"
 #include "absl/container/btree_map.h"
 #include "absl/container/btree_set.h"
@@ -43,7 +44,9 @@ std::string NotificationOf(const clang::CaseStmt &s) {
   const auto *ref =
       llvm::dyn_cast<clang::DeclRefExpr>(s.getLHS()->IgnoreParenImpCasts());
   std::string name = ref == nullptr ? "" : ref->getDecl()->getNameAsString();
-  return absl::StartsWith(name, "FUSE_NOTIFY_") ? name : "";
+  // Of a range the others are not named.
+  return absl::StartsWith(name, "FUSE_NOTIFY_") && s.getRHS() == nullptr ? name
+                                                                         : "";
 }
 
 // Whether nothing after `s`, a statement of a `switch`, is run because it was:
@@ -62,33 +65,83 @@ bool Leaves(const clang::Stmt *absl_nullable s) {
   }
 }
 
-// The statements of `choice`, each with the notifications that it is run for:
-// those of the cases before it, back to one that leaves.
-std::vector<std::pair<const clang::Stmt *, absl::btree_set<std::string>>>
-StepsOf(const clang::SwitchStmt &choice) {
-  std::vector<std::pair<const clang::Stmt *, absl::btree_set<std::string>>>
-      steps;
+// A statement of a `switch` on a notification's code.
+struct Step {
+  const clang::Stmt *absl_nonnull s;
+  absl::btree_set<std::string> names = {};  // the notifications it is run for
+  bool also_else = false;                   // whether it is for another too
+};
+
+// The notifications that `choice` has a case of, when a path may come into it
+// but by the labels that `seen` counts; none otherwise.
+absl::btree_set<std::string> OfOtherWaysIn(const clang::SwitchStmt &choice,
+                                           int seen) {
+  absl::btree_set<std::string> all;
+  for (const clang::SwitchCase *absl_nullable label =
+           choice.getSwitchCaseList();
+       label != nullptr; label = label->getNextSwitchCase()) {
+    --seen;
+    const auto *of = llvm::dyn_cast<clang::CaseStmt>(label);
+    if (std::string name = of == nullptr ? "" : NotificationOf(*of);
+        !name.empty()) {
+      all.insert(std::move(name));
+    }
+  }
+  Statements parts;
+  parts.TraverseStmt(const_cast<clang::Stmt *>(choice.getBody()));
+  bool any = seen != 0 ||
+             absl::c_any_of(parts.all, [](const clang::Stmt *absl_nonnull s) {
+               return llvm::isa<clang::LabelStmt>(s);
+             });
+  return any ? all : absl::btree_set<std::string>{};
+}
+
+// Adds to `step` what the labels that `s` begins with are of, and gives how
+// many they are.
+int AddLabels(const clang::Stmt *absl_nonnull s, Step &step) {
+  int labels = 0;
+  for (const auto *label = llvm::dyn_cast<clang::SwitchCase>(s);
+       label != nullptr;
+       label = llvm::dyn_cast<clang::SwitchCase>(label->getSubStmt())) {
+    ++labels;
+    const auto *of = llvm::dyn_cast<clang::CaseStmt>(label);
+    if (std::string name = of == nullptr ? "" : NotificationOf(*of);
+        !name.empty()) {
+      step.names.insert(std::move(name));
+    } else {
+      step.also_else = true;
+    }
+  }
+  return labels;
+}
+
+// The statements of `choice`, each with what it is run for: the cases before
+// it, back to one that leaves. Where a path may come in by another way, each is
+// for all of them: too many rather than too few.
+std::vector<Step> StepsOf(const clang::SwitchStmt &choice) {
+  std::vector<Step> steps;
   std::vector<const clang::Stmt *> body = {choice.getBody()};
   if (const auto *block = llvm::dyn_cast<clang::CompoundStmt>(body.front())) {
     body.assign(block->body_begin(), block->body_end());
   }
-  absl::btree_set<std::string> names;
   bool left = false;
+  int seen = 0;
   for (const clang::Stmt *s : body) {
-    const auto *label = llvm::dyn_cast<clang::SwitchCase>(s);
-    if (label != nullptr && left) {
-      names.clear();
+    Step step = {.s = s};
+    if (!steps.empty() && !(left && llvm::isa<clang::SwitchCase>(s))) {
+      step.names = steps.back().names;
+      step.also_else = steps.back().also_else;
     }
-    for (; label != nullptr;
-         label = llvm::dyn_cast<clang::SwitchCase>(label->getSubStmt())) {
-      const auto *of = llvm::dyn_cast<clang::CaseStmt>(label);
-      if (std::string name = of == nullptr ? "" : NotificationOf(*of);
-          !name.empty()) {
-        names.insert(std::move(name));
-      }
-    }
+    seen += AddLabels(s, step);
+    steps.push_back(std::move(step));
     left = Leaves(s);
-    steps.emplace_back(s, names);
+  }
+  absl::btree_set<std::string> all = OfOtherWaysIn(choice, seen);
+  if (!all.empty()) {
+    for (Step &step : steps) {
+      step.names = all;
+      step.also_else = true;
+    }
   }
   return steps;
 }
@@ -113,20 +166,22 @@ void Askers::AddRequest(std::string_view row,
 }
 
 // The functions that are run for a notification, each with that; `notified`
-// gets where `choice` names them.
+// gets where `choice` names them for nothing else.
 void Askers::AddCases(const clang::SwitchStmt &choice,
                       const FuseProgram &program,
                       absl::flat_hash_set<const clang::Stmt *> &notified) {
-  for (const auto &[step, names] : StepsOf(choice)) {
-    if (names.empty()) {
+  for (const Step &step : StepsOf(choice)) {
+    if (step.names.empty()) {
       continue;
     }
     Statements parts;
-    parts.TraverseStmt(const_cast<clang::Stmt *>(step));
+    parts.TraverseStmt(const_cast<clang::Stmt *>(step.s));
     for (const clang::Stmt *part : parts.all) {
       if (const FuseFunction *callee = program.Ours(Named(part))) {
-        entries_[callee->where].insert(names.begin(), names.end());
-        notified.insert(part);
+        entries_[callee->where].insert(step.names.begin(), step.names.end());
+        if (!step.also_else) {
+          notified.insert(part);
+        }
       }
     }
   }

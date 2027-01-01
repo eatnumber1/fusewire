@@ -42,6 +42,8 @@ releases 7.4
 7.2- fs/fuse/dev.c:fuse_chan_max_background_set asks `fch->num_background >= fch->max_background`
 7.2- fs/fuse/dev.c:fuse_chan_release asks `fch->timeout.req_timeout`
 7.2- fs/fuse/dev.c:fuse_chan_send asks `!ret && args->out_argvar`
+6.18-7.1.13 fs/fuse/dev.c:fuse_check_timeout asks `fuse_request_expired(fc, &fc->bg_queue)`
+6.18-7.1.13 fs/fuse/dev.c:fuse_check_timeout asks `fuse_request_expired(fc, &fiq->pending)`
 6.18- fs/fuse/dev.c:fuse_copy_do asks `min(*size, cs->len)`
 6.18- fs/fuse/dev.c:fuse_copy_do asks `val`
 6.18- fs/fuse/dev.c:fuse_copy_folio asks `!cs->len`
@@ -687,6 +689,8 @@ releases 7.4
 6.18- fs/fuse/readdir.c:parse_dirplusfile asks `!fuse_emit(file, ctx, dirent)`
 6.18- fs/fuse/readdir.c:parse_dirplusfile asks `!over`, 2 times
 6.18- fs/fuse/readdir.c:parse_dirplusfile asks `nbytes >= FUSE_NAME_OFFSET_DIRENTPLUS`, which is `nbytes >= __builtin_offsetof(struct fuse_direntplus, dirent.name)`
+7.2- fs/fuse/req_timeout.c:fuse_check_timeout asks `fuse_request_expired(fch, &fch->bg_queue)`
+7.2- fs/fuse/req_timeout.c:fuse_check_timeout asks `fuse_request_expired(fch, &fiq->pending)`
 7.2-7.2.15 fs/fuse/req_timeout.c:fuse_init_server_timeout asks `!timeout && !fuse_max_req_timeout && !fuse_default_req_timeout`
 7.2-7.2.15 fs/fuse/req_timeout.c:fuse_init_server_timeout asks `!timeout`
 7.3- fs/fuse/req_timeout.c:fuse_init_server_timeout asks `!timeout`, 2 times

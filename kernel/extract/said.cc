@@ -92,7 +92,7 @@ const clang::RecordDecl *absl_nullable CopiedIn(const Stmt *absl_nonnull s) {
   const auto *call = llvm::dyn_cast<clang::CallExpr>(s);
   const clang::FunctionDecl *callee = CalleeOf(s);
   if (callee == nullptr || call->getNumArgs() == 0 ||
-      !absl::StartsWith(NameOf(callee), "copy_") ||
+      !absl::StrContains(NameOf(callee), "copy_") ||
       !absl::StrContains(NameOf(callee), "from_user")) {
     return nullptr;
   }
@@ -103,8 +103,19 @@ const clang::RecordDecl *absl_nullable CopiedIn(const Stmt *absl_nonnull s) {
       ->getAsRecordDecl();
 }
 
+// memdup_user, or that of its kin (include/linux/string.h) that `s` calls: they
+// give the user's memory as a `void *`, which says of no struct. Empty for
+// anything else.
+std::string_view GivesACopy(const Stmt *absl_nonnull s) {
+  const clang::FunctionDecl *callee = CalleeOf(s);
+  std::string_view name = callee == nullptr ? "" : NameOf(callee);
+  return absl::StrContains(name, "dup") && absl::StrContains(name, "user")
+             ? name
+             : "";
+}
+
 // Which function copies a struct of the header in that is not in `said`, and
-// which struct; empty for none.
+// which struct, or that this is not read; empty for none.
 std::string CopiedInUnsaid(const FuseProgram &program,
                            const absl::flat_hash_set<std::string> &said) {
   for (const auto &f : program.functions()) {
@@ -113,7 +124,13 @@ std::string CopiedInUnsaid(const FuseProgram &program,
       if (record != nullptr && program.FileOf(record) == kHeader &&
           !said.contains(record->getName())) {
         return absl::StrCat(f->where, " copies a struct ",
-                            record->getName().str());
+                            record->getName().str(),
+                            " in. Say it in kRecords (said.cc)");
+      }
+      if (std::string_view name = GivesACopy(s); !name.empty()) {
+        return absl::StrCat(
+            f->where, " copies what ", name,
+            " gives, and of which struct is not read (said.cc)");
       }
     }
   }
@@ -572,8 +589,7 @@ absl::StatusOr<absl::flat_hash_set<std::string>> SaidRecords(
     }
   }
   if (std::string unlisted = CopiedInUnsaid(program, said); !unlisted.empty()) {
-    return FailedPreconditionErrorBuilder()
-           << kernel << ": " << unlisted << " in. Say it in kRecords (said.cc)";
+    return FailedPreconditionErrorBuilder() << kernel << ": " << unlisted;
   }
   return said;
 }

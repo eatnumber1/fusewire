@@ -61,6 +61,7 @@ class Said {
                                   const clang::Expr *absl_nonnull asks,
                                   const FuseFunction &f, bool past = false);
   const Paths &PathsOf(const FuseFunction &f) { return paths_.Of(f); }
+  const FuseProgram &program() const { return program_; }
 
  private:
   bool IsSaidRecord(clang::QualType type) const {

@@ -68,6 +68,29 @@ int notify(int code) {
   switch (code) case FUSE_NOTIFY_POLL: only(1);
   return err;
 }
+int falls(int n) { return n; }
+int dead(int n) { return n; }
+int inner(int n) { return n; }
+int labelled(int n) { return n; }
+int ranged(int n) { return n; }
+int others(int code) {
+  switch (code) {
+    case OTHER: code = 2;
+    case FUSE_NOTIFY_POLL: falls(2); break;
+    case FUSE_NOTIFY_STORE ... FUSE_NOTIFY_RESEND: ranged(1);
+  }
+  switch (code) {
+    case FUSE_NOTIFY_POLL: { code = 1; case FUSE_NOTIFY_STORE: inner(1); }
+  }
+  switch (code) {
+    case FUSE_NOTIFY_POLL: goto shared;
+    case FUSE_NOTIFY_STORE: shared: labelled(1);
+  }
+  switch (code) {
+    case FUSE_NOTIFY_POLL: break; dead(1);
+  }
+  return 0;
+}
 long do_write(int n) { return notify(n) + again(n); }
 int again(int n) { return n ? do_write(n) : 0; }
 long dev_write(int n) { return do_write(n); }
@@ -146,6 +169,20 @@ TEST(AskersTest, ANotificationAndAnEntryAreNamed) {
   EXPECT_THAT(For("also"), ElementsAre("dev_operations.write"));
   EXPECT_THAT(For("notify"), ElementsAre("dev_operations.write"));
   EXPECT_THAT(For("later"), ElementsAre("second.write"));
+}
+
+// Too many rather than too few. Nobody calls `others`: that is the `?`.
+// No proof: what the analysis makes of C has no model to prove against. None
+// tried.
+TEST(AskersTest, AWayIntoACaseThatIsNotReadIsForAll) {
+  EXPECT_THAT(For("falls"), ElementsAre("?", "FUSE_NOTIFY_POLL"));
+  EXPECT_THAT(For("dead"), ElementsAre("FUSE_NOTIFY_POLL"));
+  EXPECT_THAT(For("ranged"), ElementsAre("?"));
+  for (std::string_view each : {"inner", "labelled"}) {
+    EXPECT_THAT(For(each),
+                ElementsAre("?", "FUSE_NOTIFY_POLL", "FUSE_NOTIFY_STORE"))
+        << each;
+  }
 }
 
 }  // namespace
