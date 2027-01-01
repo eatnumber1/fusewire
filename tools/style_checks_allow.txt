@@ -6,6 +6,7 @@ fusewire/decoder_check_test.cc|AddValueMessages|pointer_without_nullability|1
 fusewire/decoder_check_test.cc|ItemOf|pointer_without_nullability|1
 fusewire/decoder_check_test.cc|ShapeRow|failure_dropped|2
 fusewire/decoder_reference.cc|ParseItems|status_without_builder|3
+fusewire/fuse_device.cc|WriteFuseDevice|change_without_mutation|1
 kernel/extract/analysis.cc|<file scope>|cppcoreguidelines-use-enum-class|2
 kernel/extract/analysis.cc|KernelRows|status_without_builder|2
 kernel/extract/analysis.cc|ParseUnit|status_without_builder|2

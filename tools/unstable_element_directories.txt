@@ -1,0 +1,9 @@
+# The directories where bedrock-unstable-element (bedrock's
+# tools/tidy_plugin/README.md) leaves the code out: nothing runs there while
+# another has a reference to an element. The comment directly above each says
+# why. A directory where the check finds nothing fails //tools:style_checks_test.
+# Not here: fusewire/, which serves many requests at once.
+# shrink-only: lines
+
+# Reads a kernel's source: a build tool with one thread, and no coroutine.
+kernel/extract/
