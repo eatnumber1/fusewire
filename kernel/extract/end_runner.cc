@@ -333,6 +333,7 @@ void Replace(const EndValue &value, const EndValue &to, EndState &state) {
     for (auto &[name, each] : object.fields) {
       replace(each);
     }
+    replace(object.sent);
   }
 }
 
@@ -498,6 +499,7 @@ class Walk {
   std::optional<EndValue> ComputeUnary(const UnaryOperator &u, EndState &state);
   std::optional<EndValue> ComputeBinary(const BinaryOperator &b,
                                         EndState &state);
+  EndValue ComputeEither(const clang::ConditionalOperator &e, EndState &state);
   EndValue ComputeBlock(const clang::StmtExpr &e, EndState &state);
   static EndValue Compare(const BinaryOperator &b, const EndValue &left,
                           const EndValue &right, const EndState &state);
@@ -531,8 +533,10 @@ class Walk {
            const EndValue &value, EndState &state);
   void Attach(const Expr *absl_nonnull at, const EndValue &request,
               const EndValue &args, EndState &state);
-  void Depart(const Stmt *absl_nonnull at, const EndValue &args,
-              EndState &state);
+  void Depart(const Stmt *absl_nonnull at, const EndValue &request,
+              const EndValue &args, EndState &state);
+  // Nobody reads the arguments of `request` any more.
+  static void Release(const EndValue &request, EndState &state);
   // Others may have `value` from now on.
   void Escape(const Stmt *absl_nonnull at, const EndValue &value,
               EndState &state);
@@ -569,7 +573,9 @@ class Walk {
                     const EndValue &arg, const EndState &state, States &after);
   void AskIsError(const CallExpr &call, const EndValue &arg,
                   const EndState &state, States &after) const;
-  bool FinishesFirst(const CallExpr &call, const BitOp &op) const;
+  void CallOfBit(const CallExpr &call, const BitOp &op, const EndValue &bits,
+                 const EndState &state, States &after) const;
+  bool IsOfFinished(const CallExpr &call) const;
   void DropReference(const CallExpr &call, const EndValue &arg,
                      const EndState &state, States &after);
   bool CallOnObject(const CallExpr &call, std::string_view name,
@@ -677,6 +683,9 @@ void Walk::RunBlock(const CFGBlock &block, EndState state) {
     }
     now = std::move(next);
   }
+  if (block.hasNoReturnElement()) {
+    return;  // the CFG goes on to the exit, and the path does not
+  }
   bool is_end = &block == &body_.path->cfg->getExit();
   for (EndState &each : now) {
     if (is_end) {
@@ -725,13 +734,20 @@ void Walk::Leave(const CFGBlock &block, const EndState &state) {
   }
 }
 
-// A struct of the stack is gone, as one that is freed.
+// A struct of the stack is gone, as one that is freed: no request may have it.
 void Walk::LoseStruct(const EndValue &value, const EndState &state) {
-  if (value.Is(Kind::kObject) &&
-      state.heap[static_cast<size_t>(value.object)].flight ==
-          Flight::kFlight) {
+  if (!value.Is(Kind::kObject)) {
+    return;
+  }
+  const EndObject &object = state.heap[static_cast<size_t>(value.object)];
+  if (object.attached || object.kept || object.flight == Flight::kFlight ||
+      absl::c_any_of(state.heap, [&](const EndObject &request) {
+        return request.sent.Is(Kind::kObject) &&
+               request.sent.object == value.object;
+      })) {
     runner_.Refuse(call_.f->where,
-                   "loses arguments of its stack after async send", called_by_);
+                   "loses arguments of its stack that a request points to",
+                   called_by_);
   }
 }
 
@@ -1068,6 +1084,11 @@ EndValue Walk::ValueOf(const Expr *absl_nonnull e,
                                     : runner_.ConstantValue(e, context_);
 }
 
+// Whether this path made a value of `e` that is known and not used yet.
+bool HasValue(const Expr *absl_nonnull e, const EndState &state) {
+  return state.operands.contains(e->IgnoreParens());
+}
+
 std::optional<EndValue> Walk::Compute(const Expr *absl_nonnull e,
                                       EndState &state) {
   if (EndValue constant = runner_.ConstantValue(e, context_);
@@ -1084,14 +1105,7 @@ std::optional<EndValue> Walk::Compute(const Expr *absl_nonnull e,
     return ComputeBinary(*b, state);
   }
   if (const auto *either = llvm::dyn_cast<clang::ConditionalOperator>(e)) {
-    std::optional<bool> truth = TruthOf(ValueOf(either->getCond(), state), state);
-    if (!truth.has_value()) {
-      Escape(e, ValueOf(either->getTrueExpr(), state), state);
-      Escape(e, ValueOf(either->getFalseExpr(), state), state);
-      return EndValue{};
-    }
-    return ValueOf(*truth ? either->getTrueExpr() : either->getFalseExpr(),
-                   state);
+    return ComputeEither(*either, state);
   }
   if (const auto *block = llvm::dyn_cast<clang::StmtExpr>(e)) {
     return ComputeBlock(*block, state);
@@ -1288,6 +1302,25 @@ std::optional<EndValue> Walk::ComputeBinary(const BinaryOperator &b,
     return Number(true);
   }
   return EndValue{};
+}
+
+EndValue Walk::ComputeEither(const clang::ConditionalOperator &e,
+                             EndState &state) {
+  const Expr *yes = e.getTrueExpr();
+  const Expr *no = e.getFalseExpr();
+  std::optional<bool> truth = TruthOf(ValueOf(e.getCond(), state), state);
+  // Clang's CFG never makes the value of a condition with a `&&`, but this path
+  // has a value of the side that it ran alone.
+  if (bool has = HasValue(yes, state);
+      !truth.has_value() && has != HasValue(no, state)) {
+    truth = has;
+  }
+  if (!truth.has_value()) {
+    Escape(&e, ValueOf(yes, state), state);
+    Escape(&e, ValueOf(no, state), state);
+    return {};
+  }
+  return ValueOf(*truth ? yes : no, state);
 }
 
 EndValue Walk::ComputeBlock(const clang::StmtExpr &e, EndState &state) {
@@ -1632,7 +1665,7 @@ void Walk::Attach(const Expr *absl_nonnull at, const EndValue &request,
     Refuse(at, "sends arguments that others may have");
   }
   if (state.At(request).others) {
-    Depart(at, args, state);
+    Depart(at, request, args, state);
     return;
   }
   EndValue &attached = state.At(request).fields[std::string(kArgsOfRequest)];
@@ -1643,8 +1676,13 @@ void Walk::Attach(const Expr *absl_nonnull at, const EndValue &request,
   object.attached = true;
 }
 
-void Walk::Depart(const Stmt *absl_nonnull at, const EndValue &args,
-                  EndState &state) {
+void Walk::Depart(const Stmt *absl_nonnull at, const EndValue &request,
+                  const EndValue &args, EndState &state) {
+  EndValue &sent = state.At(request).sent;
+  if (sent.Is(Kind::kObject)) {
+    state.At(sent).kept = true;  // it may have been read with these
+  }
+  sent = Whole(args);
   EndObject &object = state.At(args);
   object.attached = false;
   if (!object.end_set) {
@@ -1657,6 +1695,13 @@ void Walk::Depart(const Stmt *absl_nonnull at, const EndValue &args,
   object.flight = Flight::kFlight;
   if (!object.fresh) {
     Suspect(args, state);
+  }
+}
+
+void Walk::Release(const EndValue &request, EndState &state) {
+  // FR_FINISHED says nothing of one that may have had it from the start.
+  if (state.At(request).unfinished || state.At(request).freed) {
+    state.At(request).sent = {};
   }
 }
 
@@ -1706,7 +1751,7 @@ void Walk::EscapeFields(const Stmt *absl_nonnull at, const EndValue &value,
   for (const auto &[name, field] : fields) {
     bool is_object = field.Is(Kind::kObject);
     if (is_object && name == kArgsOfRequest && state.At(field).attached) {
-      Depart(at, field, state);
+      Depart(at, value, field, state);
     } else if (is_object && runner_.IsKeptClean(name)) {
       KeepClean(at, field, "gives others", name, state);
     } else if (name != kArgsOfRequest) {
@@ -1825,6 +1870,7 @@ void Walk::CallOurs(const CallExpr &call, const FuseFunction &callee,
     for (auto &[name, value] : object.fields) {
       find(value);
     }
+    find(object.sent);
     next.heap.push_back(std::move(object));
   }
   const EndRun &run = runner_.RunOf(std::move(next), id_);
@@ -1853,6 +1899,7 @@ void Walk::AfterCall(const CallExpr &call, const EndRun &run,
     for (auto &[name, value] : object.fields) {
       value = back(value);
     }
+    object.sent = back(object.sent);
     state.heap[static_cast<size_t>(numbers[i])] = std::move(object);
   }
   for (size_t i = 0; i < given.size(); ++i) {
@@ -1956,7 +2003,8 @@ bool Walk::CallSplits(const CallExpr &call, const FunctionDecl &callee,
                                 .flight = Flight::kHome,
                                 .fresh = true,
                                 .others = false,
-                                .zeroed = *zeroed});
+                                .zeroed = *zeroed,
+                                .unfinished = *zeroed});
     EndValue named = Named(object, call.getType(), made);
     Keep(&call, std::move(made), named, after);
     Keep(&call, state, {.kind = Kind::kNull}, after);
@@ -1968,14 +2016,7 @@ bool Walk::CallSplits(const CallExpr &call, const FunctionDecl &callee,
   }
   std::optional<BitOp> op = BitOpOf(NameOf(&callee));
   if (op.has_value() && args.size() > 1 && args[1].Is(Kind::kObject)) {
-    if (!FinishesFirst(call, *op)) {
-      Keep(&call, state, {}, after);
-      return true;
-    }
-    EndState first = state;
-    first.At(args[1]).finished = true;
-    Keep(&call, std::move(first), Number(false), after);
-    Keep(&call, state, Number(true), after);
+    CallOfBit(call, *op, args[1], state, after);
     return true;
   }
   if (NameOf(&callee) == "refcount_dec_and_test" &&
@@ -1986,10 +2027,38 @@ bool Walk::CallSplits(const CallExpr &call, const FunctionDecl &callee,
   return false;
 }
 
-// Whether `call`, of `op`, tells the first that sets FR_FINISHED of a request.
-bool Walk::FinishesFirst(const CallExpr &call, const BitOp &op) const {
-  if (!op.asks || op.to != true || !op.atomic ||
-      ConstantOf(call.getArg(0), context_) != runner_.finished()) {
+// `call`, of `op`, of the bits that `bits` is the address of.
+void Walk::CallOfBit(const CallExpr &call, const BitOp &op,
+                     const EndValue &bits, const EndState &state,
+                     States &after) const {
+  if (!IsOfFinished(call)) {
+    Keep(&call, state, {}, after);
+    return;
+  }
+  EndState next = state;
+  EndObject &request = next.At(bits);
+  if (op.to.has_value() && !request.sent.Is(Kind::kObject)) {
+    request.unfinished = false;  // it was not sent yet
+  }
+  if (!op.asks || (op.to.has_value() && (op.to != true || !op.atomic))) {
+    Keep(&call, std::move(next), {}, after);
+    return;
+  }
+  // It was finished.
+  EndState last = next;
+  Release(bits, last);
+  Keep(&call, std::move(last), Number(true), after);
+  // It was not, and is where this set it: of two that do, one is the first.
+  if (op.to == true) {
+    request.finished = true;
+    Release(bits, next);
+  }
+  Keep(&call, std::move(next), Number(false), after);
+}
+
+// Whether `call`, of a bit, is of FR_FINISHED of a request.
+bool Walk::IsOfFinished(const CallExpr &call) const {
+  if (ConstantOf(call.getArg(0), context_) != runner_.finished()) {
     return false;
   }
   const Expr *word = call.getArg(1)->IgnoreParenCasts();
@@ -2032,6 +2101,7 @@ void Walk::Free(const CallExpr &call, const EndValue &value, EndState &state) {
     state.At(it->second).attached = false;
   }
   object.freed = true;
+  Release(value, state);
 }
 
 void Walk::Fill(const CallExpr &call, const EndValue &value, EndState &state) {

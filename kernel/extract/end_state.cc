@@ -43,18 +43,23 @@ class Renumbering {
       for (auto &[name, value] : next.back().fields) {
         Find(value);
       }
+      Find(next.back().sent);
     }
-    // A request that is dropped with its arguments never runs their `end`.
+    // A request that is dropped with its arguments never runs their `end`, but
+    // has them.
     for (size_t i = 0; i < heap_.size(); ++i) {
       if (number_[i] >= 0) {
         continue;
       }
+      Keep(heap_[i].sent, next);
       auto args = heap_[i].fields.find("fuse_req.args");
       if (args != heap_[i].fields.end() &&
           args->second.Is(EndValue::Kind::kObject)) {
         int number = number_[static_cast<size_t>(args->second.object)];
         if (number >= 0) {
-          next[static_cast<size_t>(number)].attached = false;
+          EndObject &object = next[static_cast<size_t>(number)];
+          object.kept |= object.attached;
+          object.attached = false;
         }
       }
     }
@@ -62,6 +67,16 @@ class Renumbering {
   }
 
  private:
+  // `args` were sent with a request that is dropped.
+  void Keep(const EndValue &args, std::vector<EndObject> &next) const {
+    if (!args.HasObject()) {
+      return;
+    }
+    if (int number = number_[static_cast<size_t>(args.object)]; number >= 0) {
+      next[static_cast<size_t>(number)].kept = true;
+    }
+  }
+
   std::vector<EndObject> &heap_;
   std::vector<int> number_;
   std::vector<size_t> order_ = {};
@@ -83,10 +98,12 @@ std::string KeyOf(const EndValue &value) {
 std::string KeyOf(const std::vector<EndObject> &heap) {
   std::string key;
   for (const EndObject &o : heap) {
-    absl::StrAppend(&key, "[", o.record, " ", static_cast<int>(o.flight));
-    for (bool each : {o.end_set, o.attached, o.fresh, o.others, o.listed,
-                      o.last_reference, o.stale, o.zeroed, o.maybe_null,
-                      o.maybe_error, o.freed, o.finished, o.ended}) {
+    absl::StrAppend(&key, "[", o.record, " ", static_cast<int>(o.flight),
+                    " ", KeyOf(o.sent), " ");
+    for (bool each : {o.end_set, o.attached, o.kept, o.unfinished, o.fresh,
+                      o.others, o.listed, o.last_reference, o.stale, o.zeroed,
+                      o.maybe_null, o.maybe_error, o.freed, o.finished,
+                      o.ended}) {
       key.push_back(each ? '1' : '0');
     }
     for (const auto &[name, value] : o.fields) {
