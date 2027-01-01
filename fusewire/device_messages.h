@@ -35,12 +35,16 @@ using SharedEvent = std::shared_ptr<co::Event>;
 // whose program a signal has interrupted, answered or not. Each thread that
 // serves the connection reads: the kernel gives a message to one of them, and
 // wakes one for it. So both are called on all of the threads, also at once.
+// `on_failure` gets why a program waits for ever for a request that came here:
+// it ends the connection. It is called in the same way.
 // `payload_size` is AnswerInit's. `device` and `server` outlive this.
 class DeviceMessages {
  public:
-  DeviceMessages(const bedrock::FileDescriptor &device, size_t payload_size,
-                 RequestServer &server,
-                 absl::AnyInvocable<void(uint64_t) const> on_interrupt);
+  DeviceMessages(
+      const bedrock::FileDescriptor &device, size_t payload_size,
+      RequestServer &server,
+      absl::AnyInvocable<void(uint64_t) const> on_interrupt,
+      absl::AnyInvocable<void(const absl::Status &) const> on_failure);
   DeviceMessages(const DeviceMessages &) = delete;
   DeviceMessages &operator=(const DeviceMessages &) = delete;
   DeviceMessages(DeviceMessages &&) = delete;
@@ -92,6 +96,7 @@ class DeviceMessages {
   const size_t size_;
   RequestServer &server_;
   const absl::AnyInvocable<void(uint64_t) const> on_interrupt_;
+  const absl::AnyInvocable<void(const absl::Status &) const> on_failure_;
   // Set by Open.
   std::vector<absl_nonnull std::unique_ptr<Thread>> threads_;
 };
