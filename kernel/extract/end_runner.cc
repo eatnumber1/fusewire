@@ -63,6 +63,8 @@ using Kind = EndValue::Kind;
 
 constexpr std::string_view kEnd = "fuse_args.end";
 constexpr std::string_view kArgsOfRequest = "fuse_req.args";
+// For Runner::SetForOthers: each flag.
+constexpr std::string_view kAnyFlag = "fuse_args.*";
 // The states of one function, for one state it is called in.
 constexpr size_t kMostStates = 20000;
 
@@ -414,7 +416,8 @@ class Runner {
   EndValue ConstantValue(const Expr *absl_nonnull e, const ASTContext &context);
   // Whether a path may take `flag` for 0 where it did not see it set.
   bool IsSetByOwners(std::string_view flag) const {
-    return !set_for_others_.contains(flag);
+    return !set_for_others_.contains(flag) &&
+           !set_for_others_.contains(kAnyFlag);
   }
   // `flag` may be set in arguments that others have.
   void SetForOthers(const std::string &flag) { found_set_.insert(flag); }
@@ -423,7 +426,8 @@ class Runner {
 
   // Whether `name` is kSteadyField, and is steady.
   bool IsSteady(std::string_view name) const {
-    return is_steady_ && name == kSteadyField && IsSetByOwners(kSteadyField);
+    return is_steady_ && name == kSteadyField &&
+           !set_for_others_.contains(kSteadyField);
   }
   // Whether the path has an object for what a pointer to `type` points to.
   bool IsFollowed(QualType type) const {
@@ -569,6 +573,7 @@ class Walk {
   EndValue LoadOfTable(const EndPlace &place) const;
   EndValue LoadFlag(const EndPlace &place, const EndState &state);
   void SetFlag(const EndPlace &place, const EndValue &value, EndState &state);
+  void ForgetFlags(EndObject &object);
   void SetSteady(const EndPlace &place, const EndValue &value, EndState &state);
   // Whether the path goes on.
   bool Store(const Expr *absl_nonnull at, const EndPlace &place,
@@ -817,6 +822,9 @@ void Walk::Finish(EndState state, const EndValue &result) {
   state.operands.clear();
   // The result is the only name that is left.
   state.variables[nullptr] = result;
+  // Its caller may be one that is not read.
+  EndState given = state;
+  Escape(call_.f->decl->getBody(), result, given);
   WithoutGarbage(state, call_.heap.size());
   EndOutcome outcome{.result = Plain(state.variables[nullptr]),
                      .heap = std::move(state.heap)};
@@ -1687,6 +1695,7 @@ EndValue Walk::LoadField(const EndPlace &place, QualType type,
     state.At(found).end_set = false;
     state.At(found).flight = Flight::kHome;
     state.At(found).others = object.others;
+    state.At(found).flags_known = true;
   }
   // Another thread may change what others have, but the arguments of a request.
   if (!object.others || name == kArgsOfRequest) {
@@ -1811,12 +1820,21 @@ bool Walk::Store(const Expr *absl_nonnull at, const EndPlace &place,
   return true;
 }
 
+// Bytes that are not known were written over `object`.
+void Walk::ForgetFlags(EndObject &object) {
+  if (object.others) {
+    runner_.SetForOthers(std::string(kAnyFlag));
+  }
+  object.flags_known = false;
+}
+
 // Something of `type`, null where that is not known, in `base` is written. What
 // was copied there has escaped (ComputeCast).
 void Walk::StoreStruct(const Expr *absl_nonnull at, const EndValue &base,
                        QualType type, EndState &state) {
   if (type.isNull() || !IsStruct(type) || RecordNameOf(type).empty() ||
       runner_.types().IsNonCbTracked(type)) {
+    ForgetFlags(state.At(base));
     Escape(at, base, state);
     return;
   }
@@ -1974,6 +1992,14 @@ void Walk::KeepClean(const Stmt *absl_nonnull at, const EndValue &args,
     // Who has the last reference to each of two would send them.
     Refuse(at, absl::StrCat(why, " arguments that others may have in ", field));
   }
+  // Others find them with the flags that they have now, which LoadField takes
+  // for those of IsSetByOwners.
+  for (const std::string &flag : object.flags_set) {
+    runner_.SetForOthers(flag);
+  }
+  if (!object.flags_known) {
+    runner_.SetForOthers(std::string(kAnyFlag));
+  }
   object.others = true;
   object.fresh = false;
 }
@@ -1997,7 +2023,6 @@ void Walk::Escape(const Stmt *absl_nonnull at, const EndValue &value,
     object.others = true;
     object.fresh = false;
     object.zeroed = false;
-    object.flags_known = false;
     object.end_set = true;
     object.flight = std::max(object.flight, Flight::kMaybe);
   }
@@ -2479,6 +2504,8 @@ void Walk::Fill(const CallExpr &call, const EndValue &value, EndState &state) {
     Refuse(&call, "memsets a request that others may have");
   }
   object.fields.clear();
+  object.flags_known = true;
+  object.flags_set.clear();
   if (runner_.types().HasValBit(to->getType()->getPointeeType(),
                                 kEndArgsBit)) {
     object.end_set = false;
@@ -2957,11 +2984,12 @@ EndRuns RunEnds(const FuseProgram &ours, const FuseProgram &outside,
                 const TrackedTypes &types,
                 const absl::btree_set<std::string> &counted, int64_t finished,
                 const absl::flat_hash_set<const CallExpr *> &error_calls,
-                const UnprovedFacts &unproved) {
+                const UnprovedFacts &unproved,
+                const absl::btree_set<std::string> &overlapped) {
   bool is_steady = IsSteadyByItsUses(ours);
   // A flag that one run finds to be set in arguments that others have is not
   // relied on in the next.
-  absl::btree_set<std::string> set_for_others;
+  absl::btree_set<std::string> set_for_others = overlapped;
   while (true) {
     Runner runner(ours, outside, types, counted, finished, error_calls,
                   unproved, is_steady, set_for_others);

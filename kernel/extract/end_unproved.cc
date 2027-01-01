@@ -27,12 +27,8 @@ constexpr auto kDoes =
         {"frees", Handling::kFrees},
     });
 
-// What a line has.
-constexpr size_t kName = 0;
-constexpr size_t kDoesIt = 1;
-constexpr size_t kHeader = 2;
-constexpr size_t kType = 3;
-constexpr size_t kProof = 4;
+// Those of a line: NAME, DOES, HEADER, TYPE and the proof, as ParseUnproved
+// says.
 constexpr size_t kFields = 5;
 
 }  // namespace
@@ -44,15 +40,16 @@ absl::StatusOr<UnprovedFacts> ParseUnproved(std::string_view list) {
       continue;
     }
     std::vector<std::string_view> fields = absl::StrSplit(line, " | ");
-    if (fields.size() != kFields || fields[kProof].empty()) {
+    if (fields.size() != kFields || fields.back().empty()) {
       return InvalidArgumentErrorBuilder() << "no unproved fact: " << line;
     }
-    KernelFunction function = {.name = fields[kName],
-                               .header = fields[kHeader],
-                               .type = fields[kType],
-                               .does = Handling::kReads,
-                               .clause = "is taken to, without a proof"};
-    std::string_view does = fields[kDoesIt];
+    auto field = fields.begin();
+    KernelFunction function = {.name = *field++};
+    std::string_view does = *field++;
+    function.header = *field++;
+    function.type = *field++;
+    function.does = Handling::kReads;
+    function.clause = "is taken to, without a proof";
     unsigned argument = 0;
     if (const auto *known = absl::c_find_if(
             kDoes, [&](const auto &each) { return each.first == does; });
