@@ -44,12 +44,14 @@ absl::StatusOr<UnprovedFacts> ParseUnproved(std::string_view list) {
       return InvalidArgumentErrorBuilder() << "no unproved fact: " << line;
     }
     auto field = fields.begin();
-    KernelFunction function = {.name = *field++};
+    std::string_view name = *field++;
     std::string_view does = *field++;
-    function.header = *field++;
-    function.type = *field++;
-    function.does = Handling::kReads;
-    function.clause = "is taken to, without a proof";
+    std::string_view header = *field++;
+    KernelFunction function = {.name = name,
+                               .header = header,
+                               .type = *field,
+                               .does = Handling::kReads,
+                               .clause = "is taken to, without a proof"};
     unsigned argument = 0;
     if (const auto *known = absl::c_find_if(
             kDoes, [&](const auto &each) { return each.first == does; });
