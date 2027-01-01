@@ -129,14 +129,11 @@ inline void NameEveryField(const fuse_link_in &fields) {
   const auto &[oldnodeid] = fields;
   Used(oldnodeid);
 }
-// dropped_open_flags: FUSE_OPEN_KILL_SUIDGID, set where O_TRUNC may empty a
-// file that came to be there since the kernel found its name absent. A file
-// system that opens it as the caller needs no word of it: its own kernel then
-// takes the setuid and setgid bits. CreateRequest does not tell another one.
+// Of TMPFILE `open_flags` is dropped: its one flag, FUSE_OPEN_KILL_SUIDGID, is
+// of a file that O_TRUNC empties, and a file without a name is always new.
 inline void NameEveryField(const fuse_create_in &fields) {
-  const auto &[flags, mode, umask, dropped_open_flags] = fields;
-  Used(flags, mode, umask, dropped_open_flags);
-  Used(fields.open_flags);
+  const auto &[flags, mode, umask, open_flags] = fields;
+  Used(flags, mode, umask, open_flags);
 }
 // dropped_open_flags: FUSE_OPEN_KILL_SUIDGID, set only with O_TRUNC, which
 // FUSE_ATOMIC_O_TRUNC (not granted) lets through.
@@ -553,11 +550,13 @@ void CheckOp(Checker check, OpTag<FUSE_CREATE>, const RequestBody &body,
              std::span<const char> args, const RowLayout &layout) {
   const auto *r = std::get_if<CreateRequest>(&body);
   check(r != nullptr, "type");
-  const auto &[name, flags, mode, umask] = *r;
+  const auto &[name, flags, mode, umask, kill_suidgid] = *r;
   auto in = At<fuse_create_in>(check, args, layout[0].offset);
   check(flags == in.flags, "flags");
   check(mode == in.mode, "mode");
   check(umask == in.umask, "umask");
+  check(kill_suidgid == ((in.open_flags & FUSE_OPEN_KILL_SUIDGID) != 0),
+        "kill_suidgid");
   CheckName(check, name, args, layout[1], "name");
 }
 

@@ -619,10 +619,13 @@ absl::StatusOr<RequestBody> DecodeBody(ArgReader &reader, uint32_t opcode) {
     case FUSE_CREATE: {
       ASSIGN_OR_RETURN(auto in, reader.Struct<fuse_create_in>());
       ASSIGN_OR_RETURN(std::string_view name, reader.Name());
-      return Ended(reader, CreateRequest{.name = name,
-                                         .flags = in.flags,
-                                         .mode = in.mode,
-                                         .umask = in.umask});
+      return Ended(
+          reader, CreateRequest{.name = name,
+                                .flags = in.flags,
+                                .mode = in.mode,
+                                .umask = in.umask,
+                                .kill_suidgid = (in.open_flags &
+                                                 FUSE_OPEN_KILL_SUIDGID) != 0});
     }
     case FUSE_TMPFILE:
       return DecodeTmpfile(reader);
