@@ -24,8 +24,13 @@
 + 6.18 locks fs/fuse/file.c:fuse_writepages | is called | holds what calls inode_switch_wbs_work_fn holds
 + 6.18 locks fs/fuse/inode.c:fuse_evict_inode | is called | holds what calls inode_switch_wbs_work_fn holds
 6.18 mips
+- 6.18 fs/fuse/dir.c:__fuse_release_nowrite refusals | by=- | else what fuse_args.end calls may refuse too
++ 6.18 fs/fuse/ioctl.c:fuse_copy_ioctl_iovec refusals | by=reply#2,reply#3 | else gives what fuse_copy_ioctl_iovec_old returns
+- 6.18 fs/fuse/ioctl.c:fuse_copy_ioctl_iovec refusals | by=reply#2,reply#3,reply#4 | else gives what fuse_copy_ioctl_iovec_old returns
 - 6.18 fs/fuse/ioctl.c:fuse_copy_ioctl_iovec reply#4 if `is_compat && (ptr_to_compat(dst[i].iov_base) != fiov[i].base || (compat_size_t) dst[i].iov_len != fiov[i].len)` where `i < count`, not `fc->minor < 16` | then returns -EIO | else returns -EIO or 0 | for=FUSE_IOCTL
 - 6.18 fs/fuse/ioctl.c:fuse_copy_ioctl_iovec_old asks `i < count`
++ 6.18 fs/fuse/ioctl.c:fuse_copy_ioctl_iovec_old refusals | by=reply#1 | else none
+- 6.18 fs/fuse/ioctl.c:fuse_copy_ioctl_iovec_old refusals | by=reply#2,reply#3 | else stores what compat_ptr returns in iovec.iov_base
 - 6.18 fs/fuse/ioctl.c:fuse_copy_ioctl_iovec_old reply#1 if `count * sizeof(struct compat_iovec) == transferred` | then returns -EINVAL or 0 | else returns -EIO or 0 | for=FUSE_IOCTL
 + 6.18 fs/fuse/ioctl.c:fuse_copy_ioctl_iovec_old reply#1 if `count * sizeof(struct iovec) != transferred` | then returns -EIO | else returns 0 | for=FUSE_IOCTL
 - 6.18 fs/fuse/ioctl.c:fuse_copy_ioctl_iovec_old reply#2 if `!is_compat` where `count * sizeof(struct compat_iovec) == transferred` | then returns -EINVAL | else returns 0 | for=FUSE_IOCTL
@@ -58,6 +63,8 @@
 - 6.18 locks fs/fuse/ioctl.c:fuse_file_ioctl | is called | holds what calls compat_ptr_ioctl holds
 + 6.18 locks fs/fuse/readdir.c:fuse_readdir | is called | holds shared inode.i_rwsem
 - 6.18 locks fs/fuse/readdir.c:fuse_readdir | is called | holds shared inode.i_rwsem of file->f_inode
+- 6.18 value ECANCELED | 125
++ 6.18 value ECANCELED | 158
 - 6.18 value ECONNABORTED | 103
 + 6.18 value ECONNABORTED | 130
 - 6.18 value ECONNREFUSED | 111
@@ -66,6 +73,8 @@
 + 6.18 value ELOOP | 90
 - 6.18 value ENAMETOOLONG | 36
 + 6.18 value ENAMETOOLONG | 78
+- 6.18 value ENOLCK | 37
++ 6.18 value ENOLCK | 46
 - 6.18 value ENOSYS | 38
 + 6.18 value ENOSYS | 89
 - 6.18 value ENOTCONN | 107
@@ -93,8 +102,13 @@
 + 7.4 locks fs/fuse/file.c:fuse_writepages | is called | holds what calls inode_switch_wbs_work_fn holds
 + 7.4 locks fs/fuse/inode.c:fuse_evict_inode | is called | holds what calls inode_switch_wbs_work_fn holds
 7.4 mips
+- 7.4 fs/fuse/dir.c:__fuse_release_nowrite refusals | by=- | else what fuse_args.end calls may refuse too
++ 7.4 fs/fuse/ioctl.c:fuse_copy_ioctl_iovec refusals | by=reply#2,reply#3 | else gives what fuse_copy_ioctl_iovec_old returns
+- 7.4 fs/fuse/ioctl.c:fuse_copy_ioctl_iovec refusals | by=reply#2,reply#3,reply#4 | else gives what fuse_copy_ioctl_iovec_old returns
 - 7.4 fs/fuse/ioctl.c:fuse_copy_ioctl_iovec reply#4 if `is_compat && (ptr_to_compat(dst[i].iov_base) != fiov[i].base || (compat_size_t) dst[i].iov_len != fiov[i].len)` where `i < count`, not `fc->minor < 16` | then returns -EIO | else returns -EIO or 0 | for=FUSE_IOCTL
 - 7.4 fs/fuse/ioctl.c:fuse_copy_ioctl_iovec_old asks `i < count`
++ 7.4 fs/fuse/ioctl.c:fuse_copy_ioctl_iovec_old refusals | by=reply#1 | else none
+- 7.4 fs/fuse/ioctl.c:fuse_copy_ioctl_iovec_old refusals | by=reply#2,reply#3 | else stores what compat_ptr returns in iovec.iov_base
 - 7.4 fs/fuse/ioctl.c:fuse_copy_ioctl_iovec_old reply#1 if `count * sizeof(struct compat_iovec) == transferred` | then returns -EINVAL or 0 | else returns -EIO or 0 | for=FUSE_IOCTL
 + 7.4 fs/fuse/ioctl.c:fuse_copy_ioctl_iovec_old reply#1 if `count * sizeof(struct iovec) != transferred` | then returns -EIO | else returns 0 | for=FUSE_IOCTL
 - 7.4 fs/fuse/ioctl.c:fuse_copy_ioctl_iovec_old reply#2 if `!is_compat` where `count * sizeof(struct compat_iovec) == transferred` | then returns -EINVAL | else returns 0 | for=FUSE_IOCTL
@@ -131,6 +145,8 @@
 - 7.4 locks fs/fuse/ioctl.c:fuse_file_ioctl | is called | holds what calls compat_ptr_ioctl holds
 + 7.4 locks fs/fuse/readdir.c:fuse_readdir | is called | holds shared inode.i_rwsem
 - 7.4 locks fs/fuse/readdir.c:fuse_readdir | is called | holds shared inode.i_rwsem of file->f_inode
+- 7.4 value ECANCELED | 125
++ 7.4 value ECANCELED | 158
 - 7.4 value ECONNABORTED | 103
 + 7.4 value ECONNABORTED | 130
 - 7.4 value ECONNREFUSED | 111
@@ -141,6 +157,8 @@
 + 7.4 value ENAMETOOLONG | 78
 - 7.4 value ENOBUFS | 105
 + 7.4 value ENOBUFS | 132
+- 7.4 value ENOLCK | 37
++ 7.4 value ENOLCK | 46
 - 7.4 value ENOSYS | 38
 + 7.4 value ENOSYS | 89
 - 7.4 value ENOTCONN | 107

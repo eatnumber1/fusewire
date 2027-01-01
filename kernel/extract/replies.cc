@@ -5,6 +5,7 @@
 #include <cerrno>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <optional>
 #include <span>
 #include <string>
@@ -35,6 +36,7 @@
 #include "kernel/extract/path_body.h"
 #include "kernel/extract/program.h"
 #include "kernel/extract/read_functions.h"
+#include "kernel/extract/refusals.h"
 #include "kernel/extract/reply_runner.h"
 #include "kernel/extract/said.h"
 #include "kernel/extract/written.h"
@@ -528,18 +530,85 @@ void AddAsked(std::string_view head, const AskedTimes &asked,
   }
 }
 
+// What a function refuses by, of its conditions that have a row: their sides
+// that refuse, and the rows.
+struct Ruled {
+  std::vector<RefusingSide> sides = {};
+  std::vector<std::string> rules = {};
+};
+
+// The sides of `s` that refuse.
+std::vector<RefusingSide> RefusingSidesOf(const Stmt &s, const Paths &paths) {
+  std::vector<RefusingSide> sides;
+  if (const auto *choice = llvm::dyn_cast<clang::SwitchStmt>(&s)) {
+    for (const Paths::Way &way : paths.AfterEach(*choice)) {
+      if (way.outcome.Refuses()) {
+        sides.push_back({.branch = &s, .edge = way.edge});
+      }
+    }
+    return sides;
+  }
+  for (unsigned edge : {0U, 1U}) {
+    // A condition has a row only where a path goes either side.
+    if (paths.After(s, edge == 0).value_or(Outcome{}).Refuses()) {
+      sides.push_back({.branch = &s, .edge = edge});
+    }
+  }
+  return sides;
+}
+
+// Adds those of `s`, which has the row reply#`number`.
+void AddRuled(const Stmt &s, const Paths &paths, size_t number, Ruled &by) {
+  std::vector<RefusingSide> sides = RefusingSidesOf(s, paths);
+  if (!sides.empty()) {
+    absl::c_move(sides, std::back_inserter(by.sides));
+    by.rules.push_back(absl::StrCat("reply#", number));
+  }
+}
+
+// The row that `head` begins: what `f` refuses by but `by`.
+std::string RefusalsRow(std::string_view head, const FuseFunction &f,
+                        const Paths &paths, const Ruled &by) {
+  Refusals found = RefusalsBut(f, paths, by.sides);
+  std::string row = absl::StrCat(
+      head,
+      " refusals | by=", by.rules.empty() ? "-" : absl::StrJoin(by.rules, ","));
+  size_t by_rules = row.size();
+  if (!found.returns.empty()) {
+    auto add_number = [&](std::string *absl_nonnull out, int64_t n) {
+      absl::StrAppend(out, paths.errors().TextOf(n));
+    };
+    absl::StrAppend(&row, " | else returns ",
+                    absl::StrJoin(found.returns, " or ", add_number));
+  }
+  if (!found.gives.empty()) {
+    absl::StrAppend(&row, " | else gives ", absl::StrJoin(found.gives, ", "));
+  }
+  for (const auto &[field, what] : found.stores) {
+    absl::StrAppend(&row, " | else stores ", absl::StrJoin(what, " or "),
+                    " in ", field);
+  }
+  for (const Mark &mark : found.does) {
+    absl::StrAppend(&row, " | else ", mark.Text(/*may=*/true));
+  }
+  return row.size() == by_rules ? absl::StrCat(row, " | else none") : row;
+}
+
 // Adds the rows of `f`, and its claims: once, as each unit has a function that
 // a header has.
 void AddRows(std::string_view kernel, const FuseFunction &f, Said &said,
              const Askers &askers, std::string_view root,
              absl::btree_set<std::string> &rows, Values &values, Claims &claims,
-             absl::btree_set<std::string> &unknown) {
+             absl::btree_set<std::string> &unknown,
+             absl::btree_set<std::string> &refusals) {
   std::string head = absl::StrCat(kernel, " ", f.where);
   std::string tail =
       absl::StrCat(" | for=", absl::StrJoin(askers.For(f.where), ", "));
   const Paths &paths = said.PathsOf(f);
   size_t rules = 0;
   AskedTimes asked;
+  Ruled by;
+  bool asks = false;
   for (const Stmt *s : f.stmts) {
     if (const Expr *value = PredicateOf(s, f, said)) {
       AddValues(*value, f.decl->getASTContext(), values);
@@ -555,14 +624,18 @@ void AddRows(std::string_view kernel, const FuseFunction &f, Said &said,
     if (!condition.has_value()) {
       continue;
     }
+    asks = true;
     AddValues(*ConditionOf(s), f.decl->getASTContext(), values);
     if (condition->ends.empty()) {
       Ask(condition->text, *ConditionOf(s), condition->both, f, asked);
-    } else if (rows.insert(absl::StrCat(head, " reply#", ++rules, " if ",
-                                        condition->text, condition->ends, tail))
-                   .second) {
+      continue;
+    }
+    if (rows.insert(absl::StrCat(head, " reply#", ++rules, " if ",
+                                 condition->text, condition->ends, tail))
+            .second) {
       AddClaims(f, rules, *s, paths, said.program(), root, claims);
     }
+    AddRuled(*s, paths, rules, by);
   }
   for (const Expr *kept : KeptConditions(f, said, unknown)) {
     AddValues(*kept, f.decl->getASTContext(), values);
@@ -570,6 +643,9 @@ void AddRows(std::string_view kernel, const FuseFunction &f, Said &said,
         asked);
   }
   AddAsked(head, asked, rows);
+  if (asks) {
+    refusals.insert(RefusalsRow(head, f, paths, by));
+  }
 }
 
 }  // namespace
@@ -590,9 +666,10 @@ absl::StatusOr<Replies> ReplyRows(std::string_view kernel,
   Values values;
   Replies replies;
   absl::btree_set<std::string> unknown;
+  absl::btree_set<std::string> refusals;
   for (const auto &f : program.functions()) {
     AddRows(kernel, *f, said, askers, root, rows, values, replies.claims,
-            unknown);
+            unknown, refusals);
   }
   if (!unknown.empty()) {
     return FailedPreconditionErrorBuilder()
@@ -603,6 +680,7 @@ absl::StatusOr<Replies> ReplyRows(std::string_view kernel,
               "says that something holds, which needs a row";
   }
   errors.AddNamed(rows, values);
+  errors.AddNamed(refusals, values);
   for (const auto &[name, value] : values) {
     rows.insert(absl::StrCat(kernel, " value ", name, " | ", value));
   }
@@ -612,6 +690,7 @@ absl::StatusOr<Replies> ReplyRows(std::string_view kernel,
                              rule.words));
   }
   replies.rows.assign(rows.begin(), rows.end());
+  replies.refusals.assign(refusals.begin(), refusals.end());
   return replies;
 }
 

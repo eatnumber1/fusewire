@@ -369,8 +369,9 @@ absl::StatusOr<std::vector<std::string>> Run(const Flags &flags) {
         dcfs::ReadRequestRows(flags.kernel, contexts, kRoot),
         dcfs::ArgumentFieldRows(flags.kernel, contexts, kRoot),
         std::move(by_hand), std::move(headers), std::move(replies.rows),
-        std::move(lookups), std::move(opens), std::move(enosys),
-        std::move(init), std::move(locks), std::move(end_once)}) {
+        std::move(replies.refusals), std::move(lookups), std::move(opens),
+        std::move(enosys), std::move(init), std::move(locks),
+        std::move(end_once)}) {
     rows.insert(rows.end(), more.begin(), more.end());
   }
   rows = dcfs::WithAnswers(flags.kernel, contexts, kRoot, std::move(rows));
