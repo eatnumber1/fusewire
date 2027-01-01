@@ -9,14 +9,17 @@
 
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "absl/status/status.h"
+#include "absl/status/status_macros.h"
 #include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_replace.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
+#include "kernel/extract/releases.h"
 
 namespace dcfs {
 namespace {
@@ -26,6 +29,11 @@ using ::absl_testing::StatusIs;
 using ::testing::AllOf;
 using ::testing::HasSubstr;
 using ::testing::Not;
+
+absl::StatusOr<std::string> HeaderOfText(std::string_view file) {
+  ASSIGN_OR_RETURN(std::vector<ReleaseTable> tables, SplitTables(file));
+  return InitAnswerHeader(tables);
+}
 
 std::string Row(std::string_view rest, std::string_view releases = "6.18-") {
   return absl::StrCat(releases, " init sets fs/fuse/inode.c:reply | ", rest,
@@ -53,25 +61,26 @@ auto IsRefused(std::string_view why) {
 
 TEST(InitAnswerTextTest, WhatOneReleaseRefusesIsInTheHeader) {
   EXPECT_THAT(
-      InitAnswerHeader(Table()),
+      HeaderOfText(Table()),
       IsOkAndHolds(HasSubstr("return (out.major != FUSE_KERNEL_VERSION);")));
-  EXPECT_THAT(InitAnswerHeader(Table(
-                  Row("fuse_conn.conn_error=1 | if !FUSE_POSIX_ACL && "
-                      "!fuse_conn.default_permissions && FUSE_ALLOW_IDMAP && "
-                      "6 <= fuse_init_out.minor",
-                      "7.4-"))),
-              IsOkAndHolds(HasSubstr(
-                  "return ((flags & FUSE_POSIX_ACL) == 0 && "
-                  "(flags & FUSE_ALLOW_IDMAP) != 0 && 6 <= out.minor) ||\n"
-                  "         (out.major != FUSE_KERNEL_VERSION);")));
+  EXPECT_THAT(
+      HeaderOfText(
+          Table(Row("fuse_conn.conn_error=1 | if !FUSE_POSIX_ACL && "
+                    "!fuse_conn.default_permissions && FUSE_ALLOW_IDMAP && "
+                    "6 <= fuse_init_out.minor",
+                    "7.4-"))),
+      IsOkAndHolds(HasSubstr(
+          "return ((FlagsTakenOf(out) & FUSE_POSIX_ACL) == 0 && "
+          "(FlagsIn(out) & FUSE_ALLOW_IDMAP) != 0 && 6 <= out.minor) ||\n"
+          "         (out.major != FUSE_KERNEL_VERSION);")));
 }
 
 TEST(InitAnswerTextTest, WhatIsMadeOfALimitIsInTheHeader) {
-  EXPECT_THAT(InitAnswerHeader(Table()),
+  EXPECT_THAT(HeaderOfText(Table()),
               IsOkAndHolds(HasSubstr("return (out.max_background != 0);")));
   // What the kernel has in place of a limit that is too large.
   EXPECT_THAT(
-      InitAnswerHeader(Table(Row(
+      HeaderOfText(Table(Row(
           "fuse_conn.b=max_user_bgreq | if (fuse_init_out.max_background && "
           "fuse_init_out.max_background > max_user_bgreq && "
           "fuse_init_out.minor >= 13) || (fuse_init_out.max_background)"))),
@@ -80,12 +89,12 @@ TEST(InitAnswerTextTest, WhatIsMadeOfALimitIsInTheHeader) {
                     "         (out.max_background != 0 && out.minor >= 13);")));
   // Its own, where the answer has none.
   EXPECT_THAT(
-      InitAnswerHeader(Table(
+      HeaderOfText(Table(
           Row("fuse_conn.b=12 | if (fuse_init_out.minor < 9) || "
               "(fuse_init_out.max_background && fuse_init_out.minor < 8)"))),
       IsOkAndHolds(
           AllOf(Not(HasSubstr("out.minor < 9")), HasSubstr("out.minor < 8"))));
-  EXPECT_THAT(InitAnswerHeader(Table(Row(
+  EXPECT_THAT(HeaderOfText(Table(Row(
                   "fuse_conn.b=max_user_bgreq | if "
                   "!fuse_init_out.max_background && fuse_init_out.minor < 9"))),
               IsOkAndHolds(Not(HasSubstr("out.minor < 9"))));
@@ -96,7 +105,7 @@ TEST(InitAnswerTextTest, WhatTheAnswerDoesNotDecideMayHold) {
        {"always", "if capable(CAP_SYS_ADMIN)", "if (FUSE_A | FUSE_B)",
         "if fuse_init_out.max_background & 1",
         "if fuse_init_out.max_background <= max_user_bgreq"}) {
-    EXPECT_THAT(InitAnswerHeader(Table(Row(absl::StrCat(
+    EXPECT_THAT(HeaderOfText(Table(Row(absl::StrCat(
                     "fuse_conn.b=fuse_init_out.max_background | ", when)))),
                 IsOkAndHolds(HasSubstr("return (out.max_background != 0) ||\n"
                                        "         (true);")))
@@ -107,7 +116,7 @@ TEST(InitAnswerTextTest, WhatTheAnswerDoesNotDecideMayHold) {
 TEST(InitAnswerTextTest, ARowOfAnotherFormIsAnError) {
   for (std::string_view rest :
        {"fuse_conn.b=1", "fuse_conn.b | if error", "fuse_conn.b=1 | if "}) {
-    EXPECT_THAT(InitAnswerHeader(Table(Row(rest))), IsRefused("cannot read"))
+    EXPECT_THAT(HeaderOfText(Table(Row(rest))), IsRefused("cannot read"))
         << rest;
   }
 }
@@ -115,7 +124,7 @@ TEST(InitAnswerTextTest, ARowOfAnotherFormIsAnError) {
 // The header where 7.4 lacks the rows of Table() that begin with `row`.
 absl::StatusOr<std::string> HeaderWithoutIn74(std::string_view row) {
   constexpr std::string_view kFunction = "init sets fs/fuse/inode.c:reply | ";
-  return InitAnswerHeader(
+  return HeaderOfText(
       absl::StrReplaceAll(Table(), {{absl::StrCat("6.18- ", kFunction, row),
                                      absl::StrCat("6.18 ", kFunction, row)}}));
 }
@@ -127,7 +136,7 @@ TEST(InitAnswerTextTest, AReleaseThatLacksARowIsAnError) {
               IsRefused("7.4 never takes fuse_init_out.congestion_threshold"));
   EXPECT_THAT(HeaderWithoutIn74("fuse_conn.c="),
               IsRefused("7.4 never takes fuse_init_out.request_timeout"));
-  EXPECT_THAT(InitAnswerHeader(""), IsRefused("no kernel"));
+  EXPECT_THAT(HeaderOfText(""), IsRefused("no kernel"));
 }
 
 }  // namespace

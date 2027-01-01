@@ -14,7 +14,7 @@ load("@bedrock//bedrock/proof:crux.bzl", "crux_module", "crux_run")
 load("@bedrock//bedrock/proof:proved_test.bzl", "ERRNOS_NOT_INLINED", "EVERY_PROOF_STUBS", "entry_of")
 load("@bedrock//bedrock/proof:verdict_test.bzl", "plant_source", "verdict_test")
 load("@rules_cc//cc:defs.bzl", "cc_library")
-load(":facts.bzl", "TABLE", "wrong_fact")
+load(":facts.bzl", "ARCHITECTURES", "TABLE", "wrong_fact")
 
 # What fuse_wire.cc includes, and so each copy of it with a break.
 _FUSE_WIRE_DEPS = [
@@ -155,17 +155,19 @@ def canary(
         [mode] + ([what] if what else []),
     )
 
-def _wrong_fact_lib(name, fact, kind, plant, deps):
+def _wrong_fact_lib(name, fact, kind, plant, src, deps):
+    wrong = ":" + name + "_table"
     plant_source(
         name = name + "_table",
-        src = TABLE,
+        src = src,
         substitutions = plant,
     )
     wrong_fact(
         name = name + "_fact",
         fact = fact,
         kind = kind,
-        plant_table = ":" + name + "_table",
+        table = wrong if src == TABLE else TABLE,
+        architectures = wrong if src == ARCHITECTURES else ARCHITECTURES,
         deps = deps,
     )
     return ":" + name + "_fact_lib"
@@ -190,7 +192,7 @@ def wrong_fact_canary(
     that holds whatever the table says would rest on a person's word and not on
     the kernel's.
     """
-    wrong = _wrong_fact_lib(name, fact, kind, plant, deps)
+    wrong = _wrong_fact_lib(name, fact, kind, plant, TABLE, deps)
     _harness(
         name,
         source,
@@ -213,13 +215,15 @@ def wrong_fact_proof_canary(
         what,
         deps,
         harness_deps,
-        strategy):
+        strategy,
+        src = TABLE):
     """`wrong_fact_canary` for the body of `test`, which a `proof` proves.
 
     `source`, `test` and `strategy` are as in bedrock's `proof`, here always
-    with `errnos`, and `harness_deps` are its deps but for the fact.
+    with `errnos`, and `harness_deps` are its deps but for the fact. `src` is
+    the file that `plant` changes: the table, or ARCHITECTURES.
     """
-    wrong = _wrong_fact_lib(name, fact, kind, plant, deps)
+    wrong = _wrong_fact_lib(name, fact, kind, plant, src, deps)
     cc_library(
         name = name + "_lib",
         srcs = [source],

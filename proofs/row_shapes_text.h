@@ -3,10 +3,12 @@
 #define PROOFS_ROW_SHAPES_TEXT_H_
 
 #include <cstdint>
+#include <span>
 #include <string>
 #include <string_view>
 
 #include "absl/status/statusor.h"
+#include "kernel/extract/releases.h"
 
 namespace dcfs {
 
@@ -16,15 +18,15 @@ struct InitAnswers {
   uint64_t granted = 0;  // each flag that it may grant, the upper 32 included
 };
 
-// The text of row_shapes.h for `file` (kernel/extract/table.txt): the shape of
-// each request that any kernel of the file sends a daemon with such `answers`.
+// The text of row_shapes.h for the kernels of `tables` (kernels.h): the shape
+// of each request that any of them sends a daemon with such `answers`.
 // A shape is left out only where the kernel's own rows say that it does not
 // come after them; what the rows leave open may come. An error, not a smaller
 // header, for a row that this cannot read, for a release that lacks a row which
 // this rests on, for one that rewrites requests at that minor, and for a
 // request that may come in two shapes: the decoder takes one.
-absl::StatusOr<std::string> RowShapesHeader(std::string_view file,
-                                            const InitAnswers &answers);
+absl::StatusOr<std::string> RowShapesHeader(
+    std::span<const ReleaseTable> tables, const InitAnswers &answers);
 
 }  // namespace dcfs
 

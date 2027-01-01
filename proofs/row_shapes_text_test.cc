@@ -11,14 +11,17 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "absl/status/status.h"
+#include "absl/status/status_macros.h"
 #include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_replace.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
+#include "kernel/extract/releases.h"
 
 namespace dcfs {
 namespace {
@@ -28,6 +31,12 @@ using ::absl_testing::StatusIs;
 using ::testing::AllOf;
 using ::testing::HasSubstr;
 using ::testing::Not;
+
+absl::StatusOr<std::string> HeaderOfText(std::string_view file,
+                                         const InitAnswers &answers) {
+  ASSIGN_OR_RETURN(std::vector<ReleaseTable> tables, SplitTables(file));
+  return RowShapesHeader(tables, answers);
+}
 
 // A daemon of today, which grants all but the longer SETXATTR.
 constexpr InitAnswers kAnswers = {.minor = 46,
@@ -50,9 +59,9 @@ constexpr char kRing[] =
 // The header for two releases that have `rows`, and the rows of each release.
 absl::StatusOr<std::string> HeaderOf(std::string_view rows,
                                      const InitAnswers &answers = kAnswers) {
-  return RowShapesHeader(absl::StrCat("releases 6.18\nreleases 7.4\n", kCompat,
-                                      kMinor, kRing, rows),
-                         answers);
+  return HeaderOfText(absl::StrCat("releases 6.18\nreleases 7.4\n", kCompat,
+                                   kMinor, kRing, rows),
+                      answers);
 }
 
 // The row of a function that sends `op` of `in`, of both releases.
@@ -204,11 +213,19 @@ TEST(RowShapesTextTest, AShapeWithNoBytesInItsPayloadIsNoSecondOne) {
       HeaderOf(absl::StrCat(
           Row(kIoctl, "32[a]", "!(arg0.fuse_ioctl_in.out_size)"), whole)),
       Not(IsOk()));
+  // One that has a count that is not 0 is a shape of its own.
+  EXPECT_THAT(
+      HeaderOf(Row(kIoctl, "32[a];bytes[len == arg0.fuse_ioctl_in.in_size]",
+                   "arg0.fuse_ioctl_in.in_size && opaque")),
+      absl_testing::IsOkAndHolds(HasSubstr("RowItemKind::kPayload")));
+  EXPECT_THAT(HeaderOf(absl::StrCat(
+                  Row(kIoctl, "32[a]", "arg0.fuse_ioctl_in.in_size"), whole)),
+              IsRefused("two shapes of FUSE_IOCTL"));
 }
 
 TEST(RowShapesTextTest, AGuardItCannotReadIsAnError) {
   for (std::string_view guard :
-       {"fuse_conn.minor < x", "jiffies", "arg0.fuse_ioctl_in.in_size",
+       {"fuse_conn.minor < x", "jiffies", "arg0.fuse_other.field",
         "!(arg0.fuse_other.field)", "fuse_conn.a == fuse_conn.b"}) {
     EXPECT_THAT(HeaderOf(Row(kIoctl, "32[a]", guard)),
                 IsRefused("a guard this cannot read"))
@@ -225,23 +242,23 @@ TEST(RowShapesTextTest, AReleaseThatLacksARowIsAnError) {
   auto only_old = [](std::string_view rows) {
     return absl::StrReplaceAll(rows, {{"6.18- ", "6.18 "}});
   };
-  EXPECT_THAT(RowShapesHeader(
+  EXPECT_THAT(HeaderOfText(
                   absl::StrCat(releases, kCompat, kMinor, kRing, only_old(row)),
                   kAnswers),
               IsRefused("7.4 lacks the rows of what it sends"));
-  EXPECT_THAT(RowShapesHeader(
+  EXPECT_THAT(HeaderOfText(
                   absl::StrCat(releases, kCompat, only_old(kMinor), kRing, row),
                   kAnswers),
               IsRefused("7.4 lacks the rows of the minor"));
-  EXPECT_THAT(RowShapesHeader(
+  EXPECT_THAT(HeaderOfText(
                   absl::StrCat(releases, only_old(kCompat), kMinor, kRing, row),
                   kAnswers),
               IsRefused("7.4 lacks the rows of what it rewrites"));
-  EXPECT_THAT(RowShapesHeader(
+  EXPECT_THAT(HeaderOfText(
                   absl::StrCat(releases, kCompat, kMinor, only_old(kRing), row),
                   kAnswers),
               IsRefused("7.4 lacks the rows of where its ring"));
-  EXPECT_THAT(RowShapesHeader("", kAnswers), IsRefused("no kernel"));
+  EXPECT_THAT(HeaderOfText("", kAnswers), IsRefused("no kernel"));
 }
 
 TEST(RowShapesTextTest, AKernelThatMayRewriteARequestIsAnError) {
