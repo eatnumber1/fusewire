@@ -2,6 +2,6 @@
 # change may lower (CI's check `coverage`). The program that compares the report
 # with it refuses that.
 # shrink-only: no
-fusewire/ lines 96.13 branches 92.29
+fusewire/ lines 97.47 branches 94.24
 # What no test measures: only the proofs run it.
 unmeasured fusewire/proof/proof_only/
