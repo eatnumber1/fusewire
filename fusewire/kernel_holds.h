@@ -64,6 +64,14 @@ class KernelHolds {
   // may add or take back one at any moment.
   uint64_t LookupsOf(uint64_t id) const;
 
+  // The kernel may write the node numbered `id` with no request for it, from a
+  // reply that is yet to be sent until the node's last forget. Nothing if the
+  // kernel does not hold it, as it does any that it opens.
+  void NoteUnseenWrites(uint64_t id);
+  // Whether NoteUnseenWrites was called since the kernel last came to hold it.
+  // A node that took the number of another has what was noted of both.
+  bool MayChangeUnseen(uint64_t id) const;
+
   // Calls `visit` with the number of each node, the node and its lookups, in no
   // order and without the root. Those that come or go meanwhile may be left
   // out. One that goes may also be visited after its last forget, with the
@@ -89,6 +97,7 @@ class KernelHolds {
     absl_nullable NodeRef<Node> node;
     uint64_t lookups = 0;
     mode_t type = 0;
+    bool may_change_unseen = false;
   };
   // Those that one CPU has opened, and the last number that it gave.
   struct OpenFiles {
@@ -162,6 +171,22 @@ uint64_t KernelHolds<Node, OpenFile>::LookupsOf(uint64_t id) const {
   absl::MutexLock lock(shard.mutex);
   const HeldNode *held = shard.value.Find(id);
   return held == nullptr ? 0 : held->lookups;
+}
+
+template <typename Node, typename OpenFile>
+void KernelHolds<Node, OpenFile>::NoteUnseenWrites(uint64_t id) {
+  auto &shard = nodes_.Of(id);
+  absl::MutexLock lock(shard.mutex);
+  HeldNode *held = shard.value.Find(id);
+  if (held != nullptr) held->may_change_unseen = true;
+}
+
+template <typename Node, typename OpenFile>
+bool KernelHolds<Node, OpenFile>::MayChangeUnseen(uint64_t id) const {
+  const auto &shard = nodes_.Of(id);
+  absl::MutexLock lock(shard.mutex);
+  const HeldNode *held = shard.value.Find(id);
+  return held != nullptr && held->may_change_unseen;
 }
 
 template <typename Node, typename OpenFile>
