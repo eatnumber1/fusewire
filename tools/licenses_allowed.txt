@@ -1,0 +1,6 @@
+# The licences that a file's SPDX header may name
+# (docs/rules/licenses/spdx-licenses.md of bedrock). Format: id | reason.
+# A vocabulary, not findings.
+# shrink-only: no
+PolyForm-Noncommercial-1.0.0 | ours
+GPL-2.0-only | test-only: code that is compiled as a part of the kernel, listed with role test-only
