@@ -1615,11 +1615,38 @@ class GateRunner {
     return it == sized_.end() ? std::nullopt : std::optional(it->second);
   }
 
+  // Whether the parameter `ref` is given here to a parameter of SizedOf, with
+  // `size` for the size.
+  bool IsGivenOnWithSize(const DeclRefExpr *absl_nonnull ref,
+                         const VarDecl *absl_nonnull size,
+                         const ParentMap &parent) const {
+    const auto *call = llvm::dyn_cast<CallExpr>(ParentPast(ref, parent));
+    const FunctionDecl *callee = call == nullptr ? nullptr : CalleeOf(call);
+    std::optional<SizedParameter> to =
+        callee == nullptr ? std::nullopt : SizedOf(*callee);
+    return to.has_value() && call->getNumArgs() > std::max(to->at, to->size) &&
+           call->getArg(to->at)->IgnoreParenCasts() == ref &&
+           NamedVariable(call->getArg(to->size)) == size;
+  }
+
+  static bool IsOnlyRead(const DeclRefExpr *absl_nonnull ref,
+                         const ParentMap &parent) {
+    const Stmt *up = parent.at(ref);
+    while (llvm::isa<clang::ParenExpr>(up)) {
+      up = parent.at(up);
+    }
+    const auto *read = llvm::dyn_cast<CastExpr>(up);
+    return read != nullptr && read->getCastKind() == clang::CK_LValueToRValue;
+  }
+
   // Whether `f` only gives its parameter `at` on, each time to a parameter of
   // SizedOf and with `size`, which it never changes, for the size.
   bool OnlyGivesOnWithSize(const FuseFunction &f, SizedParameter own) const {
     const VarDecl *at = f.decl->getParamDecl(own.at);
     const VarDecl *size = f.decl->getParamDecl(own.size);
+    if (!at->getType()->isPointerType() || !size->getType()->isIntegerType()) {
+      return false;
+    }
     const ParentMap &parent = parents_.at(&f);
     bool gives = false;
     for (const Stmt *s : f.stmts) {
@@ -1628,30 +1655,23 @@ class GateRunner {
       if (named != at && named != size) {
         continue;
       }
-      const Stmt *up = parent.at(ref);
-      while (llvm::isa<clang::ParenExpr>(up)) {
-        up = parent.at(up);
-      }
-      const auto *read = llvm::dyn_cast<CastExpr>(up);
-      if (read == nullptr || read->getCastKind() != clang::CK_LValueToRValue) {
+      if (!IsOnlyRead(ref, parent) ||
+          (named == at && !IsGivenOnWithSize(ref, size, parent))) {
         return false;
       }
-      if (named == size) {
-        continue;
-      }
-      const auto *call = llvm::dyn_cast<CallExpr>(ParentPast(ref, parent));
-      const FunctionDecl *callee = call == nullptr ? nullptr : CalleeOf(call);
-      std::optional<SizedParameter> to =
-          callee == nullptr ? std::nullopt : SizedOf(*callee);
-      if (!to.has_value() ||
-          call->getNumArgs() <= std::max(to->at, to->size) ||
-          call->getArg(to->at)->IgnoreParenCasts() != ref ||
-          NamedVariable(call->getArg(to->size)) != size) {
-        return false;
-      }
-      gives = true;
+      gives |= named == at;
     }
     return gives;
+  }
+
+  void FindSizedParametersOf(const FuseFunction &f) {
+    for (unsigned at = 0; at < f.decl->getNumParams(); ++at) {
+      for (unsigned size = 0; size < f.decl->getNumParams(); ++size) {
+        if (OnlyGivesOnWithSize(f, {.at = at, .size = size})) {
+          sized_[&f] = {.at = at, .size = size};
+        }
+      }
+    }
   }
 
   // Finds the functions of fs/fuse that copy no more of what a parameter of
@@ -1663,15 +1683,7 @@ class GateRunner {
     for (size_t before = sized_.size() + 1; before != sized_.size();) {
       before = sized_.size();
       for (const auto &f : prog_.functions()) {
-        for (unsigned at = 0; at < f->decl->getNumParams(); ++at) {
-          for (unsigned size = 0; size < f->decl->getNumParams(); ++size) {
-            if (f->decl->getParamDecl(at)->getType()->isPointerType() &&
-                f->decl->getParamDecl(size)->getType()->isIntegerType() &&
-                OnlyGivesOnWithSize(*f, {.at = at, .size = size})) {
-              sized_[f.get()] = {.at = at, .size = size};
-            }
-          }
-        }
+        FindSizedParametersOf(*f);
       }
     }
   }
@@ -2735,6 +2747,15 @@ class GateRunner {
     return false;
   }
 
+  // Whether who may be called through `m` is checked elsewhere.
+  bool IsFollowedCallOf(const MemberExpr &m) const {
+    QualType base = m.getBase()->getType();
+    return (types_.InfoOfType(base).has_cb_table &&
+            (!base->isPointerType() ||
+             base->getPointeeType().isConstQualified())) ||
+           config_.calls_followed.contains(NameOfField(FieldOf(&m)));
+  }
+
   bool CheckCallStmt(const CallExpr *absl_nonnull call,
                      const CheckContext &cctx) {
     const FunctionDecl *callee = call->getDirectCallee();
@@ -2746,14 +2767,7 @@ class GateRunner {
     }
     if (callee == nullptr) {
       const MemberExpr *m = MemberOf(call->getCallee()->IgnoreParenImpCasts());
-      if (m != nullptr &&
-          types_.InfoOfType(m->getBase()->getType()).has_cb_table &&
-          (!m->getBase()->getType()->isPointerType() ||
-           m->getBase()->getType()->getPointeeType().isConstQualified())) {
-        return true;
-      }
-      if (m != nullptr &&
-          config_.calls_followed.contains(NameOfField(FieldOf(m)))) {
+      if (m != nullptr && IsFollowedCallOf(*m)) {
         return true;
       }
       if (config_.allow_typed_external_roots != 0 &&

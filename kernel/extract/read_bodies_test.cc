@@ -67,6 +67,16 @@ struct Body {
   }
 };
 
+std::string Says(const BodyUse &use) {
+  if (!use.is_known) {
+    return use.why_not;
+  }
+  if (use.returns) {
+    return "returns";
+  }
+  return use.does == Handling::kReads ? "reads" : "keeps";
+}
+
 class ReadBodiesTest : public ::testing::TestWithParam<Body> {};
 
 // NOLINTNEXTLINE(misc-override-with-different-visibility): gtest macro code
@@ -95,15 +105,14 @@ TEST_P(ReadBodiesTest, SaysWhatBecomesOfAnAddress) {
                                      .clause = "frees it"};
   ReadBodies bodies(
       [&](const clang::FunctionDecl &g) -> const KernelFunction *absl_nullable {
-        return g.getName() == "leaf"    ? &kLeaf
-               : g.getName() == "frees" ? &kFrees
-                                        : nullptr;
+        if (g.getName() == "leaf") {
+          return &kLeaf;
+        }
+        return g.getName() == "frees" ? &kFrees : nullptr;
       });
-  const BodyUse use = bodies.Of(*f);
-  EXPECT_EQ(use.returns    ? "returns"
-            : use.is_known ? (use.does == Handling::kReads ? "reads" : "keeps")
-                         : use.why_not,
-            GetParam().says);
+
+  EXPECT_EQ(Says(bodies.Of(*f)), GetParam().says);
+
 }
 
 INSTANTIATE_TEST_SUITE_P(
@@ -205,9 +214,7 @@ INSTANTIATE_TEST_SUITE_P(
              "f is weak or takes any arguments"},
         Body{"CallsItself", "void f(struct lock *l) { f(l); }",
              "f > f calls itself"}),
-    [](const ::testing::TestParamInfo<Body> &body) {
-      return std::string(body.param.name);
-    });
+    [](const auto &body) { return std::string(body.param.name); });
 
 }  // namespace
 }  // namespace dcfs

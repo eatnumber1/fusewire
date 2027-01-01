@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -13,7 +14,6 @@
 
 #include "absl/algorithm/container.h"
 #include "absl/base/nullability.h"
-#include "absl/container/btree_set.h"
 #include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
 #include "absl/strings/str_cat.h"
@@ -100,7 +100,7 @@ std::optional<BitOp> FlagOp(const CallExpr *absl_nonnull call,
   const auto *named =
       llvm::dyn_cast<DeclRefExpr>(call->getArg(0)->IgnoreParenCasts());
   std::optional<BitOp> op = BitOpOf(NameOf(callee));
-  std::optional<int64_t> number = 
+  std::optional<int64_t> number =
       ConstantOf(call->getArg(0), callee->getASTContext());
   if (!op.has_value() || named == nullptr || !number.has_value()) {
     return std::nullopt;
@@ -142,8 +142,8 @@ int64_t MinEndOffsetIn(const RecordDecl *absl_nonnull rec) {
 
 // Why a store in another member of the union `def` may change what is known of
 // a fuse_args or a fuse_req in it; empty where none can.
-std::string WhyUnionIsUnsafe(const RecordDecl *absl_nonnull def,
-                             const TrackedTypes &types) {
+std::string_view WhyUnionIsUnsafe(const RecordDecl *absl_nonnull def,
+                                  const TrackedTypes &types) {
   TrackedTypeInfo info = types.InfoOfRecord(def);
   if ((info.val_mask & ~(uint32_t{1} << kEndArgsBit)) != 0) {
     return "holds a request";
@@ -169,7 +169,7 @@ absl::flat_hash_set<std::string> SafeUnions(const TrackedTypes &types,
     if (!def->isUnion() || types.InfoOfRecord(def).mask() == 0) {
       continue;
     }
-    if (std::string why = WhyUnionIsUnsafe(def, types); why.empty()) {
+    if (std::string_view why = WhyUnionIsUnsafe(def, types); why.empty()) {
       safe.insert(RecordKey(def));
     } else {
       out.refusals.insert(
@@ -293,6 +293,25 @@ std::string CheckEndStmt(const Stmt *absl_nonnull s, const FuseFunction &f,
   return "";
 }
 
+// Of CollectEndUses, one call.
+void CollectEndCall(const CallExpr *absl_nonnull call, const FuseFunction &f,
+                    const FuseProgram &prog, EndGate &out,
+                    std::vector<std::pair<std::string, int64_t>> &cleared) {
+  if (IsEndCall(call)) {
+    out.callers_of_end.insert(f.where);
+  }
+  std::optional<BitOp> op = FlagOp(call, prog);
+  if (!op.has_value()) {
+    return;
+  }
+  if (op->bit == kFinished) {
+    out.finished = op->number;
+  }
+  if (op->to == false) {
+    cleared.emplace_back(f.where, op->number);
+  }
+}
+
 // What `f` does with `end`, `args` and FR_FINISHED.
 // Each function that clears a bit, and the bit's number, go to `cleared`.
 void CollectEndUses(const FuseFunction &f, const FuseProgram &prog,
@@ -303,20 +322,8 @@ void CollectEndUses(const FuseFunction &f, const FuseProgram &prog,
       out.attaches |= assign->getOpcode() == clang::BO_Assign &&
                       NameOfLvalue(assign->getLHS()) == kReqArgs;
     }
-    const auto *call = llvm::dyn_cast<CallExpr>(s);
-    if (call == nullptr) {
-      continue;
-    }
-    if (IsEndCall(call)) {
-      out.callers_of_end.insert(f.where);
-    }
-    if (std::optional<BitOp> op = FlagOp(call, prog)) {
-      if (op->bit == kFinished) {
-        out.finished = op->number;
-      }
-      if (op->to == false) {
-        cleared.emplace_back(f.where, op->number);
-      }
+    if (const auto *call = llvm::dyn_cast<CallExpr>(s)) {
+      CollectEndCall(call, f, prog, out, cleared);
     }
   }
 }

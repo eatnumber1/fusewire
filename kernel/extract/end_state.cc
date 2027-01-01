@@ -37,8 +37,9 @@ class Renumbering {
 
   std::vector<EndObject> Finish() {
     std::vector<EndObject> next;
-    for (size_t i = 0; i < order_.size(); ++i) {
-      next.push_back(std::move(heap_[order_[i]]));
+    // Find adds to `order_`.
+    while (next.size() < order_.size()) {
+      next.push_back(std::move(heap_[order_[next.size()]]));
       for (auto &[name, value] : next.back().fields) {
         Find(value);
       }
@@ -82,10 +83,12 @@ std::string KeyOf(const EndValue &value) {
 std::string KeyOf(const std::vector<EndObject> &heap) {
   std::string key;
   for (const EndObject &o : heap) {
-    absl::StrAppend(&key, "[", o.record, " ", o.end_set,
-                    static_cast<int>(o.flight), o.attached, o.fresh, o.others,
-                    o.listed, o.last_reference, o.stale, o.zeroed,
-                    o.maybe_null, o.maybe_error, o.freed, o.finished, o.ended);
+    absl::StrAppend(&key, "[", o.record, " ", static_cast<int>(o.flight));
+    for (bool each : {o.end_set, o.attached, o.fresh, o.others, o.listed,
+                      o.last_reference, o.stale, o.zeroed, o.maybe_null,
+                      o.maybe_error, o.freed, o.finished, o.ended}) {
+      key.push_back(each ? '1' : '0');
+    }
     for (const auto &[name, value] : o.fields) {
       absl::StrAppend(&key, " ", name, "=", KeyOf(value));
     }
