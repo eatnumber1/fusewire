@@ -2649,6 +2649,14 @@ class GateRunner {
                SizeOf(to->getType()->getPointeeType(), ctx);
   }
 
+  // What was found in the body that `callee` has here, as `: ...`.
+  std::string WhyNoRow(const FunctionDecl &callee) const {
+    std::string why = prog_.WhyNoRow(callee);
+    return callee.getDefinition() == nullptr || why.empty()
+               ? ""
+               : absl::StrCat(" (", why, ")");
+  }
+
   bool CheckExtCallStmt(const CallExpr *absl_nonnull call,
                         const FunctionDecl *absl_nonnull callee,
                         const CheckContext &cctx) {
@@ -2680,6 +2688,7 @@ class GateRunner {
                           callee->getType().getAsString(),
                           ", which kernel_functions.cc does not have; read its "
                           "source and add a row",
+                           WhyNoRow(*callee),
                           LocationText(call, cctx.ctx)));
       return false;
     }

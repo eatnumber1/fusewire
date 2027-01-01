@@ -102,7 +102,11 @@ FuseProgram::FuseProgram(std::span<clang::ASTContext *const> units,
                          std::string_view root,
                          std::span<const std::string_view> within,
                          std::optional<std::span<const KernelFunction>> known)
-    : root_(absl::StrCat(root, "/")), known_(known) {
+    : root_(absl::StrCat(root, "/")),
+      known_(known),
+      bodies_([this](const clang::FunctionDecl &f) {
+        return WrittenRowOf(f);
+      }) {
   for (const clang::ASTContext *unit : units) {
     for (const clang::Decl *decl : unit->getTranslationUnitDecl()->decls()) {
       if (const auto *var = llvm::dyn_cast<clang::VarDecl>(decl)) {
@@ -154,6 +158,40 @@ const FuseFunction *absl_nullable FuseProgram::Ours(
 
 const KernelFunction *absl_nullable FuseProgram::RowOf(
     const clang::FunctionDecl &f) const {
+  if (const KernelFunction *row = WrittenRowOf(f)) {
+    return row;
+  }
+  // One that somebody wrote of another function of that name is no body to
+  // read, nor is one of fs/fuse.
+  if (!known_.has_value() || Ours(&f) != nullptr ||
+      absl::c_any_of(*known_, [&](const KernelFunction &row) {
+        return row.name == NameOf(&f);
+      })) {
+    return nullptr;
+  }
+  if (auto it = read_.find(&f); it != read_.end()) {
+    return it->second.get();
+  }
+  BodyUse use = bodies_.Of(f);
+  if (!use.is_known) {
+    return nullptr;
+  }
+  std::unique_ptr<KernelFunction> &row = read_[&f];
+  row = std::make_unique<KernelFunction>(
+      KernelFunction{.name = NameOf(&f),
+                     .header = "",
+                     .type = "",
+                     .does = use.does,
+                     .clause = "its body says so"});
+  return row.get();
+}
+
+std::string FuseProgram::WhyNoRow(const clang::FunctionDecl &f) const {
+  return known_.has_value() ? bodies_.Of(f).why_not : "";
+}
+
+const KernelFunction *absl_nullable FuseProgram::WrittenRowOf(
+    const clang::FunctionDecl &f) const {
   if (!known_.has_value()) {
     return nullptr;
   }
@@ -171,7 +209,7 @@ const KernelFunction *absl_nullable FuseProgram::RowOf(
 }
 
 bool FuseProgram::IsImpostor(const clang::FunctionDecl &f) const {
-  return known_.has_value() && RowOf(f) == nullptr &&
+  return known_.has_value() && WrittenRowOf(f) == nullptr &&
          absl::c_any_of(*known_, [&](const KernelFunction &row) {
            return row.name == NameOf(&f) &&
                   !row.header.starts_with("fs/fuse/");

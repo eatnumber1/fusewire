@@ -26,6 +26,7 @@
 #include "clang/AST/Type.h"
 #include "kernel/extract/kernel_functions.h"
 #include "kernel/extract/kinds.h"
+#include "kernel/extract/read_bodies.h"
 
 namespace dcfs {
 
@@ -96,9 +97,12 @@ class FuseProgram {
   const FuseFunction *absl_nullable Ours(
       const clang::FunctionDecl *absl_nullable f) const;
   // The row of the kernel's function that `f` is, by its name, and by the file
-  // and the type of each of its declarations; null for none.
+  // and the type of each of its declarations; where nobody wrote one, what its
+  // body says (read_bodies.h); null for none.
   const KernelFunction *absl_nullable RowOf(
       const clang::FunctionDecl &f) const;
+  // Why there is no RowOf `f`; empty where nobody can say.
+  std::string WhyNoRow(const clang::FunctionDecl &f) const;
   // Whether `f`, which is not one of functions(), does what its name says.
   bool IsKnown(const clang::FunctionDecl &f) const {
     return !known_.has_value() || RowOf(f) != nullptr;
@@ -111,6 +115,9 @@ class FuseProgram {
       const FuseFunction &f) const;
 
  private:
+  const KernelFunction *absl_nullable WrittenRowOf(
+      const clang::FunctionDecl &f) const;
+
   std::string root_;
   std::optional<std::span<const KernelFunction>> known_;
   std::vector<std::unique_ptr<FuseFunction>> functions_;
@@ -119,6 +126,11 @@ class FuseProgram {
       by_decl_;
   // The one with external linkage of each name.
   absl::flat_hash_map<std::string, const FuseFunction *> extern_;
+  // What was read of bodies so far.
+  mutable ReadBodies bodies_;
+  mutable absl::flat_hash_map<const clang::FunctionDecl *,
+                              std::unique_ptr<KernelFunction>>
+      read_;
 };
 
 }  // namespace dcfs
