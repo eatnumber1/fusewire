@@ -1117,6 +1117,7 @@ cc_library(
     hdrs = ["ring_server.h"],
     visibility = ["//visibility:public"],
     deps = [
+        ":cpu_share",
         ":device_messages",
         ":init_answer",
         ":linux_uapi_fuse",
@@ -1125,6 +1126,8 @@ cc_library(
         ":payload_pool",
         ":ring_slot",
         ":ring_threads",
+        ":shared_list",
+        ":shared_list_header",
         "@absl//absl/algorithm:container",
         "@absl//absl/base:core_headers",
         "@absl//absl/base:nullability",
