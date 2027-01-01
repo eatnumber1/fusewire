@@ -10,12 +10,14 @@ accept|fusewire::PutReply|the bytes of one reply, whose size the payload of a sl
 accept|fusewire::KernelHolds::Forget|DeviceMessages gives it no more than 64 forgets in one go, each with a SteadyMap::Take, below
 accept|fusewire::FileSystemServer::Gone::~Gone|it lets go of the nodes of no more than 64 forgets, in the loopback each with a SteadyMap::Take, below
 accept|fusewire::DeviceMessages::NextUnderWay|it looks at each thread twice
+accept|fusewire::RingServer::Lane::Calls::Make|a call that may block for ever, which a thread makes once it has nothing else to do and another thread serves its queue
 accept|loopback::FileHandle::Of|a handle has no more than MAX_HANDLE_SZ bytes, and a lookup asks only for one of an open inode of ext4, which reads no disk
 
 # Not bounded yet: they look at every slot, and a queue's slots have no maximum
 # (DESIGN.md, "In the ring server"). They read one number of each.
 accept|fusewire::RingServer::Interrupt|a look at each slot, of which there are about as many as requests were ever served at once
 accept|fusewire::RingServer::Lane::Interrupt|as the line above
+accept|fusewire::RingServer::Lane::FillSlots|a no-op for each empty slot of the thread, and no more in all than its queue has slots, before a call that may block
 accept|fusewire::OwnRequests::IsOurs|for a FUSE_STATFS, a look at each caller of a request of our own since the last that ended was dropped, at most one for each slot that was ever added to the thread's queues
 
 # Not bounded yet: what bedrock::SteadyMap still does at once. At 3.7 million

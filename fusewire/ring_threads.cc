@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <iterator>
 #include <limits>
 #include <span>
 #include <string>
@@ -16,6 +17,7 @@
 #include <utility>
 #include <vector>
 
+#include "absl/algorithm/container.h"
 #include "absl/status/status_macros.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/ascii.h"
@@ -25,19 +27,30 @@
 #include "bedrock/proc_file.h"
 #include "bedrock/ret_check.h"
 #include "bedrock/syscalls_process.h"
+#include "fusewire/cpu_share.h"
 
 namespace fusewire {
 
 std::vector<RingThread> PlanRingThreads(int possible,
                                         std::span<const int> allowed) {
   std::vector<RingThread> threads;
-  for (int cpu : allowed) threads.push_back({.cpu = cpu, .queues = {}});
+  for (int cpu : allowed) {
+    threads.push_back({.cpu = cpu,
+                       .queues = {static_cast<uint16_t>(cpu)},
+                       .threads = CpuShare::kMostThreads});
+  }
+  // For each of those, the queues of other CPUs.
+  std::vector<RingThread> others;
+  for (int cpu : allowed) others.push_back({.cpu = cpu, .queues = {}});
   for (int queue = 0; queue < possible; ++queue) {
+    if (absl::c_linear_search(allowed, queue)) continue;
     auto nearest = std::ranges::min_element(
-        threads, {},
+        others, {},
         [&](const RingThread &thread) { return std::abs(thread.cpu - queue); });
     nearest->queues.push_back(static_cast<uint16_t>(queue));
   }
+  absl::c_copy_if(others, std::back_inserter(threads),
+                  [](const RingThread &each) { return !each.queues.empty(); });
   return threads;
 }
 

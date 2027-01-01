@@ -10,12 +10,12 @@ reader thinks of.
 | --- | --- |
 | [kernel_holds.tla](kernel_holds.tla) | The lookups of a node, which the kernel and `KernelHolds` both count, while replies go through the ring and forgets through `/dev/fuse` |
 | [ring_server.tla](ring_server.tla) | The threads, their slots and the kernel's entries for them: the slots that are added, the interrupts, and the end of a connection. [MCring_server.tla](MCring_server.tla) has the values for its constants |
-| [cpu_ring.tla](cpu_ring.tla) | The threads of one CPU that make calls that may block themselves, and steal from a list what others have not started. **A design: the server does not have it yet** |
+| [cpu_ring.tla](cpu_ring.tla) | The threads of one CPU that make calls that may block themselves, and steal from a list what others have not started. |
 | [uring_end.tla](uring_end.tla) | The end of a connection while the kernel copies requests to and from the ring. It is of the kernel alone |
 
-The first two describe the code as it is, against Linux 6.18.68, and each of
-their steps names the function that it stands for. The last describes Linux 7.3
-and 6.18 so. dircachefs, whose
+The first three describe the code as it is, against Linux 6.18.68, and the steps
+of the first two name the function that each stands for. The last describes
+Linux 7.3 and 6.18 so. dircachefs, whose
 [formal/README.md](https://github.com/eatnumber1/dircachefs/blob/main/formal/README.md#tla-in-five-minutes)
 explains TLA+ in five minutes, has the rule that runs TLC.
 
@@ -139,6 +139,8 @@ and `count no invalid entry` show both sides.
   a step of the server that a model has, changes the model in the same commit.
 - **Larger numbers** than those in the `.cfg` files: 2 threads, 3 requests and 4
   slots of one queue at most. The real first number of slots is 32, not 1 or 2.
+- The pool's steps of `ring_server` are those of a queue with one thread, as
+  with zero copy. With more threads, `cpu_ring` has the calls.
 - In `cpu_ring`: two programs whose requests may both block, for which TLC did
   not finish. Up to 3 threads and 3 programs, not both at once. The messages of
   `/dev/fuse` and the end have 2 threads and 2 programs at most. An interrupt

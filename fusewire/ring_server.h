@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-// The threads that serve a connection, one for each CPU, each with a ring.
+// The threads that serve a connection, 8 for each CPU, each with a ring.
 #ifndef FUSEWIRE_RING_SERVER_H_
 #define FUSEWIRE_RING_SERVER_H_
 
@@ -129,12 +129,15 @@ class RingServer {
   absl::Status StartThread(const Place &place)
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_);
   // Starts the threads of each of `places` but the first, which runs. Nobody
-  // misses one that can't start, and the log says so.
+  // misses one that can't start, and the log says so. Waits until the others
+  // have.
   void StartOthers(std::span<Place> places)
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_);
-  // Waits until each thread has started or failed to: the first failure. If
-  // there is none, the server's Work begins.
+  // Waits until each thread has started or failed to: the first failure.
   absl::Status WaitForStart() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_);
+  // Has a thread begin the server's Work, after StartOthers. `first` is the
+  // number of the first of those, in messages_.
+  void BeginWork(size_t first) ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_);
   // What a thread does. Says once, by Started, how its start went.
   void Run(const Place &place) ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_);
   void Started(const absl::Status &status)

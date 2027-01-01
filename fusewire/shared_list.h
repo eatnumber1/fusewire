@@ -26,8 +26,6 @@ class SharedList {
   bool empty() const { return first_ == nullptr; }
 
  private:
-  friend class CpuShare;  // ForEachArrived
-
   SharedSlot *absl_nullable first_ = nullptr;
   // Of no meaning while this is empty.
   SharedSlot *absl_nullable last_ = nullptr;
