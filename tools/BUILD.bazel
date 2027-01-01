@@ -21,6 +21,7 @@ style_checks_test(
         "//fusewire/guest:style_findings",
         "//fusewire/proof:style_findings",
         "//fusewire/testonly:style_findings",
+        "//kernel/claims:style_findings",
         "//kernel/extract:style_findings",
         "//kernel/facts:style_findings",
         "//kernel/layouts:style_findings",
