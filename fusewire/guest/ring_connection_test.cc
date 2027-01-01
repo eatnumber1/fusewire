@@ -14,6 +14,7 @@
 #include <bits/types/struct_iovec.h>
 #include <fcntl.h>
 #include <linux/fuse.h>
+#include <linux/mount.h>
 #include <linux/stat.h>
 #include <sched.h>
 // NOLINTNEXTLINE(modernize-deprecated-headers): the declarations' header.
@@ -21,6 +22,7 @@
 // include-cleaner looks for the W* macros in <stdlib.h>, not <cstdlib>.
 // NOLINTNEXTLINE(modernize-deprecated-headers): the macros' header
 #include <stdlib.h>
+#include <sys/mount.h>
 #include <sys/poll.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
@@ -1498,6 +1500,49 @@ TEST_F(RingConnectionTest, AProgramCanUnmountWhileStartMakesTheOwnFile) {
   ASSERT_THAT(files_.unmounted(), Optional(IsOk()));
   mountpoint_.clear();
   EXPECT_THAT(connection_->Serve(stop_), IsOk());
+}
+
+// Mounts it where no path leads: whoever has the descriptor has the mount.
+absl::StatusOr<bedrock::FileDescriptor> MountDetached(
+    const bedrock::FileDescriptor &device) {
+  namespace syscalls = bedrock::syscalls;
+  ASSIGN_OR_RETURN(bedrock::FileDescriptor context,
+                   syscalls::fsopen("fuse", 0));
+  // Each as text, as mount(2) takes them: until Linux 7.1 "fd" is a number here
+  // too (fs/fuse/inode.c:fuse_fs_parameters).
+  for (std::string_view option :
+       absl::StrSplit(bedrock::FuseMountData(device), ',')) {
+    std::pair<std::string_view, std::string_view> named =
+        absl::StrSplit(option, absl::MaxSplits('=', 1));
+    RETURN_IF_ERROR(syscalls::fsconfig(context, FSCONFIG_SET_STRING,
+                                       named.first, named.second));
+  }
+  RETURN_IF_ERROR(syscalls::fsconfig(context, FSCONFIG_CMD_CREATE));
+  return syscalls::fsmount(context, 0, 0);
+}
+
+// A daemon may start on a mount that has no place yet, by its descriptor, and
+// give it one once it is served. The server's own file is then made through a
+// copy of the detached mount (fs/namespace.c:may_copy_tree, Linux v6.18), and
+// an unmount still finds nothing busy.
+// No proof: what may be copied and unmounted takes a kernel. None tried.
+TEST_F(RingConnectionTest, AMountWithoutAPlaceIsServedAndGetsTheOwnFile) {
+  ASSERT_NO_FATAL_FAILURE(EndConnection());
+  std::string place = std::exchange(mountpoint_, "");
+  ASSERT_THAT(bedrock::BackingUmount2(place, 0), IsOk());
+  ASSERT_OK_AND_ASSIGN(device_, OpenDevice());
+  ASSERT_OK_AND_ASSIGN(bedrock::FileDescriptor mount, MountDetached(device_));
+  mountpoint_ = bedrock::ProcFdPath(mount);
+  ASSERT_NO_FATAL_FAILURE(StartWithOwnFile());
+  ASSERT_THAT(bedrock::syscalls::move_mount(mount, "", bedrock::DirFd::Cwd(),
+                                            place, MOVE_MOUNT_F_EMPTY_PATH),
+              IsOk());
+  mountpoint_ = place;
+  mount = bedrock::FileDescriptor();
+  EXPECT_EQ(StatErrno(Path(kFileName)), 0);
+  ASSERT_THAT(bedrock::BackingUmount2(mountpoint_, 0), IsOk());
+  mountpoint_.clear();
+  EXPECT_THAT(connection_->Serve(stop_), IsOkAndHolds(EndedBy::kOthers));
 }
 
 // Without a copy of the mount the server makes no file of its own, and asks by
