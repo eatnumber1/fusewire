@@ -30,4 +30,5 @@ style_checks_test(
     ],
     thin_syscall_twin_sites = "thin_syscall_twin_sites.txt",
     unordered_walk_sites = "unordered_walk_sites.txt",
+    unstable_element_directories = "unstable_element_directories.txt",
 )
