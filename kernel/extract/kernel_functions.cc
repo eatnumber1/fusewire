@@ -53,11 +53,11 @@ constexpr auto kFunctions = std::to_array<KernelFunction>({
      .does = Handling::kReads,
      .clause =
          "takes the lock and calls the function of each waiter on the list"},
-    {.name = "_kzalloc_noprof",
+    {.name = "_kmalloc_noprof",
      .header = "include/linux/slab.h",
      .type = "void *(size_t, gfp_t, kmalloc_token_t)",
      .does = Handling::kMakes,
-     .clause = "is given no object, and returns new memory"},
+     .clause = "is given no object, and returns null or memory that nobody else has"},
     {.name = "_printk",
      .header = "include/linux/printk.h",
      .type = "int (const char *, ...)",
@@ -291,11 +291,11 @@ constexpr auto kFunctions = std::to_array<KernelFunction>({
      .type = "void (const void *)",
      .does = Handling::kFrees,
      .clause = "frees it"},
-    {.name = "kzalloc_noprof",
+    {.name = "kmalloc_noprof",
      .header = "include/linux/slab.h",
      .type = "void *(size_t, gfp_t)",
      .does = Handling::kMakes,
-     .clause = "is given no object, and returns new memory"},
+     .clause = "is given no object, and returns null or memory that nobody else has"},
     {.name = "list_add",
      .header = "include/linux/list.h",
      .type = "void (struct list_head *, struct list_head *)",
@@ -330,7 +330,9 @@ constexpr auto kFunctions = std::to_array<KernelFunction>({
      .type = "int (struct file *, struct file_lock *)",
      .does = Handling::kKeeps,
      .clause = "reads the inode of the file; the inode's lock list keeps a "
-               "copy of the lock, with the file that its flc_file names"},
+               "copy of the lock, with the file that its flc_file names; the "
+               "lock itself may wait on another's list, and is off it again "
+               "when this returns"},
     {.name = "mem_alloc_profiling_enabled",
      .header = "include/linux/alloc_tag.h",
      .type = "bool (void)",
@@ -360,6 +362,12 @@ constexpr auto kFunctions = std::to_array<KernelFunction>({
      .does = Handling::kReads,
      .clause = "reads the inode of the file, and writes into the lock the "
                "fields of a conflicting one, or F_UNLCK"},
+    {.name = "queue_work",
+     .header = "include/linux/workqueue.h",
+     .type = "bool (struct workqueue_struct *, struct work_struct *)",
+     .does = Handling::kKeeps,
+     .clause = "keeps the work in a list of the queue until a worker calls the "
+               "work's own func with it"},
     {.name = "rb_erase",
      .header = "include/linux/rbtree.h",
      .type = "void (struct rb_node *, struct rb_root *)",
