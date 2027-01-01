@@ -24,6 +24,7 @@
 #include "fusewire/served.h"
 #include "proofs/dirent_names_text.h"
 #include "proofs/enosys_text.h"
+#include "proofs/init_answer_text.h"
 #include "proofs/reply_rules_text.h"
 #include "proofs/row_shapes_text.h"
 
@@ -33,8 +34,8 @@ constexpr size_t kArguments = 4;  // the program, KIND, the table, the output
 constexpr size_t kKind = 1;
 constexpr size_t kTable = 2;
 constexpr size_t kOutput = 3;  // the last of kArguments
-constexpr auto kKinds =
-    std::to_array<std::string_view>({"shapes", "rules", "names", "enosys"});
+constexpr auto kKinds = std::to_array<std::string_view>(
+    {"shapes", "rules", "names", "enosys", "init"});
 constexpr int kBadRow = 1;
 constexpr int kUsage = 2;
 
@@ -49,6 +50,7 @@ absl::StatusOr<std::string> HeaderOf(std::string_view kind,
   if (kind == "shapes") return ShapesHeader(file);
   if (kind == "names") return dcfs::DirentNamesHeader(file);
   if (kind == "enosys") return dcfs::AfterEnosysHeader(file);
+  if (kind == "init") return dcfs::InitAnswerHeader(file);
   return dcfs::ReplyRulesHeader(file);
 }
 
