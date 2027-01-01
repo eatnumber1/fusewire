@@ -12,6 +12,8 @@
 
 #include "clang/AST/ASTContext.h"
 
+#include "kernel/extract/end_unproved.h"
+
 namespace dcfs {
 
 // The `end` rows of `kernel`, derived from `units` (fs/fuse, with `root`
@@ -23,11 +25,13 @@ namespace dcfs {
 // plus `not derived` rows for anything broken or unfollowed. `prior_rows`
 // supplies already-derived `counted` rows for reference-counted owners. `bodies`
 // are units that have the body of what fs/fuse calls (read_bodies.h).
+// `unproved` are facts that are taken for true.
 std::vector<std::string> EndOnceRows(
     std::string_view kernel, std::span<clang::ASTContext *const> units,
     std::string_view root, std::span<const std::string> prior_rows = {},
     std::span<clang::ASTContext *const> callers = {},
-    std::span<clang::ASTContext *const> bodies = {});
+    std::span<clang::ASTContext *const> bodies = {},
+    const UnprovedFacts &unproved = {});
 
 }  // namespace dcfs
 

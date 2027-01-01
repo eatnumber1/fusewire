@@ -1,0 +1,16 @@
+# Facts about the kernel that end_once.md rests on and that nothing shows yet:
+#   NAME | DOES | HEADER | TYPE | what its proof must show
+# (end_unproved.h). russ let each in for now, and a proof of each comes next:
+# then its line goes. Nothing else may be added here.
+# shrink-only: bars:1 approval=russ
+
+_raw_spin_lock_irqsave | reads | include/linux/spinlock_api_smp.h | unsigned long (raw_spinlock_t *) | takes the lock that it is given, writes nothing but it, and keeps no address of it
+_raw_spin_unlock_irqrestore | reads | include/linux/spinlock_api_smp.h | void (raw_spinlock_t *, unsigned long) | gives up the lock that it is given, writes nothing but it, and keeps no address of it
+atomic_fetch_sub_release | reads | include/linux/atomic/atomic-instrumented.h | int (int, atomic_t *) | the assembly of each architecture takes a number off the counter, and writes nothing but it
+list_empty_careful | reads | include/linux/list.h | int (const struct list_head *) | the assembly of its smp_load_acquire on each architecture loads from the entry, and writes nothing
+kmem_cache_alloc_noprof | makes | include/linux/slab.h | void *(struct kmem_cache *, gfp_t) | returns null or memory of the size of the cache's objects that nobody else has, zeroed where it is asked to
+kmem_cache_free | frees | include/linux/slab.h | void (struct kmem_cache *, void *) | frees the object, and uses it no more
+spin_lock | reads | include/linux/spinlock.h | void (spinlock_t *) | takes the lock that it is given, writes nothing but it, and keeps no address of it
+spin_unlock | reads | include/linux/spinlock.h | void (spinlock_t *) | gives up the lock that it is given, writes nothing but it, and keeps no address of it
+iov_iter_extract_pages | at-most 2 | include/linux/uio.h | ssize_t (struct iov_iter *, struct page ***, size_t, unsigned int, iov_iter_extraction_t, size_t *) | returns an error, or a number of bytes that is at most maxsize, in each kind of iterator (lib/iov_iter.c)
+fuse_remove_pending_req | takes-alone | fs/fuse/fuse_dev_i.h | bool (struct fuse_req *, spinlock_t *) | FR_PENDING, seen under the lock of the list that the request is on, means that only that list and the waiter have it; so each store of FR_PENDING and each change of such a list must be under its lock. In 6.18 to 6.18.50, 6.19, 7.0, 7.1 and 7.2 to 7.2.2 fuse_resend sets FR_PENDING without it (mended by ed9c881f3b49), and that proof has to leave them out: only FUSE_NOTIFY_RESEND leads there, which fusewire never sends (//fusewire:no_resend_test)

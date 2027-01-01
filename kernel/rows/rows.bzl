@@ -123,6 +123,7 @@ def _kernel_rows_impl(ctx):
         "excluded": ctx.file.excluded,
         "read": ctx.file.read,
         "rules": ctx.file.rules,
+        "unproved": ctx.file.unproved,
     }
     for flag, file in inputs.items():
         args.add(file, format = "--" + flag + "=%s")
@@ -157,6 +158,10 @@ kernel_rows = rule(
         "rules": attr.label(
             allow_single_file = True,
             default = "//kernel/extract:reply_rules_read.txt",
+        ),
+        "unproved": attr.label(
+            allow_single_file = True,
+            default = "//kernel/extract:end_unproved.txt",
         ),
         # A tool of the exec configuration, so that it runs on the executor
         # whatever the target; with the asserts of LLVM on in every build mode.

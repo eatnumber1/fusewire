@@ -14,6 +14,7 @@
 #include "absl/container/btree_set.h"
 #include "absl/container/flat_hash_set.h"
 #include "clang/AST/Expr.h"
+#include "kernel/extract/end_unproved.h"
 #include "kernel/extract/program.h"
 #include "kernel/extract/syntax_gate.h"
 
@@ -32,7 +33,8 @@ struct EndRuns {
 EndRuns RunEnds(const FuseProgram &ours, const FuseProgram &outside,
                 const TrackedTypes &types,
                 const absl::btree_set<std::string> &counted, int64_t finished,
-                const absl::flat_hash_set<const clang::CallExpr *> &error_calls);
+                const absl::flat_hash_set<const clang::CallExpr *> &error_calls,
+                const UnprovedFacts &unproved);
 
 }  // namespace dcfs
 

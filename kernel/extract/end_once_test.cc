@@ -25,6 +25,7 @@
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "kernel/extract/analysis.h"
+#include "kernel/extract/end_unproved.h"
 
 namespace dcfs {
 namespace {
@@ -57,6 +58,7 @@ int _printk(const char *fmt, ...);
 # 1 "include/linux/slab.h"
 enum { ___GFP_IO_BIT, ___GFP_ZERO_BIT, ___GFP_NOFAIL_BIT };
 struct kmem_cache;
+struct page;
 void *kmem_cache_alloc_noprof(struct kmem_cache *cache, gfp_t flags);
 void kmem_cache_free(struct kmem_cache *cache, void *p);
 void *kzalloc_noprof(size_t size, gfp_t flags);
@@ -148,6 +150,16 @@ bool const_test_bit(unsigned long nr, const volatile unsigned long *addr);
 })
 #define WRITE_ONCE(x, val)                                       \
   do { *(volatile typeof(x) *)&(x) = (val); } while (0)
+# 1 "include/linux/uio.h"
+struct iov_iter;
+typedef long ssize_t;
+typedef unsigned iov_iter_extraction_t;
+ssize_t iov_iter_extract_pages(struct iov_iter *i, struct page ***pages,
+                               size_t maxsize, unsigned maxpages,
+                               iov_iter_extraction_t extraction_flags,
+                               size_t *offset0);
+unsigned long ask_size(void);
+# 1 "include/linux/fs.h"
 struct file { void *private_data; };
 struct file_operations {
   int (*open)(struct file *);
@@ -493,8 +505,10 @@ static const struct file_operations fuse_dev_operations = {
 };
 # 1 "fs/fuse/file.c"
 struct opaque_ext;
+struct fuse_io_priv { int async; int size; };
 struct fuse_io_args {
   struct fuse_args args;
+  struct fuse_io_priv *io;
   struct opaque_ext *op;
   struct fuse_io_args *next;
   void *tail;
@@ -909,6 +923,20 @@ void fuse_retrieve(struct fuse_chan *fch) {
 }
 )";
 
+// Those of end_unproved.txt that the code above needs.
+constexpr std::string_view kUnproved = R"(# why
+kmem_cache_alloc_noprof | makes | include/linux/slab.h | void *(struct kmem_cache *, gfp_t) | it does
+kmem_cache_free | frees | include/linux/slab.h | void (struct kmem_cache *, void *) | it does
+iov_iter_extract_pages | at-most 2 | include/linux/uio.h | ssize_t (struct iov_iter *, struct page ***, size_t, unsigned int, iov_iter_extraction_t, size_t *) | it does
+fuse_remove_pending_req | takes-alone | fs/fuse/fuse_dev_i.h | bool (struct fuse_req *) | it does
+)";
+
+UnprovedFacts Unproved() {
+  absl::StatusOr<UnprovedFacts> facts = ParseUnproved(kUnproved);
+  EXPECT_TRUE(facts.ok()) << facts.status();
+  return facts.ok() ? *std::move(facts) : UnprovedFacts{};
+}
+
 constexpr std::string_view kNotDerived = "not derived";
 
 struct WrongCase {
@@ -990,7 +1018,7 @@ std::vector<std::string> RowsOf(
   }
   std::vector<clang::ASTContext *> contexts = {&(*unit)->getASTContext()};
   std::vector<clang::ASTContext *> callers = {&(*caller)->getASTContext()};
-  return EndOnceRows("k", contexts, "", prior_rows, callers);
+  return EndOnceRows("k", contexts, "", prior_rows, callers, {}, Unproved());
 }
 
 std::vector<std::string> RowsWithCounted(std::string_view body) {
@@ -2286,7 +2314,41 @@ INSTANTIATE_TEST_SUITE_P(
                     "  fuse_put_request(req);\n"
                     "}",
             .where = "fs/fuse/file.c:abort_shared",
-            .reason = "relies on fuse_args.abort_on_kill, which others may set"},
+            .reason = "loses arguments of its stack that a request points to"},
+           // The one that takes it off its list has it alone.
+           {.code = "bool fuse_remove_pending_req(struct fuse_req *req) {\n"
+                    "  if (!test_bit(FR_PENDING, &req->flags)) return 0;\n"
+                    "  list_del_init(&req->list);\n"
+                    "  return 1;\n"
+                    "}\n"
+                    "void takes_back(struct fuse_chan *fch) {\n"
+                    "  struct fuse_args a = {};\n"
+                    "  struct fuse_req *req = fuse_get_req(fch, 0);\n"
+                    "  if (IS_ERR(req)) return;\n"
+                    "  fuse_args_to_req(req, &a);\n"
+                    "  refcount_inc(&req->count);\n"
+                    "  fuse_send_one(&fch->iq, req);\n"
+                    "  if (!fuse_remove_pending_req(req))\n"
+                    "    while (!test_bit(FR_FINISHED, &req->flags)) ask();\n"
+                    "  fuse_put_request(req);\n"
+                    "}"},
+           {.code = "bool fuse_remove_pending_req(struct fuse_req *req) {\n"
+                    "  if (!test_bit(FR_PENDING, &req->flags)) return 0;\n"
+                    "  list_del_init(&req->list);\n"
+                    "  return 1;\n"
+                    "}\n"
+                    "void takes_none(struct fuse_chan *fch) {\n"
+                    "  struct fuse_args a = {};\n"
+                    "  struct fuse_req *req = fuse_get_req(fch, 0);\n"
+                    "  if (IS_ERR(req)) return;\n"
+                    "  fuse_args_to_req(req, &a);\n"
+                    "  refcount_inc(&req->count);\n"
+                    "  fuse_send_one(&fch->iq, req);\n"
+                    "  fuse_remove_pending_req(req);\n"
+                    "  fuse_put_request(req);\n"
+                    "}",
+            .where = "fs/fuse/file.c:takes_none",
+            .reason = "loses arguments of its stack that a request points to"},
            // The heap is as the stack: that is the bug of Linux 7.1.3.
            {.code = "void abort_heap(struct fuse_chan *fch) {\n"
                     "  struct fuse_io_args *ia = fuse_io_alloc();\n"
@@ -3488,7 +3550,7 @@ INSTANTIATE_TEST_SUITE_P(
            // As fuse_direct_io. That `size` is no negative number is not
            // derived.
            {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
-            .is = "struct fuse_io_priv { int async; };\n"
+            .is = ""
                   "static long send_io(struct fuse_chan *fch,\n"
                   "                    struct fuse_io_priv *io,\n"
                   "                    struct fuse_io_args *ia,\n"
@@ -3545,6 +3607,193 @@ INSTANTIATE_TEST_SUITE_P(
             .reason = "sets end of arguments that others may have"},
        }));
 
+// What fuse_direct_io does with the arguments it sent: it frees them where
+// nobody else has them, by a number that the kernel keeps from being negative.
+constexpr std::string_view kDirectIo = R"(
+static int get_pages(struct fuse_io_args *ia, struct iov_iter *ii,
+                     unsigned long *nbytesp, unsigned max_pages) {
+  unsigned long nbytes = 0;
+  long ret = 0;
+  struct page **pages = (void *)0;
+  if (ask()) {
+    unsigned long frag_size = ({
+      unsigned long ux = ask_size();
+      unsigned long uy = *nbytesp;
+      ux < uy ? ux : uy;
+    });
+    *nbytesp = frag_size;
+    return 0;
+  }
+  while (nbytes < *nbytesp && ask()) {
+    unsigned long start;
+    ret = iov_iter_extract_pages(ii, &pages, *nbytesp - nbytes, max_pages, 0,
+                                 &start);
+    if (ret < 0) break;
+    nbytes += ret;
+    while (ask()) ret -= 1;
+  }
+  *nbytesp = nbytes;
+  return ret < 0 ? ret : 0;
+}
+static long send_async(struct fuse_chan *fch, struct fuse_io_args *ia,
+                       unsigned long num) {
+  int err;
+  ia->args.end = fuse_read_end;
+  err = fuse_simple_background(fch, &ia->args, 0);
+  if (err) fuse_read_end(&ia->args, err);
+  return num;
+}
+static long send_io(struct fuse_chan *fch, struct fuse_io_args *ia,
+                    unsigned long num) {
+  if (ia->io->async) return send_async(fch, ia, num);
+  return fuse_simple_request(fch, &ia->args);
+}
+void direct_io(struct fuse_chan *fch, struct fuse_io_priv *io,
+               struct iov_iter *ii, unsigned long count, unsigned max) {
+  unsigned long nmax = max;
+  struct fuse_io_args *ia = fuse_io_alloc();
+  if (!ia) return;
+  ia->io = io;
+  unsigned long nbytes = ({
+    unsigned long ux = count;
+    unsigned long uy = nmax;
+    ux < uy ? ux : uy;
+  });
+  int err = get_pages(ia, ii, &nbytes, 4);
+  if (err && !nbytes) {
+    kfree(ia);
+    return;
+  }
+  long nres = send_io(fch, ia, nbytes);
+  if (!io->async || nres < 0) kfree(ia);
+}
+void direct_IO(struct fuse_chan *fch, struct iov_iter *ii) {
+  struct fuse_io_priv *io = kzalloc_noprof(sizeof(*io), 0);
+  if (!io) return;
+  io->async = ask();
+  direct_io(fch, io, ii, ask_size(), ask());
+  struct fuse_io_priv sync = { .async = 0 };
+  direct_io(fch, &sync, ii, ask_size(), ask());
+}
+void fuse_retrieve(struct fuse_chan *fch) {)";
+
+struct DirectIo {
+  std::string_view name;
+  std::string_view was = {};
+  std::string_view is = {};
+};
+
+void PrintTo(const DirectIo &c, std::ostream *absl_nonnull out) {
+  *out << c.name;
+}
+
+class DirectIoTest : public ::testing::TestWithParam<DirectIo> {};
+
+// NOLINTNEXTLINE(misc-override-with-different-visibility): gtest macro code
+TEST_P(DirectIoTest, IsRefusedWhereItMayFreeWhatIsSent) {
+  const DirectIo &c = GetParam();
+  std::string code(kDirectIo);
+  if (!c.was.empty()) {
+    ASSERT_THAT(code, HasSubstr(c.was));
+    code = absl::StrReplaceAll(code, {{c.was, c.is}});
+  }
+  std::vector<std::string> refused = RefusedIn(RowsWithCounted(
+      With({{"void fuse_retrieve(struct fuse_chan *fch) {", code}})));
+  if (c.was.empty() || c.is.ends_with("/*fine*/")) {
+    EXPECT_THAT(refused, IsEmpty());
+  } else {
+    EXPECT_THAT(refused, Contains(HasSubstr("frees object after async send")));
+  }
+}
+
+// NOLINTNEXTLINE(modernize-type-traits): gtest macro expansion.
+INSTANTIATE_TEST_SUITE_P(
+    Numbers, DirectIoTest,
+    ::testing::ValuesIn(std::vector<DirectIo>{
+        {.name = "AsTheKernel"},
+        // Nothing says that what this returns is not in use.
+        {.name = "OfAnotherAllocator",
+         .was = "kzalloc_noprof(sizeof(*io), 0)",
+         .is = "kmalloc_noprof(sizeof(*io), 0)"},
+        {.name = "AnyNumber",
+         .was = "unsigned long nmax = max;",
+         .is = "unsigned long nmax = ask_size();"},
+        {.name = "TheGreaterOne",
+         .was = "ux < uy ? ux : uy;\n  });\n  int",
+         .is = "ux > uy ? ux : uy;\n  });\n  int"},
+        {.name = "AnErrorIsAdded", .was = "if (ret < 0) break;", .is = ""},
+        {.name = "AsksForAll", .was = "*nbytesp - nbytes,", .is = "*nbytesp,"},
+        {.name = "AsksForAnyRest",
+         .was = "*nbytesp - nbytes,",
+         .is = "ask_size() - nbytes,"},
+        {.name = "AsksForTheRestOfAnother",
+         .was = "*nbytesp - nbytes,",
+         .is = "*nbytesp - max_pages,"},
+        {.name = "AddsItTwice",
+         .was = "nbytes += ret;",
+         .is = "nbytes += ret; nbytes += ret;"},
+        {.name = "AddsAnother",
+         .was = "nbytes += ret;",
+         .is = "nbytes += ask_size();"},
+        {.name = "TakesItAway",
+         .was = "nbytes += ret;",
+         .is = "nbytes -= ret;"},
+        {.name = "AsksForMoreMeanwhile",
+         .was = "if (ret < 0) break;",
+         .is = "if (ret < 0) break; *nbytesp = ask_size();"},
+        {.name = "AnotherMayChangeIt",
+         .was = "  *nbytesp = nbytes;",
+         .is = "  *nbytesp = nbytes; look(nbytesp);"},
+        {.name = "AnotherMayChangeItLater",
+         .was = "  unsigned long nbytes = 0;",
+         .is = "  unsigned long nbytes = 0; look(nbytesp);"},
+        {.name = "ChangesAPartOfIt",
+         .was = "  *nbytesp = nbytes;",
+         .is = "  *nbytesp = nbytes; *(int *)nbytesp = -1;"},
+        {.name = "AnInt", .was = "  return num;", .is = "  return (int)num;"},
+        {.name = "TheNegative", .was = "  return num;", .is = "  return -num;"},
+        {.name = "OneMore", .was = "  return num;", .is = "  return num + 1;"},
+        {.name = "TheOtherWayRound",
+         .was = "nres < 0) kfree",
+         .is = "nres >= 0) kfree"},
+        {.name = "NotGreater",
+         .was = "nres < 0) kfree",
+         .is = "nres <= 0) kfree"},
+        {.name = "IsNotLess",
+         .was = "if (!io->async || nres < 0) kfree",
+         .is = "if (!io->async || !(nres >= 0)) kfree /*fine*/"},
+        {.name = "AnotherSetsTheFlag",
+         .was = "static long send_async(",
+         .is = "void flips(struct fuse_io_priv *io) { io->async = 0; }\n"
+               "static long send_async("},
+        {.name = "AnotherHasTheAddressOfTheFlag",
+         .was = "static long send_async(",
+         .is = "void gives(struct fuse_io_priv *io) { look(&io->async); }\n"
+               "static long send_async("},
+        {.name = "AnotherHasTheBytes",
+         .was = "static long send_async(",
+         .is = "void gives(struct fuse_io_priv *io) { look(io); }\n"
+               "static long send_async("},
+        {.name = "AnotherCopiesOver",
+         .was = "static long send_async(",
+         .is = "void copies(struct fuse_io_priv *io) {\n"
+               "  struct fuse_io_priv none = { .async = 0 };\n"
+               "  *io = none;\n"
+               "}\n"
+               "static long send_async("},
+        {.name = "AnotherCountsIt",
+         .was = "static long send_async(",
+         .is = "void counts(struct fuse_io_priv *io) { io->async++; }\n"
+               "static long send_async("},
+        {.name = "AnotherTakesItForANumber",
+         .was = "static long send_async(",
+         .is = "void writes(struct fuse_io_priv *io) { *(int *)io = 0; }\n"
+               "static long send_async("},
+    }),
+    [](const ::testing::TestParamInfo<DirectIo> &one) {
+      return std::string(one.param.name);
+    });
+
 std::vector<std::string> RowsWithCustomCaller(std::string_view body,
                                               std::string_view caller_code) {
   std::string code = absl::StrCat(kHeader, body);
@@ -3567,7 +3816,7 @@ std::vector<std::string> RowsWithCustomCaller(std::string_view body,
       "k locks fs/fuse/file.c:fuse_read | count=ignored",
       "k counted fs/fuse/file.c:fuse_file_put | count=fuse_file.count "
       "| held in=-"};
-  return EndOnceRows("k", contexts, "", prior, callers);
+  return EndOnceRows("k", contexts, "", prior, callers, {}, Unproved());
 }
 
 struct AttackFixture {

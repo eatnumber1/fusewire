@@ -730,22 +730,74 @@ cc_library(
     ],
 )
 
-# Each path that may run a request's `end` (end_runner.h).
+# What a path knows of numbers (end_numbers.h), and what a state is made of.
 cc_library(
-    name = "end_runner_lib",
+    name = "end_state_lib",
     srcs = [
-        "end_runner.cc",
+        "end_numbers.cc",
         "end_state.cc",
     ],
     hdrs = [
-        "end_runner.h",
+        "end_numbers.h",
         "end_state.h",
     ],
     tags = ["clang_libraries"],
     visibility = ["//visibility:private"],
     deps = [
+        "//third_party/clang:analysis",
+        "@absl//absl/base:nullability",
+        "@absl//absl/container:btree",
+        "@absl//absl/functional:function_ref",
+        "@absl//absl/strings",
+    ],
+)
+
+# The one field that is asked twice (end_steady.h).
+cc_library(
+    name = "end_steady_lib",
+    srcs = ["end_steady.cc"],
+    hdrs = ["end_steady.h"],
+    tags = ["clang_libraries"],
+    visibility = ["//visibility:private"],
+    deps = [
+        ":kernel_functions_lib",
+        ":path_runner_lib",
+        ":program_lib",
+        ":syntax_gate_lib",
+        "//third_party/clang:analysis",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/base:nullability",
+    ],
+)
+
+# The facts that have no proof yet (end_unproved.txt).
+cc_library(
+    name = "end_unproved_lib",
+    srcs = ["end_unproved.cc"],
+    hdrs = ["end_unproved.h"],
+    visibility = ["//visibility:private"],
+    deps = [
+        ":kernel_functions_lib",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:status",
+    ],
+)
+
+# Each path that may run a request's `end` (end_runner.h).
+cc_library(
+    name = "end_runner_lib",
+    srcs = ["end_runner.cc"],
+    hdrs = ["end_runner.h"],
+    tags = ["clang_libraries"],
+    visibility = ["//visibility:private"],
+    deps = [
         ":bit_ops_lib",
         ":end_gate_lib",
+        ":end_state_lib",
+        ":end_steady_lib",
+        ":end_unproved_lib",
         ":kernel_functions_lib",
         ":kinds_lib",
         ":path_runner_lib",
@@ -772,6 +824,7 @@ cc_library(
     deps = [
         ":end_gate_lib",
         ":end_runner_lib",
+        ":end_unproved_lib",
         ":kernel_functions_lib",
         ":outside_slots_lib",
         ":program_lib",
@@ -793,6 +846,7 @@ cc_test(
     deps = [
         ":analysis_lib",
         ":end_once_lib",
+        ":end_unproved_lib",
         "//third_party/clang:analysis",
         "//third_party/clang:tooling",
         "@absl//absl/base:nullability",
@@ -1733,6 +1787,7 @@ cc_binary(
         ":copy_whole_lib",
         ":counts_lib",
         ":end_once_lib",
+        ":end_unproved_lib",
         ":gather_lib",
         ":replies_lib",
         ":header_fields_lib",

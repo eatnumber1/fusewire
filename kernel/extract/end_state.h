@@ -7,6 +7,7 @@
 #ifndef KERNEL_EXTRACT_END_STATE_H_
 #define KERNEL_EXTRACT_END_STATE_H_
 
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -32,6 +33,14 @@ struct EndValue {
     kTable,     // the address of the global `decl`
     kFunction,  // of `decl`
     kEnd,       // what `end` of the arguments `object` is
+    // Of a number (end_numbers.h), where the value of a cell, `object`, is not
+    // negative:
+    kNatural,     // not negative, whatever the cell is
+    kNegative,    // below 0
+    kOfCell,      // the cell's value
+    kWithinCell,  // not negative, and at most that
+    kRestOfCell,  // that, less what the variable `decl` is
+    kPartOfRest,  // not negative, and at most that rest
   };
   Kind kind = Kind::kUnknown;
   int object = -1;
@@ -67,6 +76,9 @@ struct EndObject {
   // `RECORD.FIELD`.
   bool flags_known = false;
   absl::btree_set<std::string> flags_set = {};
+  // What kSteadyField of it is, as far as this path asked or set it.
+  std::optional<bool> steady = std::nullopt;
+  bool cell = false;  // it is a local number, whose value is kValueOfCell
   // Who has it.
   bool fresh = false;   // it was made on this path, so no other name has it
   bool others = true;   // other threads, or code that is not read, may have it

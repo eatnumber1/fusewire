@@ -110,6 +110,9 @@ class FuseProgram {
   }
   // Why there is no RowOf `f`; empty where nobody can say.
   std::string WhyNoRow(const clang::FunctionDecl &f) const;
+  // Whether each declaration of `f` is that of `row`, by its name, file and type.
+  bool IsDeclaredAs(const clang::FunctionDecl &f,
+                    const KernelFunction &row) const;
   // Whether `f`, which is not one of functions(), does what its name says.
   bool IsKnown(const clang::FunctionDecl &f) const {
     return !known_.has_value() || RowOf(f) != nullptr;

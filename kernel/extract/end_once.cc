@@ -13,6 +13,7 @@
 #include "clang/AST/ASTContext.h"
 #include "kernel/extract/end_gate.h"
 #include "kernel/extract/end_runner.h"
+#include "kernel/extract/end_unproved.h"
 #include "kernel/extract/kernel_functions.h"
 #include "kernel/extract/outside_slots.h"
 #include "kernel/extract/program.h"
@@ -44,16 +45,20 @@ std::vector<std::string> EndOnceRows(std::string_view kernel,
                                      std::span<clang::ASTContext *const>
                                          callers,
                                      std::span<clang::ASTContext *const>
-                                         bodies) {
-  FuseProgram prog(units, root, FuseProgram::kFuseFiles, KernelFunctions(),
-                   bodies);
-  FuseProgram outside(callers, root, kIomapFiles);
+                                         bodies,
+                                     const UnprovedFacts &unproved) {
+  std::vector<KernelFunction> known(KernelFunctions().begin(),
+                                    KernelFunctions().end());
+  known.insert(known.end(), unproved.functions.begin(),
+               unproved.functions.end());
+  FuseProgram prog(units, root, FuseProgram::kFuseFiles, known, bodies);
+  FuseProgram outside(callers, root, kIomapFiles, known);
   TrackedTypes types = EndTypes(units);
   EndGate gate = CheckEndUses(prog, outside, types);
   EndRuns runs;
   if (gate.finished.has_value()) {
     runs = RunEnds(prog, outside, types, CountsOf(prior_rows), *gate.finished,
-                   gate.error_calls);
+                   gate.error_calls, unproved);
   } else {
     gate.refusals.insert({"fs/fuse", "FR_FINISHED is not used"});
   }

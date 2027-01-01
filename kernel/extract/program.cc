@@ -199,16 +199,21 @@ const KernelFunction *absl_nullable FuseProgram::WrittenRowOf(
     return nullptr;
   }
   for (const KernelFunction &row : *known_) {
-    if (row.name == NameOf(&f) &&
-        absl::c_all_of(f.redecls(),
-                       [&](const clang::FunctionDecl *absl_nonnull d) {
-                         return FileOf(d) == row.header &&
-                                d->getType().getAsString() == row.type;
-                       })) {
+    if (IsDeclaredAs(f, row)) {
       return &row;
     }
   }
   return nullptr;
+}
+
+bool FuseProgram::IsDeclaredAs(const clang::FunctionDecl &f,
+                               const KernelFunction &row) const {
+  return row.name == NameOf(&f) &&
+         absl::c_all_of(f.redecls(),
+                        [&](const clang::FunctionDecl *absl_nonnull d) {
+                          return FileOf(d) == row.header &&
+                                 d->getType().getAsString() == row.type;
+                        });
 }
 
 bool FuseProgram::IsImpostor(const clang::FunctionDecl &f) const {

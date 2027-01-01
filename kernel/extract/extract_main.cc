@@ -42,6 +42,7 @@
 #include "kernel/extract/copy_whole.h"
 #include "kernel/extract/counts.h"
 #include "kernel/extract/end_once.h"
+#include "kernel/extract/end_unproved.h"
 #include "kernel/extract/enosys.h"
 #include "kernel/extract/gather.h"
 #include "kernel/extract/header_fields.h"
@@ -75,7 +76,7 @@ namespace {
 constexpr char kUsage[] =
     "usage: fuse_extract --kernel=LABEL --bundle=FILE --excluded=FILE "
     "--read=FILE --rules=FILE --callers=FILE,FILE --bodies=FILE,FILE "
-    "--out=FILE --stats=FILE\n";
+    "--unproved=FILE --out=FILE --stats=FILE\n";
 
 // The funnel members that wait for the reply before they return (analysis.h,
 // SliceOptions::synchronous), as read from fs/fuse: each calls
@@ -108,6 +109,7 @@ struct Flags {
   std::string rules;    // reply_rules_read.txt, the same
   std::string callers;  // sources in the kernel's tree, by commas
   std::string bodies;   // the same, of what fs/fuse calls (end_once.h)
+  std::string unproved;  // end_unproved.txt
   std::string out;
   std::string stats;
 };
@@ -128,14 +130,15 @@ absl::StatusOr<Flags> ParseFlags(const std::vector<std::string> &arguments) {
         !value("--excluded=", flags.excluded) &&
         !value("--read=", flags.read) && !value("--rules=", flags.rules) &&
         !value("--callers=", flags.callers) &&
-        !value("--bodies=", flags.bodies) && !value("--out=", flags.out) &&
+        !value("--bodies=", flags.bodies) &&
+        !value("--unproved=", flags.unproved) && !value("--out=", flags.out) &&
         !value("--stats=", flags.stats)) {
       return absl::InvalidArgumentError(absl::StrCat("unknown ", argument));
     }
   }
   if (flags.kernel.empty() || flags.bundle.empty() || flags.excluded.empty() ||
       flags.read.empty() || flags.rules.empty() || flags.callers.empty() ||
-      flags.bodies.empty() || flags.out.empty() || flags.stats.empty()) {
+      flags.bodies.empty() || flags.unproved.empty() || flags.out.empty() || flags.stats.empty()) {
     return absl::InvalidArgumentError("every flag is required");
   }
   return flags;
@@ -338,9 +341,12 @@ absl::StatusOr<std::vector<std::string>> Run(const Flags &flags) {
   locks.insert(locks.end(), called.begin(), called.end());
   ASSIGN_OR_RETURN(Units bodies,
                    ParseUnits(tree, absl::StrSplit(flags.bodies, ','), log));
+  ASSIGN_OR_RETURN(std::string unproved_list, ReadFile(flags.unproved));
+  ASSIGN_OR_RETURN(dcfs::UnprovedFacts unproved,
+                   dcfs::ParseUnproved(unproved_list));
   std::vector<std::string> end_once =
       dcfs::EndOnceRows(flags.kernel, contexts, kRoot, rows, callers.contexts,
-                        bodies.contexts);
+                        bodies.contexts, unproved);
   std::vector<std::string> headers =
       dcfs::HeaderRows(flags.kernel, contexts, kRoot);
   headers.insert(headers.end(), copies.begin(), copies.end());
