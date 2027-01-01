@@ -21,6 +21,7 @@
 #include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_replace.h"
+#include "absl/strings/substitute.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/Frontend/ASTUnit.h"
 #include "gmock/gmock.h"
@@ -63,8 +64,11 @@ struct kmem_cache;
 struct page;
 void *kmem_cache_alloc_noprof(struct kmem_cache *cache, gfp_t flags);
 void kmem_cache_free(struct kmem_cache *cache, void *p);
-void *kzalloc_noprof(size_t size, gfp_t flags);
+void *give(size_t size);
 void *kmalloc_noprof(size_t size, gfp_t flags);
+static inline void *kzalloc_noprof(size_t size, gfp_t flags) {
+  return kmalloc_noprof(size, flags | (1U << ___GFP_ZERO_BIT));
+}
 void kfree(const void *p);
 # 1 "include/linux/refcount.h"
 void refcount_set(refcount_t *r, int n);
@@ -932,6 +936,7 @@ kmem_cache_alloc_noprof | makes | include/linux/slab.h | void *(struct kmem_cach
 kmem_cache_free | frees | include/linux/slab.h | void (struct kmem_cache *, void *) | it does
 iov_iter_extract_pages | at-most 2 | include/linux/uio.h | ssize_t (struct iov_iter *, struct page ***, size_t, unsigned int, iov_iter_extraction_t, size_t *) | it does
 fuse_remove_pending_req | takes-alone | fs/fuse/fuse_dev_i.h | bool (struct fuse_req *) | it does
+lock_it | keeps-to-part | include/linux/spinlock.h | void (struct spinlock *) | it does
 )";
 
 UnprovedFacts Unproved() {
@@ -3673,7 +3678,7 @@ INSTANTIATE_TEST_SUITE_P(
            {.was = "  struct fuse_req *req = kmem_cache_alloc_noprof(\n"
                    "      fch->cache, flags | +(1U << ___GFP_ZERO_BIT));",
             .is = "  struct fuse_req *req = ({ (void)0;\n"
-                  "    kmalloc_noprof(sizeof(*req), flags); });",
+                  "    give(sizeof(*req)); });",
             .where = "fs/fuse/dev.c:fuse_request_alloc",
             .reason = "unverified void * cast to tracked type"},
            {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
@@ -3684,7 +3689,7 @@ INSTANTIATE_TEST_SUITE_P(
                   "}\n"
                   "void fuse_retrieve(struct fuse_chan *fch) {",
             .where = "fs/fuse/file.c:bad_kmalloc_se",
-            .reason = "unverified void * cast to tracked type"},
+            .reason = "may pass armed or unknown end to"},
            // As fuse_direct_io. That `size` is no negative number is not
            // derived.
            {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
@@ -3744,6 +3749,38 @@ INSTANTIATE_TEST_SUITE_P(
             .where = "fs/fuse/file.c:bad_arm_id_ff",
             .reason = "sets end of arguments that others may have"},
        }));
+
+// kzalloc is an allocator of zeroed memory where its body says so.
+TEST(EndOnceTest, ReadsTheBodyOfKzalloc) {
+  constexpr std::string_view kNext =
+      "void fuse_retrieve(struct fuse_chan *fch) {";
+  constexpr std::string_view kCode = R"(
+# 1 "include/linux/slab.h"
+static inline void *_kzalloc_noprof(size_t size, gfp_t flags) { $0 }
+# 1 "fs/fuse/file.c"
+void sends(struct fuse_chan *fch) {
+  struct fuse_io_args *ia = _kzalloc_noprof(sizeof(*ia), 0);
+  if (ia) fuse_simple_request(fch, &ia->args);
+}
+$1)";
+  auto refused = [&](std::string_view body) {
+    std::string code = absl::Substitute(kCode, body, kNext);
+    return RefusedIn(RowsWithCounted(With({{kNext, code}})));
+  };
+  EXPECT_THAT(
+      refused("return kmalloc_noprof(size, flags | 1U << ___GFP_ZERO_BIT);"),
+      IsEmpty());
+  for (std::string_view body : {
+           "return kmalloc_noprof(size, flags);",
+           "return give(size);",
+           "return (void *)0;",
+           "ask(); return kmalloc_noprof(size, 1U << ___GFP_ZERO_BIT);",
+           "for (;;) {}",
+       }) {
+    EXPECT_THAT(refused(body), Contains(HasSubstr("file.c:sends not derived")))
+        << body;
+  }
+}
 
 // What fuse_direct_io does with the arguments it sent: it frees them where
 // nobody else has them, by a number that the kernel keeps from being negative.
@@ -3881,6 +3918,8 @@ INSTANTIATE_TEST_SUITE_P(
 constexpr std::string_view kDirectIo = R"(
 # 1 "include/linux/spinlock.h"
 static inline int *spinlock_check(struct spinlock *lock) { return &lock->raw; }
+void lock_it(struct spinlock *lock);
+void other_lock(int *lock);
 # 1 "fs/fuse/file.c"
 static unsigned long frag_size(unsigned long max_size) {
   return ({
@@ -3945,6 +3984,9 @@ void direct_IO(struct fuse_chan *fch, struct iov_iter *ii) {
   struct fuse_io_priv *io = kzalloc_noprof(sizeof(*io), 0);
   if (!io) return;
   spinlock_check(&io->lock);
+  lock_it(&io->lock);
+  (void)&io->lock;
+  (&io->lock)->raw = 0;
   *(&io->lock) = (struct spinlock){ 0 };
   io->async = ask();
   direct_io(fch, io, ii, ask_size(), ask());
@@ -3952,6 +3994,41 @@ void direct_IO(struct fuse_chan *fch, struct iov_iter *ii) {
   direct_io(fch, &sync, ii, ask_size(), ask());
 }
 void fuse_retrieve(struct fuse_chan *fch) {)";
+
+// Who is given a part of a fuse_io_priv is known to change that alone.
+TEST(EndOnceTest, RefusesAPartThatIsGivenAway) {
+  constexpr std::string_view kNext =
+      "void fuse_retrieve(struct fuse_chan *fch) {";
+  constexpr std::string_view kGives = "  lock_it(&io->lock);\n";
+  for (const auto &[is, to] :
+       std::vector<std::pair<std::string_view, std::string_view>>{
+           {"  lock_it((struct spinlock *)&io->lock.raw);\n", ""},
+           {"  other_lock(&io->lock.raw);\n",
+            "other_lock of include/linux/spinlock.h as void (int *)"},
+           {"  other_lock(&(&io->lock)->raw);\n",
+            "other_lock of include/linux/spinlock.h as void (int *)"},
+           {"  other_lock(spinlock_check(&io->lock));\n",
+            "other_lock of include/linux/spinlock.h as void (int *)"},
+           {"  int *raw = &io->lock.raw; ask();\n", "what is not followed"},
+           {"  void (*named)(struct spinlock *) = lock_it;\n"
+            "  named(&io->lock);\n",
+            "what is not followed"},
+       }) {
+    std::string code = absl::StrReplaceAll(kDirectIo, {{kGives, is}});
+    std::vector<std::string> refused =
+        RefusedIn(RowsWithCounted(With({{kNext, code}})));
+    if (to.empty()) {
+      EXPECT_THAT(refused, IsEmpty()) << is;
+    } else {
+      EXPECT_THAT(refused,
+                  Contains(HasSubstr(absl::StrCat(
+                      "file.c:direct_IO not derived: request `end`: gives a "
+                      "part of a fuse_io_priv to ",
+                      to))))
+          << is;
+    }
+  }
+}
 
 struct DirectIo {
   std::string_view name;
@@ -3990,7 +4067,10 @@ INSTANTIATE_TEST_SUITE_P(
         // Nothing says that what this returns is not in use.
         {.name = "OfAnotherAllocator",
          .was = "kzalloc_noprof(sizeof(*io), 0)",
-         .is = "kmalloc_noprof(sizeof(*io), 0)"},
+         .is = "give(sizeof(*io))"},
+        {.name = "OfOneWithMemoryInIt",
+         .was = "kzalloc_noprof(sizeof(*io), 0)",
+         .is = "kmalloc_noprof(sizeof(*io), 0) /*fine*/"},
         {.name = "AnyNumber",
          .was = "unsigned long nmax = max;",
          .is = "unsigned long nmax = ask_size();"},

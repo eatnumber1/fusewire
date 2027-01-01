@@ -1,10 +1,15 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #include "kernel/extract/end_steady.h"
 
+#include <span>
+#include <string>
 #include <string_view>
+#include <utility>
 
 #include "absl/algorithm/container.h"
 #include "absl/base/nullability.h"
+#include "absl/container/btree_set.h"
+#include "absl/strings/str_cat.h"
 #include "clang/AST/Decl.h"
 #include "clang/AST/Expr.h"
 #include "clang/AST/OperationKinds.h"
@@ -90,7 +95,97 @@ bool IsSteadyIn(const Stmt *absl_nonnull s, const Uses &uses) {
   return assign == nullptr || !HasSteady(assign->getType());
 }
 
+constexpr std::string_view kUnfollowed = "what is not followed";
+
+// Why what `call` does with the address of a part, its argument, is not shown;
+// empty where it is.
+std::string WhyNotKept(const clang::CallExpr &call, const FuseProgram &prog,
+                       std::span<const KernelFunction> keeps_to_part) {
+  const clang::FunctionDecl *callee = call.getDirectCallee();
+  if (callee == nullptr || prog.Ours(callee) != nullptr) {
+    return std::string(kUnfollowed);
+  }
+  const KernelFunction *row = prog.RowOf(*callee);
+  if ((row != nullptr && row->does != Handling::kWritesOver) ||
+      prog.OnlyReads(*callee) ||
+      absl::c_any_of(keeps_to_part, [&](const KernelFunction &each) {
+        return prog.IsDeclaredAs(*callee, each);
+      })) {
+    return "";
+  }
+  return absl::StrCat(NameOf(callee), " of ", prog.FileOf(callee), " as ",
+                      callee->getType().getAsString());
+}
+
+// The same of who has `s`, where that is the address of a part. Who names a
+// part of it again, or what is there, writes that alone.
+std::string WhyGivenAway(const Stmt *absl_nonnull s, const Uses &uses,
+                         std::span<const KernelFunction> keeps_to_part) {
+  const auto *e = llvm::dyn_cast<clang::Expr>(s);
+  if (e == nullptr || e->IgnoreParenCasts() != e || !IsOfPart(e, uses.prog)) {
+    return "";
+  }
+  const Stmt *user = uses.parents.parent.at(e);
+  while (llvm::isa<CastExpr, clang::ParenExpr>(user) &&
+         !llvm::cast<clang::Expr>(user)->getType()->isVoidType()) {
+    user = uses.parents.parent.at(user);
+  }
+  if (const auto *call = llvm::dyn_cast<clang::CallExpr>(user)) {
+    return WhyNotKept(*call, uses.prog, keeps_to_part);
+  }
+  const auto *unary = llvm::dyn_cast<clang::UnaryOperator>(user);
+  bool is_kept =
+      llvm::isa<clang::MemberExpr, CastExpr>(user) ||
+      (unary != nullptr && unary->getOpcode() == clang::UO_Deref) ||
+      !llvm::isa<clang::Expr, clang::DeclStmt, clang::ReturnStmt>(user);
+  return is_kept ? "" : std::string(kUnfollowed);
+}
+
 }  // namespace
+
+bool IsOfPart(const clang::Expr *absl_nonnull e, const FuseProgram &prog) {
+  e = e->IgnoreParenCasts();
+  const clang::FunctionDecl *callee = CalleeOf(e);
+  if (callee != nullptr && e->getType()->isPointerType() &&
+      prog.OnlyReads(*callee)) {
+    return absl::c_any_of(llvm::cast<clang::CallExpr>(e)->arguments(),
+                          [&](const clang::Expr *absl_nonnull each) {
+                            return IsOfPart(each, prog);
+                          });
+  }
+  const clang::Expr *at = AddressedBy(e);
+  while (at != nullptr) {
+    const clang::MemberExpr *member = MemberOf(at);
+    if (member == nullptr) {
+      return false;
+    }
+    if (OwnerOf(FieldOf(member)) == kStruct) {
+      return true;
+    }
+    const clang::Expr *in = member->getBase()->IgnoreParenCasts();
+    const clang::Expr *pointed = AddressedBy(in);
+    at = pointed == nullptr ? in : pointed;
+  }
+  return false;
+}
+
+absl::btree_set<std::pair<std::string, std::string>> PartsGivenAway(
+    const FuseProgram &prog, std::span<const KernelFunction> keeps_to_part) {
+  absl::btree_set<std::pair<std::string, std::string>> given;
+  for (const auto &f : prog.functions()) {
+    ParentCollector parents;
+    parents.TraverseStmt(f->decl->getBody());
+    for (const Stmt *s : f->stmts) {
+      std::string why = WhyGivenAway(
+          s, {.prog = prog, .parents = parents}, keeps_to_part);
+      if (!why.empty()) {
+        given.insert({f->where, absl::StrCat("gives a part of a ", kStruct,
+                                             " to ", why)});
+      }
+    }
+  }
+  return given;
+}
 
 bool LeadsToSteady(QualType type) {
   const clang::RecordDecl *record =

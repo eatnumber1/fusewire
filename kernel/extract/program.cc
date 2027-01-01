@@ -170,6 +170,9 @@ const KernelFunction *absl_nullable FuseProgram::RowOf(
     return it->second.get();
   }
   BodyUse use = bodies_.Of(f);
+  if (MadeIn(f) != nullptr) {
+    use = {.is_known = true, .does = Handling::kMakes};
+  }
   if (!use.is_known || use.returns) {
     return nullptr;
   }
@@ -190,6 +193,25 @@ bool FuseProgram::IsToRead(const clang::FunctionDecl &f) const {
          absl::c_none_of(*known_, [&](const KernelFunction &row) {
            return row.name == NameOf(&f);
          });
+}
+
+const clang::CallExpr *absl_nullable FuseProgram::MadeIn(
+    const clang::FunctionDecl &f) const {
+  const clang::FunctionDecl *body = nullptr;
+  if (!IsToRead(f) || !f.hasBody(body)) {
+    return nullptr;
+  }
+  const auto *all = llvm::cast<clang::CompoundStmt>(body->getBody());
+  const auto *returned =
+      all->size() == 1 ? llvm::dyn_cast<clang::ReturnStmt>(all->body_front())
+                       : nullptr;
+  const clang::FunctionDecl *callee =
+      returned == nullptr ? nullptr : CalleeOf(returned->getRetValue());
+  const KernelFunction *row =
+      callee == nullptr ? nullptr : WrittenRowOf(*callee);
+  return row != nullptr && row->does == Handling::kMakes
+             ? llvm::cast<clang::CallExpr>(returned->getRetValue())
+             : nullptr;
 }
 
 bool FuseProgram::OnlyReads(const clang::FunctionDecl &f) const {

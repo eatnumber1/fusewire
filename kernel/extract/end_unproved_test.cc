@@ -26,7 +26,8 @@ TEST(ParseUnprovedTest, ReadsEachKindOfFact) {
       "b | reads | b.h | void (int *) | it writes nothing\n"
       "c | frees | c.h | void (void *) | it frees it\n"
       "d | at-most 2 | d.h | long (int, int, long) | it is no more\n"
-      "e | takes-alone | e.h | bool (int *) | nobody else has it\n");
+      "e | takes-alone | e.h | bool (int *) | nobody else has it\n"
+      "f | keeps-to-part | f.h | void (int *) | it writes no other\n");
   ASSERT_THAT(facts, IsOk());
   auto is = [](std::string_view name, Handling does) {
     return AllOf(Field(&KernelFunction::name, name),
@@ -41,6 +42,8 @@ TEST(ParseUnprovedTest, ReadsEachKindOfFact) {
                                2)));
   EXPECT_THAT(facts->takes_alone,
               ElementsAre(Field(&KernelFunction::header, "e.h")));
+  EXPECT_THAT(facts->keeps_to_part,
+              ElementsAre(Field(&KernelFunction::header, "f.h")));
 }
 
 TEST(ParseUnprovedTest, RefusesAnotherLine) {

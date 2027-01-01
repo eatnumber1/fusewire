@@ -767,6 +767,8 @@ cc_library(
         "//third_party/clang:analysis",
         "@absl//absl/algorithm:container",
         "@absl//absl/base:nullability",
+        "@absl//absl/container:btree",
+        "@absl//absl/strings",
     ],
 )
 
@@ -861,6 +863,7 @@ cc_library(
         ":end_excused_lib",
         ":end_gate_lib",
         ":end_runner_lib",
+        ":end_steady_lib",
         ":end_unproved_lib",
         ":kernel_functions_lib",
         ":outside_slots_lib",

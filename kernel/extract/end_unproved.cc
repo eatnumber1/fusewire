@@ -60,6 +60,8 @@ absl::StatusOr<UnprovedFacts> ParseUnproved(std::string_view list) {
       facts.functions.push_back(function);
     } else if (does == "takes-alone") {
       facts.takes_alone.push_back(function);
+    } else if (does == "keeps-to-part") {
+      facts.keeps_to_part.push_back(function);
     } else if (absl::ConsumePrefix(&does, "at-most ") &&
                absl::SimpleAtoi(does, &argument)) {
       facts.at_most.emplace_back(function, argument);

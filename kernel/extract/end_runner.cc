@@ -2629,8 +2629,14 @@ void Walk::CallOther(const CallExpr &call, const FunctionDecl &callee,
     Free(call, args[1], state);
   } else if (!CallOnObject(call, name, args, state) &&
              !OnlyReads(call, callee)) {
-    for (const EndValue &arg : args) {
-      Escape(&call, arg, state);
+    bool keeps_to_part = absl::c_any_of(
+        runner_.unproved().keeps_to_part, [&](const KernelFunction &row) {
+          return runner_.ours().IsDeclaredAs(callee, row);
+        });
+    for (unsigned i = 0; i < args.size(); ++i) {
+      if (!keeps_to_part || !IsOfPart(call.getArg(i), runner_.ours())) {
+        Escape(&call, args[i], state);
+      }
     }
   }
   EndValue result = name == "__builtin_expect"
