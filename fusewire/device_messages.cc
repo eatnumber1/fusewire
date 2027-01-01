@@ -67,22 +67,8 @@ co::Co<absl::Status> OthersRun() {
   co_return ran.status();
 }
 
-// Waits until a read of `device` has something to say, its end included. The
-// kernel wakes one of the threads for a message, and all for the end.
-co::Co<absl::Status> Readable(const bedrock::FileDescriptor &device) {
-  absl::StatusOr<int> ready = co_await co::OnRing(
-      "a poll of /dev/fuse",
-      [&](co::RingEntry &entry) {
-        io_uring_prep_poll_add(&entry.sqe, -1, POLLIN | EPOLLEXCLUSIVE);
-        entry.SetFd(device);
-      },
-      [&] {
-        auto events = bedrock::syscalls::poll(device, POLLIN, -1);
-        return events.ok() ? int{*events}
-                           : -bedrock::StatusToErrno(events.status());
-      });
-  co_return ready.status();
-}
+// A kernel that has FUSE over io_uring has this poll too.
+int OnlyInARing() { return -EOPNOTSUPP; }
 
 // Whether a read of `device` has something to say now, its end included.
 absl::StatusOr<bool> HasMessage(const bedrock::FileDescriptor &device) {
@@ -202,10 +188,7 @@ co::Co<absl::Status> DeviceMessages::Serve(size_t thread) {
     own.of_loop.Begin();
     absl::StatusOr<bool> one = co_await ServeOne(own, own.of_loop, served);
     if (!one.ok()) co_return one.status();
-    if (*one) continue;
-    absl::Status readable = co_await Readable(device_);
-    if (!readable.ok()) co_return readable;
-    served = 0;
+    if (!*one) co_return absl::OkStatus();
   }
 }
 
@@ -321,6 +304,51 @@ DeviceMessages::Read(Thread &thread) {
            bedrock::ErrnoToStatus(EIO, "the request belongs on a ring"));
   }
   return forgets;
+}
+
+void DeviceReader::Continue(co::Io &io) {
+  if (std::exchange(woken_, false)) {
+    serving_.emplace(io, messages_, thread_);
+    serving_->request.Start();
+  }
+  if (serving_.has_value()) {
+    std::optional<absl::Status> &served = serving_->request.result();
+    if (!served.has_value()) return;
+    ended_ = *std::move(served);
+    serving_.reset();
+  }
+  if (ended_.ok() && !wait_.has_value()) Wait(io);
+}
+
+void DeviceReader::CancelWait(co::Io &io) {
+  if (wait_.has_value()) io.Cancel(*wait_);
+}
+
+void DeviceReader::Wait(co::Io &io) {
+  wait_.emplace(prepare_, OnlyInARing, finished_);
+  if (std::optional<int> answered = io.Submit(*wait_)) Woken(*answered);
+}
+
+void DeviceReader::Prepare(co::RingEntry &entry) const {
+  io_uring_prep_poll_add(&entry.sqe, -1, POLLIN | EPOLLEXCLUSIVE);
+  entry.SetFd(device_);
+}
+
+void DeviceReader::Woken(int result) {
+  wait_.reset();
+  if (result == -ECANCELED) {
+    // A message may have woken this first, and then no other thread: the poll's
+    // entry has left the device's queue, but the answer is made later, and is
+    // this one if a cancel came in between (io_uring/poll.c:io_poll_wake and
+    // io_poll_check_events, Linux v6.18 and v7.3). A message from after this
+    // look wakes another. If the look fails, a read says why.
+    absl::StatusOr<bool> there = HasMessage(device_);
+    woken_ = !there.ok() || *there;
+  } else if (result < 0) {
+    ended_ = bedrock::ErrnoToStatus(-result, "a poll of /dev/fuse");
+  } else {
+    woken_ = true;
+  }
 }
 
 // No coroutine, so that a request costs no other than the server's.

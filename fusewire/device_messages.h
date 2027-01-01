@@ -21,6 +21,7 @@
 #include "fusewire/ring_slot.h"
 #include "ringwork/co.h"
 #include "ringwork/event.h"
+#include "ringwork/io.h"
 
 namespace fusewire {
 
@@ -51,10 +52,11 @@ class DeviceMessages {
   // its own below that, its `thread` below.
   absl::Status Open(size_t threads);
 
-  // Serves messages for as long as the connection lasts. One coroutine does
-  // this for a thread. It waits for the device through the ring, and lets the
-  // thread's other coroutines run between a few messages, or parts of a large
-  // one. Returns ENODEV or ECONNABORTED once the connection has ended.
+  // Serves the messages that are there, and returns once there is none:
+  // DeviceReader waits for the next. One coroutine at a time does this
+  // for a thread. It lets the thread's other coroutines run between a few
+  // messages, or parts of a large one. Returns ENODEV or ECONNABORTED once the
+  // connection has ended.
   co::Co<absl::Status> Serve(size_t thread);
 
   // Returns when the server has been told of every forget that the kernel
@@ -92,6 +94,76 @@ class DeviceMessages {
   const absl::AnyInvocable<void(uint64_t) const> on_interrupt_;
   // Set by Open.
   std::vector<absl_nonnull std::unique_ptr<Thread>> threads_;
+};
+
+// Reads the messages for one thread, and waits for more in between. The kernel
+// wakes one of the threads that wait for a message, and all for the
+// connection's end. So a thread that is to block for long first cancels its
+// wait, or a message might wake no other.
+//
+// No coroutine waits for the kernel here, so that the wait can end while one
+// runs.
+class DeviceReader {
+ public:
+  // `messages` are those of `device`, and `thread` is the thread's number
+  // there. Both outlive this.
+  DeviceReader(const bedrock::FileDescriptor &device, DeviceMessages &messages,
+               size_t thread)
+      : device_(device), messages_(messages), thread_(thread) {}
+  DeviceReader(const DeviceReader &) = delete;
+  DeviceReader &operator=(const DeviceReader &) = delete;
+  DeviceReader(DeviceReader &&) = delete;
+  DeviceReader &operator=(DeviceReader &&) = delete;
+  // Nothing is in flight by now.
+  ~DeviceReader() = default;
+
+  // Does what there is to do: serves the messages if the wait has ended, and
+  // waits again once they are served. First, and then each time that the thread
+  // has run `io`, which outlives what is in flight. Not from a coroutine.
+  void Continue(co::Io &io);
+  // Has the wait end soon, if it waits. `io` is that of Continue. The next
+  // Continue waits again.
+  void CancelWait(co::Io &io);
+  // Whether it waits. One that was cancelled does until `io` has run.
+  bool waits() const { return wait_.has_value(); }
+  // Whether the wait has ended, by itself or cancelled, with a message there
+  // that Continue has yet to read. The kernel may have woken no other thread
+  // for it. So if this one is not to call Continue soon, another has to read.
+  bool woken() const { return woken_; }
+  // Whether it waits or serves messages.
+  bool in_flight() const { return waits() || serving_.has_value(); }
+  // What ended it for good: what the wait failed with, or
+  // DeviceMessages::Serve. OK while it goes on.
+  const absl::Status &ended() const { return ended_; }
+
+ private:
+  struct Serving {
+    Serving(co::Io &io, DeviceMessages &messages, size_t thread)
+        : request(io, messages.Serve(thread)) {}
+
+    co::Request<absl::Status> request;
+  };
+
+  void Wait(co::Io &io);
+  // Writes the entry of the poll.
+  void Prepare(co::RingEntry &entry) const;
+  // Takes the answer to the poll.
+  void Woken(int result);
+
+  const bedrock::FileDescriptor &device_;
+  DeviceMessages &messages_;
+  const size_t thread_;
+  // What `wait_` refers to.
+  absl::AnyInvocable<void(co::RingEntry &)> prepare_ =
+      [this](co::RingEntry &entry) { Prepare(entry); };
+  absl::AnyInvocable<void(int)> finished_ = [this](int result) {
+    Woken(result);
+  };
+  // The poll that is in flight. Made anew for each: an Io takes one once.
+  std::optional<co::FunctionOperation> wait_;
+  bool woken_ = false;
+  std::optional<Serving> serving_;
+  absl::Status ended_;
 };
 
 // `server`, whose requests come after the forgets when it wants that

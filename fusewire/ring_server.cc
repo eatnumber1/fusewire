@@ -85,14 +85,6 @@ class OwnFirst final : public SlotServer {
   AfterForgets &others_;
 };
 
-// The coroutine that reads the device.
-struct Reader {
-  Reader(co::Io &io, DeviceMessages &messages, size_t thread)
-      : request(io, messages.Serve(thread)) {}
-
-  co::Request<absl::Status> request;
-};
-
 // The coroutine of the server's own work.
 struct Work {
   Work(co::Io &io, RequestServer &server) : request(io, server.Work()) {}
@@ -374,9 +366,17 @@ class RingServer::Lane {
   }
 
   // Starts to read what the device says beside the ring.
-  void ReadDevice() {
-    reader_.emplace(*ring_, messages_, thread_);
-    reader_->request.Start();
+  void ReadDevice(const bedrock::FileDescriptor &device) {
+    reader_.emplace(device, messages_, thread_);
+  }
+  // Goes on with that, if it has started. After RunOnce and before
+  // HandleInterrupts, and not from a coroutine. The kernel interrupts a request
+  // only once it has sent it, which it does while this thread is in the ring
+  // (fs/fuse/dev_uring.c:fuse_uring_send, Linux v6.18), and RunOnce has handled
+  // all that was sent. So nothing between the two enters the ring, unless it
+  // handles the completions of the slots itself.
+  void ContinueToRead() {
+    if (reader_.has_value()) reader_->Continue(*ring_);
   }
 
   size_t thread() const { return thread_; }
@@ -455,9 +455,8 @@ class RingServer::Lane {
   const SlotEnds &ends() const { return ends_; }
   // What stopped the reader of the device, if that was not the connection's
   // end.
-  absl::Status ReaderFailed() {
-    absl::Status ended = ReaderEnded();
-    return IsEnd(ended) ? absl::OkStatus() : ended;
+  absl::Status ReaderFailed() const {
+    return IsEnd(ReaderEnded()) ? absl::OkStatus() : ReaderEnded();
   }
   // What the server's own work failed with, if it was not cancelled.
   absl::Status WorkFailed() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
@@ -469,12 +468,10 @@ class RingServer::Lane {
     return ended;
   }
   // Whether a slot or the reader has met the connection's end.
-  bool MetTheEnd() { return ends_.met_the_end() || IsEnd(ReaderEnded()); }
+  bool MetTheEnd() const { return ends_.met_the_end() || IsEnd(ReaderEnded()); }
   // Whether nothing of the thread is in flight any more. After StartArrived.
   bool AllEnded() {
-    if (reader_.has_value() && !reader_->request.result().has_value()) {
-      return false;
-    }
+    if (reader_.has_value() && reader_->in_flight()) return false;
     if (work_.has_value() && !work_->request.result().has_value()) return false;
     return absl::c_all_of(queues_, [](const Queue &queue) {
       return queue.mine.fetching == 0 && queue.mine.started == 0;
@@ -582,9 +579,8 @@ class RingServer::Lane {
   }
 
   // How the reader of the device ended. OK while it has not.
-  absl::Status ReaderEnded() {
-    if (!reader_.has_value()) return absl::OkStatus();
-    return reader_->request.result().value_or(absl::OkStatus());
+  absl::Status ReaderEnded() const {
+    return reader_.has_value() ? reader_->ended() : absl::OkStatus();
   }
 
   std::vector<uint64_t> TakeInterrupts()
@@ -623,7 +619,7 @@ class RingServer::Lane {
   uint16_t places_ = 0;
   // How often TakeWaiting has asked.
   uint64_t taken_ = 0;
-  std::optional<Reader> reader_;
+  std::optional<DeviceReader> reader_;
   std::atomic<bool> work_asked_ = false;
   std::atomic<bool> file_is_new_ = false;
   std::optional<Work> work_;
@@ -748,7 +744,7 @@ void RingServer::Run(std::span<const uint16_t> queues, size_t number, int cpu) {
   Started(started);
 
   // Its end is no failure of the start, which is about the queues.
-  if (started.ok()) lane->ReadDevice();
+  if (started.ok()) lane->ReadDevice(device_);
   if (ran.ok()) ran = RunToEnd(*lane, !started.ok());
   {
     absl::MutexLock lock(mutex_);
@@ -768,6 +764,7 @@ absl::Status RingServer::RunToEnd(Lane &lane, bool reported) {
   bool work_reported = false;
   bool ended = false;
   while (true) {
+    lane.ContinueToRead();
     lane.AnswerEnded();
     lane.ReturnToCpu();
     lane.HandleInterrupts();
