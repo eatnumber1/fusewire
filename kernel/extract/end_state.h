@@ -13,6 +13,7 @@
 
 #include "absl/base/nullability.h"
 #include "absl/container/btree_map.h"
+#include "absl/container/btree_set.h"
 #include "clang/AST/Decl.h"
 #include "clang/AST/Expr.h"
 
@@ -35,6 +36,7 @@ struct EndValue {
   Kind kind = Kind::kUnknown;
   int object = -1;
   const clang::Decl *absl_nullable decl = nullptr;
+  bool is_int = false;  // of kNonZero: an `int` of it is not 0 either
 
   bool operator==(const EndValue &) const = default;
   bool Is(Kind other) const { return kind == other; }
@@ -60,6 +62,11 @@ struct EndObject {
   Flight flight = Flight::kMaybe;
   bool attached = false;  // to a request that this path alone has
   bool kept = false;  // by a request that nothing names any more
+  bool lost = false;  // with a request that nobody has any more, never sent
+  // Each flag in it was 0 at first, and this path set none but these, by
+  // `RECORD.FIELD`.
+  bool flags_known = false;
+  absl::btree_set<std::string> flags_set = {};
   // Who has it.
   bool fresh = false;   // it was made on this path, so no other name has it
   bool others = true;   // other threads, or code that is not read, may have it

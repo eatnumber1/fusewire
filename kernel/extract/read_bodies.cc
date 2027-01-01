@@ -2,6 +2,7 @@
 #include "kernel/extract/read_bodies.h"
 
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <span>
 #include <string>
@@ -548,6 +549,69 @@ class Reader {
   std::vector<const Stmt *absl_nonnull> to_check_ = {};
 };
 
+// The constant that `e` always is; nothing for none.
+std::optional<int64_t> AlwaysIs(const Expr *absl_nonnull e,
+                                const clang::ASTContext &context) {
+  Expr::EvalResult result;
+  if (!e->getType()->isIntegralOrEnumerationType() ||
+      !e->EvaluateAsInt(result, context) || result.HasSideEffects) {
+    return std::nullopt;
+  }
+  return result.Val.getInt().getExtValue();
+}
+
+// The local number that `e` is the value of, of the type `type`.
+const VarDecl *absl_nullable LoadedBy(const Expr *absl_nonnull e,
+                                      QualType type) {
+  const auto *load = llvm::dyn_cast<CastExpr>(e->IgnoreParens());
+  if (load == nullptr || load->getCastKind() != clang::CK_LValueToRValue) {
+    return nullptr;
+  }
+  const VarDecl *local = LocalNamedBy(load->getSubExpr());
+  return local != nullptr && local->getType().getCanonicalType() ==
+                                 type.getCanonicalType()
+             ? local
+             : nullptr;
+}
+
+// Adds to `values` all that `local` of `body` is ever set to. False where that
+// is not known: it must start as a constant, and only be loaded and set to
+// constants by its name.
+bool AddValuesOf(const VarDecl &local, const FunctionDecl &body,
+                 std::vector<int64_t> &values) {
+  const clang::ASTContext &context = body.getASTContext();
+  std::vector<const Expr *absl_nonnull> set_to;
+  if (local.getInit() == nullptr) {
+    return false;
+  }
+  set_to.push_back(local.getInit());
+  int others = 0;  // the uses that are neither
+  for (const Stmt *s : AllIn(body.getBody())) {
+    if (const auto *ref = llvm::dyn_cast<clang::DeclRefExpr>(s);
+        ref != nullptr && ref->getDecl() == &local) {
+      ++others;
+    } else if (const auto *cast = llvm::dyn_cast<CastExpr>(s);
+               cast != nullptr &&
+               cast->getCastKind() == clang::CK_LValueToRValue &&
+               LocalNamedBy(cast->getSubExpr()) == &local) {
+      --others;
+    } else if (const auto *b = llvm::dyn_cast<BinaryOperator>(s);
+               b != nullptr && b->getOpcode() == clang::BO_Assign &&
+               LocalNamedBy(b->getLHS()) == &local) {
+      --others;
+      set_to.push_back(b->getRHS());
+    }
+  }
+  for (const Expr *e : set_to) {
+    std::optional<int64_t> value = AlwaysIs(e, context);
+    if (!value.has_value()) {
+      return false;
+    }
+    values.push_back(*value);
+  }
+  return others == 0;
+}
+
 }  // namespace
 
 ReadBodies::ReadBodies(Row row, std::span<clang::ASTContext *const> more)
@@ -582,6 +646,33 @@ const FunctionDecl *absl_nonnull ReadBodies::KeyOf(
 const BodyUse *absl_nullable ReadBodies::Found(const FunctionDecl &f) const {
   auto it = uses_.find(KeyOf(f));
   return it == uses_.end() ? nullptr : &it->second;
+}
+
+std::vector<int64_t> ReadBodies::ReturnsOf(const FunctionDecl &f) const {
+  const FunctionDecl *body = BodyOf(f);
+  if (body == nullptr || body->hasAttr<clang::WeakAttr>()) {
+    return {};
+  }
+  std::vector<int64_t> values;
+  for (const Stmt *s : AllIn(body->getBody())) {
+    const auto *ret = llvm::dyn_cast<clang::ReturnStmt>(s);
+    if (ret == nullptr) {
+      continue;
+    }
+    const Expr *e = ret->getRetValue();
+    if (e == nullptr) {
+      return {};
+    }
+    if (std::optional<int64_t> value = AlwaysIs(e, body->getASTContext())) {
+      values.push_back(*value);
+      continue;
+    }
+    const VarDecl *local = LoadedBy(e, body->getReturnType());
+    if (local == nullptr || !AddValuesOf(*local, *body, values)) {
+      return {};
+    }
+  }
+  return values;
 }
 
 std::variant<BodyUse, const FunctionDecl *absl_nonnull> ReadBodies::Look(

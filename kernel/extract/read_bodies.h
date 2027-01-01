@@ -43,6 +43,10 @@ class ReadBodies {
 
   BodyUse Of(const clang::FunctionDecl &f);
 
+  // The constants of which `f` returns one, by its body. None where it may
+  // return something else, or that is not known.
+  std::vector<int64_t> ReturnsOf(const clang::FunctionDecl &f) const;
+
   // What Of has found of `f`; null where it has not looked yet.
   const BodyUse *absl_nullable Found(const clang::FunctionDecl &f) const;
 

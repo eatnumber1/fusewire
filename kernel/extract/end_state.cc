@@ -58,7 +58,7 @@ class Renumbering {
         int number = number_[static_cast<size_t>(args->second.object)];
         if (number >= 0) {
           EndObject &object = next[static_cast<size_t>(number)];
-          object.kept |= object.attached;
+          object.lost |= object.attached;
           object.attached = false;
         }
       }
@@ -92,7 +92,8 @@ EndValue EndState::Add(EndObject object) {
 
 std::string KeyOf(const EndValue &value) {
   return absl::StrCat(static_cast<int>(value.kind), ",", value.object, ",",
-                      absl::Hex(reinterpret_cast<uintptr_t>(value.decl)));
+                      absl::Hex(reinterpret_cast<uintptr_t>(value.decl)),
+                      value.is_int ? "i" : "");
 }
 
 std::string KeyOf(const std::vector<EndObject> &heap) {
@@ -100,7 +101,7 @@ std::string KeyOf(const std::vector<EndObject> &heap) {
   for (const EndObject &o : heap) {
     absl::StrAppend(&key, "[", o.record, " ", static_cast<int>(o.flight),
                     " ", KeyOf(o.sent), " ");
-    for (bool each : {o.end_set, o.attached, o.kept, o.unfinished, o.fresh,
+    for (bool each : {o.end_set, o.attached, o.kept, o.lost, o.flags_known, o.unfinished, o.fresh,
                       o.others, o.listed, o.last_reference, o.stale, o.zeroed,
                       o.maybe_null, o.maybe_error, o.freed, o.finished,
                       o.ended}) {
@@ -108,6 +109,9 @@ std::string KeyOf(const std::vector<EndObject> &heap) {
     }
     for (const auto &[name, value] : o.fields) {
       absl::StrAppend(&key, " ", name, "=", KeyOf(value));
+    }
+    for (const std::string &flag : o.flags_set) {
+      absl::StrAppend(&key, " ", flag);
     }
     absl::StrAppend(&key, "]");
   }

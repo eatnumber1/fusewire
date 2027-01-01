@@ -398,6 +398,12 @@ class Runner {
     }
   }
   EndValue ConstantValue(const Expr *absl_nonnull e, const ASTContext &context);
+  // `where` takes `flag` for 0, by what its path saw.
+  void RelyOn(const std::string &flag, const std::string &where) {
+    relied_on_.try_emplace(flag, where);
+  }
+  // `flag` may be set in arguments that a path did not see it set in.
+  void SetForOthers(const std::string &flag) { set_for_others_.insert(flag); }
 
   const FuseProgram &ours() const { return ours_; }
   const TrackedTypes &types() const { return types_; }
@@ -448,6 +454,8 @@ class Runner {
       {};
   absl::flat_hash_map<const FuseFunction *, bool> touches_ = {};
   absl::flat_hash_set<std::string> seen_ = {};
+  absl::btree_map<std::string, std::string> relied_on_ = {};
+  absl::btree_set<std::string> set_for_others_ = {};
   absl::flat_hash_set<const FuseFunction *> ran_ = {};
   absl::flat_hash_set<const FuseFunction *> sending_ = {};  // of RunSenders
   absl::flat_hash_set<const FuseFunction *> ends_ = {};
@@ -524,6 +532,8 @@ class Walk {
                                EndState &state);
   EndValue LoadField(const EndPlace &place, QualType type, EndState &state);
   EndValue LoadOfTable(const EndPlace &place) const;
+  EndValue LoadFlag(const EndPlace &place, const EndState &state);
+  void SetFlag(const EndPlace &place, const EndValue &value, EndState &state);
   // Whether the path goes on.
   bool Store(const Expr *absl_nonnull at, const EndPlace &place,
              const EndValue &value, EndState &state);
@@ -733,14 +743,21 @@ void Walk::Leave(const CFGBlock &block, const EndState &state) {
   }
 }
 
+// Whether a request points to the arguments in `value`.
+bool IsOfRequest(const EndValue &value, const EndState &state) {
+  const EndObject &object = state.heap[static_cast<size_t>(value.object)];
+  return object.attached || object.kept ||
+         absl::c_any_of(state.heap, [&](const EndObject &request) {
+           return request.sent.Is(Kind::kObject) &&
+                  request.sent.object == value.object;
+         });
+}
+
 // A struct of the stack is gone, as one that is freed: no request may have it.
 void Walk::LoseStruct(const EndValue &value, const EndState &state) {
   const EndObject &object = state.heap[static_cast<size_t>(value.object)];
-  if (object.attached || object.kept || object.flight == Flight::kFlight ||
-      absl::c_any_of(state.heap, [&](const EndObject &request) {
-        return request.sent.Is(Kind::kObject) &&
-               request.sent.object == value.object;
-      })) {
+  if (IsOfRequest(value, state) || object.lost ||
+      object.flight == Flight::kFlight) {
     runner_.Refuse(call_.f->where,
                    "loses arguments of its stack that a request points to",
                    called_by_);
@@ -1017,6 +1034,7 @@ void Walk::DeclareStruct(const VarDecl &variable, EndState &state) {
       {.record = RecordNameOf(variable.getType()),
        .end_set = list == nullptr,
        .flight = Flight::kHome,
+       .flags_known = list != nullptr,
        .fresh = true,
        .others = false,
        .zeroed = list != nullptr});
@@ -1171,6 +1189,10 @@ std::optional<EndValue> Walk::ComputeCast(const CastExpr &cast,
       bool may_lose = !cast.getType()->isBooleanType() &&
                       SizeOf(cast.getType(), context_) <
                           SizeOf(sub->getType(), context_);
+      if (value.is_int && SizeOf(cast.getType(), context_) >=
+                              SizeOf(context_.IntTy, context_)) {
+        return value;
+      }
       return value.Is(Kind::kNonZero) && may_lose ? EndValue{} : value;
     }
     case clang::CK_ToVoid:
@@ -1468,6 +1490,11 @@ EndValue Walk::LoadField(const EndPlace &place, QualType type,
   if (known != state.At(place.base).fields.end()) {
     return known->second;
   }
+  if (const EndValue &sent = state.At(place.base).sent;
+      name == kArgsOfRequest && sent.Is(Kind::kObject) &&
+      !state.At(sent).end_set) {
+    return sent;
+  }
   EndObject object = state.At(place.base);
   if (object.zeroed) {
     return {.kind = Kind::kNull};
@@ -1494,6 +1521,44 @@ EndValue Walk::LoadField(const EndPlace &place, QualType type,
   return found;
 }
 
+// Whether `field` is a flag of a fuse_args.
+bool IsFlagOfArgs(const clang::FieldDecl &field) {
+  return field.getType()->isBooleanType() && OwnerOf(&field) == "fuse_args";
+}
+
+// A flag of arguments that were zeroed is 0 until somebody sets it. Once others
+// have them, no flag is set that this relies on (SetFlag).
+EndValue Walk::LoadFlag(const EndPlace &place, const EndState &state) {
+  if (place.field == nullptr || !place.base.Is(Kind::kObject) ||
+      !IsFlagOfArgs(*place.field)) {
+    return {};
+  }
+  const EndObject &object = state.heap[static_cast<size_t>(place.base.object)];
+  std::string name = place.FieldName();
+  if (!object.flags_known || object.flags_set.contains(name)) {
+    return {};
+  }
+  runner_.RelyOn(name, call_.f->where);
+  return Number(false);
+}
+
+void Walk::SetFlag(const EndPlace &place, const EndValue &value,
+                   EndState &state) {
+  if (!IsFlagOfArgs(*place.field) || value.Is(Kind::kZero)) {
+    return;
+  }
+  std::string name = place.FieldName();
+  if (!place.base.Is(Kind::kObject)) {
+    runner_.SetForOthers(name);
+    return;
+  }
+  EndObject &object = state.At(place.base);
+  if (object.others || object.flight != Flight::kHome) {
+    runner_.SetForOthers(name);
+  }
+  object.flags_set.insert(name);
+}
+
 std::optional<EndValue> Walk::Load(const EndPlace &place, QualType type,
                                    EndState &state) {
   if (place.base.Is(Kind::kNull) || place.base.Is(Kind::kError)) {
@@ -1502,6 +1567,9 @@ std::optional<EndValue> Walk::Load(const EndPlace &place, QualType type,
   if (place.kind == EndPlace::Kind::kVariable) {
     auto it = state.variables.find(place.variable);
     return it == state.variables.end() ? Named({}, type, state) : it->second;
+  }
+  if (type->isBooleanType()) {
+    return LoadFlag(place, state);
   }
   if (!type->isPointerType()) {
     return EndValue{};
@@ -1576,6 +1644,7 @@ void Walk::StoreField(const Expr *absl_nonnull at, const EndPlace &place,
     Attach(at, place.base, value, state);
     return;
   }
+  SetFlag(place, value, state);
   if (!place.base.Is(Kind::kObject)) {
     Escape(at, value, state);
     return;
@@ -1727,6 +1796,7 @@ void Walk::Escape(const Stmt *absl_nonnull at, const EndValue &value,
     object.others = true;
     object.fresh = false;
     object.zeroed = false;
+    object.flags_known = false;
     object.end_set = true;
     object.flight = std::max(object.flight, Flight::kMaybe);
   }
@@ -1990,6 +2060,7 @@ bool Walk::CallSplits(const CallExpr &call, const FunctionDecl &callee,
     EndState made = state;
     EndValue object = made.Add({.end_set = !*zeroed,
                                 .flight = Flight::kHome,
+                                .flags_known = *zeroed,
                                 .fresh = true,
                                 .others = false,
                                 .zeroed = *zeroed,
@@ -2084,6 +2155,8 @@ void Walk::Free(const CallExpr &call, const EndValue &value, EndState &state) {
   EndObject &object = state.At(value);
   if (object.flight == Flight::kFlight) {
     Refuse(&call, "frees object after async send");
+  } else if (IsOfRequest(value, state)) {
+    Refuse(&call, "frees arguments that a request points to");
   }
   if (auto it = object.fields.find(kArgsOfRequest);
       it != object.fields.end() && it->second.Is(Kind::kObject)) {
@@ -2194,6 +2267,25 @@ bool Walk::CallOnObject(const CallExpr &call, std::string_view name,
   return false;
 }
 
+// What a call may come to that returns one of `constants`; anything for none.
+std::vector<EndValue> ResultsOf(const std::vector<int64_t> &constants) {
+  std::vector<EndValue> results;
+  if (absl::c_linear_search(constants, 0)) {
+    results.push_back(Number(false));
+  }
+  if (absl::c_any_of(constants, [](int64_t each) { return each != 0; })) {
+    EndValue result = Number(true);
+    result.is_int = absl::c_all_of(constants, [](int64_t each) {
+      return each == 0 || static_cast<int32_t>(each) != 0;
+    });
+    results.push_back(result);
+  }
+  if (results.empty()) {
+    results.emplace_back();
+  }
+  return results;
+}
+
 void Walk::CallOther(const CallExpr &call, const FunctionDecl &callee,
                      const std::vector<EndValue> &args, EndState state,
                      States &after) {
@@ -2214,7 +2306,14 @@ void Walk::CallOther(const CallExpr &call, const FunctionDecl &callee,
   EndValue result = name == "__builtin_expect"
                         ? args[0]
                         : Named({}, call.getType(), state);
-  Keep(&call, std::move(state), result, after);
+  if (!result.Is(Kind::kUnknown) || !body_.path->used.contains(&call)) {
+    Keep(&call, std::move(state), result, after);
+    return;
+  }
+  for (const EndValue &each :
+       ResultsOf(runner_.ours().ReturnsOf(callee))) {
+    Keep(&call, state, each, after);
+  }
 }
 
 // ---- All functions ----
@@ -2565,6 +2664,12 @@ void Runner::RunOthers(const Functions &named, const Functions &wait) {
 EndRuns Runner::Run() {
   RunSenders();
   FindRoots();
+  for (const auto &[flag, where] : relied_on_) {
+    if (set_for_others_.contains(flag)) {
+      Refuse(where,
+             absl::StrCat("relies on ", flag, ", which others may set"), "");
+    }
+  }
   return std::move(result_);
 }
 

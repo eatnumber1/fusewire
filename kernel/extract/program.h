@@ -103,6 +103,11 @@ class FuseProgram {
   // body says (read_bodies.h); null for none.
   const KernelFunction *absl_nullable RowOf(
       const clang::FunctionDecl &f) const;
+  // The constants of which `f` returns one (read_bodies.h); none where that is
+  // not known.
+  std::vector<int64_t> ReturnsOf(const clang::FunctionDecl &f) const {
+    return bodies_.ReturnsOf(f);
+  }
   // Why there is no RowOf `f`; empty where nobody can say.
   std::string WhyNoRow(const clang::FunctionDecl &f) const;
   // Whether `f`, which is not one of functions(), does what its name says.

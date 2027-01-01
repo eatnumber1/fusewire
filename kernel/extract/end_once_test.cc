@@ -15,6 +15,7 @@
 #include <utility>
 #include <vector>
 
+#include "absl/base/nullability.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
@@ -86,6 +87,25 @@ struct lock_class_key;
 void __init_waitqueue_head(struct wait_queue_head *wq, const char *name,
                            struct lock_class_key *key);
 #define init_waitqueue_head(wq) __init_waitqueue_head(wq, "wq", (void *)0)
+static inline long prepare_to_wait_event(struct wait_queue_head *wq) {
+  long ret = 0;
+  if (ask()) ret = -512;
+  return ret;
+}
+static inline long wait_wide(struct wait_queue_head *wq) {
+  long ret = 0;
+  if (ask()) ret = 1L << 32;
+  return ret;
+}
+#define wait_event_killable(wait, wq, condition) ({              \
+  int __ret = 0;                                                 \
+  for (;;) {                                                     \
+    long __int = wait(&(wq));                                    \
+    if (condition) break;                                        \
+    if (__int) { __ret = __int; break; }                         \
+  }                                                              \
+  __ret;                                                         \
+})
 # 1 "include/asm-generic/bitops/bits.h"
 void set_bit(long nr, volatile unsigned long *addr);
 # 1 "arch/x86/include/asm/bitops.h"
@@ -168,6 +188,7 @@ struct fuse_args {
   unsigned opcode;
   _Bool force:1;
   _Bool noreply:1;
+  _Bool abort_on_kill:1;
   void (*end)(struct fuse_args *args, int error);
 };
 struct fuse_req {
@@ -999,7 +1020,7 @@ std::vector<std::string> RefusedIn(std::vector<std::string> rows) {
   return rows;
 }
 
-void PrintTo(const WrongCase &c, std::ostream *out) {
+void PrintTo(const WrongCase &c, std::ostream *absl_nonnull out) {
   *out << c.was << " -> " << c.is;
 }
 
@@ -1560,7 +1581,7 @@ struct AddedCode {
   std::string_view reason = {};
 };
 
-void PrintTo(const AddedCode &c, std::ostream *out) { *out << c.code; }
+void PrintTo(const AddedCode &c, std::ostream *absl_nonnull out) { *out << c.code; }
 
 class AddedCodeTest : public ::testing::TestWithParam<AddedCode> {};
 
@@ -2155,6 +2176,147 @@ INSTANTIATE_TEST_SUITE_P(
                     "}",
             .where = "fs/fuse/file.c:sets_list",
             .reason = "modifies object after async send"},
+           // What a wait may return is in its body: an error is one as an int too.
+           {.code = "void killed_local(struct fuse_chan *fch) {\n"
+                    "  struct fuse_args a = {};\n"
+                    "  struct fuse_req *req = fuse_get_req(fch, 0);\n"
+                    "  if (IS_ERR(req)) return;\n"
+                    "  fuse_args_to_req(req, &a);\n"
+                    "  refcount_inc(&req->count);\n"
+                    "  fuse_send_one(&fch->iq, req);\n"
+                    "  int err = wait_event_killable(prepare_to_wait_event, req->waitq,\n"
+                    "                                test_bit(FR_FINISHED, &req->flags));\n"
+                    "  if (err)\n"
+                    "    while (!test_bit(FR_FINISHED, &req->flags)) ask();\n"
+                    "  fuse_put_request(req);\n"
+                    "}"},
+           {.code = "void killed_wide(struct fuse_chan *fch) {\n"
+                    "  struct fuse_args a = {};\n"
+                    "  struct fuse_req *req = fuse_get_req(fch, 0);\n"
+                    "  if (IS_ERR(req)) return;\n"
+                    "  fuse_args_to_req(req, &a);\n"
+                    "  refcount_inc(&req->count);\n"
+                    "  fuse_send_one(&fch->iq, req);\n"
+                    "  int err = wait_event_killable(wait_wide, req->waitq,\n"
+                    "                                test_bit(FR_FINISHED, &req->flags));\n"
+                    "  if (err)\n"
+                    "    while (!test_bit(FR_FINISHED, &req->flags)) ask();\n"
+                    "  fuse_put_request(req);\n"
+                    "}",
+            .where = "fs/fuse/file.c:killed_wide",
+            .reason = "loses arguments of its stack that a request points to"},
+           // Nobody sets a flag of arguments that this path zeroed.
+           {.code = "void abort_local(struct fuse_chan *fch) {\n"
+                    "  struct fuse_args a = {};\n"
+                    "  struct fuse_req *req = fuse_get_req(fch, 0);\n"
+                    "  if (IS_ERR(req)) return;\n"
+                    "  fuse_args_to_req(req, &a);\n"
+                    "  refcount_inc(&req->count);\n"
+                    "  fuse_send_one(&fch->iq, req);\n"
+                    "  if (!req->args->abort_on_kill)\n"
+                    "    while (!test_bit(FR_FINISHED, &req->flags)) ask();\n"
+                    "  fuse_put_request(req);\n"
+                    "}"},
+           {.code = "void abort_named(struct fuse_chan *fch) {\n"
+                    "  struct fuse_args a = { .abort_on_kill = 1 };\n"
+                    "  struct fuse_req *req = fuse_get_req(fch, 0);\n"
+                    "  if (IS_ERR(req)) return;\n"
+                    "  fuse_args_to_req(req, &a);\n"
+                    "  refcount_inc(&req->count);\n"
+                    "  fuse_send_one(&fch->iq, req);\n"
+                    "  if (!req->args->abort_on_kill)\n"
+                    "    while (!test_bit(FR_FINISHED, &req->flags)) ask();\n"
+                    "  fuse_put_request(req);\n"
+                    "}",
+            .where = "fs/fuse/file.c:abort_named",
+            .reason = "loses arguments of its stack that a request points to"},
+           {.code = "void abort_maybe(struct fuse_chan *fch) {\n"
+                    "  struct fuse_args a = {};\n"
+                    "  a.abort_on_kill = ask();\n"
+                    "  struct fuse_req *req = fuse_get_req(fch, 0);\n"
+                    "  if (IS_ERR(req)) return;\n"
+                    "  fuse_args_to_req(req, &a);\n"
+                    "  refcount_inc(&req->count);\n"
+                    "  fuse_send_one(&fch->iq, req);\n"
+                    "  if (!req->args->abort_on_kill)\n"
+                    "    while (!test_bit(FR_FINISHED, &req->flags)) ask();\n"
+                    "  fuse_put_request(req);\n"
+                    "}",
+            .where = "fs/fuse/file.c:abort_maybe",
+            .reason = "loses arguments of its stack that a request points to"},
+           {.code = "void abort_unknown(struct fuse_chan *fch) {\n"
+                    "  struct fuse_args a;\n"
+                    "  a.end = (void *)0;\n"
+                    "  struct fuse_req *req = fuse_get_req(fch, 0);\n"
+                    "  if (IS_ERR(req)) return;\n"
+                    "  fuse_args_to_req(req, &a);\n"
+                    "  refcount_inc(&req->count);\n"
+                    "  fuse_send_one(&fch->iq, req);\n"
+                    "  if (!req->args->abort_on_kill)\n"
+                    "    while (!test_bit(FR_FINISHED, &req->flags)) ask();\n"
+                    "  fuse_put_request(req);\n"
+                    "}",
+            .where = "fs/fuse/file.c:abort_unknown",
+            .reason = "loses arguments of its stack that a request points to"},
+           {.code = "void abort_copied(struct fuse_chan *fch) {\n"
+                    "  struct fuse_args b = { .abort_on_kill = 1 };\n"
+                    "  struct fuse_args a = {};\n"
+                    "  a = b;\n"
+                    "  struct fuse_req *req = fuse_get_req(fch, 0);\n"
+                    "  if (IS_ERR(req)) return;\n"
+                    "  fuse_args_to_req(req, &a);\n"
+                    "  refcount_inc(&req->count);\n"
+                    "  fuse_send_one(&fch->iq, req);\n"
+                    "  if (!req->args->abort_on_kill)\n"
+                    "    while (!test_bit(FR_FINISHED, &req->flags)) ask();\n"
+                    "  fuse_put_request(req);\n"
+                    "}",
+            .where = "fs/fuse/file.c:abort_copied",
+            .reason = "loses arguments of its stack that a request points to"},
+           {.code = "void sets_shared(struct fuse_req *req) { req->args->abort_on_kill = 1; }\n"
+                    "void abort_shared(struct fuse_chan *fch) {\n"
+                    "  struct fuse_args a = {};\n"
+                    "  struct fuse_req *req = fuse_get_req(fch, 0);\n"
+                    "  if (IS_ERR(req)) return;\n"
+                    "  fuse_args_to_req(req, &a);\n"
+                    "  refcount_inc(&req->count);\n"
+                    "  fuse_send_one(&fch->iq, req);\n"
+                    "  if (!req->args->abort_on_kill)\n"
+                    "    while (!test_bit(FR_FINISHED, &req->flags)) ask();\n"
+                    "  fuse_put_request(req);\n"
+                    "}",
+            .where = "fs/fuse/file.c:abort_shared",
+            .reason = "relies on fuse_args.abort_on_kill, which others may set"},
+           // The heap is as the stack: that is the bug of Linux 7.1.3.
+           {.code = "void abort_heap(struct fuse_chan *fch) {\n"
+                    "  struct fuse_io_args *ia = fuse_io_alloc();\n"
+                    "  if (!ia) return;\n"
+                    "  ia->args.abort_on_kill = 1;\n"
+                    "  struct fuse_req *req = fuse_get_req(fch, 0);\n"
+                    "  if (IS_ERR(req)) return;\n"
+                    "  fuse_args_to_req(req, &ia->args);\n"
+                    "  refcount_inc(&req->count);\n"
+                    "  fuse_send_one(&fch->iq, req);\n"
+                    "  if (!req->args->abort_on_kill)\n"
+                    "    while (!test_bit(FR_FINISHED, &req->flags)) ask();\n"
+                    "  fuse_put_request(req);\n"
+                    "  kfree(ia);\n"
+                    "}",
+            .where = "fs/fuse/file.c:abort_heap",
+            .reason = "frees arguments that a request points to"},
+           {.code = "void wait_heap(struct fuse_chan *fch) {\n"
+                    "  struct fuse_io_args *ia = fuse_io_alloc();\n"
+                    "  if (!ia) return;\n"
+                    "  struct fuse_req *req = fuse_get_req(fch, 0);\n"
+                    "  if (IS_ERR(req)) return;\n"
+                    "  fuse_args_to_req(req, &ia->args);\n"
+                    "  refcount_inc(&req->count);\n"
+                    "  fuse_send_one(&fch->iq, req);\n"
+                    "  if (!req->args->abort_on_kill)\n"
+                    "    while (!test_bit(FR_FINISHED, &req->flags)) ask();\n"
+                    "  fuse_put_request(req);\n"
+                    "  kfree(ia);\n"
+                    "}"},
            // A BUG_ON does not return with them.
            {.code = "void stop_local(struct fuse_chan *fch) {\n"
                     "  struct fuse_args a = {};\n"
@@ -3416,7 +3578,7 @@ struct AttackFixture {
   std::string_view caller_is = {};
 };
 
-void PrintTo(const AttackFixture &f, std::ostream *out) { *out << f.name; }
+void PrintTo(const AttackFixture &f, std::ostream *absl_nonnull out) { *out << f.name; }
 
 class AttackFixtureTest : public ::testing::TestWithParam<AttackFixture> {};
 
