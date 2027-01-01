@@ -1,0 +1,10 @@
+--- a/BUILD.bazel
++++ b/BUILD.bazel
+@@ -80,6 +80,7 @@
+     ],
+     additional_linker_inputs = ["versions.ldscript"],
+     copts = COMMON_COPTS,
++    features = ["-thin_lto"],
+     includes = ["."],
+     linkopts = [
+         "-Wl,--version-script=$(location versions.ldscript)",

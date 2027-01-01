@@ -133,11 +133,12 @@ example's mount of it, and on a mount by libfuse's `passthrough_hp`
 for each CPU. Both servers use FUSE over io_uring, and let the kernel keep no
 attributes. Each has two mounts: on `fusewire` and `libfuse` the server gets
 every read and write, and on `fusewire_passthrough` and `libfuse_passthrough`
-the kernel makes them itself. `-c opt` leaves out the assertions of all
-programs. As root, with `enable_uring` on as above:
+the kernel makes them itself. `--config=release` leaves out the assertions of
+all programs, and optimises each as a whole (ThinLTO). As root, with
+`enable_uring` on as above:
 
 ```sh
-bazel run -c opt //bench:loopback_bench -- /a/directory \
+bazel run --config=release //bench:loopback_bench -- /a/directory \
     --benchmark_repetitions=5 --benchmark_enable_random_interleaving \
     --benchmark_report_aggregates_only
 ```

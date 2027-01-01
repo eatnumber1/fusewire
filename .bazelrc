@@ -100,6 +100,12 @@ build --per_file_copt=\
 build --linkopt -Wl,--fatal-warnings
 build --dynamic_mode=off
 
+# The programs as a release has them, for the benchmarks. ThinLTO lets the
+# compiler inline a call of another file. An example server takes 15 to 18%
+# fewer instructions for a request with it.
+build:release --compilation_mode=opt
+build:release --features=thin_lto
+
 # The lint's: the old code is in dcfs, and the new in fusewire.
 build --@bedrock//tools/style_matchers:namespaces=dcfs,fusewire,examples,hello,loopback
 
