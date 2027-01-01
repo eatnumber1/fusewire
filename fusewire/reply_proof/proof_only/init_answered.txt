@@ -13,9 +13,10 @@ passes answer dcfs::WriteFuseDevice(...) 1 unless IsNotAnswered
 # nobody here reads.
 changes_only dcfs::WriteFuseDevice(...) 0
 keeps_none dcfs::WriteFuseDevice(...)
-trusted dcfs::ReadFuseDevice(...) FitsTheBuffer
+trusted dcfs::ReadFuseDevice(...) ReadsTheInit
 takes_none dcfs::ReadFuseDevice(...) answer
 keeps_none dcfs::ReadFuseDevice(...)
+requires dcfs::DecodeDeviceMessage(...) IsTheInit
 trusted dcfs::DecodeDeviceMessage(...) IsTheOneThatWaits
 takes_none dcfs::DecodeDeviceMessage(...) answer
 trusted Chosen(...)
