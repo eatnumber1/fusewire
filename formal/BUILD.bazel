@@ -18,6 +18,8 @@ HELD_UP = "Invariant NothingHeldUp is violated"
 
 UNSEEN = "Invariant GivenIsSeen is violated"
 
+STALE = "Invariant NoStaleInterrupt is violated"
+
 # The lookups, replies and forgets of a node.
 tlc_test(
     name = "kernel_holds_test",
@@ -311,6 +313,7 @@ ONE = DEVICE | {
         ),
         ("interrupt only what has started", SIGNALS, TEMPORAL),
         ("keep a message to itself", DEVICE, TEMPORAL),
+        ("keep the interrupt of an answered request", ONE, STALE),
         ("leave replies again and again", DEVICE, TEMPORAL),
         ("leave replies to nobody", {}, UNSEEN),
         ("poll during a call", DEVICE, TEMPORAL),
@@ -323,6 +326,7 @@ ONE = DEVICE | {
             SIGNALS | END,
             TEMPORAL,
         ),
+        ("wait for the no-ops at the end", END, TEMPORAL),
         ("wait without a look at the list", {}, UNSEEN),
         ("wake nobody", {}, UNSEEN),
     ]

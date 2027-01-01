@@ -39,6 +39,7 @@ explains TLA+ in five minutes, has the rule that runs TLC.
 | `EnoughSlots` | The slots do not grow without end |
 | `ListsAgree` | The lists have the requests that the slots say |
 | `StartedStays` | A request that has started never changes its thread |
+| `NoStaleInterrupt` | No interrupt is left once its request is answered, so none reaches the next one |
 | `Served` | A request ends or gets into a call of its own, also when no call ever returns |
 | `DeviceRead` | Each message of `/dev/fuse` is read, also when no call ever returns |
 | `NoCopyAfterReturn` | The kernel copies no arguments of a request whose program has gone on: they were on its stack. This and the rest are `uring_end`'s |
@@ -127,12 +128,12 @@ them.
   a step of the server that a model has, changes the model in the same commit.
 - **Larger numbers** than those in the `.cfg` files: 2 threads, 3 requests and 4
   slots of one queue at most. The real first number of slots is 32, not 1 or 2.
-- In `cpu_ring`: a cancelled no-op, and two programs whose requests may both
-  block, for which TLC did not finish. Up to 3 threads and 3 programs, not both
-  at once. The messages of `/dev/fuse` and the end have 2 threads and 2 programs
-  at most. An interrupt has them only where no request blocks. With calls it has
-  one program, whose request blocks or waits for the signal: with two, TLC went
-  through 25 million states, found nothing, and did not finish.
+- In `cpu_ring`: two programs whose requests may both block, for which TLC did
+  not finish. Up to 3 threads and 3 programs, not both at once. The messages of
+  `/dev/fuse` and the end have 2 threads and 2 programs at most. An interrupt
+  has them only where no request blocks. With calls it has one program, whose
+  request blocks or waits for the signal: with two, TLC went through 25 million
+  states, found nothing, and did not finish.
 - The lookup of the server's own file, which may wait for a slot itself. In the
   model the file comes at any time. If its lookup never gets a slot and `ustat`
   is refused, requests wait as in the gap above.
