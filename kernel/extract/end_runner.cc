@@ -105,7 +105,110 @@ struct EndBody {
   std::unique_ptr<PathBody> path;
   ParentMap parent = {};
   absl::flat_hash_set<const VarDecl *> addressed = {};  // scalars, by `&x`
+  // The expressions of a block before it whose value may still be used, at the
+  // start of each block.
+  absl::flat_hash_map<const CFGBlock *, absl::flat_hash_set<const Expr *>>
+      live_operands = {};
 };
+
+// What `s`, a part of a CFG, uses the operands of: itself, but for a
+// declaration, which Clang may have made one of its own for each variable.
+std::vector<const Stmt *> UsersIn(const Stmt *absl_nonnull s) {
+  const auto *declared = llvm::dyn_cast<clang::DeclStmt>(s);
+  if (declared == nullptr) {
+    return {s};
+  }
+  std::vector<const Stmt *> users = {s};
+  for (const clang::Decl *d : declared->decls()) {
+    const auto *variable = llvm::dyn_cast<VarDecl>(d);
+    if (variable != nullptr && variable->getInit() != nullptr) {
+      users.push_back(variable->getInit());
+    }
+  }
+  return users;
+}
+
+// The expressions that each block makes the value of, and that it uses.
+struct OperandUses {
+  absl::flat_hash_map<const CFGBlock *, absl::flat_hash_set<const Expr *>> made;
+  // Of those that the block did not make before.
+  absl::flat_hash_map<const CFGBlock *, absl::flat_hash_set<const Expr *>> used;
+};
+
+OperandUses UsesOfOperands(const clang::CFG &cfg, const ParentMap &parent) {
+  // Who uses what an expression makes: each statement around it that is run.
+  absl::flat_hash_map<const Stmt *, std::vector<const CFGBlock *>> run_in;
+  OperandUses uses;
+  std::vector<const Expr *> all;
+  auto make = [&](const CFGBlock *absl_nonnull block, const Expr *absl_nonnull e) {
+    if (uses.made[block].insert(e).second) {
+      all.push_back(e);
+    }
+  };
+  for (const CFGBlock *block : cfg) {
+    for (const clang::CFGElement &element : *block) {
+      std::optional<clang::CFGStmt> s = element.getAs<clang::CFGStmt>();
+      if (!s.has_value()) {
+        continue;
+      }
+      for (const Stmt *user : UsersIn(s->getStmt())) {
+        run_in[user].push_back(block);
+      }
+      if (const auto *e = llvm::dyn_cast<Expr>(s->getStmt())) {
+        make(block, e->IgnoreParens());
+      }
+    }
+    if (const auto *condition =
+            llvm::dyn_cast_or_null<Expr>(block->getLastCondition())) {
+      make(block, condition->IgnoreParens());
+    }
+  }
+  for (const Expr *e : all) {
+    for (auto up = parent.find(e); up != parent.end();
+         up = parent.find(up->second)) {
+      auto users = run_in.find(up->second);
+      if (users == run_in.end()) {
+        continue;
+      }
+      for (const CFGBlock *block : users->second) {
+        // A block makes the operands of a statement before it runs that.
+        if (!uses.made[block].contains(e)) {
+          uses.used[block].insert(e);
+        }
+      }
+    }
+  }
+  return uses;
+}
+
+// Finds EndBody::live_operands.
+void FindLiveOperands(EndBody &body) {
+  if (body.path->cfg == nullptr) {
+    return;
+  }
+  OperandUses uses = UsesOfOperands(*body.path->cfg, body.parent);
+  std::vector<std::pair<const CFGBlock *, const Expr *>> work;
+  auto live = [&](const CFGBlock *absl_nonnull block, const Expr *absl_nonnull e) {
+    if (body.live_operands[block].insert(e).second) {
+      work.emplace_back(block, e);
+    }
+  };
+  for (const auto &[block, used] : uses.used) {
+    for (const Expr *e : used) {
+      live(block, e);
+    }
+  }
+  while (!work.empty()) {
+    auto [block, e] = work.back();
+    work.pop_back();
+    for (const CFGBlock::AdjacentBlock &before : block->preds()) {
+      if (const CFGBlock *from = before.getReachableBlock();
+          from != nullptr && !uses.made[from].contains(e)) {
+        live(from, e);
+      }
+    }
+  }
+}
 
 // A function, and the state it is called in: what it is given, and the objects
 // that this leads to.
@@ -473,6 +576,12 @@ void Walk::Visit(const CFGBlock *absl_nullable block, EndState state) {
                     (live != body_.path->live.end() &&
                      live->second.contains(it->first)));
     it = is_used ? std::next(it) : state.variables.erase(it);
+  }
+  auto operands = body_.live_operands.find(block);
+  for (auto it = state.operands.begin(); it != state.operands.end();) {
+    bool is_used = operands != body_.live_operands.end() &&
+                   operands->second.contains(it->first);
+    it = is_used ? std::next(it) : state.operands.erase(it);
   }
   WithoutGarbage(state, call_.heap.size());
   if (!seen_.insert(absl::StrCat(block->getBlockID(), " ", KeyOf(state)))
@@ -901,6 +1010,15 @@ std::optional<EndValue> Walk::ComputeCast(const CastExpr &cast,
       return value.Is(Kind::kNonZero) && may_lose ? EndValue{} : value;
     }
     case clang::CK_ToVoid:
+      return EndValue{};
+    case clang::CK_PointerToIntegral:
+      // A number that is only compared gives the address to nobody.
+      if (const auto *asked =
+              llvm::dyn_cast<BinaryOperator>(ParentPast(&cast, body_.parent));
+          asked != nullptr && asked->isComparisonOp()) {
+        return FromTruth(TruthOf(ValueOf(sub, state), state));
+      }
+      Escape(&cast, ValueOf(sub, state), state);
       return EndValue{};
     default:
       Escape(&cast, ValueOf(sub, state), state);
@@ -1805,6 +1923,7 @@ const EndBody &Runner::BodyOf(const FuseFunction &f) {
         body->addressed.insert(NamedVariable(addressed));
       }
     }
+    FindLiveOperands(*body);
   }
   return *body;
 }
