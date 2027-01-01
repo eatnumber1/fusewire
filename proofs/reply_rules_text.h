@@ -4,20 +4,28 @@
 
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "absl/status/statusor.h"
 
 namespace dcfs {
 
-// The text of reply_rules.h for `table` (kernel/extract/table.txt): what
-// the kernel's write of an answer (fs/fuse/dev.c:fuse_dev_do_write) refuses,
-// each condition as the kernel's source has it, as a function of what the
-// condition is about; a condition that any of the kernels has is one, but for
-// the one that is of the answers to an INTERRUPT. An error, not a header, for a
-// row this cannot read, for a kernel of the table with no condition, and for
-// one whose rules that a person read are not the four that the proof knows:
-// each would be a rule that the proof never sees.
-absl::StatusOr<std::string> ReplyRulesHeader(std::string_view table);
+// The text of reply_rules.h for `file` (kernel/extract/table.txt), from the
+// rows of the kernel's write of an answer (fs/fuse/dev.c:fuse_dev_do_write):
+//   WriteRefusalsOfAnyKernel    each condition at which one or more kernels
+//                               refuse an answer, as the kernel's source has it
+//   IsOfNoRequestToEveryKernel  whether each kernel takes the unique for that
+//                               of something else than a request
+// An error, not a header, for a row this cannot read, for a condition of what
+// it does not know, for an error that no row says the reason of, and for a
+// release that has no refusal: each would be a rule that the proof never sees.
+absl::StatusOr<std::string> ReplyRulesHeader(std::string_view file);
+
+// Where the write of an answer returns an error, one for each place:
+// `RELEASES CONDITIONS | ERRORS`, with the releases that have it as the table
+// writes them. The header does not say when a kernel has lost one.
+absl::StatusOr<std::vector<std::string>> RefusalsByRelease(
+    std::string_view file);
 
 }  // namespace dcfs
 

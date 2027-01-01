@@ -148,12 +148,13 @@ def canary(
         [mode] + ([what] if what else []),
     )
 
-def wrong_shape_canary(name, opcode, plant, what):
-    """The proof of `opcode` with a wrong fact: the table with a row changed.
+def wrong_fact_canary(name, fact, kind, source, plant, what, deps, defines = []):
+    """A proof with a wrong fact: the table with rows changed.
 
-    `plant` is the dict of substitutions in the table. The test is green only if
-    the tool disproves the check `what` names: a proof that holds whatever the
-    table says would rest on a person's word and not on the kernel's.
+    `fact` and `kind` are as in facts.bzl, `deps` are of its header, and `plant`
+    is the dict of substitutions in the table. The test is green only if the
+    tool disproves the check `what` names: a proof that holds whatever the table
+    says would rest on a person's word and not on the kernel's.
     """
     plant_source(
         name = name + "_table",
@@ -162,17 +163,19 @@ def wrong_shape_canary(name, opcode, plant, what):
     )
     wrong_fact(
         name = name + "_fact",
-        fact = "row_shapes",
-        kind = "shapes",
+        fact = fact,
+        kind = kind,
         plant_table = ":" + name + "_table",
-        deps = ["//fusewire:decoder_reference_lib"],
+        deps = deps,
     )
+    wrong = ":" + name + "_fact_lib"
     _harness(
         name,
-        "proof_only/harness_ops.cc",
-        ["OPCODE=" + opcode],
+        source,
+        defines,
         [],
+        deps = [] if fact == "row_shapes" else [wrong],
         keep = _kept(what),
-        row_shapes = ":" + name + "_fact_lib",
+        row_shapes = wrong if fact == "row_shapes" else ":row_shapes_lib",
     )
     verdict_test(name + "_canary_test", name, ["found", what])
