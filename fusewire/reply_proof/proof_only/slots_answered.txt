@@ -1,0 +1,19 @@
+# Of slots_kept.cc: a slot whose server has answered is listed or fetched, once.
+# shrink-only: no
+true AnAnsweredSlotIsListedOrFetched
+requires AnAnsweredSlotIsListedOrFetched IsServedByTheThread
+right slot must
+trusted slot_is_held
+makes slot slot_is_held 0
+changes_only slot_is_held
+trusted slot_is_kept
+uses slot slot_is_kept 0
+trusted fusewire::RingSlot::TakeReply() TakesTheReply
+takes_none fusewire::RingSlot::TakeReply() slot
+requires "fusewire::SharedList::Add(fusewire::SharedSlot&)" IsListedRight
+trusted "fusewire::SharedList::Add(fusewire::SharedSlot&)"
+uses slot "fusewire::SharedList::Add(fusewire::SharedSlot&)" 1
+# As it has a claim of its own.
+requires "fusewire::(anonymous namespace)::Served::Fetch(fusewire::(anonymous namespace)::OfThread&)" HasItsReply
+trusted "fusewire::(anonymous namespace)::Served::Fetch(fusewire::(anonymous namespace)::OfThread&)"
+uses slot "fusewire::(anonymous namespace)::Served::Fetch(fusewire::(anonymous namespace)::OfThread&)" 0

@@ -20,6 +20,8 @@ exports_files(
         "cpu_share.cc",
         "file_system_server.h",
         "fuse_wire.cc",
+        "ring_server.cc",
+        "ring_server.h",
         "shared_list.cc",
     ],
     visibility = ["//visibility:public"],

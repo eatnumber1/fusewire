@@ -240,3 +240,77 @@ property_test(
     spec = "proof_only/id_moved.txt",
     todo = "proof_only/id_moved_todo.txt",
 )
+
+# The server's classes are in no header, so the claims have its source.
+cc_library(
+    name = "slots_kept",
+    srcs = [
+        "proof_only/slots_kept.cc",
+        "//fusewire:ring_server.h",
+    ],
+    # They read what the classes keep.
+    copts = ["-fno-access-control"],
+    textual_hdrs = ["//fusewire:ring_server.cc"],
+    deps = [
+        "//fusewire:cpu_share",
+        "//fusewire:device_messages",
+        "//fusewire:init_answer",
+        "//fusewire:linux_uapi_fuse",
+        "//fusewire:own_file",
+        "//fusewire:own_requests",
+        "//fusewire:payload_pool",
+        "//fusewire:ring_slot",
+        "//fusewire:ring_threads",
+        "//fusewire:shared_list",
+        "//fusewire:shared_list_header",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/base:core_headers",
+        "@absl//absl/base:nullability",
+        "@absl//absl/debugging:leak_check",
+        "@absl//absl/functional:function_ref",
+        "@absl//absl/log",
+        "@absl//absl/status",
+        "@absl//absl/status:status_macros",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@absl//absl/synchronization",
+        "@bedrock//bedrock:blocking",
+        "@bedrock//bedrock:blocking_pool",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock:syscalls_process",
+        "@bedrock//bedrock:thread",
+        "@ringwork//ringwork:co",
+        "@ringwork//ringwork:inbox",
+        "@ringwork//ringwork:io",
+        "@ringwork//ringwork:pool",
+        "@ringwork//ringwork:ring",
+        "@ringwork//ringwork:status_macros",
+    ],
+)
+
+program_text(
+    name = "slots_kept_text",
+    dep = ":slots_kept",
+)
+
+property_test(
+    name = "slots_answered_test",
+    program = ":slots_kept_text.ll",
+    spec = "proof_only/slots_answered.txt",
+    todo = "proof_only/slots_answered_todo.txt",
+)
+
+property_test(
+    name = "slots_sent_test",
+    program = ":slots_kept_text.ll",
+    spec = "proof_only/slots_sent.txt",
+    todo = "proof_only/slots_sent_todo.txt",
+)
+
+property_test(
+    name = "slots_waited_test",
+    program = ":slots_kept_text.ll",
+    spec = "proof_only/slots_waited.txt",
+    todo = "proof_only/slots_waited_todo.txt",
+)

@@ -1,0 +1,15 @@
+# Of slots_kept.cc: each slot whose request has started is listed again or answered.
+# shrink-only: no
+true EachStartedRequestIsListedAgainOrAnswered
+requires EachStartedRequestIsListedAgainOrAnswered IsALane
+right slot must
+trusted fusewire::SharedList::Take() GivesWhatWasListed
+makes slot fusewire::SharedList::Take()
+requires "fusewire::SharedList::Add(fusewire::SharedSlot&)" IsListedRight
+trusted "fusewire::SharedList::Add(fusewire::SharedSlot&)"
+uses slot "fusewire::SharedList::Add(fusewire::SharedSlot&)" 1
+# As slots_answered.txt proves.
+requires "fusewire::(anonymous namespace)::Served::Answer()" IsToBeAnswered
+trusted "fusewire::(anonymous namespace)::Served::Answer()" StillWaits
+passes slot "fusewire::(anonymous namespace)::Served::Answer()" 0 unless IsStillHeld
+holds "fusewire::RingServer::Lane::AnswerEnded()" IsALane while.cond
