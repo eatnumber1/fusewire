@@ -34,7 +34,8 @@ EndRuns RunEnds(const FuseProgram &ours, const FuseProgram &outside,
                 const TrackedTypes &types,
                 const absl::btree_set<std::string> &counted, int64_t finished,
                 const absl::flat_hash_set<const clang::CallExpr *> &error_calls,
-                const UnprovedFacts &unproved);
+                const UnprovedFacts &unproved,
+                const absl::btree_set<std::string> &overlapped);
 
 }  // namespace dcfs
 

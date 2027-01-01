@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #include "kernel/extract/end_gate.h"
 
-#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -13,6 +12,7 @@
 #include <vector>
 
 #include "absl/base/nullability.h"
+#include "absl/container/btree_set.h"
 #include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
 #include "absl/strings/str_cat.h"
@@ -111,51 +111,51 @@ std::optional<BitOp> FlagOp(const CallExpr *absl_nonnull call,
 
 // ---- Unions ----
 
-void ScanRecordEndOffsets(
-    const RecordDecl *absl_nonnull r, int64_t base,
-    std::vector<std::pair<const RecordDecl *, int64_t>> &work, int64_t &best) {
-  for (const FieldDecl *f : r->fields()) {
-    int64_t off = base + OffsetOf(f);
-    if (std::string_view(r->getName()) == kFuseArgs && f->getName() == "end") {
-      best = best < 0 ? off : std::min(best, off);
-      continue;
-    }
-    if (!f->getType()->isPointerType()) {
-      if (const RecordDecl *sr = RecordOf(f->getType())) {
-        work.emplace_back(sr->getDefinition(), off);
-      }
-    }
-  }
-}
-
-int64_t MinEndOffsetIn(const RecordDecl *absl_nonnull rec) {
-  int64_t best = -1;
+// The fields of each fuse_args in `rec` that begin in its first `size` bytes.
+absl::btree_set<std::string> ArgsFieldsBefore(
+    int64_t size, const RecordDecl *absl_nonnull rec) {
+  absl::btree_set<std::string> names;
   std::vector<std::pair<const RecordDecl *, int64_t>> work = {{rec, 0}};
   while (!work.empty()) {
     auto [r, base] = work.back();
     work.pop_back();
-    ScanRecordEndOffsets(r, base, work, best);
+    for (const FieldDecl *f : r->fields()) {
+      int64_t at = base + OffsetOf(f);
+      if (std::string_view(r->getName()) == kFuseArgs && at < size) {
+        names.insert(NameOfField(f));
+      }
+      const RecordDecl *in =
+          f->getType()->isPointerType() ? nullptr : RecordOf(f->getType());
+      if (in != nullptr) {
+        work.emplace_back(in->getDefinition(), at);
+      }
+    }
   }
-  return best;
+  return names;
 }
 
 // Why a store in another member of the union `def` may change what is known of
-// a fuse_args or a fuse_req in it; empty where none can.
+// a fuse_args or a fuse_req in it; empty where none can. The fields of the
+// fuse_args that it may change beside go to `overlapped`.
 std::string_view WhyUnionIsUnsafe(const RecordDecl *absl_nonnull def,
-                                  const TrackedTypes &types) {
+                                  const TrackedTypes &types,
+                                  absl::btree_set<std::string> &overlapped) {
   TrackedTypeInfo info = types.InfoOfRecord(def);
   if ((info.val_mask & ~(uint32_t{1} << kEndArgsBit)) != 0) {
     return "holds a request";
   }
-  int64_t end = MinEndOffsetIn(def);
   int with_args = 0;
   for (const FieldDecl *f : def->fields()) {
     if (types.HasValBit(f->getType(), kEndArgsBit)) {
       ++with_args;
-    } else if (types.IsNonCbTracked(f->getType()) ||
-               SizeOf(f->getType(), def->getASTContext()) > end) {
+      continue;
+    }
+    absl::btree_set<std::string> under =
+        ArgsFieldsBefore(SizeOf(f->getType(), def->getASTContext()), def);
+    if (types.IsNonCbTracked(f->getType()) || under.contains(kArgsEnd)) {
       return "has a member that overlaps fuse_args.end";
     }
+    overlapped.merge(under);
   }
   return with_args == 1 ? "" : "has multiple fuse_args members";
 }
@@ -168,7 +168,8 @@ absl::flat_hash_set<std::string> SafeUnions(const TrackedTypes &types,
     if (!def->isUnion() || types.InfoOfRecord(def).mask() == 0) {
       continue;
     }
-    if (std::string_view why = WhyUnionIsUnsafe(def, types); why.empty()) {
+    if (std::string_view why = WhyUnionIsUnsafe(def, types, out.overlapped);
+        why.empty()) {
       safe.insert(RecordKey(def));
     } else {
       out.refusals.insert(

@@ -35,6 +35,9 @@ struct EndGate {
   std::optional<int64_t> finished = std::nullopt;
   absl::btree_set<std::string> callers_of_end = {};
   bool attaches = false;  // whether a function sets fuse_req.args
+  // The fields of a fuse_args, as `fuse_args.opcode`, that another member of a
+  // union overlaps.
+  absl::btree_set<std::string> overlapped = {};
   // The calls of PTR_ERR that no path may reach with an object.
   absl::flat_hash_set<const clang::CallExpr *> error_calls = {};
 };

@@ -1603,6 +1603,23 @@ TEST(EndOnceTest, FollowsWhatIsNotWrong) {
   }
 }
 
+// Who has the last reference to a file waits for what it sends.
+constexpr std::string_view kPutsSync = R"(void put_sync(struct fuse_file *ff) {
+  struct fuse_args *args = &ff->args->release_args.args;
+  struct fuse_chan *fch = ff->fch;
+  struct fuse_req *req = fuse_get_req(fch, 0);
+  if (IS_ERR(req)) return;
+  if (!refcount_dec_and_test(&ff->count)) return;
+  args = &ff->args->release_args.args;
+  fuse_args_to_req(req, args);
+  refcount_inc(&req->count);
+  fuse_send_one(&fch->iq, req);
+  if (!req->args->abort_on_kill)
+    while (!test_bit(FR_FINISHED, &req->flags)) ask();
+  fuse_put_request(req);
+  kfree(args);
+})";
+
 // What is added before fuse_retrieve, and what is refused of it.
 struct AddedCode {
   std::string_view code;
@@ -2316,6 +2333,8 @@ INSTANTIATE_TEST_SUITE_P(
                     "}",
             .where = "fs/fuse/file.c:abort_shared",
             .reason = "loses arguments of its stack that a request points to"},
+           // Those of a file are kept with no flag set.
+           {.code = kPutsSync},
            // The text of an assertion, as in container_of, has no type.
            {.code = "void asserts_first(struct fuse_chan *fch) {\n"
                     "  _Static_assert(sizeof(fch) > 1, \"a pointer\");\n"
@@ -3614,6 +3633,29 @@ INSTANTIATE_TEST_SUITE_P(
 
 // What fuse_direct_io does with the arguments it sent: it frees them where
 // nobody else has them, by a number that the kernel keeps from being negative.
+// A path may not take a flag of the arguments of a file for 0.
+TEST(EndOnceTest, RefusesAFlagThatAnotherMayHaveSet) {
+  constexpr std::string_view kNext =
+      "void fuse_retrieve(struct fuse_chan *fch) {";
+  std::string code = absl::StrCat(kPutsSync, "\n", kNext);
+  for (const auto &[was, is] :
+       std::vector<std::pair<std::string_view, std::string_view>>{
+           // Another member of the union is over it.
+           {"struct { unsigned fh; } open_outarg;",
+            "struct { unsigned long fh; } open_outarg;"},
+           // It is set when they are kept.
+           {"  if (!ff->args) { kfree(ff); return (void *)0; }",
+            "  if (!ff->args) { kfree(ff); return (void *)0; }\n"
+            "  ff->args->release_args.args.abort_on_kill = 1;"},
+       }) {
+    EXPECT_THAT(
+        RefusedIn(RowsWithCounted(With({{was, is}, {kNext, code}}))),
+        Contains(HasSubstr("put_sync not derived: request `end`: frees "
+                           "arguments that a request points to")))
+        << is;
+  }
+}
+
 // As in Linux 7.1.3, where a fatal signal ends the wait.
 constexpr std::string_view kSendInit = R"(
 # 1 "fs/fuse/inode.c"
