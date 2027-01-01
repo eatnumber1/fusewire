@@ -109,7 +109,8 @@ TEST_P(KnownFaultTest, IsAcceptedAndWarnedOfOnce) {
       log,
       Log(absl::LogSeverity::kWarning, _,
           AllOf(HasSubstr(absl::StrCat("Linux ", release, " may have")),
-                HasSubstr("6.18.39 and 7.1.4"),
+                HasSubstr("the kernel may write to memory that it has freed"),
+                HasSubstr("6.18.39, 7.1.4, 7.2 or later"),
                 HasSubstr("unless your distribution has the fix"))))
       .Times(has_fault ? 1 : 0);
   log.StartCapturingLogs();

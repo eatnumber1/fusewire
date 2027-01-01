@@ -117,10 +117,12 @@ absl::Status RequireKernelRing(std::string_view path,
   RETURN_IF_ERROR(state.status());
   if (absl::StartsWith(*state, "Y")) {
     if (has_fault) {
-      LOG(WARNING) << "Linux " << release
-                   << " may have a known memory bug in FUSE over io_uring "
-                      "(fixed in 6.18.39 and 7.1.4), unless your distribution "
-                      "has the fix";
+      LOG(WARNING)
+          << "Linux " << release
+          << " may have a bug in FUSE over io_uring: if the mount ends "
+             "while a reply is under way, the kernel may write to "
+             "memory that it has freed. Update to 6.18.39, 7.1.4, 7.2 "
+             "or later, unless your distribution has the fix";
     }
     return absl::OkStatus();
   }
