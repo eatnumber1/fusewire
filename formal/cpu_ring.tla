@@ -268,9 +268,17 @@ Fill(t) ==
           \* One that comes later is answered at once.
           /\ fills' = [fills EXCEPT ![t] = 0]
           /\ UNCHANGED <<slot, free, queue, todo, tries>>
-  /\ poll' = [poll EXCEPT ![t] =
-       IF pc'[t] = "give" /\ @ = "armed" /\ Mistake # "poll during a call"
-       THEN "off" ELSE @]
+  \* It cancels its poll. The kernel may say "cancelled" of one that a message
+  \* has fired already (io_uring/poll.c:io_poll_check_events, Linux v6.18), and
+  \* has woken no other then. So the thread looks whether there is a message.
+  /\ \E hidden \in BOOLEAN :
+       poll' = [poll EXCEPT ![t] =
+         IF pc'[t] # "give" \/ @ = "off" \/ Mistake = "poll during a call"
+         THEN @
+         ELSE IF \/ @ = "fired" /\ ~hidden
+                 \/ /\ dev # {} \/ ended
+                    /\ Mistake # "trust a cancelled poll"
+         THEN "fired" ELSE "off"]
   /\ UNCHANGED <<sent, state, open, mail, cur, list, dev, unread, cut, ended,
                  known, passed>>
 

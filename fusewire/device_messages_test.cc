@@ -10,6 +10,8 @@
 #include <asm-generic/errno.h>
 #include <fcntl.h>
 #include <linux/fuse.h>
+#include <sys/poll.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 
 #include <array>
@@ -137,6 +139,13 @@ class DeviceMessagesTest : public ::testing::Test {
     }
     Send(FUSE_BATCH_FORGET, body);
   }
+  // How the thread's reading ends.
+  std::optional<absl::Status> Serve() {
+    co::Request<absl::Status> request(io_, messages_.Serve(0));
+    request.Start();
+    RunAll();
+    return request.result();
+  }
   // How the call ends, on another thread than Serve's.
   std::optional<absl::Status> ServeThoseThere() {
     co::Request<absl::Status> request(io_, messages_.ServeThoseThere(1));
@@ -172,8 +181,11 @@ TEST_F(DeviceMessagesTest, ReadsAllThatIsThereAndThenWaits) {
   Send(FUSE_BATCH_FORGET,
        Raw(two) + Raw(fuse_forget_one{.nodeid = kNode + 1, .nlookup = 1}) +
            Raw(fuse_forget_one{.nodeid = kNode + 2, .nlookup = 2}));
-  co::Request<absl::Status> request(io_, messages_.Serve(0));
-  request.Start();
+  DeviceReader reader(device_, messages_, 0);
+  reader.Continue(io_);
+  ASSERT_THAT(io_.in_flight(), Eq(1));
+  io_.FinishWith(0, POLLIN);
+  reader.Continue(io_);
   EXPECT_THAT(server_.forgets,
               ElementsAre(Pair(kNode, kLookups), Pair(kNode + 1, 1),
                           Pair(kNode + 2, 2)));
@@ -181,18 +193,66 @@ TEST_F(DeviceMessagesTest, ReadsAllThatIsThereAndThenWaits) {
 
   // An interrupt leaves it waiting, like a forget.
   Send(FUSE_INTERRUPT, Raw(fuse_interrupt_in{.unique = kUnique + 1}));
-  io_.Finish(0);
+  io_.FinishWith(0, POLLIN);
+  reader.Continue(io_);
   EXPECT_THAT(interrupted_, ElementsAre(kUnique + 1));
   ASSERT_THAT(io_.in_flight(), Eq(1));
   Send(FUSE_FORGET, Raw(one));
-  io_.Finish(0);
+  io_.FinishWith(0, POLLIN);
+  reader.Continue(io_);
   EXPECT_THAT(server_.forgets.size(), Eq(4));
-  EXPECT_THAT(request.result(), Eq(std::nullopt));
+  EXPECT_THAT(reader.ended(), IsOk());
 
   kernel_ = bedrock::FileDescriptor();
-  io_.Finish(0);
-  EXPECT_THAT(request.result(),
-              Optional(ResultOf(&bedrock::StatusToErrno, Eq(EIO))));
+  io_.FinishWith(0, POLLIN);
+  reader.Continue(io_);
+  EXPECT_THAT(bedrock::StatusToErrno(reader.ended()), Eq(EIO));
+  EXPECT_FALSE(reader.in_flight());
+}
+
+// A thread that is to block must know whether a message has woken it, or nobody
+// reads that. No proof tried, as below.
+TEST_F(DeviceMessagesTest, AWaitCanBeCancelledAndSaysIfAMessageCameFirst) {
+  DeviceReader reader(device_, messages_, 0);
+  reader.CancelWait(io_);
+  reader.Continue(io_);
+  reader.CancelWait(io_);
+  ASSERT_TRUE(io_.cancelled(0));
+  EXPECT_TRUE(reader.waits());
+  io_.FinishWith(0, -ECANCELED);
+  EXPECT_FALSE(reader.waits());
+  EXPECT_FALSE(reader.woken());
+
+  reader.Continue(io_);
+  size_t served = 0;
+  // The kernel may have woken it, and no other, and say that it was cancelled.
+  for (int answer : {POLLIN, -ECANCELED}) {
+    EXPECT_TRUE(reader.waits());
+    SendBatch(kForgetsOfMany);
+    reader.CancelWait(io_);
+    io_.FinishWith(0, answer);
+    EXPECT_FALSE(reader.waits());
+    EXPECT_TRUE(reader.woken()) << answer;
+    // It does not wait while it serves.
+    reader.Continue(io_);
+    EXPECT_FALSE(reader.waits());
+    EXPECT_TRUE(reader.in_flight());
+    RunAll();
+    reader.Continue(io_);
+    served += kForgetsOfMany;
+    EXPECT_THAT(server_.forgets, SizeIs(served));
+  }
+  EXPECT_TRUE(reader.waits());
+
+  // Where it can't tell, somebody has to read.
+  ASSERT_OK_AND_ASSIGN(rlimit files,
+                       bedrock::syscalls::getrlimit(RLIMIT_NOFILE));
+  ASSERT_THAT(bedrock::syscalls::setrlimit(
+                  RLIMIT_NOFILE, {.rlim_cur = 0, .rlim_max = files.rlim_max}),
+              IsOk());
+  io_.FinishWith(0, -ECANCELED);
+  ASSERT_THAT(bedrock::syscalls::setrlimit(RLIMIT_NOFILE, files), IsOk());
+  EXPECT_TRUE(reader.woken());
 }
 
 // No proof tried: the proofs have no stand-ins for what this class is made of,
@@ -251,8 +311,7 @@ TEST_F(DeviceMessagesTest, ACallerWaitsForWhatAnotherThreadHasRead) {
     other.inbox().FinishAnswered();
   }
   EXPECT_THAT(caller.result(), Optional(IsOk()));
-  kernel_ = bedrock::FileDescriptor();
-  io_.Finish(0);
+  EXPECT_THAT(reader.result(), Optional(IsOk()));
 }
 
 // It may have to do something all the same, as a FUSE_FORGET that comes as a
@@ -302,7 +361,7 @@ TEST_F(DeviceMessagesTest, ACallerWaitsForAMessageThatIsBeingRead) {
     other.inbox().FinishAnswered();
     EXPECT_THAT(callers.back()->request.result(), Optional(IsOk()));
     callers.clear();
-    if (loop) io_.FinishWith(0, -ENOMEM);
+    EXPECT_THAT(reader.result(), Optional(IsOk()));
   }
 }
 
@@ -327,23 +386,17 @@ TEST_F(DeviceMessagesTest, ACallerWaitsForWhatTheServerDoesAfterAForget) {
   RunAll();
   other.inbox().FinishAnswered();
   EXPECT_THAT(caller.result(), Optional(IsOk()));
-  // As it was cancelled, once it waits for the device.
-  EXPECT_THAT(reader.result(),
-              Optional(ResultOf(&bedrock::StatusToErrno, Eq(ECANCELED))));
+  EXPECT_THAT(reader.result(), Optional(IsOk()));
 }
 
 // No proof tried, as at the top.
 TEST_F(DeviceMessagesTest, AServerThatFailsAfterAForgetGetsTheNext) {
   server_.status = bedrock::ErrnoToStatus(EUCLEAN, "a disk's");
-  co::Request<absl::Status> reader(io_, messages_.Serve(0));
-  reader.Start();
-  for (size_t forgets : {size_t{1}, size_t{2}}) {
+  for (int i = 0; i < 2; ++i) {
     Send(FUSE_FORGET, Raw(fuse_forget_in{.nlookup = kLookups}));
-    io_.Finish(0);
-    EXPECT_THAT(server_.forgets, SizeIs(forgets));
-    ASSERT_THAT(io_.in_flight(), Eq(1));
   }
-  io_.FinishWith(0, -ENOMEM);
+  EXPECT_THAT(Serve(), Optional(IsOk()));
+  EXPECT_THAT(server_.forgets, SizeIs(2));
 }
 
 TEST_F(DeviceMessagesTest, ABatchLetsOthersRunBetweenItsParts) {
@@ -478,17 +531,22 @@ TEST_F(DeviceMessagesTest, ARequestThatBelongsOnARingIsAnsweredEio) {
     EXPECT_THAT(bedrock::Load<fuse_out_header>(reply).unique, Eq(kUnique));
     EXPECT_THAT(bedrock::Load<fuse_out_header>(reply).error, Eq(-EIO));
   }
-  EXPECT_THAT(request.result(), Eq(std::nullopt));
-  kernel_ = bedrock::FileDescriptor();
-  io_.Finish(0);
+  EXPECT_THAT(request.result(), Optional(IsOk()));
 }
 
 TEST_F(DeviceMessagesTest, AWaitThatFailsEndsIt) {
-  co::Request<absl::Status> request(io_, messages_.Serve(0));
-  request.Start();
+  DeviceReader reader(device_, messages_, 0);
+  reader.Continue(io_);
   io_.FinishWith(0, -ENOMEM);
-  EXPECT_THAT(request.result(),
-              Optional(ResultOf(&bedrock::StatusToErrno, Eq(ENOMEM))));
+  reader.Continue(io_);
+  EXPECT_THAT(bedrock::StatusToErrno(reader.ended()), Eq(ENOMEM));
+  EXPECT_FALSE(reader.in_flight());
+
+  // No kernel with FUSE over io_uring lacks the poll.
+  io_.FinishAtOnce();
+  DeviceReader without(device_, messages_, 0);
+  without.Continue(io_);
+  EXPECT_THAT(bedrock::StatusToErrno(without.ended()), Eq(EOPNOTSUPP));
 }
 
 }  // namespace

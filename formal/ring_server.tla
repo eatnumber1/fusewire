@@ -93,8 +93,7 @@ VARIABLES
   cancelAll,  \* [Lanes -> BOOLEAN]: Lane::cancel_all_.
   sawEnd,     \* [Lanes -> BOOLEAN]: RunToEnd's `ended`.
   reported,   \* [Lanes -> BOOLEAN]: RunToEnd's `reported`.
-  reader,     \* [Lanes -> ...]: the coroutine DeviceMessages::Serve: "polls" or
-              \* "ended".
+  reader,     \* [Lanes -> ...]: the lane's DeviceReader: "polls" or "ended".
   work        \* [Lanes -> ...]: the coroutine RequestServer::Work: "runs",
               \* "cancelled", "ended", "failed".
 
@@ -361,7 +360,8 @@ Holds(l) == IF Mistake = "ask who serves it"
               ELSE {entReq[s] : s \in {t \in SlotsOf(l) : ent[t] = "user"}}
 
 \* DeviceMessages reads all that is there and has RingServer::Interrupt tell the
-\* lane that has the request, and wake it.
+\* lane that has the request, and wake it.  That is once RunOnce has returned,
+\* and sooner here, as for Reply.
 ReadDevice ==
   /\ device' = {}
   /\ interrupts' = [l \in Lanes |-> interrupts[l] \cup (device \cap Holds(l))]
