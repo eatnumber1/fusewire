@@ -5,4 +5,5 @@
 # is in. //tools:licenses says of each file of claims that it is GPL-2.0-only.
 SOURCES = {
     "fuse_copy_out_args": "fs/fuse/dev.c",
+    "fuse_file_put": "fs/fuse/file.c",
 }

@@ -60,8 +60,8 @@ TEST(SendersTest, EachGivesRoomForItsAnswerAndALastArgumentThatMayBeShort) {
     ++known;
   }
   EXPECT_GT(known, 0);
-  // Left to prove. Its arguments come from the fuse_file, where kzalloc and
-  // fuse_prepare_release left them: no argument of an answer.
+  // Its arguments come from the fuse_file, where fuse_prepare_release left
+  // them: no argument of an answer, which fuse_file_put.c claims.
   EXPECT_THAT(unknown, testing::ElementsAre("fs/fuse/file.c:fuse_file_put#1",
                                             "fs/fuse/file.c:fuse_file_put#2"));
 }
