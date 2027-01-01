@@ -33,6 +33,7 @@ _FUSE_WIRE_DEPS = [
 
 # The facts that each harness includes: a wrong one takes the right one's place.
 _IN_EVERY_HARNESS = [
+    "flag_words",
     "row_shapes",
     "zero_fields",
 ]
@@ -46,6 +47,7 @@ def _harness(
         keep = None,
         row_shapes = ":row_shapes_lib",
         zero_fields = ":zero_fields_lib",
+        flag_words = ":flag_words_lib",
         errnos = False):
     cc_library(
         name = name + "_lib",
@@ -57,6 +59,7 @@ def _harness(
             ":expectations",
             row_shapes,
             zero_fields,
+            flag_words,
             "//fusewire:fuse_wire",
             "//fusewire:linux_uapi_fuse",
             "@bedrock//bedrock:span_of",
@@ -210,6 +213,7 @@ def wrong_fact_canary(
         keep = _kept(what),
         row_shapes = wrong if fact == "row_shapes" else ":row_shapes_lib",
         zero_fields = wrong if fact == "zero_fields" else ":zero_fields_lib",
+        flag_words = wrong if fact == "flag_words" else ":flag_words_lib",
         errnos = errnos,
     )
     verdict_test(name + "_canary_test", name, ["found", what])

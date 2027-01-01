@@ -34,6 +34,7 @@
 #include "fusewire/fuse_wire.h"
 #include "fusewire/served.h"
 #include "gtest/gtest.h"
+#include "proofs/flag_words.h"
 #include "proofs/row_shapes.h"
 #include "proofs/zero_fields.h"
 
@@ -169,6 +170,11 @@ class Expectation {
   template <auto... fields>
   void EachIsZero(LeftOutAsZero<fields...>) const {
     EXPECT_TRUE((kIsZeroInEveryKernel<fields> && ...)) << label_;
+  }
+  template <auto field>
+  void HasTheBits(uint64_t given, uint64_t dropped) const {
+    EXPECT_EQ(kBitsOfAnyKernel<field> & ~(given | dropped), 0u) << label_;
+    EXPECT_EQ(dropped & ~kBitsOfAnyKernel<field>, 0u) << label_;
   }
   template <typename Body>
   void ForEach(size_t count, Body body) const {
@@ -364,16 +370,6 @@ TEST(ExpectationsTest,
          FUSE_FALLOCATE, FUSE_LSEEK, FUSE_COPY_FILE_RANGE,
          FUSE_COPY_FILE_RANGE_64, FUSE_GETXATTR, FUSE_LISTXATTR, FUSE_SETXATTR,
          FUSE_BATCH_FORGET>{});
-}
-
-// A field no request holds (`dropped_` in NameEveryField, and the flag words'
-// other bits) is dropped for a reason, and one reason rests on an INIT flag
-// fusewire does not grant: OPEN's and OPENDIR's open_flags go with
-// FUSE_ATOMIC_O_TRUNC. Should it be granted, the field would matter.
-TEST(ExpectationsTest, TheReasonsOfTheFieldsLeftOutHold) {
-  uint64_t granted = GrantedFlags();
-  EXPECT_NE(granted, 0u);
-  EXPECT_EQ(granted & FUSE_ATOMIC_O_TRUNC, 0u);
 }
 
 // An opcode the decoder serves that the test above does not run is a gap.

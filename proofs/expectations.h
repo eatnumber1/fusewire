@@ -54,6 +54,86 @@ void Used(const T &...) {}
 template <auto... fields>
 struct LeftOutAsZero {};
 
+// The flag word of a struct whose bits the requests give one by one: `kField`,
+// the bits that they give (`kGiven`), and those that none gives, for the reason
+// beside it (`kDropped`). At() holds them to the bits that the kernels set
+// (flag_words.h): a flag that a kernel begins to set fails the proof of each
+// request with the struct, and so does a dropped one that no kernel sets any
+// more. A word that a request gives whole (`flags`) has no such list: its check
+// is of every bit.
+template <typename T>
+struct FlagWord {};
+template <>
+struct FlagWord<fuse_getattr_in> {
+  static constexpr auto kField = &fuse_getattr_in::getattr_flags;
+  static constexpr uint64_t kGiven = FUSE_GETATTR_FH;
+  static constexpr uint64_t kDropped = 0;
+};
+template <>
+struct FlagWord<fuse_statx_in> {
+  static constexpr auto kField = &fuse_statx_in::getattr_flags;
+  static constexpr uint64_t kGiven = FUSE_GETATTR_FH;
+  static constexpr uint64_t kDropped = 0;
+};
+template <>
+struct FlagWord<fuse_setattr_in> {
+  static constexpr auto kField = &fuse_setattr_in::valid;
+  static constexpr uint64_t kGiven =
+      FATTR_MODE | FATTR_UID | FATTR_GID | FATTR_SIZE | FATTR_ATIME |
+      FATTR_MTIME | FATTR_FH | FATTR_ATIME_NOW | FATTR_MTIME_NOW | FATTR_CTIME |
+      FATTR_KILL_SUIDGID;
+  // It says that lock_owner is set, which no request gives either.
+  static constexpr uint64_t kDropped = FATTR_LOCKOWNER;
+};
+// TMPFILE does not give it: it is of a file that O_TRUNC empties, and a file
+// without a name is always new.
+template <>
+struct FlagWord<fuse_create_in> {
+  static constexpr auto kField = &fuse_create_in::open_flags;
+  static constexpr uint64_t kGiven = FUSE_OPEN_KILL_SUIDGID;
+  static constexpr uint64_t kDropped = 0;
+};
+// None: FUSE_OPEN_KILL_SUIDGID comes only with O_TRUNC, which the kernel keeps
+// to itself unless FUSE_ATOMIC_O_TRUNC is granted.
+template <>
+struct FlagWord<fuse_open_in> {
+  static constexpr auto kField = &fuse_open_in::open_flags;
+  static constexpr uint64_t kGiven = 0;
+  static constexpr uint64_t kDropped = 0;
+};
+template <>
+struct FlagWord<fuse_read_in> {
+  static constexpr auto kField = &fuse_read_in::read_flags;
+  static constexpr uint64_t kGiven = 0;
+  static constexpr uint64_t kDropped = FUSE_READ_LOCKOWNER;  // as SETATTR's
+};
+// RELEASEDIR gives neither: see NameEveryField.
+template <>
+struct FlagWord<fuse_release_in> {
+  static constexpr auto kField = &fuse_release_in::release_flags;
+  static constexpr uint64_t kGiven =
+      FUSE_RELEASE_FLUSH | FUSE_RELEASE_FLOCK_UNLOCK;
+  static constexpr uint64_t kDropped = 0;
+};
+template <>
+struct FlagWord<fuse_fsync_in> {
+  static constexpr auto kField = &fuse_fsync_in::fsync_flags;
+  static constexpr uint64_t kGiven = FUSE_FSYNC_FDATASYNC;
+  static constexpr uint64_t kDropped = 0;
+};
+template <>
+struct FlagWord<fuse_lk_in> {
+  static constexpr auto kField = &fuse_lk_in::lk_flags;
+  static constexpr uint64_t kGiven = FUSE_LK_FLOCK;
+  static constexpr uint64_t kDropped = 0;
+};
+template <>
+struct FlagWord<fuse_write_in> {
+  static constexpr auto kField = &fuse_write_in::write_flags;
+  static constexpr uint64_t kGiven = FUSE_WRITE_CACHE | FUSE_WRITE_KILL_SUIDGID;
+  static constexpr uint64_t kDropped = FUSE_WRITE_LOCKOWNER;  // as SETATTR's
+};
+
 inline auto NameEveryField(const fuse_init_in &fields) {
   const auto &[major, minor, max_readahead, flags, flags2, dropped_unused] =
       fields;  // dropped_unused: reserved
@@ -129,23 +209,21 @@ inline void NameEveryField(const fuse_link_in &fields) {
   const auto &[oldnodeid] = fields;
   Used(oldnodeid);
 }
-// Of TMPFILE `open_flags` is dropped: its one flag, FUSE_OPEN_KILL_SUIDGID, is
-// of a file that O_TRUNC empties, and a file without a name is always new.
+// Of TMPFILE `open_flags` is dropped (FlagWord).
 inline void NameEveryField(const fuse_create_in &fields) {
   const auto &[flags, mode, umask, open_flags] = fields;
   Used(flags, mode, umask, open_flags);
 }
-// dropped_open_flags: FUSE_OPEN_KILL_SUIDGID, set only with O_TRUNC, which
-// FUSE_ATOMIC_O_TRUNC (not granted) lets through.
+// dropped_open_flags: no kernel sets a bit of it (FlagWord).
 inline void NameEveryField(const fuse_open_in &fields) {
   const auto &[flags, dropped_open_flags] = fields;
   Used(flags, dropped_open_flags);
   Used(fields.open_flags);
 }
-// dropped_read_flags: its one flag says lock_owner is set; dropped_lock_owner:
-// as SETATTR's. Of READDIR and
-// READDIRPLUS `flags` is dropped too: a directory's open flags change no
-// reading of it, fusewire has them from OPENDIR (READ reads it).
+// dropped_read_flags: its one flag says that lock_owner is set (FlagWord);
+// dropped_lock_owner: as SETATTR's. Of READDIR and READDIRPLUS `flags` is
+// dropped too: a directory's open flags change no reading of it, fusewire has
+// them from OPENDIR (READ reads it).
 inline auto NameEveryField(const fuse_read_in &fields) {
   const auto &[fh, offset, size, dropped_read_flags, dropped_lock_owner, flags,
                dropped_padding] = fields;
@@ -230,6 +308,10 @@ T At(Checker check, std::span<const char> bytes, size_t offset) {
     } else {
       check.EachIsZero(NameEveryField(value));
     }
+  }
+  if constexpr (requires { FlagWord<T>::kField; }) {
+    check.template HasTheBits<FlagWord<T>::kField>(FlagWord<T>::kGiven,
+                                                   FlagWord<T>::kDropped);
   }
   return value;
 }
