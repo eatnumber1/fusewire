@@ -25,6 +25,7 @@
 #include "clang/Basic/SourceLocation.h"
 #include "clang/Basic/SourceManager.h"
 #include "kernel/extract/kernel_functions.h"
+#include "kernel/extract/read_bodies.h"
 #include "llvm/Support/Casting.h"
 
 namespace dcfs {
@@ -101,8 +102,13 @@ absl::btree_map<std::string, const clang::Expr *> FieldsOf(
 FuseProgram::FuseProgram(std::span<clang::ASTContext *const> units,
                          std::string_view root,
                          std::span<const std::string_view> within,
-                         std::optional<std::span<const KernelFunction>> known)
-    : root_(absl::StrCat(root, "/")), known_(known) {
+                         std::optional<std::span<const KernelFunction>> known,
+                         std::span<clang::ASTContext *const> bodies)
+    : root_(absl::StrCat(root, "/")),
+      known_(known),
+      bodies_([this](const clang::FunctionDecl &f) {
+        return WrittenRowOf(f);
+      }, bodies) {
   for (const clang::ASTContext *unit : units) {
     for (const clang::Decl *decl : unit->getTranslationUnitDecl()->decls()) {
       if (const auto *var = llvm::dyn_cast<clang::VarDecl>(decl)) {
@@ -154,24 +160,103 @@ const FuseFunction *absl_nullable FuseProgram::Ours(
 
 const KernelFunction *absl_nullable FuseProgram::RowOf(
     const clang::FunctionDecl &f) const {
+  if (const KernelFunction *row = WrittenRowOf(f)) {
+    return row;
+  }
+  if (!IsToRead(f)) {
+    return nullptr;
+  }
+  if (auto it = read_.find(&f); it != read_.end()) {
+    return it->second.get();
+  }
+  BodyUse use = bodies_.Of(f);
+  if (MadeIn(f) != nullptr) {
+    use = {.is_known = true, .does = Handling::kMakes};
+  }
+  if (!use.is_known || use.returns) {
+    return nullptr;
+  }
+  std::unique_ptr<KernelFunction> &row = read_[&f];
+  row = std::make_unique<KernelFunction>(
+      KernelFunction{.name = NameOf(&f),
+                     .header = "",
+                     .type = "",
+                     .does = use.does,
+                     .clause = "its body says so"});
+  return row.get();
+}
+
+// One that somebody wrote of another function of that name is no body to read,
+// nor is one of fs/fuse.
+bool FuseProgram::IsToRead(const clang::FunctionDecl &f) const {
+  return known_.has_value() && Ours(&f) == nullptr &&
+         absl::c_none_of(*known_, [&](const KernelFunction &row) {
+           return row.name == NameOf(&f);
+         });
+}
+
+const clang::CallExpr *absl_nullable FuseProgram::MadeIn(
+    const clang::FunctionDecl &f) const {
+  const clang::FunctionDecl *body = nullptr;
+  if (!IsToRead(f) || !f.hasBody(body)) {
+    return nullptr;
+  }
+  const auto *all = llvm::cast<clang::CompoundStmt>(body->getBody());
+  const auto *returned =
+      all->size() == 1 ? llvm::dyn_cast<clang::ReturnStmt>(all->body_front())
+                       : nullptr;
+  const clang::FunctionDecl *callee =
+      returned == nullptr ? nullptr : CalleeOf(returned->getRetValue());
+  const KernelFunction *row =
+      callee == nullptr ? nullptr : WrittenRowOf(*callee);
+  return row != nullptr && row->does == Handling::kMakes
+             ? llvm::cast<clang::CallExpr>(returned->getRetValue())
+             : nullptr;
+}
+
+bool FuseProgram::OnlyReads(const clang::FunctionDecl &f) const {
+  if (!IsToRead(f)) {
+    return false;
+  }
+  BodyUse use = bodies_.Of(f);
+  return use.is_known && use.does == Handling::kReads;
+}
+
+std::optional<CallsBack> FuseProgram::CallsBackOf(
+    const clang::FunctionDecl &f) const {
+  return bodies_.Of(f).calls_back;
+}
+
+std::string FuseProgram::WhyNoRow(const clang::FunctionDecl &f) const {
+  BodyUse use = bodies_.Of(f);
+  return use.is_known ? "it returns an address" : use.why_not;
+}
+
+const KernelFunction *absl_nullable FuseProgram::WrittenRowOf(
+    const clang::FunctionDecl &f) const {
   if (!known_.has_value()) {
     return nullptr;
   }
   for (const KernelFunction &row : *known_) {
-    if (row.name == NameOf(&f) &&
-        absl::c_all_of(f.redecls(),
-                       [&](const clang::FunctionDecl *absl_nonnull d) {
-                         return FileOf(d) == row.header &&
-                                d->getType().getAsString() == row.type;
-                       })) {
+    if (IsDeclaredAs(f, row)) {
       return &row;
     }
   }
   return nullptr;
 }
 
+bool FuseProgram::IsDeclaredAs(const clang::FunctionDecl &f,
+                               const KernelFunction &row) const {
+  return row.name == NameOf(&f) &&
+         absl::c_all_of(f.redecls(),
+                        [&](const clang::FunctionDecl *absl_nonnull d) {
+                          return FileOf(d) == row.header &&
+                                 d->getType().getAsString() == row.type;
+                        });
+}
+
 bool FuseProgram::IsImpostor(const clang::FunctionDecl &f) const {
-  return known_.has_value() && RowOf(f) == nullptr &&
+  return known_.has_value() && WrittenRowOf(f) == nullptr &&
          absl::c_any_of(*known_, [&](const KernelFunction &row) {
            return row.name == NameOf(&f) &&
                   !row.header.starts_with("fs/fuse/");
