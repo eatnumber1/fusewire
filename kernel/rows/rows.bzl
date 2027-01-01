@@ -74,6 +74,14 @@ _BODIES = [
     "lib/refcount.c",
 ]
 
+# What else is read of what fs/fuse waits for outside
+# (//kernel/extract:outside_waits.h).
+_OUTSIDE = [
+    "fs/backing-file.c",
+    "fs/dcache.c",
+    "mm/folio-compat.c",
+]
+
 def _callers(release):
     """_CALLERS, and what `release`, as 7.4.1, has of fs/iomap beside them."""
     since = [int(part) for part in release.split(".")[:2]]
@@ -99,8 +107,10 @@ def kernel_bundle(name, release, arch = "x86_64"):
             "{work}/build",
             "{work}/compile.log",
         ] + WANTED,
-        compile_files = ["fs/fuse/"] +
-                        [c.removesuffix(".c") + ".o" for c in _callers(release) + _BODIES],
+        compile_files = ["fs/fuse/"] + [
+            c.removesuffix(".c") + ".o"
+            for c in _callers(release) + _BODIES + _OUTSIDE
+        ],
         config = source.config,
         release_patch = source.patch,
         tarball = source.tarball,
@@ -119,6 +129,7 @@ def _kernel_rows_impl(ctx):
         format_joined = "--callers=%s",
     )
     args.add_joined(_BODIES, join_with = ",", format_joined = "--bodies=%s")
+    args.add_joined(_OUTSIDE, join_with = ",", format_joined = "--outside=%s")
     inputs = {
         "bundle": ctx.file.bundle,
         "excluded": ctx.file.excluded,

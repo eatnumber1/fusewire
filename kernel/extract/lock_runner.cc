@@ -907,10 +907,14 @@ bool LeadsTo(const FuseProgram &program, const Askers &askers,
       return true;
     }
     for (const Stmt *absl_nonnull s : one.stmts) {
-      const FuseFunction *to = program.Ours(CalleeOf(s));
-      if (to != nullptr && NotificationsOf(askers, to->where).empty() &&
-          seen.insert(to).second) {
-        work.push_back(to);
+      std::vector<const clang::FunctionDecl *> runs = CleanupsOf(*s);
+      runs.push_back(CalleeOf(s));
+      for (const clang::FunctionDecl *absl_nullable run : runs) {
+        const FuseFunction *to = program.Ours(run);
+        if (to != nullptr && NotificationsOf(askers, to->where).empty() &&
+            seen.insert(to).second) {
+          work.push_back(to);
+        }
       }
     }
   }
