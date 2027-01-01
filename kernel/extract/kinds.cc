@@ -703,12 +703,17 @@ std::string SourceText(const Stmt &s, const clang::ASTContext &context) {
 }
 
 std::string MacroAround(const Stmt &s, const clang::ASTContext &context) {
-  if (!s.getBeginLoc().isMacroID()) {
+  return MacroAround(s.getBeginLoc(), context);
+}
+
+std::string MacroAround(clang::SourceLocation at,
+                        const clang::ASTContext &context) {
+  if (!at.isMacroID()) {
     return "";
   }
   const clang::SourceManager &sm = context.getSourceManager();
   return clang::Lexer::getSourceText(clang::CharSourceRange::getTokenRange(
-                                         sm.getExpansionLoc(s.getBeginLoc())),
+                                         sm.getExpansionLoc(at)),
                                      sm, context.getLangOpts())
       .str();
 }

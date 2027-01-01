@@ -1295,6 +1295,42 @@ cc_test(
     ],
 )
 
+# The sources of all that is built of fusewire, its examples included.
+_SOURCES = [
+    "//bench:all_cxx_sources",
+    "//bench/guest:all_cxx_sources",
+    "//examples:all_cxx_sources",
+    "//examples/hello:all_cxx_sources",
+    "//examples/hello/guest:all_cxx_sources",
+    "//examples/loopback:all_cxx_sources",
+    "//examples/loopback/by_server:all_cxx_sources",
+    "//examples/loopback/guest:all_cxx_sources",
+    "//fusewire:all_cxx_sources",
+    "//fusewire/guest:all_cxx_sources",
+    "//fusewire/proof:all_cxx_sources",
+    "//fusewire/testonly:all_cxx_sources",
+]
+
+cc_test(
+    name = "no_resend_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["no_resend_test.cc"],
+    args = ["$(rootpaths %s)" % sources for sources in _SOURCES],
+    data = _SOURCES,
+    deps = [
+        "@absl//absl/base:no_destructor",
+        "@absl//absl/base:nullability",
+        "@absl//absl/container:btree",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest",
+    ],
+)
+
 # Every C++ source of this package, for the checks of dircachefs that read them.
 filegroup(
     name = "all_cxx_sources",

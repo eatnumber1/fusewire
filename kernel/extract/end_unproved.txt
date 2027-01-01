@@ -1,0 +1,19 @@
+# What end_once.md rests on and the code that is read does not show:
+#   NAME | DOES | HEADER | TYPE | what it says
+# (end_unproved.h). Those outside fs/fuse are taken for granted, by their
+# interface. Two are owed to the prover of bedrock, and go once it shows them:
+# that of fs/fuse/fuse_dev_i.h, which is fs/fuse's own, and that of kfree, which
+# is about who calls it. Increments of the extractor land while what they lack is
+# owed (russ, 2027-01-01).
+# shrink-only: bars:1
+
+_raw_spin_lock_irqsave | reads | include/linux/spinlock_api_smp.h | unsigned long (raw_spinlock_t *) | takes the lock that it is given, writes nothing but it, and keeps no address of it
+_raw_spin_unlock_irqrestore | reads | include/linux/spinlock_api_smp.h | void (raw_spinlock_t *, unsigned long) | gives up the lock that it is given, writes nothing but it, and keeps no address of it
+atomic_fetch_sub_release | reads | include/linux/atomic/atomic-instrumented.h | int (int, atomic_t *) | the assembly of each architecture takes a number off the counter, and writes nothing but it
+list_empty_careful | reads | include/linux/list.h | int (const struct list_head *) | the assembly of its smp_load_acquire on each architecture loads from the entry, and writes nothing
+kfree | frees | include/linux/slab.h | void (const void *) | what fs/fuse gives it, kvfree, kvfree_call_rcu or kmem_cache_free, where the path does not know what that is, is no address in arguments that a request may have; 52 frees rest on it in 6.18 to 7.4. One way that no check sees is kfree(*(char **)((char *)h + 8)) of a struct that has a fuse_in_arg in it. A right to free that exists once, which who sends the arguments gives away, shows it
+kmem_cache_alloc_noprof | makes | include/linux/slab.h | void *(struct kmem_cache *, gfp_t) | returns null or memory of the size of the cache's objects that nobody else has, zeroed where it is asked to
+kmem_cache_free | frees | include/linux/slab.h | void (struct kmem_cache *, void *) | frees the object, and uses it no more
+spin_lock | reads | include/linux/spinlock.h | void (spinlock_t *) | takes the lock that it is given, writes nothing but it, and keeps no address of it
+spin_unlock | reads | include/linux/spinlock.h | void (spinlock_t *) | gives up the lock that it is given, writes nothing but it, and keeps no address of it
+fuse_remove_pending_req | takes-alone | fs/fuse/fuse_dev_i.h | bool (struct fuse_req *, spinlock_t *) | FR_PENDING, seen under the lock of the list that the request is on, means that only that list and the waiter have it; so each store of FR_PENDING and each change of such a list must be under its lock. In 6.18 to 6.18.50, 6.19, 7.0, 7.1 and 7.2 to 7.2.2 fuse_resend sets FR_PENDING without it (mended by ed9c881f3b49), and that proof has to leave them out: only FUSE_NOTIFY_RESEND leads there, which fusewire never sends (//fusewire:no_resend_test)
