@@ -19,6 +19,8 @@ HELD_UP = "Invariant NothingHeldUp is violated"
 
 UNSEEN = "Invariant GivenIsSeen is violated"
 
+MOVED = "Action property PagesStay is violated."
+
 STALE = "Invariant NoStaleInterrupt is violated"
 
 # Rows of the table.
@@ -350,7 +352,14 @@ ONE = DEVICE | {
     "Waiters = {}": "Waiters = {p1}",
 }
 
-# The same with messages of /dev/fuse, with interrupts, and with an end.
+# The requests of the program that makes no calls have their data in pages, and
+# those of both.
+PAGES = {"Zero = {}": "Zero = {p2}"}
+
+ALL_PAGES = {"Zero = {}": "Zero = {p1, p2}"}
+
+# The same with messages of /dev/fuse, with interrupts, with an end, and with
+# zero copy.
 [
     changed_model(
         name = "cpu_ring_%s_test" % case,
@@ -364,6 +373,11 @@ ONE = DEVICE | {
     for case, change in {
         "device": DEVICE,
         "end": END,
+        "pages": PAGES,
+        "pages_and_device": DEVICE | PAGES,
+        "pages_and_end": END | PAGES,
+        "pages_of_all": ALL_PAGES,
+        "pages_of_programs": MORE_PROGRAMS | PAGES,
         "signals": SIGNALS,
         "signals_and_end": SIGNALS | END,
         "signals_of_one": ONE,
@@ -386,6 +400,14 @@ ONE = DEVICE | {
     for mistake, change, violation in [
         ("answer no no-op", {}, TEMPORAL),
         (
+            "call with a request in pages",
+            PAGES | {
+                "FirstSlots = {s1, s2}": "FirstSlots = {s1, s2, s3}",
+                "Threads = {t1, t2, t3}": "Threads = {t1, t2}",
+            },
+            HELD_UP,
+        ),
+        (
             "do not fill",
             {
                 "FirstSlots = {s1, s2}": "FirstSlots = {s1, s2, s3}",
@@ -403,6 +425,7 @@ ONE = DEVICE | {
             },
             UNSEEN,
         ),
+        ("give pages away", PAGES, MOVED),
         ("interrupt only what has started", SIGNALS, TEMPORAL),
         ("keep a message to itself", DEVICE, TEMPORAL),
         ("keep the interrupt of an answered request", ONE, STALE),

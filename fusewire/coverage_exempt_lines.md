@@ -13,4 +13,5 @@ for a whole file that no measured program links. Write a `|` in a cell as `\|`.
 | fusewire/ring_server.cc | TakeWaitingRequest(device_, OwnFile::kNode, NextNoOp()).ok()) ++asked | as the row above |
 | fusewire/ring_server.cc | held != most && slot->AnswerNoOp() | a no-op more than the thread asked for comes only if the kernel gives it that of another thread, which asks at the same moment: nothing outside the kernel can order the two |
 | fusewire/ring_server.cc | while (noops != 0 && MayGetMore(mine)) | as the row above: the thread runs out of no-ops only if other threads get all of them |
+| fusewire/ring_server.cc | place >= co::Ring::kMostBuffers)) { | a ring has 16384 places, so the kernel would have to have that many requests at once at the queues of one thread; the other limit, that of a pool, is tested |
 | fusewire/ring_threads.cc | ASSIGN_OR_RETURN(int count, PossibleCpus()); | it fails only if /sys/devices/system/cpu/possible cannot be read, which each Linux with a sysfs has for every user |

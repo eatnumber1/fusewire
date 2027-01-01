@@ -26,6 +26,7 @@
 
 #include "absl/base/nullability.h"
 #include "absl/base/thread_annotations.h"
+#include "absl/cleanup/cleanup.h"
 #include "absl/container/btree_set.h"
 #include "absl/status/status.h"
 #include "absl/status/status_macros.h"
@@ -59,10 +60,13 @@ namespace {
 
 using ::absl_testing::IsOk;
 using ::absl_testing::IsOkAndHolds;
+using ::absl_testing::StatusIs;
+using ::testing::_;
 using ::testing::AnyOf;
 using ::testing::Contains;
 using ::testing::Each;
 using ::testing::Ge;
+using ::testing::HasSubstr;
 using ::testing::Le;
 using ::testing::SizeIs;
 
@@ -111,6 +115,9 @@ class CpuRecorder final : public RequestServer {
   CpuSet served_;
 };
 
+// For a test whose failures another one checks.
+void IgnoreFailure(const absl::Status & /*failure*/) {}
+
 class RingServerTest : public ::testing::Test {
  protected:
   void SetUp() override {
@@ -118,10 +125,18 @@ class RingServerTest : public ::testing::Test {
     ASSERT_OK_AND_ASSIGN(plan_, RingThreadsHere());
     // A test that needs more says so. All of them, on a machine with many CPUs,
     // are more than the limits of a run let it have: RLIMIT_DATA counts their
-    // stacks, and RLIMIT_MEMLOCK the rings of all runs at once.
+    // stacks, and some kernels count the rings of all runs at once against
+    // RLIMIT_MEMLOCK.
     for (RingThread &thread : plan_) thread.threads = 1;
     std::string path = ::testing::TempDir() + "/file.XXXXXX";
     ASSERT_OK_AND_ASSIGN(file_, bedrock::syscalls::mkstemp(path));
+  }
+
+  // Has every command on `device`, which was /dev/null, fail from here on, and
+  // so the threads end, which a RingServer waits for. That is not how the end
+  // of a connection fails them. Each test does it however it ends.
+  void End(const bedrock::FileDescriptor &device) const {
+    EXPECT_THAT(bedrock::syscalls::dup2(file_, device), IsOk());
   }
 
   absl_nullable std::unique_ptr<bedrock::BlockingPool> pool_;
@@ -148,11 +163,11 @@ TEST_F(RingServerTest, EachThreadServesOnItsCpuAndReportsItsFailure) {
   };
   std::optional<RingServer> threads(std::in_place, device, kNoMount,
                                     kPayloadSize, server_, *pool_, on_failure);
+  absl::Cleanup end = [&] { End(device); };
   // A slot never waits here, so a thread may serve before it says it started.
   ASSERT_THAT(threads->Start(plan_), IsOk());
   EXPECT_EQ(server_.WaitFor(cpus.size()), cpus);
-  // From here on every command fails, and not as when a connection ends.
-  ASSERT_THAT(bedrock::syscalls::dup2(file_, device), IsOk());
+  std::move(end).Invoke();
   threads.reset();
   // Each thread also reads the messages, of which /dev/null has none, and that
   // has failed before.
@@ -196,16 +211,16 @@ TEST_F(RingServerTest, AnInterruptReachesEachThread) {
   absl::btree_set<int> cpus;
   for (const RingThread &thread : plan_) cpus.insert(thread.cpu);
   InterruptRecorder server;
-  std::optional<RingServer> threads(std::in_place, device, kNoMount,
-                                    kPayloadSize, server, *pool_,
-                                    [](const absl::Status &) {});
-  ASSERT_THAT(threads->Start(plan_), IsOk());
+  RingServer threads(device, kNoMount, kPayloadSize, server, *pool_,
+                     IgnoreFailure);
+  absl::Cleanup end = [&] {
+    End(device);
+    server.GoOn();
+  };
+  ASSERT_THAT(threads.Start(plan_), IsOk());
   // The number that every request of /dev/null has.
-  threads->Interrupt(0);
+  threads.Interrupt(0);
   EXPECT_EQ(server.WaitForCancelled(cpus.size()), cpus);
-  ASSERT_THAT(bedrock::syscalls::dup2(file_, device), IsOk());
-  server.GoOn();
-  threads.reset();
 }
 
 // Blocks each thread at the first request that it starts. Has every other wait,
@@ -309,20 +324,20 @@ TEST_F(RingServerTest, AnInterruptGoesWithTheRequestToAnotherThread) {
                    .queues = {static_cast<uint16_t>(plan_.front().cpu)},
                    .threads = kThreads};
   LastRuns server;
-  std::optional<RingServer> threads(std::in_place, device, kNoMount,
-                                    kPayloadSize, server, *pool_,
-                                    [](const absl::Status &) {});
-  ASSERT_THAT(threads->Start(plan_), IsOk());
+  RingServer threads(device, kNoMount, kPayloadSize, server, *pool_,
+                     IgnoreFailure);
+  absl::Cleanup end = [&] {
+    End(device);
+    server.GoOn();
+  };
+  ASSERT_THAT(threads.Start(plan_), IsOk());
   server.WaitForThreads(kThreads);
   // The number that every request of /dev/null has. The first thread can't look
   // for it now.
-  threads->Interrupt(0);
+  threads.Interrupt(0);
   constexpr size_t kListed = kSlotsOfQueue - kThreads;
   // One more has begun, so that the last of those has ended or waits.
   EXPECT_THAT(server.RunLast(kListed + 1), Ge(kListed));
-  ASSERT_THAT(bedrock::syscalls::dup2(file_, device), IsOk());
-  server.GoOn();
-  threads.reset();
 }
 
 // Has each request wait, and counts them.
@@ -365,16 +380,16 @@ TEST_F(RingServerTest, AQueueGetsASlotWhenAllOfItsOwnServe) {
   size_t queues = 0;
   for (const RingThread &thread : plan_) queues += thread.queues.size();
   Holder server;
-  std::optional<RingServer> threads(std::in_place, device, kNoMount,
-                                    kPayloadSize, server, *pool_,
-                                    [](const absl::Status &) {});
-  ASSERT_THAT(threads->Start(plan_), IsOk());
+  RingServer threads(device, kNoMount, kPayloadSize, server, *pool_,
+                     IgnoreFailure);
+  absl::Cleanup end = [&] {
+    End(device);
+    server.GoOn();
+  };
+  ASSERT_THAT(threads.Start(plan_), IsOk());
   // chosen: a few more than it starts with.
   constexpr size_t kAdded = 8;
   server.WaitFor(queues * (kSlotsOfQueue + kAdded));
-  ASSERT_THAT(bedrock::syscalls::dup2(file_, device), IsOk());
-  server.GoOn();
-  threads.reset();
 }
 
 // Answers each request at once, and records the slot that got it.
@@ -418,16 +433,14 @@ TEST_F(RingServerTest, AQueueWithAFreeSlotGetsNoOther) {
   size_t queues = 0;
   for (const RingThread &thread : plan_) queues += thread.queues.size();
   SlotRecorder server;
-  std::optional<RingServer> threads(std::in_place, device, kNoMount,
-                                    kPayloadSize, server, *pool_,
-                                    [](const absl::Status &) {});
-  ASSERT_THAT(threads->Start(plan_), IsOk());
+  RingServer threads(device, kNoMount, kPayloadSize, server, *pool_,
+                     IgnoreFailure);
+  absl::Cleanup end = [&] { End(device); };
+  ASSERT_THAT(threads.Start(plan_), IsOk());
   // chosen: each slot gets a few requests, one after the other.
   constexpr size_t kRequestsOfSlot = 10;
   EXPECT_THAT(server.WaitFor(queues * kSlotsOfQueue * kRequestsOfSlot),
               Le(queues * kSlotsOfQueue));
-  ASSERT_THAT(bedrock::syscalls::dup2(file_, device), IsOk());
-  threads.reset();
 }
 
 // Has its thread, at the first request, run on another CPU, as the kernel does
@@ -480,14 +493,12 @@ TEST_F(RingServerTest, AThreadThatWasMovedGoesBackToItsCpu) {
   ASSERT_OK_AND_ASSIGN(bedrock::FileDescriptor device,
                        bedrock::syscalls::open("/dev/null", O_RDWR));
   MovingServer server(plan_.back().cpu);
-  std::optional<RingServer> threads(std::in_place, device, kNoMount,
-                                    kPayloadSize, server, *pool_,
-                                    [](const absl::Status &) {});
+  RingServer threads(device, kNoMount, kPayloadSize, server, *pool_,
+                     IgnoreFailure);
+  absl::Cleanup end = [&] { End(device); };
   std::vector<RingThread> plan = {{.cpu = plan_.front().cpu, .queues = {0}}};
-  ASSERT_THAT(threads->Start(plan), IsOk());
+  ASSERT_THAT(threads.Start(plan), IsOk());
   EXPECT_THAT(server.Wait(), IsOkAndHolds(plan_.front().cpu));
-  ASSERT_THAT(bedrock::syscalls::dup2(file_, device), IsOk());
-  threads.reset();
 }
 
 // Has the next look of each ring at what wakes it fail.
@@ -525,8 +536,10 @@ TEST_F(RingServerTest, AThreadWhoseRingFailsReportsItAndEnds) {
   };
   std::optional<RingServer> threads(std::in_place, device, kNoMount,
                                     kPayloadSize, server_, *pool_, on_failure);
+  absl::Cleanup end = [&] { End(device); };
   ASSERT_THAT(threads->Start(plan_), IsOk());
   ASSERT_THAT(BreakRings(), IsOk());
+  std::move(end).Cancel();
   threads.reset();
   EXPECT_THAT(failures, Contains(EBADF).Times(plan_.size()));
 }
@@ -634,6 +647,26 @@ TEST_F(RingServerTest, AThreadThatCannotOpenItsRingFailsTheStart) {
   absl::Status started = threads.Start(plan_);
   ASSERT_THAT(bedrock::syscalls::setrlimit(RLIMIT_NOFILE, files), IsOk());
   EXPECT_THAT(bedrock::GetErrnoFromStatus(started), IsOkAndHolds(EMFILE));
+}
+
+// The kernel says only that it has no memory. Which kernels say so for the
+// limit is in DESIGN.md, so a filter says it here. No proof tried: crux-llvm
+// runs no kernel.
+TEST_F(RingServerTest, AStartWithoutMemoryForARingNamesTheLimit) {
+  // The filter stays on the thread, and on those that the server starts.
+  ASSERT_THAT(bedrock::Thread::Start(
+                  {.name = "start"},
+                  [this] {
+                    ASSERT_THAT(RefuseRings(ENOMEM), IsOk());
+                    RingServer threads(file_, kNoMount, kPayloadSize, server_,
+                                       *pool_, IgnoreFailure);
+                    absl::Status started = threads.Start(plan_);
+                    EXPECT_THAT(bedrock::GetErrnoFromStatus(started),
+                                IsOkAndHolds(ENOMEM));
+                    EXPECT_THAT(started,
+                                StatusIs(_, HasSubstr("RLIMIT_MEMLOCK")));
+                  }),
+              IsOk());
 }
 
 TEST_F(RingServerTest, AThreadThatCannotStartFailsTheStart) {
