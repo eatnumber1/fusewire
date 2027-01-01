@@ -115,6 +115,23 @@
 # number of arguments that a request can have: N is the size of the header, and
 # the arguments are those of the same request (header_fields.h). A header that
 # is used in another way, so that a store may be missed, is an error.
+#   RELEASES field STRUCT.FIELD is 0
+#   RELEASES field STRUCT.FIELD is 0 or stored | by=FILE:FUNC, FILE:FUNC |
+#       as=STRUCT.FIELD, STRUCT.FIELD
+#   RELEASES field STRUCT is sent and has no rows | by=FILE:FUNC, FILE:FUNC
+#   RELEASES FILE:FUNC stores STRUCT.FIELD as `EXPR` when `COND` and not `COND`;
+#       or |= `EXPR`
+# each field of each `struct fuse_*_in` that fs/fuse makes for a request, and all
+# that it may hold: every such struct is all 0 before anything is stored in it,
+# and is used by its type and the names of its fields alone, so a field that
+# nobody stores in is 0 in every request (argument_fields.h). `as` is there where
+# two structs have one place in a union, as those of READ and WRITE: memory that
+# was the other's would hold what is stored in that field. `when` are the
+# conditions of each `if` that the store is in, as it is written; not each
+# condition of the path to it. A struct with no row is made by nobody: RENAME
+# sends the first bytes of a fuse_rename2_in. A struct that is used in another
+# way, so that a store may be missed, is an error. `has no rows` is of a struct
+# that is sent and is no such one: nothing is said of what its fields hold.
 #   RELEASES FILE:FUNC compat minor < 4;9;12
 # the protocol minors below which fuse_adjust_compat rewrites a request (each
 # of its stores is inside the then-branch of a `minor < N` test), or
@@ -477,6 +494,142 @@ releases 7.4
 6.18- enosys fs/fuse/xattr.c:fuse_listxattr | FUSE_LISTXATTR | sent no more, by fuse_conn.no_listxattr=1 | then returns -EOPNOTSUPP | later returns -EOPNOTSUPP
 6.18- enosys fs/fuse/xattr.c:fuse_removexattr | FUSE_REMOVEXATTR | sent no more, by fuse_conn.no_removexattr=1 | then returns -EOPNOTSUPP | later returns -EOPNOTSUPP
 6.18- enosys fs/fuse/xattr.c:fuse_setxattr | FUSE_SETXATTR | sent no more, by fuse_conn.no_setxattr=1 | then returns -EOPNOTSUPP | later returns -EOPNOTSUPP
+6.18- field fuse_access_in.mask is 0 or stored | by=fs/fuse/dir.c:fuse_access
+6.18- field fuse_access_in.padding is 0
+6.18- field fuse_batch_forget_in.count is 0 or stored | by=fs/fuse/dev.c:fuse_read_batch_forget
+6.18- field fuse_batch_forget_in.dummy is 0
+6.18- field fuse_bmap_in.block is 0 or stored | by=fs/fuse/file.c:fuse_bmap
+6.18- field fuse_bmap_in.blocksize is 0 or stored | by=fs/fuse/file.c:fuse_bmap
+6.18- field fuse_bmap_in.padding is 0
+6.18- field fuse_copy_file_range_in.fh_in is 0 or stored | by=fs/fuse/file.c:__fuse_copy_file_range
+6.18- field fuse_copy_file_range_in.fh_out is 0 or stored | by=fs/fuse/file.c:__fuse_copy_file_range
+6.18- field fuse_copy_file_range_in.flags is 0 or stored | by=fs/fuse/file.c:__fuse_copy_file_range
+6.18- field fuse_copy_file_range_in.len is 0 or stored | by=fs/fuse/file.c:__fuse_copy_file_range
+6.18- field fuse_copy_file_range_in.nodeid_out is 0 or stored | by=fs/fuse/file.c:__fuse_copy_file_range
+6.18- field fuse_copy_file_range_in.off_in is 0 or stored | by=fs/fuse/file.c:__fuse_copy_file_range
+6.18- field fuse_copy_file_range_in.off_out is 0 or stored | by=fs/fuse/file.c:__fuse_copy_file_range
+6.18- field fuse_create_in.flags is 0 or stored | by=fs/fuse/dir.c:fuse_create_open
+6.18- field fuse_create_in.mode is 0 or stored | by=fs/fuse/dir.c:fuse_create_open
+6.18- field fuse_create_in.open_flags is 0 or stored | by=fs/fuse/dir.c:fuse_create_open
+6.18- field fuse_create_in.umask is 0 or stored | by=fs/fuse/dir.c:fuse_create_open
+6.18- field fuse_fallocate_in.fh is 0 or stored | by=fs/fuse/file.c:fuse_file_fallocate
+6.18- field fuse_fallocate_in.length is 0 or stored | by=fs/fuse/file.c:fuse_file_fallocate
+6.18- field fuse_fallocate_in.mode is 0 or stored | by=fs/fuse/file.c:fuse_file_fallocate
+6.18- field fuse_fallocate_in.offset is 0 or stored | by=fs/fuse/file.c:fuse_file_fallocate
+6.18- field fuse_fallocate_in.padding is 0
+6.18- field fuse_flush_in.fh is 0 or stored | by=fs/fuse/file.c:fuse_flush
+6.18- field fuse_flush_in.lock_owner is 0 or stored | by=fs/fuse/file.c:fuse_flush
+6.18- field fuse_flush_in.padding is 0
+6.18- field fuse_flush_in.unused is 0
+6.18- field fuse_forget_in.nlookup is 0 or stored | by=fs/fuse/dev.c:fuse_read_single_forget, fs/fuse/readdir.c:fuse_force_forget
+6.18- field fuse_forget_one is sent and has no rows | by=fs/fuse/dev.c:fuse_read_batch_forget
+6.18- field fuse_fsync_in.fh is 0 or stored | by=fs/fuse/file.c:fuse_fsync_common
+6.18- field fuse_fsync_in.fsync_flags is 0 or stored | by=fs/fuse/file.c:fuse_fsync_common
+6.18- field fuse_fsync_in.padding is 0
+6.18- field fuse_getattr_in.dummy is 0
+6.18- field fuse_getattr_in.fh is 0 or stored | by=fs/fuse/dir.c:fuse_do_getattr
+6.18- field fuse_getattr_in.getattr_flags is 0 or stored | by=fs/fuse/dir.c:fuse_do_getattr
+6.18- field fuse_getxattr_in.padding is 0
+6.18- field fuse_getxattr_in.size is 0 or stored | by=fs/fuse/xattr.c:fuse_getxattr, fs/fuse/xattr.c:fuse_listxattr
+6.18- field fuse_init_in.flags is 0 or stored | by=fs/fuse/inode.c:fuse_new_init
+6.18- field fuse_init_in.flags2 is 0 or stored | by=fs/fuse/inode.c:fuse_new_init
+6.18- field fuse_init_in.major is 0 or stored | by=fs/fuse/inode.c:fuse_new_init
+6.18- field fuse_init_in.max_readahead is 0 or stored | by=fs/fuse/inode.c:fuse_new_init
+6.18- field fuse_init_in.minor is 0 or stored | by=fs/fuse/inode.c:fuse_new_init
+6.18- field fuse_init_in.unused is 0
+6.18- field fuse_interrupt_in.unique is 0 or stored | by=fs/fuse/dev.c:fuse_read_interrupt
+6.18- field fuse_ioctl_in.arg is 0 or stored | by=fs/fuse/ioctl.c:fuse_do_ioctl
+6.18- field fuse_ioctl_in.cmd is 0 or stored | by=fs/fuse/ioctl.c:fuse_do_ioctl, fs/fuse/ioctl.c:fuse_priv_ioctl
+6.18- field fuse_ioctl_in.fh is 0 or stored | by=fs/fuse/ioctl.c:fuse_do_ioctl, fs/fuse/ioctl.c:fuse_priv_ioctl
+6.18- field fuse_ioctl_in.flags is 0 or stored | by=fs/fuse/ioctl.c:fuse_do_ioctl, fs/fuse/ioctl.c:fuse_priv_ioctl
+6.18- field fuse_ioctl_in.in_size is 0 or stored | by=fs/fuse/ioctl.c:fuse_do_ioctl, fs/fuse/ioctl.c:fuse_priv_ioctl
+6.18- field fuse_ioctl_in.out_size is 0 or stored | by=fs/fuse/ioctl.c:fuse_do_ioctl, fs/fuse/ioctl.c:fuse_priv_ioctl
+6.18- field fuse_link_in.oldnodeid is 0 or stored | by=fs/fuse/dir.c:fuse_link
+6.18- field fuse_lk_in.fh is 0 or stored | by=fs/fuse/file.c:fuse_lk_fill
+6.18- field fuse_lk_in.lk.end is 0 or stored | by=fs/fuse/file.c:fuse_lk_fill
+6.18- field fuse_lk_in.lk.pid is 0 or stored | by=fs/fuse/file.c:fuse_lk_fill
+6.18- field fuse_lk_in.lk.start is 0 or stored | by=fs/fuse/file.c:fuse_lk_fill
+6.18- field fuse_lk_in.lk.type is 0 or stored | by=fs/fuse/file.c:fuse_lk_fill
+6.18- field fuse_lk_in.lk_flags is 0 or stored | by=fs/fuse/file.c:fuse_lk_fill
+6.18- field fuse_lk_in.owner is 0 or stored | by=fs/fuse/file.c:fuse_lk_fill
+6.18- field fuse_lk_in.padding is 0
+6.18- field fuse_lseek_in.fh is 0 or stored | by=fs/fuse/file.c:fuse_lseek
+6.18- field fuse_lseek_in.offset is 0 or stored | by=fs/fuse/file.c:fuse_lseek
+6.18- field fuse_lseek_in.padding is 0
+6.18- field fuse_lseek_in.whence is 0 or stored | by=fs/fuse/file.c:fuse_lseek
+6.18- field fuse_mkdir_in.mode is 0 or stored | by=fs/fuse/dir.c:fuse_mkdir
+6.18- field fuse_mkdir_in.umask is 0 or stored | by=fs/fuse/dir.c:fuse_mkdir
+6.18- field fuse_mknod_in.mode is 0 or stored | by=fs/fuse/dir.c:fuse_mknod
+6.18- field fuse_mknod_in.padding is 0
+6.18- field fuse_mknod_in.rdev is 0 or stored | by=fs/fuse/dir.c:fuse_mknod
+6.18- field fuse_mknod_in.umask is 0 or stored | by=fs/fuse/dir.c:fuse_mknod
+6.18- field fuse_notify_retrieve_in.dummy1 is 0
+6.18- field fuse_notify_retrieve_in.dummy2 is 0
+6.18- field fuse_notify_retrieve_in.dummy3 is 0
+6.18- field fuse_notify_retrieve_in.dummy4 is 0
+6.18-7.1.13 field fuse_notify_retrieve_in.offset is 0 or stored | by=fs/fuse/dev.c:fuse_retrieve
+7.2- field fuse_notify_retrieve_in.offset is 0 or stored | by=fs/fuse/notify.c:fuse_retrieve
+6.18-7.1.13 field fuse_notify_retrieve_in.size is 0 or stored | by=fs/fuse/dev.c:fuse_retrieve
+7.2- field fuse_notify_retrieve_in.size is 0 or stored | by=fs/fuse/notify.c:fuse_retrieve
+6.18- field fuse_open_in.flags is 0 or stored | by=fs/fuse/file.c:fuse_send_open
+6.18- field fuse_open_in.open_flags is 0 or stored | by=fs/fuse/file.c:fuse_send_open
+6.18-7.1.13 field fuse_poll_in.events is 0 or stored | by=fs/fuse/file.c:fuse_file_poll
+7.2- field fuse_poll_in.events is 0 or stored | by=fs/fuse/poll.c:fuse_file_poll
+6.18-7.1.13 field fuse_poll_in.fh is 0 or stored | by=fs/fuse/file.c:fuse_file_poll
+7.2- field fuse_poll_in.fh is 0 or stored | by=fs/fuse/poll.c:fuse_file_poll
+6.18-7.1.13 field fuse_poll_in.flags is 0 or stored | by=fs/fuse/file.c:fuse_file_poll
+7.2- field fuse_poll_in.flags is 0 or stored | by=fs/fuse/poll.c:fuse_file_poll
+6.18-7.1.13 field fuse_poll_in.kh is 0 or stored | by=fs/fuse/file.c:fuse_file_poll
+7.2- field fuse_poll_in.kh is 0 or stored | by=fs/fuse/poll.c:fuse_file_poll
+6.18- field fuse_read_in.fh is 0 or stored | by=fs/fuse/file.c:fuse_read_args_fill | as=fuse_write_in.fh
+6.18- field fuse_read_in.flags is 0 or stored | by=fs/fuse/file.c:fuse_read_args_fill | as=fuse_write_in.flags
+6.18- field fuse_read_in.lock_owner is 0 or stored | by=fs/fuse/file.c:fuse_send_read | as=fuse_write_in.lock_owner
+6.18- field fuse_read_in.offset is 0 or stored | by=fs/fuse/file.c:fuse_read_args_fill | as=fuse_write_in.offset
+6.18- field fuse_read_in.padding is 0
+6.18- field fuse_read_in.read_flags is 0 or stored | by=fs/fuse/file.c:fuse_send_read | as=fuse_write_in.write_flags
+6.18- field fuse_read_in.size is 0 or stored | by=fs/fuse/file.c:fuse_read_args_fill | as=fuse_write_in.size
+6.18- field fuse_release_in.fh is 0 or stored | by=fs/fuse/file.c:fuse_prepare_release
+6.18- field fuse_release_in.flags is 0 or stored | by=fs/fuse/file.c:fuse_prepare_release
+6.18- field fuse_release_in.lock_owner is 0 or stored | by=fs/fuse/file.c:fuse_file_release
+6.18- field fuse_release_in.release_flags is 0 or stored | by=fs/fuse/file.c:fuse_file_release
+6.18- field fuse_rename2_in.flags is 0 or stored | by=fs/fuse/dir.c:fuse_rename_common
+6.18- field fuse_rename2_in.newdir is 0 or stored | by=fs/fuse/dir.c:fuse_rename_common
+6.18- field fuse_rename2_in.padding is 0
+6.18- field fuse_secctx_header is sent and has no rows | by=fs/fuse/dir.c:get_security_context
+6.18- field fuse_setattr_in.atime is 0 or stored | by=fs/fuse/dir.c:iattr_to_fattr
+6.18- field fuse_setattr_in.atimensec is 0 or stored | by=fs/fuse/dir.c:iattr_to_fattr
+6.18- field fuse_setattr_in.ctime is 0 or stored | by=fs/fuse/dir.c:fuse_flush_times, fs/fuse/dir.c:iattr_to_fattr
+6.18- field fuse_setattr_in.ctimensec is 0 or stored | by=fs/fuse/dir.c:fuse_flush_times, fs/fuse/dir.c:iattr_to_fattr
+6.18- field fuse_setattr_in.fh is 0 or stored | by=fs/fuse/dir.c:fuse_do_setattr, fs/fuse/dir.c:fuse_flush_times
+6.18- field fuse_setattr_in.gid is 0 or stored | by=fs/fuse/dir.c:iattr_to_fattr
+6.18- field fuse_setattr_in.lock_owner is 0 or stored | by=fs/fuse/dir.c:fuse_do_setattr
+6.18- field fuse_setattr_in.mode is 0 or stored | by=fs/fuse/dir.c:iattr_to_fattr
+6.18- field fuse_setattr_in.mtime is 0 or stored | by=fs/fuse/dir.c:fuse_flush_times, fs/fuse/dir.c:iattr_to_fattr
+6.18- field fuse_setattr_in.mtimensec is 0 or stored | by=fs/fuse/dir.c:fuse_flush_times, fs/fuse/dir.c:iattr_to_fattr
+6.18- field fuse_setattr_in.padding is 0
+6.18- field fuse_setattr_in.size is 0 or stored | by=fs/fuse/dir.c:iattr_to_fattr
+6.18- field fuse_setattr_in.uid is 0 or stored | by=fs/fuse/dir.c:iattr_to_fattr
+6.18- field fuse_setattr_in.unused4 is 0
+6.18- field fuse_setattr_in.unused5 is 0
+6.18- field fuse_setattr_in.valid is 0 or stored | by=fs/fuse/dir.c:fuse_do_setattr, fs/fuse/dir.c:fuse_flush_times, fs/fuse/dir.c:iattr_to_fattr
+6.18- field fuse_setxattr_in.flags is 0 or stored | by=fs/fuse/xattr.c:fuse_setxattr
+6.18- field fuse_setxattr_in.padding is 0
+6.18- field fuse_setxattr_in.setxattr_flags is 0 or stored | by=fs/fuse/xattr.c:fuse_setxattr
+6.18- field fuse_setxattr_in.size is 0 or stored | by=fs/fuse/xattr.c:fuse_setxattr
+6.18- field fuse_statx_in.fh is 0 or stored | by=fs/fuse/dir.c:fuse_do_statx
+6.18- field fuse_statx_in.getattr_flags is 0 or stored | by=fs/fuse/dir.c:fuse_do_statx
+6.18- field fuse_statx_in.reserved is 0
+6.18- field fuse_statx_in.sx_flags is 0 or stored | by=fs/fuse/dir.c:fuse_do_statx
+6.18- field fuse_statx_in.sx_mask is 0 or stored | by=fs/fuse/dir.c:fuse_do_statx
+6.18- field fuse_syncfs_in.padding is 0
+6.18- field fuse_write_in.fh is 0 or stored | by=fs/fuse/file.c:fuse_write_args_fill | as=fuse_read_in.fh
+6.18- field fuse_write_in.flags is 0 or stored | by=fs/fuse/file.c:fuse_send_write, fs/fuse/file.c:fuse_send_write_pages | as=fuse_read_in.flags
+6.18- field fuse_write_in.lock_owner is 0 or stored | by=fs/fuse/file.c:fuse_send_write | as=fuse_read_in.lock_owner
+6.18- field fuse_write_in.offset is 0 or stored | by=fs/fuse/file.c:fuse_write_args_fill | as=fuse_read_in.offset
+6.18- field fuse_write_in.padding is 0
+6.18- field fuse_write_in.size is 0 or stored | by=fs/fuse/file.c:fuse_send_writepage, fs/fuse/file.c:fuse_write_args_fill | as=fuse_read_in.size
+6.18-7.3.11 field fuse_write_in.write_flags is 0 or stored | by=fs/fuse/file.c:fuse_direct_io, fs/fuse/file.c:fuse_send_write, fs/fuse/file.c:fuse_send_write_pages, fs/fuse/file.c:fuse_writepage_args_setup | as=fuse_read_in.read_flags
+7.4- field fuse_write_in.write_flags is 0 or stored | by=fs/fuse/file.c:fuse_do_direct_io, fs/fuse/file.c:fuse_send_write, fs/fuse/file.c:fuse_send_write_pages, fs/fuse/file.c:fuse_writepage_args_setup | as=fuse_read_in.read_flags
 6.18- forget fs/fuse/inode.c:fuse_cleanup_submount_lookup | `sl->nodeid` | `1` | after asking `!refcount_dec_and_test(&sl->count)`
 7.3.11- forget fs/fuse/inode.c:fuse_evict_inode | `fi->nodeid` | `fi->nlookup` | after asking `fi->nlookup`
 6.18-7.3.10 forget fs/fuse/inode.c:fuse_evict_inode | `fi->nodeid` | `fi->nlookup` | after asking `fi->nlookup`, `inode->i_sb->s_flags & SB_ACTIVE`, which is `inode->i_sb->s_flags & ((((1UL))) << (30))`
@@ -639,14 +792,17 @@ releases 7.4
 6.18- fs/fuse/dev.c:fuse_read_batch_forget copy#2 out: a request built by hand
 6.18- fs/fuse/dev.c:fuse_read_batch_forget copy#3 out: a request built by hand
 6.18-7.1.13 fs/fuse/dev.c:fuse_read_batch_forget reply#1 if `nbytes < ih.len` | then returns -EINVAL | else goes on | for=fuse_dev_operations.read_iter, fuse_dev_operations.splice_read
+6.18- fs/fuse/dev.c:fuse_read_batch_forget stores fuse_batch_forget_in.count as `0`; or `count`
 6.18- fs/fuse/dev.c:fuse_read_batch_forget#1 derived | via=fuse_copy_one | op=42[FUSE_BATCH_FORGET] | in=8[sizeof(arg)];bytes[len == arg0.fuse_batch_forget_in.count*16] | out=- | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:1,page_zeroing:0,page_replace:0 | compat=none | reply=no | interrupt=no | guard=- | header=len,opcode,unique
 6.18- fs/fuse/dev.c:fuse_read_interrupt copy#1 out: a request built by hand
 6.18- fs/fuse/dev.c:fuse_read_interrupt copy#2 out: a request built by hand
 6.18-7.1.13 fs/fuse/dev.c:fuse_read_interrupt reply#1 if `nbytes < reqsize` | then returns -EINVAL | else goes on | for=fuse_dev_operations.read_iter, fuse_dev_operations.splice_read
+6.18- fs/fuse/dev.c:fuse_read_interrupt stores fuse_interrupt_in.unique as `req->in.h.unique`
 6.18- fs/fuse/dev.c:fuse_read_interrupt#1 derived | via=fuse_copy_one | op=36[FUSE_INTERRUPT] | in=8[sizeof(arg)] | out=- | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:1,page_zeroing:0,page_replace:0 | compat=none | reply=no | interrupt=no | guard=- | header=len,opcode,unique
 6.18- fs/fuse/dev.c:fuse_read_single_forget copy#1 out: a request built by hand
 6.18- fs/fuse/dev.c:fuse_read_single_forget copy#2 out: a request built by hand
 6.18-7.1.13 fs/fuse/dev.c:fuse_read_single_forget reply#1 if `nbytes < ih.len` | then returns -EINVAL | else goes on | for=fuse_dev_operations.read_iter, fuse_dev_operations.splice_read
+6.18- fs/fuse/dev.c:fuse_read_single_forget stores fuse_forget_in.nlookup as `forget->forget_one.nlookup`
 6.18- fs/fuse/dev.c:fuse_read_single_forget#1 derived | via=fuse_copy_one | op=2[FUSE_FORGET] | in=8[sizeof(arg)] | out=- | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:1,page_zeroing:0,page_replace:0 | compat=none | reply=no | interrupt=no | guard=- | header=len,nodeid,opcode,unique
 6.18- fs/fuse/dev.c:fuse_request_assign_unique header unique as `fuse_get_unique(fiq)`
 6.18- fs/fuse/dev.c:fuse_request_assign_unique_locked header unique as `fuse_get_unique_locked(fiq)`
@@ -654,6 +810,8 @@ releases 7.4
 6.18- fs/fuse/dev.c:fuse_request_queue_background_uring consumer modelled: header
 6.18- fs/fuse/dev.c:fuse_request_queue_background_uring header len is 40 and the size of each argument
 6.18-7.1.13 fs/fuse/dev.c:fuse_resend header unique as `|= FUSE_UNIQUE_RESEND`
+6.18-7.1.13 fs/fuse/dev.c:fuse_retrieve stores fuse_notify_retrieve_in.offset as `outarg->offset`
+6.18-7.1.13 fs/fuse/dev.c:fuse_retrieve stores fuse_notify_retrieve_in.size as `total_len`
 6.18-7.1.13 fs/fuse/dev.c:fuse_retrieve#1 derived | via=fuse_simple_notify_reply | op=41[FUSE_NOTIFY_REPLY] | in=0[sizeof(struct fuse_zero_header)];40[sizeof(ra->inarg)];bytes[len == arg1.fuse_notify_retrieve_in.size] | out=- | flags=in_pages:1,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=none | reply=no | interrupt=no | guard=opaque
 6.18- fs/fuse/dev.c:fuse_send_one consumer modelled: header
 6.18- fs/fuse/dev.c:fuse_send_one header len is 40 and the size of each argument
@@ -743,10 +901,15 @@ releases 7.4
 6.18- fs/fuse/dir.c:free_ext_value consumer copies nothing
 6.18- fs/fuse/dir.c:fuse_access reply#1 if `fm->fc->no_access` | then returns 0 | else goes on, and what fuse_args.end calls may refuse too | for=FUSE_ACCESS
 6.18- fs/fuse/dir.c:fuse_access reply#2 if `err == -ENOSYS` where not `fm->fc->no_access` | then returns 0, and what fuse_args.end calls may refuse too | else goes on, and what fuse_args.end calls may refuse too | for=FUSE_ACCESS
+6.18- fs/fuse/dir.c:fuse_access stores fuse_access_in.mask as `mask & (MAY_READ | MAY_WRITE | MAY_EXEC)`, which is `mask & (4 | 2 | 1)`
 6.18- fs/fuse/dir.c:fuse_access#1 derived | via=fuse_simple_request | op=34[FUSE_ACCESS] | in=8[sizeof(inarg)] | out=- | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=opaque
 6.18- fs/fuse/dir.c:fuse_create_open reply#1 if `!S_ISREG(outentry.attr.mode) || invalid_nodeid(outentry.nodeid) || fuse_invalid_attr(&outentry.attr)`, which is `!(((outentry.attr.mode) & 61440) == 32768) || invalid_nodeid(outentry.nodeid) || fuse_invalid_attr(&outentry.attr)` | then returns -EIO, and what fuse_args.end calls may refuse too | else goes on, and an inode of fuse_iget's may be bad, and what fuse_args.end calls may refuse too | for=FUSE_CREATE, FUSE_TMPFILE
 6.18- fs/fuse/dir.c:fuse_create_open reply#2 if `!inode` | then returns -ENOMEM, and an inode of fuse_iget's may be bad, and what fuse_args.end calls may refuse too | else goes on, and an inode of fuse_iget's may be bad, and what fuse_args.end calls may refuse too | for=FUSE_CREATE, FUSE_TMPFILE
 7.4- fs/fuse/dir.c:fuse_create_open reply#3 if `fm->fc->atomic_o_trunc && trunc && FUSE_IS_EXTMAP_DAX(inode)` | then returns -EINVAL, and an inode of fuse_iget's may be bad, and what fuse_args.end calls may refuse too | else goes on, and an inode of fuse_iget's may be bad, and what fuse_args.end calls may refuse too | for=FUSE_CREATE, FUSE_TMPFILE
+6.18- fs/fuse/dir.c:fuse_create_open stores fuse_create_in.flags as `flags`
+6.18- fs/fuse/dir.c:fuse_create_open stores fuse_create_in.mode as `mode`
+6.18- fs/fuse/dir.c:fuse_create_open stores fuse_create_in.open_flags as |= `FUSE_OPEN_KILL_SUIDGID`, which is `(1 << 0)` when `fm->fc->handle_killpriv_v2 && trunc && !(flags & O_EXCL) && !capable(CAP_FSETID)`, which is `fm->fc->handle_killpriv_v2 && trunc && !(flags & O_EXCL) && !capable(4)`
+6.18- fs/fuse/dir.c:fuse_create_open stores fuse_create_in.umask as `current_umask()`
 6.18-7.3.11 fs/fuse/dir.c:fuse_create_open#1 derived | via=fuse_simple_idmap_request | caller=fs/fuse/dir.c:fuse_atomic_open#1 | op=35[FUSE_CREATE] | in=16[sizeof(inarg)];cstr[entry->d_name] | out=128[sizeof(outentry)];16[sizeof(*outopenp)] | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=opaque
 7.4- fs/fuse/dir.c:fuse_create_open#1 derived | via=fuse_simple_idmap_request | caller=fs/fuse/dir.c:fuse_atomic_open#1 | op=35[FUSE_CREATE] | in=16[sizeof(inarg)];cstr[entry->d_name] | out=128[sizeof(outentry)];24[sizeof(*outopenp)] | flags=in_pages:0,out_pages:0,out_argvar:1,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=opaque
 6.18-7.3.11 fs/fuse/dir.c:fuse_create_open#1 derived | via=fuse_simple_idmap_request | caller=fs/fuse/dir.c:fuse_atomic_open#1 | op=35[FUSE_CREATE] | in=16[sizeof(inarg)];cstr[entry->d_name];ext[ext] | out=128[sizeof(outentry)];16[sizeof(*outopenp)] | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:1,ext_idx:2,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=opaque
@@ -774,6 +937,8 @@ releases 7.4
 6.18- fs/fuse/dir.c:fuse_dir_ioctl reply#1 if `fc->minor < 18` | then returns -ENOTTY | else goes on, and what fuse_args.end calls may refuse too | for=fuse_dir_operations.unlocked_ioctl
 7.4- fs/fuse/dir.c:fuse_do_getattr reply#1 if `fuse_invalid_attr(&outarg.attr) || inode_wrong_type(inode, outarg.attr.mode)` | then returns -EIO, and `inode` is bad, and what fuse_args.end calls may refuse too | else goes on, and `inode` may be bad, and what fuse_args.end calls may refuse too | for=FUSE_GETATTR
 6.18-7.3.11 fs/fuse/dir.c:fuse_do_getattr reply#1 if `fuse_invalid_attr(&outarg.attr) || inode_wrong_type(inode, outarg.attr.mode)` | then returns -EIO, and `inode` is bad, and what fuse_args.end calls may refuse too | else goes on, and what fuse_args.end calls may refuse too | for=FUSE_GETATTR
+6.18- fs/fuse/dir.c:fuse_do_getattr stores fuse_getattr_in.fh as `ff->fh` when `file && S_ISREG(inode->i_mode)`, which is `file && (((inode->i_mode) & 61440) == 32768)`
+6.18- fs/fuse/dir.c:fuse_do_getattr stores fuse_getattr_in.getattr_flags as |= `FUSE_GETATTR_FH`, which is `(1 << 0)` when `file && S_ISREG(inode->i_mode)`, which is `file && (((inode->i_mode) & 61440) == 32768)`
 6.18- fs/fuse/dir.c:fuse_do_getattr#1 derived | via=fuse_simple_request | op=3[FUSE_GETATTR] | in=16[sizeof(inarg)] | out=104[sizeof(outarg)] | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=opaque
 6.18- fs/fuse/dir.c:fuse_do_setattr reply#1 if `WARN_ON(!S_ISREG(inode->i_mode))` | then returns -EIO | else goes on, and `inode` may be bad, and what fuse_args.end calls may refuse too | for=FUSE_SETATTR
 6.18- fs/fuse/dir.c:fuse_do_setattr reply#2 if `fc->atomic_o_trunc` | then returns 0 | else goes on, and `inode` may be bad, and what fuse_args.end calls may refuse too | for=FUSE_SETATTR
@@ -781,15 +946,29 @@ releases 7.4
 6.18-7.3.11 fs/fuse/dir.c:fuse_do_setattr reply#3 if `fuse_invalid_attr(&outarg.attr) || inode_wrong_type(inode, outarg.attr.mode)` | then returns -EIO, and `inode` is bad, and what fuse_args.end calls may refuse too | else returns 0, and what fuse_args.end calls may refuse too | for=FUSE_SETATTR
 7.4- fs/fuse/dir.c:fuse_do_setattr reply#4 if `(!is_wb || is_truncate) && oldsize != outarg.attr.size` | then returns -EIO or 0, and `inode` may be bad, and what fuse_args.end calls may refuse too | else returns 0, and what fuse_args.end calls may refuse too | for=FUSE_SETATTR
 7.4- fs/fuse/dir.c:fuse_do_setattr reply#5 if `!fuse_size_change_allowed(inode)` where `oldsize != outarg.attr.size` | then returns -EIO, and `inode` is bad, and what fuse_args.end calls may refuse too | else returns 0, and what fuse_args.end calls may refuse too | for=FUSE_SETATTR
+6.18- fs/fuse/dir.c:fuse_do_setattr stores fuse_setattr_in.fh as `ff->fh` when `file`
+6.18- fs/fuse/dir.c:fuse_do_setattr stores fuse_setattr_in.lock_owner as `fuse_lock_owner_id(fc, current->files)` when `attr->ia_valid & ATTR_SIZE`, which is `attr->ia_valid & (1 << 3)`
+6.18- fs/fuse/dir.c:fuse_do_setattr stores fuse_setattr_in.valid as |= `FATTR_FH`, which is `(1 << 6)` when `file`; or |= `FATTR_KILL_SUIDGID`, which is `(1 << 11)` when `fc->handle_killpriv_v2 && !S_ISDIR(inode->i_mode) && attr->ia_valid & (ATTR_UID | ATTR_GID)`, which is `fc->handle_killpriv_v2 && !(((inode->i_mode) & 61440) == 16384) && attr->ia_valid & ((1 << 1) | (1 << 2))`; or |= `FATTR_LOCKOWNER`, which is `(1 << 9)` when `attr->ia_valid & ATTR_SIZE`, which is `attr->ia_valid & (1 << 3)`; or |= `FATTR_KILL_SUIDGID`, which is `(1 << 11)` when `attr->ia_valid & ATTR_SIZE`, which is `attr->ia_valid & (1 << 3)` and `fc->handle_killpriv_v2 && !capable(CAP_FSETID)`, which is `fc->handle_killpriv_v2 && !capable(4)`
 6.18- fs/fuse/dir.c:fuse_do_setattr#1 derived | via=fuse_simple_request | op=4[FUSE_SETATTR] | in=88[sizeof(*inarg_p)] | out=104[sizeof(*outarg_p)] | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=opaque
 7.4- fs/fuse/dir.c:fuse_do_statx reply#1 if `((sx->mask & STATX_SIZE) && !fuse_valid_size(sx->size)) || ((sx->mask & STATX_TYPE) && (!fuse_valid_type(sx->mode) || inode_wrong_type(inode, sx->mode)))`, which is `((sx->mask & 512U) && !fuse_valid_size(sx->size)) || ((sx->mask & 1U) && (!fuse_valid_type(sx->mode) || inode_wrong_type(inode, sx->mode)))` | then returns -EIO, and `inode` is bad, and what fuse_args.end calls may refuse too | else returns 0, and `inode` may be bad, and what fuse_args.end calls may refuse too | for=FUSE_STATX
 6.18-7.3.11 fs/fuse/dir.c:fuse_do_statx reply#1 if `((sx->mask & STATX_SIZE) && !fuse_valid_size(sx->size)) || ((sx->mask & STATX_TYPE) && (!fuse_valid_type(sx->mode) || inode_wrong_type(inode, sx->mode)))`, which is `((sx->mask & 512U) && !fuse_valid_size(sx->size)) || ((sx->mask & 1U) && (!fuse_valid_type(sx->mode) || inode_wrong_type(inode, sx->mode)))` | then returns -EIO, and `inode` is bad, and what fuse_args.end calls may refuse too | else returns 0, and what fuse_args.end calls may refuse too | for=FUSE_STATX
 7.4- fs/fuse/dir.c:fuse_do_statx reply#2 if `(sx->mask & STATX_BASIC_STATS) == STATX_BASIC_STATS`, which is `(sx->mask & 2047U) == 2047U` | then returns 0, and `inode` may be bad, and what fuse_args.end calls may refuse too | else returns 0, and what fuse_args.end calls may refuse too | for=FUSE_STATX
+6.18- fs/fuse/dir.c:fuse_do_statx stores fuse_statx_in.fh as `ff->fh` when `file && S_ISREG(inode->i_mode)`, which is `file && (((inode->i_mode) & 61440) == 32768)`
+6.18- fs/fuse/dir.c:fuse_do_statx stores fuse_statx_in.getattr_flags as |= `FUSE_GETATTR_FH`, which is `(1 << 0)` when `file && S_ISREG(inode->i_mode)`, which is `file && (((inode->i_mode) & 61440) == 32768)`
+6.18- fs/fuse/dir.c:fuse_do_statx stores fuse_statx_in.sx_flags as `0`
+6.18- fs/fuse/dir.c:fuse_do_statx stores fuse_statx_in.sx_mask as `STATX_BASIC_STATS | STATX_BTIME`, which is `2047U | 2048U`
 6.18- fs/fuse/dir.c:fuse_do_statx#1 derived | via=fuse_simple_request | op=52[FUSE_STATX] | in=24[sizeof(inarg)] | out=288[sizeof(outarg)] | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=opaque
+6.18- fs/fuse/dir.c:fuse_flush_times stores fuse_setattr_in.ctime as `inode_get_ctime_sec(inode)` when `fm->fc->minor >= 23`
+6.18- fs/fuse/dir.c:fuse_flush_times stores fuse_setattr_in.ctimensec as `inode_get_ctime_nsec(inode)` when `fm->fc->minor >= 23`
+6.18- fs/fuse/dir.c:fuse_flush_times stores fuse_setattr_in.fh as `ff->fh` when `ff`
+6.18- fs/fuse/dir.c:fuse_flush_times stores fuse_setattr_in.mtime as `inode_get_mtime_sec(inode)`
+6.18- fs/fuse/dir.c:fuse_flush_times stores fuse_setattr_in.mtimensec as `inode_get_mtime_nsec(inode)`
+6.18- fs/fuse/dir.c:fuse_flush_times stores fuse_setattr_in.valid as `FATTR_MTIME`, which is `(1 << 5)`; or |= `FATTR_CTIME`, which is `(1 << 10)` when `fm->fc->minor >= 23`; or |= `FATTR_FH`, which is `(1 << 6)` when `ff`
 6.18- fs/fuse/dir.c:fuse_flush_times#1 derived | via=fuse_simple_request | op=4[FUSE_SETATTR] | in=88[sizeof(*inarg_p)] | out=104[sizeof(*outarg_p)] | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=opaque
 6.18- fs/fuse/dir.c:fuse_invalid_attr reply#1 holds if `!fuse_valid_type(attr->mode) || !fuse_valid_size(attr->size)` | for=FUSE_CREATE, FUSE_FORGET, FUSE_GETATTR, FUSE_LINK, FUSE_LOOKUP, FUSE_MKDIR, FUSE_MKNOD, FUSE_READDIR, FUSE_READDIRPLUS, FUSE_SETATTR, FUSE_SYMLINK, FUSE_TMPFILE
 6.18- fs/fuse/dir.c:fuse_link reply#1 if `fm->fc->no_link` | then goes on | else goes on, and an inode of fuse_iget's may be bad, and what fuse_args.end calls may refuse too | for=FUSE_LINK
 6.18- fs/fuse/dir.c:fuse_link reply#2 if `fm->fc->no_link` | then returns -1, and an inode of fuse_iget's may be bad, and what fuse_args.end calls may refuse too | else goes on, and an inode of fuse_iget's may be bad, and what fuse_args.end calls may refuse too | for=FUSE_LINK
+6.18- fs/fuse/dir.c:fuse_link stores fuse_link_in.oldnodeid as `get_node_id(inode)`
 6.18- fs/fuse/dir.c:fuse_link#1 derived | via=create_new_nondir | op=13[FUSE_LINK] | in=8[sizeof(inarg)];cstr[newent->d_name] | out=128[sizeof(outarg)] | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=opaque
 6.18- fs/fuse/dir.c:fuse_link#1 derived | via=create_new_nondir | op=13[FUSE_LINK] | in=8[sizeof(inarg)];cstr[newent->d_name];ext[ext] | out=128[sizeof(outarg)] | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:1,ext_idx:2,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=opaque
 6.18- fs/fuse/dir.c:fuse_lookup reply#1 if `inode && get_node_id(inode) == FUSE_ROOT_ID`, which is `inode && get_node_id(inode) == 1` | then returns -EIO, and an inode of fuse_iget's may be bad, and what fuse_args.end calls may refuse too | else goes on, and an inode of fuse_iget's may be bad, and what fuse_args.end calls may refuse too | for=FUSE_CREATE, FUSE_LOOKUP, FUSE_MKNOD, FUSE_TMPFILE, fuse_dir_inode_operations.atomic_open, fuse_dir_inode_operations.lookup
@@ -798,8 +977,13 @@ releases 7.4
 6.18- fs/fuse/dir.c:fuse_lookup_name reply#3 if `fuse_invalid_attr(&outarg->attr)` where not `!outarg->nodeid` | then returns -EIO, and what fuse_args.end calls may refuse too | else returns -ENOMEM or 0, and an inode of fuse_iget's may be bad, and what fuse_args.end calls may refuse too | for=FUSE_LOOKUP
 6.18- fs/fuse/dir.c:fuse_lookup_name reply#4 if `!*inode` where not `!outarg->nodeid` | then returns -ENOMEM, and an inode of fuse_iget's may be bad, and what fuse_args.end calls may refuse too | else returns 0, and an inode of fuse_iget's may be bad, and what fuse_args.end calls may refuse too | for=FUSE_LOOKUP
 6.18- fs/fuse/dir.c:fuse_lookup_name#1 derived | via=fuse_simple_request | op=1[FUSE_LOOKUP] | in=0[sizeof(struct fuse_zero_header)];chars[name];nul[""] | out=128[sizeof(struct fuse_entry_out)] | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=opaque
+6.18- fs/fuse/dir.c:fuse_mkdir stores fuse_mkdir_in.mode as `mode`
+6.18- fs/fuse/dir.c:fuse_mkdir stores fuse_mkdir_in.umask as `current_umask()`
 6.18- fs/fuse/dir.c:fuse_mkdir#1 derived | via=create_new_entry | op=9[FUSE_MKDIR] | in=8[sizeof(inarg)];cstr[entry->d_name] | out=128[sizeof(outarg)] | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=opaque
 6.18- fs/fuse/dir.c:fuse_mkdir#1 derived | via=create_new_entry | op=9[FUSE_MKDIR] | in=8[sizeof(inarg)];cstr[entry->d_name];ext[ext] | out=128[sizeof(outarg)] | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:1,ext_idx:2,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=opaque
+6.18- fs/fuse/dir.c:fuse_mknod stores fuse_mknod_in.mode as `mode`
+6.18- fs/fuse/dir.c:fuse_mknod stores fuse_mknod_in.rdev as `new_encode_dev(rdev)`
+6.18- fs/fuse/dir.c:fuse_mknod stores fuse_mknod_in.umask as `current_umask()`
 6.18- fs/fuse/dir.c:fuse_mknod#1 derived | via=create_new_nondir | op=8[FUSE_MKNOD] | in=16[sizeof(inarg)];cstr[entry->d_name] | out=128[sizeof(outarg)] | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=opaque
 6.18- fs/fuse/dir.c:fuse_mknod#1 derived | via=create_new_nondir | op=8[FUSE_MKNOD] | in=16[sizeof(inarg)];cstr[entry->d_name];ext[ext] | out=128[sizeof(outarg)] | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:1,ext_idx:2,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=opaque
 6.18- fs/fuse/dir.c:fuse_permission reply#1 if `fc->default_permissions` | then goes on, and `inode` may be bad, and what fuse_args.end calls may refuse too | else returns -EACCES or goes on, and `inode` may be bad, and what fuse_args.end calls may refuse too | for=FUSE_ACCESS, fuse_common_inode_operations.permission, fuse_dir_inode_operations.permission
@@ -810,6 +994,8 @@ releases 7.4
 6.18- fs/fuse/dir.c:fuse_readlink_folio#1 derived | via=fuse_simple_request | op=5[FUSE_READLINK] | in=- | out=any[desc.length] | flags=in_pages:0,out_pages:1,out_argvar:1,is_ext:0,ext_idx:0,noreply:0,page_zeroing:1,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=opaque
 6.18- fs/fuse/dir.c:fuse_rename2 reply#1 if `fc->no_rename2 || fc->minor < 23` | then returns -EINVAL | else goes on, and what fuse_args.end calls may refuse too | for=FUSE_RENAME, FUSE_RENAME2, fuse_dir_inode_operations.rename
 6.18- fs/fuse/dir.c:fuse_rename2 reply#2 if `err == -ENOSYS` | then returns -EINVAL, and what fuse_args.end calls may refuse too | else goes on, and what fuse_args.end calls may refuse too | for=FUSE_RENAME, FUSE_RENAME2, fuse_dir_inode_operations.rename
+6.18- fs/fuse/dir.c:fuse_rename_common stores fuse_rename2_in.flags as `flags`
+6.18- fs/fuse/dir.c:fuse_rename_common stores fuse_rename2_in.newdir as `get_node_id(newdir)`
 6.18- fs/fuse/dir.c:fuse_rename_common#1 derived | via=fuse_simple_idmap_request | caller=fs/fuse/dir.c:fuse_rename2#1 | op=45[FUSE_RENAME2] | in=16[sizeof(struct fuse_rename2_in)];cstr[oldent->d_name];cstr[newent->d_name] | out=- | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=opaque
 6.18- fs/fuse/dir.c:fuse_rename_common#1 derived | via=fuse_simple_idmap_request | caller=fs/fuse/dir.c:fuse_rename2#2 | op=12[FUSE_RENAME] | in=8[sizeof(struct fuse_rename_in)];cstr[oldent->d_name];cstr[newent->d_name] | out=- | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=opaque
 6.18- fs/fuse/dir.c:fuse_reverse_inval_entry reply#1 if `!parent` | then returns -ENOENT | else returns -ENOTEMPTY or -ENOTDIR or -EBUSY or -ENOENT or 0 | for=FUSE_NOTIFY_DELETE, FUSE_NOTIFY_INVAL_ENTRY
@@ -840,6 +1026,17 @@ releases 7.4
 6.18- fs/fuse/dir.c:get_create_ext consumer copies nothing
 6.18- fs/fuse/dir.c:get_create_supp_group reply#1 if `parent_gid == (gid_t) -1 || vfsgid_eq_kgid(vfsgid, current_fsgid()) || !vfsgid_in_group_p(vfsgid)` | then returns 0 | else returns -ENOMEM or 0 | for=FUSE_CREATE, FUSE_LINK, FUSE_MKDIR, FUSE_MKNOD, FUSE_SYMLINK, FUSE_TMPFILE
 6.18- fs/fuse/dir.c:get_security_context reply#1 if `err && err != -EOPNOTSUPP` | then goes on | else returns -ENOMEM or -EIO or 0 | for=FUSE_CREATE, FUSE_LINK, FUSE_MKDIR, FUSE_MKNOD, FUSE_SYMLINK, FUSE_TMPFILE
+6.18- fs/fuse/dir.c:iattr_to_fattr stores fuse_setattr_in.atime as `iattr->ia_atime.tv_sec` when `ivalid & ATTR_ATIME`, which is `ivalid & (1 << 4)`
+6.18- fs/fuse/dir.c:iattr_to_fattr stores fuse_setattr_in.atimensec as `iattr->ia_atime.tv_nsec` when `ivalid & ATTR_ATIME`, which is `ivalid & (1 << 4)`
+6.18- fs/fuse/dir.c:iattr_to_fattr stores fuse_setattr_in.ctime as `iattr->ia_ctime.tv_sec` when `(ivalid & ATTR_CTIME) && trust_local_cmtime`, which is `(ivalid & (1 << 6)) && trust_local_cmtime`
+6.18- fs/fuse/dir.c:iattr_to_fattr stores fuse_setattr_in.ctimensec as `iattr->ia_ctime.tv_nsec` when `(ivalid & ATTR_CTIME) && trust_local_cmtime`, which is `(ivalid & (1 << 6)) && trust_local_cmtime`
+6.18- fs/fuse/dir.c:iattr_to_fattr stores fuse_setattr_in.gid as `from_kgid(fc->user_ns, fsgid)` when `ivalid & ATTR_GID`, which is `ivalid & (1 << 2)`
+6.18- fs/fuse/dir.c:iattr_to_fattr stores fuse_setattr_in.mode as `iattr->ia_mode` when `ivalid & ATTR_MODE`, which is `ivalid & (1 << 0)`
+6.18- fs/fuse/dir.c:iattr_to_fattr stores fuse_setattr_in.mtime as `iattr->ia_mtime.tv_sec` when `(ivalid & ATTR_MTIME) && update_mtime(ivalid, trust_local_cmtime)`, which is `(ivalid & (1 << 5)) && update_mtime(ivalid, trust_local_cmtime)`
+6.18- fs/fuse/dir.c:iattr_to_fattr stores fuse_setattr_in.mtimensec as `iattr->ia_mtime.tv_nsec` when `(ivalid & ATTR_MTIME) && update_mtime(ivalid, trust_local_cmtime)`, which is `(ivalid & (1 << 5)) && update_mtime(ivalid, trust_local_cmtime)`
+6.18- fs/fuse/dir.c:iattr_to_fattr stores fuse_setattr_in.size as `iattr->ia_size` when `ivalid & ATTR_SIZE`, which is `ivalid & (1 << 3)`
+6.18- fs/fuse/dir.c:iattr_to_fattr stores fuse_setattr_in.uid as `from_kuid(fc->user_ns, fsuid)` when `ivalid & ATTR_UID`, which is `ivalid & (1 << 1)`
+6.18- fs/fuse/dir.c:iattr_to_fattr stores fuse_setattr_in.valid as |= `FATTR_MODE`, which is `(1 << 0)` when `ivalid & ATTR_MODE`, which is `ivalid & (1 << 0)`; or |= `FATTR_UID`, which is `(1 << 1)` when `ivalid & ATTR_UID`, which is `ivalid & (1 << 1)`; or |= `FATTR_GID`, which is `(1 << 2)` when `ivalid & ATTR_GID`, which is `ivalid & (1 << 2)`; or |= `FATTR_SIZE`, which is `(1 << 3)` when `ivalid & ATTR_SIZE`, which is `ivalid & (1 << 3)`; or |= `FATTR_ATIME`, which is `(1 << 4)` when `ivalid & ATTR_ATIME`, which is `ivalid & (1 << 4)`; or |= `FATTR_ATIME_NOW`, which is `(1 << 7)` when `ivalid & ATTR_ATIME`, which is `ivalid & (1 << 4)` and `!(ivalid & ATTR_ATIME_SET)`, which is `!(ivalid & (1 << 7))`; or |= `FATTR_MTIME`, which is `(1 << 5)` when `(ivalid & ATTR_MTIME) && update_mtime(ivalid, trust_local_cmtime)`, which is `(ivalid & (1 << 5)) && update_mtime(ivalid, trust_local_cmtime)`; or |= `FATTR_MTIME_NOW`, which is `(1 << 8)` when `(ivalid & ATTR_MTIME) && update_mtime(ivalid, trust_local_cmtime)`, which is `(ivalid & (1 << 5)) && update_mtime(ivalid, trust_local_cmtime)` and `!(ivalid & ATTR_MTIME_SET) && !trust_local_cmtime`, which is `!(ivalid & (1 << 8)) && !trust_local_cmtime`; or |= `FATTR_CTIME`, which is `(1 << 10)` when `(ivalid & ATTR_CTIME) && trust_local_cmtime`, which is `(ivalid & (1 << 6)) && trust_local_cmtime`
 6.18- fs/fuse/dir.c:update_mtime reply#1 if `trust_local_mtime` | then returns 1 | else returns 0 or 1 | for=FUSE_SETATTR
 7.4- fs/fuse/ext_map.c:fuse_add_extent reply#1 if `ext->reserved[0] || ext->reserved[1]` | then returns -EIO | else returns -EIO or 0 | for=FUSE_NOTIFY_BACKING_MAP
 7.4- fs/fuse/ext_map.c:fuse_add_extent reply#2 if `!PAGE_ALIGNED(ext->offset) || !PAGE_ALIGNED(ext->length) || !PAGE_ALIGNED(ext->addr)` | then returns -EIO | else returns -EIO or 0 | for=FUSE_NOTIFY_BACKING_MAP
@@ -871,6 +1068,13 @@ releases 7.4
 6.18.63-6.18.71,7.3.4- fs/fuse/file.c:__fuse_copy_file_range reply#2 if `args.opcode == FUSE_COPY_FILE_RANGE` where `err == -ENOSYS` | then returns -EOPNOTSUPP, and what fuse_args.end calls may refuse too | else goes on, and what fuse_args.end calls may refuse too | for=FUSE_COPY_FILE_RANGE, FUSE_COPY_FILE_RANGE_64
 6.18-6.18.62,6.19-7.3.3 fs/fuse/file.c:__fuse_copy_file_range reply#2 if `fc->no_copy_file_range_64` where `err == -ENOSYS` | then returns -EOPNOTSUPP, and what fuse_args.end calls may refuse too | else goes on, and what fuse_args.end calls may refuse too | for=FUSE_COPY_FILE_RANGE, FUSE_COPY_FILE_RANGE_64
 6.18- fs/fuse/file.c:__fuse_copy_file_range reply#3 if `bytes_copied > len` | then returns -EIO, and what fuse_args.end calls may refuse too | else goes on, and what fuse_args.end calls may refuse too | for=FUSE_COPY_FILE_RANGE, FUSE_COPY_FILE_RANGE_64
+6.18- fs/fuse/file.c:__fuse_copy_file_range stores fuse_copy_file_range_in.fh_in as `ff_in->fh`
+6.18- fs/fuse/file.c:__fuse_copy_file_range stores fuse_copy_file_range_in.fh_out as `ff_out->fh`
+6.18- fs/fuse/file.c:__fuse_copy_file_range stores fuse_copy_file_range_in.flags as `flags`
+6.18- fs/fuse/file.c:__fuse_copy_file_range stores fuse_copy_file_range_in.len as `len`; or `len = min_t(size_t, len, UINT_MAX & PAGE_MASK)`
+6.18- fs/fuse/file.c:__fuse_copy_file_range stores fuse_copy_file_range_in.nodeid_out as `ff_out->nodeid`
+6.18- fs/fuse/file.c:__fuse_copy_file_range stores fuse_copy_file_range_in.off_in as `pos_in`
+6.18- fs/fuse/file.c:__fuse_copy_file_range stores fuse_copy_file_range_in.off_out as `pos_out`
 6.18- fs/fuse/file.c:__fuse_copy_file_range#1 derived | via=fuse_simple_request | op=47[FUSE_COPY_FILE_RANGE] | in=56[sizeof(inarg)] | out=8[sizeof(outarg)] | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=opaque
 6.18- fs/fuse/file.c:__fuse_copy_file_range#1 derived | via=fuse_simple_request | op=53[FUSE_COPY_FILE_RANGE_64] | in=56[sizeof(inarg)] | out=8[sizeof(outarg_64)] | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=opaque
 6.18.69-6.18.71,7.3.10- fs/fuse/file.c:__fuse_direct_IO copy: not the daemon's memory, given to iov_iter_reexpand, iov_iter_truncate
@@ -880,6 +1084,8 @@ releases 7.4
 6.18- fs/fuse/file.c:convert_fuse_file_lock reply#2 if `ffl->start > OFFSET_MAX || ffl->end > OFFSET_MAX || ffl->end < ffl->start`, which is `ffl->start > ((typeof(loff_t))((((typeof(loff_t))1 << (8 * sizeof(typeof(loff_t)) - 1 - (((typeof(loff_t))(-1)) < (typeof(loff_t))1))) - 1) + ((typeof(loff_t))1 << (8 * sizeof(typeof(loff_t)) - 1 - (((typeof(loff_t))(-1)) < (typeof(loff_t))1))))) || ffl->end > ((typeof(loff_t))((((typeof(loff_t))1 << (8 * sizeof(typeof(loff_t)) - 1 - (((typeof(loff_t))(-1)) < (typeof(loff_t))1))) - 1) + ((typeof(loff_t))1 << (8 * sizeof(typeof(loff_t)) - 1 - (((typeof(loff_t))(-1)) < (typeof(loff_t))1))))) || ffl->end < ffl->start` | then returns -EIO | else returns 0 | for=FUSE_GETLK
 6.18- fs/fuse/file.c:fuse_aio_complete_req reply#1 if `ia->write.out.size > ia->write.in.size` | then goes on, and fuse_aio_complete is given -EIO | else goes on | for=FUSE_READ, FUSE_WRITE
 6.18- fs/fuse/file.c:fuse_bmap reply#1 if `!inode->i_sb->s_bdev || fm->fc->no_bmap` | then returns 0 | else goes on, and what fuse_args.end calls may refuse too | for=FUSE_BMAP
+6.18- fs/fuse/file.c:fuse_bmap stores fuse_bmap_in.block as `block`
+6.18- fs/fuse/file.c:fuse_bmap stores fuse_bmap_in.blocksize as `inode->i_sb->s_blocksize`
 6.18- fs/fuse/file.c:fuse_bmap#1 derived | via=fuse_simple_request | op=37[FUSE_BMAP] | in=16[sizeof(inarg)] | out=8[sizeof(outarg)] | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=opaque
 6.18- fs/fuse/file.c:fuse_cache_read_iter copy: not the daemon's memory, given to generic_file_read_iter
 6.18- fs/fuse/file.c:fuse_cache_read_iter reply#1 if `fc->auto_inval_data || (iocb->ki_pos + iov_iter_count(to) > i_size_read(inode))` | then goes on, and `inode` may be bad, and what fuse_args.end calls may refuse too | else goes on | for=fuse_file_operations.read_iter
@@ -890,6 +1096,7 @@ releases 7.4
 6.18-6.18.68,6.19-7.3.9 fs/fuse/file.c:fuse_direct_IO reply#1 if `io->async` | then returns -EIOCBQUEUED or goes on, and an inode of fuse_do_setattr's may be bad, and what fuse_args.end calls may refuse too | else goes on, and an inode of fuse_do_setattr's may be bad, and what fuse_args.end calls may refuse too | for=FUSE_READ, FUSE_WRITE, fuse_file_aops.direct_IO, fuse_file_operations.read_iter, fuse_file_operations.write_iter
 6.18-6.18.68,6.19-7.3.9 fs/fuse/file.c:fuse_direct_IO reply#2 if `ret < 0 && offset + count > i_size` | then goes on, and an inode of fuse_do_setattr's may be bad, and what fuse_args.end calls may refuse too | else goes on, and what fuse_args.end calls may refuse too | for=FUSE_READ, FUSE_WRITE, fuse_file_aops.direct_IO, fuse_file_operations.read_iter, fuse_file_operations.write_iter
 6.18-7.3.11 fs/fuse/file.c:fuse_direct_io copy: not the daemon's memory, given to iov_iter_npages, iov_iter_revert
+6.18-7.3.11 fs/fuse/file.c:fuse_direct_io stores fuse_write_in.write_flags as |= `FUSE_WRITE_KILL_SUIDGID`, which is `(1 << 2)` when `write` and `!capable(CAP_FSETID)`, which is `!capable(4)`
 6.18-7.3.11 fs/fuse/file.c:fuse_direct_io#1 derived | via=fuse_send_write | op=16[FUSE_WRITE] | in=24[FUSE_COMPAT_WRITE_IN_SIZE];bytes[len == arg0.fuse_write_in.size] | out=8[sizeof(ia->write.out)] | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=fuse_conn.minor < 9 && opaque
 6.18-7.3.11 fs/fuse/file.c:fuse_direct_io#1 derived | via=fuse_send_write | op=16[FUSE_WRITE] | in=24[FUSE_COMPAT_WRITE_IN_SIZE];bytes[len == arg0.fuse_write_in.size] | out=8[sizeof(ia->write.out)] | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=none | reply=yes | interrupt=may | guard=fuse_conn.minor < 9 && opaque
 6.18-7.3.11 fs/fuse/file.c:fuse_direct_io#1 derived | via=fuse_send_write | op=16[FUSE_WRITE] | in=24[FUSE_COMPAT_WRITE_IN_SIZE];bytes[len == arg0.fuse_write_in.size] | out=8[sizeof(ia->write.out)] | flags=in_pages:0,out_pages:1,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=fuse_conn.minor < 9 && opaque
@@ -912,6 +1119,7 @@ releases 7.4
 6.18- fs/fuse/file.c:fuse_direct_write_iter reply#1 if `res > 0` | then goes on, and an inode of fuse_do_setattr's may be bad, and what fuse_args.end calls may refuse too | else goes on | for=FUSE_READ, FUSE_WRITE, fuse_file_operations.write_iter
 6.18- fs/fuse/file.c:fuse_direct_write_iter reply#2 if `!is_sync_kiocb(iocb)` where `res > 0` | then goes on, and an inode of fuse_do_setattr's may be bad, and what fuse_args.end calls may refuse too | else goes on, and what fuse_args.end calls may refuse too | for=FUSE_READ, FUSE_WRITE, fuse_file_operations.write_iter
 7.4- fs/fuse/file.c:fuse_do_direct_io copy: not the daemon's memory, given to iov_iter_npages, iov_iter_revert
+7.4- fs/fuse/file.c:fuse_do_direct_io stores fuse_write_in.write_flags as |= `FUSE_WRITE_KILL_SUIDGID`, which is `(1 << 2)` when `write` and `!capable(CAP_FSETID)`, which is `!capable(4)`
 7.4- fs/fuse/file.c:fuse_do_direct_io#1 derived | via=fuse_send_write | op=16[FUSE_WRITE] | in=24[FUSE_COMPAT_WRITE_IN_SIZE];bytes[len == arg0.fuse_write_in.size] | out=8[sizeof(ia->write.out)] | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=fuse_conn.minor < 9 && opaque
 7.4- fs/fuse/file.c:fuse_do_direct_io#1 derived | via=fuse_send_write | op=16[FUSE_WRITE] | in=24[FUSE_COMPAT_WRITE_IN_SIZE];bytes[len == arg0.fuse_write_in.size] | out=8[sizeof(ia->write.out)] | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=none | reply=yes | interrupt=may | guard=fuse_conn.minor < 9 && opaque
 7.4- fs/fuse/file.c:fuse_do_direct_io#1 derived | via=fuse_send_write | op=16[FUSE_WRITE] | in=24[FUSE_COMPAT_WRITE_IN_SIZE];bytes[len == arg0.fuse_write_in.size] | out=8[sizeof(ia->write.out)] | flags=in_pages:0,out_pages:1,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=fuse_conn.minor < 9 && opaque
@@ -933,6 +1141,10 @@ releases 7.4
 6.18- fs/fuse/file.c:fuse_do_readfolio#1 derived | via=fuse_simple_request | op=15[FUSE_READ] | in=40[sizeof(ia->read.in)] | out=bytes[len == arg0.fuse_read_in.size] | flags=in_pages:0,out_pages:1,out_argvar:1,is_ext:0,ext_idx:0,noreply:0,page_zeroing:1,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=opaque
 6.18- fs/fuse/file.c:fuse_file_fallocate reply#1 if `fm->fc->no_fallocate` | then returns -EOPNOTSUPP | else goes on, and what fuse_args.end calls may refuse too | for=FUSE_FALLOCATE
 6.18- fs/fuse/file.c:fuse_file_fallocate reply#2 if `err == -ENOSYS` | then returns -EOPNOTSUPP, and what fuse_args.end calls may refuse too | else goes on, and what fuse_args.end calls may refuse too | for=FUSE_FALLOCATE
+6.18- fs/fuse/file.c:fuse_file_fallocate stores fuse_fallocate_in.fh as `ff->fh`
+6.18- fs/fuse/file.c:fuse_file_fallocate stores fuse_fallocate_in.length as `length`
+6.18- fs/fuse/file.c:fuse_file_fallocate stores fuse_fallocate_in.mode as `mode`
+6.18- fs/fuse/file.c:fuse_file_fallocate stores fuse_fallocate_in.offset as `offset`
 6.18- fs/fuse/file.c:fuse_file_fallocate#1 derived | via=fuse_simple_request | op=43[FUSE_FALLOCATE] | in=32[sizeof(inarg)] | out=- | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=opaque
 6.18- fs/fuse/file.c:fuse_file_lock reply#1 if `fc->no_lock` | then returns 0 | else goes on, and what fuse_args.end calls may refuse too | for=FUSE_GETLK, FUSE_SETLK, FUSE_SETLKW, fuse_file_operations.lock
 6.18-7.3.11 fs/fuse/file.c:fuse_file_mmap reply#1 if `fuse_inode_backing(get_fuse_inode(inode))` | then returns -ENODEV | else goes on | for=fuse_file_operations.mmap
@@ -947,6 +1159,10 @@ releases 7.4
 7.4- fs/fuse/file.c:fuse_file_mmap reply#5 if `!fuse_file_cached_io_open(inode, ff)` where `ff->open_flags & FOPEN_DIRECT_IO`, which is `ff->open_flags & (1 << 0)`, not `fuse_is_passthrough(ff)` | then returns -ENODEV | else returns 0 | for=fuse_file_operations.mmap
 6.18-7.1.13 fs/fuse/file.c:fuse_file_poll reply#1 if `fm->fc->no_poll` | then returns 325 | else goes on, and what fuse_args.end calls may refuse too | for=FUSE_POLL
 6.18-7.1.13 fs/fuse/file.c:fuse_file_poll reply#2 if `err == -ENOSYS` where not `fm->fc->no_poll` | then returns 325, and what fuse_args.end calls may refuse too | else returns 8, and what fuse_args.end calls may refuse too | for=FUSE_POLL
+6.18-7.1.13 fs/fuse/file.c:fuse_file_poll stores fuse_poll_in.events as `mangle_poll(poll_requested_events(wait))`
+6.18-7.1.13 fs/fuse/file.c:fuse_file_poll stores fuse_poll_in.fh as `ff->fh`
+6.18-7.1.13 fs/fuse/file.c:fuse_file_poll stores fuse_poll_in.flags as |= `FUSE_POLL_SCHEDULE_NOTIFY`, which is `(1 << 0)` when `waitqueue_active(&ff->poll_wait)`
+6.18-7.1.13 fs/fuse/file.c:fuse_file_poll stores fuse_poll_in.kh as `ff->kh`
 6.18-7.1.13 fs/fuse/file.c:fuse_file_poll#1 derived | via=fuse_simple_request | op=40[FUSE_POLL] | in=24[sizeof(inarg)] | out=8[sizeof(outarg)] | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=opaque
 6.18- fs/fuse/file.c:fuse_file_put#1 derived | via=fuse_simple_request | op=18[FUSE_RELEASE] | in=24[sizeof(struct fuse_release_in)] | out=- | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=opaque
 6.18- fs/fuse/file.c:fuse_file_put#1 derived | via=fuse_simple_request | op=29[FUSE_RELEASEDIR] | in=24[sizeof(struct fuse_release_in)] | out=- | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=opaque
@@ -960,6 +1176,8 @@ releases 7.4
 7.4- fs/fuse/file.c:fuse_file_read_iter copy: not the daemon's memory, given to fuse_vdax_read_iter
 6.18- fs/fuse/file.c:fuse_file_read_iter reply#1 if `ff->open_flags & FOPEN_DIRECT_IO`, which is `ff->open_flags & (1 << 0)` | then goes on, and an inode of fuse_do_setattr's may be bad, and what fuse_args.end calls may refuse too | else goes on, and an inode of fuse_cache_read_iter's may be bad, and what fuse_args.end calls may refuse too | for=fuse_file_operations.read_iter
 7.4- fs/fuse/file.c:fuse_file_read_iter reply#2 if `fuse_is_passthrough(ff)` where not `ff->open_flags & FOPEN_DIRECT_IO`, which is `ff->open_flags & (1 << 0)` | then goes on | else goes on, and an inode of fuse_cache_read_iter's may be bad, and what fuse_args.end calls may refuse too | for=fuse_file_operations.read_iter
+6.18- fs/fuse/file.c:fuse_file_release stores fuse_release_in.lock_owner as `fuse_lock_owner_id(ff->fm->fc, id)` when `ra && ff->flock`
+6.18- fs/fuse/file.c:fuse_file_release stores fuse_release_in.release_flags as |= `FUSE_RELEASE_FLOCK_UNLOCK`, which is `(1 << 1)` when `ra && ff->flock`
 6.18-7.3.11 fs/fuse/file.c:fuse_file_write_iter copy: not the daemon's memory, given to fuse_dax_write_iter
 7.4- fs/fuse/file.c:fuse_file_write_iter copy: not the daemon's memory, given to fuse_vdax_write_iter
 6.18- fs/fuse/file.c:fuse_file_write_iter reply#1 if `ff->open_flags & FOPEN_DIRECT_IO`, which is `ff->open_flags & (1 << 0)` | then goes on, and an inode of fuse_do_setattr's may be bad, and what fuse_args.end calls may refuse too | else goes on, and an inode of fuse_cache_write_iter's may be bad, and what fuse_args.end calls may refuse too | for=fuse_file_operations.write_iter
@@ -969,6 +1187,8 @@ releases 7.4
 6.18- fs/fuse/file.c:fuse_flush reply#1 if `ff->open_flags & FOPEN_NOFLUSH && !fm->fc->writeback_cache`, which is `ff->open_flags & (1 << 5) && !fm->fc->writeback_cache` | then returns 0 | else goes on, and what fuse_args.end calls may refuse too | for=FUSE_FLUSH
 6.18- fs/fuse/file.c:fuse_flush reply#2 if `fm->fc->no_flush` | then returns 0 | else goes on, and what fuse_args.end calls may refuse too | for=FUSE_FLUSH
 6.18- fs/fuse/file.c:fuse_flush reply#3 if `err == -ENOSYS` where not `fm->fc->no_flush` | then returns 0, and what fuse_args.end calls may refuse too | else goes on, and what fuse_args.end calls may refuse too | for=FUSE_FLUSH
+6.18- fs/fuse/file.c:fuse_flush stores fuse_flush_in.fh as `ff->fh`
+6.18- fs/fuse/file.c:fuse_flush stores fuse_flush_in.lock_owner as `fuse_lock_owner_id(fm->fc, id)`
 6.18- fs/fuse/file.c:fuse_flush#1 derived | via=fuse_simple_request | op=25[FUSE_FLUSH] | in=24[sizeof(inarg)] | out=- | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=opaque
 6.18- fs/fuse/file.c:fuse_flush_writepages#1 derived | via=fuse_send_writepage | op=16[FUSE_WRITE] | in=24[FUSE_COMPAT_WRITE_IN_SIZE];bytes[len == arg0.fuse_write_in.size] | out=8[sizeof(ia->write.out)] | flags=in_pages:1,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=none | reply=yes | interrupt=may | guard=fuse_conn.minor < 9 && opaque
 6.18- fs/fuse/file.c:fuse_flush_writepages#1 derived | via=fuse_send_writepage | op=16[FUSE_WRITE] | in=40[sizeof(ia->write.in)];bytes[len == arg0.fuse_write_in.size] | out=8[sizeof(ia->write.out)] | flags=in_pages:1,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=none | reply=yes | interrupt=may | guard=!(fuse_conn.minor < 9) && opaque
@@ -980,6 +1200,8 @@ releases 7.4
 6.19-7.0.14 fs/fuse/file.c:fuse_folios_need_send reply#3 if `prev_pos != pos` where not `(bytes + PAGE_SIZE - 1) >> PAGE_SHIFT > fc->max_pages`, not `bytes > max_bytes` | then returns 1 | else returns 0 | for=FUSE_READ, fuse_writeback_ops.writeback_range
 7.1- fs/fuse/file.c:fuse_folios_need_send reply#4 if `prev_pos != pos` where not `DIV_ROUND_UP(bytes, PAGE_SIZE) > fc->max_pages`, which is `(((bytes) + (PAGE_SIZE) - 1) / (PAGE_SIZE)) > fc->max_pages`, not `ap->num_folios >= fc->max_pages`, not `bytes > max_bytes` | then returns 1 | else returns 0 | for=FUSE_READ, fuse_writeback_ops.writeback_range
 6.18- fs/fuse/file.c:fuse_fsync reply#1 if `err == -ENOSYS` where not `fc->no_fsync` | then returns 0, and what fuse_args.end calls may refuse too | else goes on, and what fuse_args.end calls may refuse too | for=FUSE_FSYNC, FUSE_FSYNCDIR, fuse_file_operations.fsync
+6.18- fs/fuse/file.c:fuse_fsync_common stores fuse_fsync_in.fh as `ff->fh`
+6.18- fs/fuse/file.c:fuse_fsync_common stores fuse_fsync_in.fsync_flags as `datasync ? FUSE_FSYNC_FDATASYNC : 0`, which is `datasync ? (1 << 0) : 0`
 6.18- fs/fuse/file.c:fuse_fsync_common#1 derived | via=fuse_simple_request | caller=fs/fuse/dir.c:fuse_dir_fsync#1 | op=30[FUSE_FSYNCDIR] | in=16[sizeof(inarg)] | out=- | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=opaque
 6.18- fs/fuse/file.c:fuse_fsync_common#1 derived | via=fuse_simple_request | caller=fs/fuse/file.c:fuse_fsync#1 | op=20[FUSE_FSYNC] | in=16[sizeof(inarg)] | out=- | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=opaque
 6.18- fs/fuse/file.c:fuse_get_frag_size copy: not the daemon's memory, given to iov_iter_single_seg_count
@@ -999,32 +1221,62 @@ releases 7.4
 6.19-7.0.14 fs/fuse/file.c:fuse_iomap_read_submit#1 derived | via=fuse_send_readpages | op=15[FUSE_READ] | in=40[sizeof(ia->read.in)] | out=bytes[len == arg0.fuse_read_in.size] | flags=in_pages:0,out_pages:1,out_argvar:1,is_ext:0,ext_idx:0,noreply:0,page_zeroing:1,page_replace:1 | compat=none | reply=yes | interrupt=may | guard=opaque
 7.1-7.1.13 fs/fuse/file.c:fuse_iomap_submit_read#1 derived | via=fuse_send_readpages | op=15[FUSE_READ] | in=40[sizeof(ia->read.in)] | out=bytes[len == arg0.fuse_read_in.size] | flags=in_pages:0,out_pages:1,out_argvar:1,is_ext:0,ext_idx:0,noreply:0,page_zeroing:1,page_replace:1 | compat=adjusted | reply=yes | interrupt=may | guard=opaque
 7.1-7.1.13 fs/fuse/file.c:fuse_iomap_submit_read#1 derived | via=fuse_send_readpages | op=15[FUSE_READ] | in=40[sizeof(ia->read.in)] | out=bytes[len == arg0.fuse_read_in.size] | flags=in_pages:0,out_pages:1,out_argvar:1,is_ext:0,ext_idx:0,noreply:0,page_zeroing:1,page_replace:1 | compat=none | reply=yes | interrupt=may | guard=opaque
+6.18- fs/fuse/file.c:fuse_lk_fill stores fuse_lk_in.fh as `ff->fh`
+6.18- fs/fuse/file.c:fuse_lk_fill stores fuse_lk_in.lk.end as `fl->fl_end`
+6.18- fs/fuse/file.c:fuse_lk_fill stores fuse_lk_in.lk.pid as `pid`
+6.18- fs/fuse/file.c:fuse_lk_fill stores fuse_lk_in.lk.start as `fl->fl_start`
+6.18- fs/fuse/file.c:fuse_lk_fill stores fuse_lk_in.lk.type as `fl->c.flc_type`
+6.18- fs/fuse/file.c:fuse_lk_fill stores fuse_lk_in.lk_flags as |= `FUSE_LK_FLOCK`, which is `(1 << 0)` when `flock`
+6.18- fs/fuse/file.c:fuse_lk_fill stores fuse_lk_in.owner as `fuse_lock_owner_id(fc, fl->c.flc_owner)`
 6.18- fs/fuse/file.c:fuse_lseek reply#1 if `err == -ENOSYS` where not `fm->fc->no_lseek` | then goes on, and `inode` may be bad, and what fuse_args.end calls may refuse too | else goes on, and what fuse_args.end calls may refuse too | for=FUSE_LSEEK
+6.18- fs/fuse/file.c:fuse_lseek stores fuse_lseek_in.fh as `ff->fh`
+6.18- fs/fuse/file.c:fuse_lseek stores fuse_lseek_in.offset as `offset`
+6.18- fs/fuse/file.c:fuse_lseek stores fuse_lseek_in.whence as `whence`
 6.18- fs/fuse/file.c:fuse_lseek#1 derived | via=fuse_simple_request | op=46[FUSE_LSEEK] | in=24[sizeof(inarg)] | out=8[sizeof(outarg)] | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=opaque
 6.18- fs/fuse/file.c:fuse_perform_write reply#1 if `num_written != count` where not `count <= 0` | then returns -EIO or goes on, and what fuse_args.end calls may refuse too | else goes on, and what fuse_args.end calls may refuse too | for=FUSE_WRITE
 6.18- fs/fuse/file.c:fuse_perform_write#1 derived | via=fuse_send_write_pages | op=16[FUSE_WRITE] | in=24[FUSE_COMPAT_WRITE_IN_SIZE];bytes[len == arg0.fuse_write_in.size] | out=8[sizeof(ia->write.out)] | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=fuse_conn.minor < 9 && opaque
 6.18- fs/fuse/file.c:fuse_perform_write#1 derived | via=fuse_send_write_pages | op=16[FUSE_WRITE] | in=24[FUSE_COMPAT_WRITE_IN_SIZE];bytes[len == arg0.fuse_write_in.size] | out=8[sizeof(ia->write.out)] | flags=in_pages:1,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=fuse_conn.minor < 9 && opaque
 6.18- fs/fuse/file.c:fuse_perform_write#1 derived | via=fuse_send_write_pages | op=16[FUSE_WRITE] | in=40[sizeof(ia->write.in)];bytes[len == arg0.fuse_write_in.size] | out=8[sizeof(ia->write.out)] | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=!(fuse_conn.minor < 9) && opaque
 6.18- fs/fuse/file.c:fuse_perform_write#1 derived | via=fuse_send_write_pages | op=16[FUSE_WRITE] | in=40[sizeof(ia->write.in)];bytes[len == arg0.fuse_write_in.size] | out=8[sizeof(ia->write.out)] | flags=in_pages:1,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=!(fuse_conn.minor < 9) && opaque
+6.18- fs/fuse/file.c:fuse_prepare_release stores fuse_release_in.fh as `ff->fh`
+6.18- fs/fuse/file.c:fuse_prepare_release stores fuse_release_in.flags as `flags`
+6.18- fs/fuse/file.c:fuse_read_args_fill stores fuse_read_in.fh as `ff->fh`
+6.18- fs/fuse/file.c:fuse_read_args_fill stores fuse_read_in.flags as `file->f_flags`
+6.18- fs/fuse/file.c:fuse_read_args_fill stores fuse_read_in.offset as `pos`
+6.18- fs/fuse/file.c:fuse_read_args_fill stores fuse_read_in.size as `count`
 7.4- fs/fuse/file.c:fuse_readahead#1 derived | via=fuse_send_readpages | op=15[FUSE_READ] | in=40[sizeof(ia->read.in)] | out=bytes[len == arg0.fuse_read_in.size] | flags=in_pages:0,out_pages:1,out_argvar:1,is_ext:0,ext_idx:0,noreply:0,page_zeroing:1,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=opaque
 7.4- fs/fuse/file.c:fuse_readahead#1 derived | via=fuse_send_readpages | op=15[FUSE_READ] | in=40[sizeof(ia->read.in)] | out=bytes[len == arg0.fuse_read_in.size] | flags=in_pages:0,out_pages:1,out_argvar:1,is_ext:0,ext_idx:0,noreply:0,page_zeroing:1,page_replace:0 | compat=none | reply=yes | interrupt=may | guard=opaque
 6.18-6.18.71 fs/fuse/file.c:fuse_readahead#1 derived | via=fuse_send_readpages | op=15[FUSE_READ] | in=40[sizeof(ia->read.in)] | out=bytes[len == arg0.fuse_read_in.size] | flags=in_pages:0,out_pages:1,out_argvar:1,is_ext:0,ext_idx:0,noreply:0,page_zeroing:1,page_replace:1 | compat=adjusted | reply=yes | interrupt=may | guard=!(fuse_conn.async_read) && opaque
 7.2-7.3.11 fs/fuse/file.c:fuse_readahead#1 derived | via=fuse_send_readpages | op=15[FUSE_READ] | in=40[sizeof(ia->read.in)] | out=bytes[len == arg0.fuse_read_in.size] | flags=in_pages:0,out_pages:1,out_argvar:1,is_ext:0,ext_idx:0,noreply:0,page_zeroing:1,page_replace:1 | compat=adjusted | reply=yes | interrupt=may | guard=opaque
 6.18-6.18.71 fs/fuse/file.c:fuse_readahead#1 derived | via=fuse_send_readpages | op=15[FUSE_READ] | in=40[sizeof(ia->read.in)] | out=bytes[len == arg0.fuse_read_in.size] | flags=in_pages:0,out_pages:1,out_argvar:1,is_ext:0,ext_idx:0,noreply:0,page_zeroing:1,page_replace:1 | compat=none | reply=yes | interrupt=may | guard=fuse_conn.async_read && opaque
 7.2-7.3.11 fs/fuse/file.c:fuse_readahead#1 derived | via=fuse_send_readpages | op=15[FUSE_READ] | in=40[sizeof(ia->read.in)] | out=bytes[len == arg0.fuse_read_in.size] | flags=in_pages:0,out_pages:1,out_argvar:1,is_ext:0,ext_idx:0,noreply:0,page_zeroing:1,page_replace:1 | compat=none | reply=yes | interrupt=may | guard=opaque
+6.18- fs/fuse/file.c:fuse_send_open stores fuse_open_in.flags as `open_flags & ~(O_CREAT | O_EXCL | O_NOCTTY)`; or &= `~O_TRUNC` when `!fm->fc->atomic_o_trunc`
+6.18- fs/fuse/file.c:fuse_send_open stores fuse_open_in.open_flags as |= `FUSE_OPEN_KILL_SUIDGID`, which is `(1 << 0)` when `fm->fc->handle_killpriv_v2 && (inarg.flags & O_TRUNC) && !capable(CAP_FSETID)`, which is `fm->fc->handle_killpriv_v2 && (inarg.flags & O_TRUNC) && !capable(4)`
 6.18-7.3.11 fs/fuse/file.c:fuse_send_open#1 derived | via=fuse_simple_request | caller=fs/fuse/file.c:fuse_file_open#1 | op=14[FUSE_OPEN] | in=8[sizeof(inarg)] | out=16[sizeof(*outargp)] | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=opaque
 7.4- fs/fuse/file.c:fuse_send_open#1 derived | via=fuse_simple_request | caller=fs/fuse/file.c:fuse_file_open#1 | op=14[FUSE_OPEN] | in=8[sizeof(inarg)] | out=24[sizeof(*outargp)] | flags=in_pages:0,out_pages:0,out_argvar:1,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=opaque
 6.18-7.3.11 fs/fuse/file.c:fuse_send_open#1 derived | via=fuse_simple_request | caller=fs/fuse/file.c:fuse_file_open#1 | op=27[FUSE_OPENDIR] | in=8[sizeof(inarg)] | out=16[sizeof(*outargp)] | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=opaque
 7.4- fs/fuse/file.c:fuse_send_open#1 derived | via=fuse_simple_request | caller=fs/fuse/file.c:fuse_file_open#1 | op=27[FUSE_OPENDIR] | in=8[sizeof(inarg)] | out=24[sizeof(*outargp)] | flags=in_pages:0,out_pages:0,out_argvar:1,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=opaque
+6.18- fs/fuse/file.c:fuse_send_read stores fuse_read_in.lock_owner as `fuse_lock_owner_id(fm->fc, owner)` when `owner != NULL`, which is `owner != ((void *)0)`
+6.18- fs/fuse/file.c:fuse_send_read stores fuse_read_in.read_flags as |= `FUSE_READ_LOCKOWNER`, which is `(1 << 1)` when `owner != NULL`, which is `owner != ((void *)0)`
 6.18- fs/fuse/file.c:fuse_send_write reply#1 if `!err && ia->write.out.size > count` where not `ia->io->async` | then returns -EIO, and what fuse_args.end calls may refuse too | else goes on, and what fuse_args.end calls may refuse too | for=FUSE_READ, FUSE_WRITE
+6.18- fs/fuse/file.c:fuse_send_write stores fuse_write_in.flags as `fuse_write_flags(iocb)`
+6.18- fs/fuse/file.c:fuse_send_write stores fuse_write_in.lock_owner as `fuse_lock_owner_id(fm->fc, owner)` when `owner != NULL`, which is `owner != ((void *)0)`
+6.18- fs/fuse/file.c:fuse_send_write stores fuse_write_in.write_flags as |= `FUSE_WRITE_LOCKOWNER`, which is `(1 << 1)` when `owner != NULL`, which is `owner != ((void *)0)`
 6.18- fs/fuse/file.c:fuse_send_write_pages reply#1 if `!err && ia->write.out.size > count` | then returns -EIO, and what fuse_args.end calls may refuse too | else goes on, and what fuse_args.end calls may refuse too | for=FUSE_WRITE
+6.18- fs/fuse/file.c:fuse_send_write_pages stores fuse_write_in.flags as `fuse_write_flags(iocb)`
+6.18- fs/fuse/file.c:fuse_send_write_pages stores fuse_write_in.write_flags as |= `FUSE_WRITE_KILL_SUIDGID`, which is `(1 << 2)` when `fm->fc->handle_killpriv_v2 && !capable(CAP_FSETID)`, which is `fm->fc->handle_killpriv_v2 && !capable(4)`
+6.18- fs/fuse/file.c:fuse_send_writepage stores fuse_write_in.size as `data_size` when `inarg->offset + data_size <= size`; or `size - inarg->offset` when not `inarg->offset + data_size <= size` and `inarg->offset < size`
 6.18- fs/fuse/file.c:fuse_setlk reply#1 if `err == -EINTR` | then returns -ERESTARTSYS, and what fuse_args.end calls may refuse too | else goes on, and what fuse_args.end calls may refuse too | for=FUSE_SETLK, FUSE_SETLKW
 6.18- fs/fuse/file.c:fuse_setlk#1 derived | via=fuse_simple_request | op=32[FUSE_SETLK] | in=48[sizeof(*inarg)] | out=- | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=opaque
 6.18- fs/fuse/file.c:fuse_setlk#1 derived | via=fuse_simple_request | op=33[FUSE_SETLKW] | in=48[sizeof(*inarg)] | out=- | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=opaque
 6.18.65-6.18.71,7.3.6- fs/fuse/file.c:fuse_splice_read copy: not the daemon's memory, given to copy_splice_read, filemap_splice_read
 6.18-6.18.64,6.19-7.3.5 fs/fuse/file.c:fuse_splice_read copy: not the daemon's memory, given to filemap_splice_read
 6.18- fs/fuse/file.c:fuse_splice_write copy: not the daemon's memory, given to iter_file_splice_write
+6.18- fs/fuse/file.c:fuse_write_args_fill stores fuse_write_in.fh as `ff->fh`
+6.18- fs/fuse/file.c:fuse_write_args_fill stores fuse_write_in.offset as `pos`
+6.18- fs/fuse/file.c:fuse_write_args_fill stores fuse_write_in.size as `count`
 6.18- fs/fuse/file.c:fuse_write_update_attr reply#1 if `written > 0 && pos > inode->i_size` | then returns 1 | else returns 0 | for=FUSE_COPY_FILE_RANGE, FUSE_COPY_FILE_RANGE_64, FUSE_FALLOCATE, FUSE_NOTIFY_STORE, FUSE_READ, FUSE_WRITE, fuse_file_aops.direct_IO, fuse_file_operations.read_iter, fuse_file_operations.splice_write, fuse_file_operations.write_iter
+6.18- fs/fuse/file.c:fuse_writepage_args_setup stores fuse_write_in.write_flags as |= `FUSE_WRITE_CACHE`, which is `(1 << 0)`
 6.18-6.18.41 fs/fuse/file.c:fuse_writepage_need_send reply#1 if `(bytes + PAGE_SIZE - 1) >> PAGE_SHIFT > fc->max_pages` | then returns 1 | else returns 0 or 1 | for=fuse_writeback_ops.writeback_range
 6.18.42-6.18.71 fs/fuse/file.c:fuse_writepage_need_send reply#1 if `ap->num_folios >= fc->max_pages` | then returns 1 | else returns 0 or 1 | for=fuse_writeback_ops.writeback_range
 6.18.42-6.18.71 fs/fuse/file.c:fuse_writepage_need_send reply#2 if `(bytes + PAGE_SIZE - 1) >> PAGE_SHIFT > fc->max_pages` where not `ap->num_folios >= fc->max_pages` | then returns 1 | else returns 0 or 1 | for=fuse_writeback_ops.writeback_range
@@ -1061,6 +1313,13 @@ releases 7.4
 6.18- fs/fuse/inode.c:fuse_iget reply#4 if `fuse_stale_inode(inode, generation, attr)` where not `!inode` | then goes on, and `inode` is bad | else goes on, and `inode` may be bad | for=FUSE_CREATE, FUSE_FORGET, FUSE_INIT, FUSE_LINK, FUSE_LOOKUP, FUSE_MKDIR, FUSE_MKNOD, FUSE_READDIR, FUSE_READDIRPLUS, FUSE_SYMLINK, FUSE_TMPFILE, fuse_context_ops.get_tree, fuse_context_submount_ops.get_tree
 6.18- fs/fuse/inode.c:fuse_inode_eq reply#1 if `get_node_id(inode) == nodeid` | then returns 1 | else returns 0 | for=FUSE_CREATE, FUSE_FORGET, FUSE_INIT, FUSE_LINK, FUSE_LOOKUP, FUSE_MKDIR, FUSE_MKNOD, FUSE_NOTIFY_DELETE, FUSE_NOTIFY_INVAL_ENTRY, FUSE_NOTIFY_INVAL_INODE, FUSE_NOTIFY_PRUNE, FUSE_NOTIFY_REPLY, FUSE_NOTIFY_RETRIEVE, FUSE_NOTIFY_STORE, FUSE_READDIR, FUSE_READDIRPLUS, FUSE_SYMLINK, FUSE_TMPFILE, fuse_context_ops.get_tree, fuse_context_submount_ops.get_tree, fuse_export_operations.fh_to_dentry, fuse_export_operations.fh_to_parent
 6.18- fs/fuse/inode.c:fuse_lock_inode reply#1 if `!get_fuse_conn(inode)->parallel_dirops` | then returns 1 | else returns 0 | for=FUSE_CREATE, FUSE_LOOKUP, FUSE_MKNOD, FUSE_READDIR, FUSE_READDIRPLUS, FUSE_TMPFILE, fuse_dir_inode_operations.atomic_open, fuse_dir_inode_operations.lookup
+6.18- fs/fuse/inode.c:fuse_new_init stores fuse_init_in.flags as `flags`
+6.18- fs/fuse/inode.c:fuse_new_init stores fuse_init_in.flags2 as `flags >> 32`
+6.18- fs/fuse/inode.c:fuse_new_init stores fuse_init_in.major as `FUSE_KERNEL_VERSION`, which is `7`
+6.18- fs/fuse/inode.c:fuse_new_init stores fuse_init_in.max_readahead as `fm->sb->s_bdi->ra_pages * PAGE_SIZE`
+6.18-7.2.15 fs/fuse/inode.c:fuse_new_init stores fuse_init_in.minor as `FUSE_KERNEL_MINOR_VERSION`, which is `45`
+7.3-7.3.11 fs/fuse/inode.c:fuse_new_init stores fuse_init_in.minor as `FUSE_KERNEL_MINOR_VERSION`, which is `46`
+7.4- fs/fuse/inode.c:fuse_new_init stores fuse_init_in.minor as `FUSE_KERNEL_MINOR_VERSION`, which is `47`
 6.18- fs/fuse/inode.c:fuse_parse_param reply#1 if `!fuse_valid_type(result.uint_32)` | then returns -EINVAL | else returns 0 | for=fuse_context_ops.parse_param
 6.18- fs/fuse/inode.c:fuse_reverse_inval_inode reply#1 if `!inode` | then returns -ENOENT | else returns 0 | for=FUSE_NOTIFY_INVAL_INODE
 6.18- fs/fuse/inode.c:fuse_send_destroy#1 derived | via=fuse_simple_request | op=38[FUSE_DESTROY] | in=- | out=- | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=opaque
@@ -1092,10 +1351,21 @@ releases 7.4
 6.18- fs/fuse/ioctl.c:fuse_do_ioctl reply#6 if `transferred > inarg.out_size` where not `ap.num_folios < max_pages`, not `outarg.flags & FUSE_IOCTL_RETRY`, which is `outarg.flags & (1 << 2)` | then returns -EIO, and what fuse_args.end calls may refuse too | else goes on, and what fuse_args.end calls may refuse too | for=FUSE_IOCTL
 6.18.39-6.18.71,7.1.4- fs/fuse/ioctl.c:fuse_do_ioctl reply#7 if `c != PAGE_SIZE && iov_iter_count(&ii)` where `!WARN_ON(i >= ap.num_folios)`, not `ap.num_folios < max_pages`, not `outarg.flags & FUSE_IOCTL_RETRY`, which is `outarg.flags & (1 << 2)` | then returns -EFAULT, and what fuse_args.end calls may refuse too | else goes on, and what fuse_args.end calls may refuse too | for=FUSE_IOCTL
 6.18-6.18.38,6.19-7.1.3 fs/fuse/ioctl.c:fuse_do_ioctl reply#7 if `c != PAGE_SIZE && iov_iter_count(&ii)` where not `ap.num_folios < max_pages`, not `outarg.flags & FUSE_IOCTL_RETRY`, which is `outarg.flags & (1 << 2)` | then returns -EFAULT, and what fuse_args.end calls may refuse too | else goes on, and what fuse_args.end calls may refuse too | for=FUSE_IOCTL
+6.18- fs/fuse/ioctl.c:fuse_do_ioctl stores fuse_ioctl_in.arg as `arg`
+6.18- fs/fuse/ioctl.c:fuse_do_ioctl stores fuse_ioctl_in.cmd as `cmd`
+6.18- fs/fuse/ioctl.c:fuse_do_ioctl stores fuse_ioctl_in.fh as `ff->fh`
+6.18- fs/fuse/ioctl.c:fuse_do_ioctl stores fuse_ioctl_in.flags as `flags`; or |= `FUSE_IOCTL_32BIT`, which is `(1 << 3)` when `flags & FUSE_IOCTL_COMPAT`, which is `flags & (1 << 0)`
+6.18- fs/fuse/ioctl.c:fuse_do_ioctl stores fuse_ioctl_in.in_size as `in_size = iov_length(in_iov, in_iovs)`
+6.18- fs/fuse/ioctl.c:fuse_do_ioctl stores fuse_ioctl_in.out_size as `out_size = iov_length(out_iov, out_iovs)`
 6.18- fs/fuse/ioctl.c:fuse_do_ioctl#1 derived | via=fuse_send_ioctl | op=39[FUSE_IOCTL] | in=32[sizeof(inarg)] | out=16[sizeof(*outarg)];any[out_size] | flags=in_pages:0,out_pages:1,out_argvar:1,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=!(arg0.fuse_ioctl_in.in_size) && opaque
 6.18- fs/fuse/ioctl.c:fuse_do_ioctl#1 derived | via=fuse_send_ioctl | op=39[FUSE_IOCTL] | in=32[sizeof(inarg)] | out=16[sizeof(*outarg)];any[out_size] | flags=in_pages:1,out_pages:1,out_argvar:1,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=!(arg0.fuse_ioctl_in.in_size) && opaque
 6.18- fs/fuse/ioctl.c:fuse_do_ioctl#1 derived | via=fuse_send_ioctl | op=39[FUSE_IOCTL] | in=32[sizeof(inarg)];bytes[len == arg0.fuse_ioctl_in.in_size] | out=16[sizeof(*outarg)];any[out_size] | flags=in_pages:1,out_pages:1,out_argvar:1,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=opaque
 6.18- fs/fuse/ioctl.c:fuse_priv_ioctl reply#1 if `outarg.flags & FUSE_IOCTL_RETRY`, which is `outarg.flags & (1 << 2)` where not `outarg.result < 0` | then returns -EIO, and what fuse_args.end calls may refuse too | else goes on, and what fuse_args.end calls may refuse too | for=FUSE_IOCTL
+6.18- fs/fuse/ioctl.c:fuse_priv_ioctl stores fuse_ioctl_in.cmd as `cmd`
+6.18- fs/fuse/ioctl.c:fuse_priv_ioctl stores fuse_ioctl_in.fh as `ff->fh`
+6.18- fs/fuse/ioctl.c:fuse_priv_ioctl stores fuse_ioctl_in.flags as |= `FUSE_IOCTL_DIR`, which is `(1 << 4)` when `S_ISDIR(inode->i_mode)`, which is `(((inode->i_mode) & 61440) == 16384)`
+6.18- fs/fuse/ioctl.c:fuse_priv_ioctl stores fuse_ioctl_in.in_size as `size` when `_IOC_DIR(cmd) & _IOC_WRITE`
+6.18- fs/fuse/ioctl.c:fuse_priv_ioctl stores fuse_ioctl_in.out_size as `size` when `_IOC_DIR(cmd) & _IOC_READ`
 6.18- fs/fuse/ioctl.c:fuse_priv_ioctl#1 derived | via=fuse_send_ioctl | op=39[FUSE_IOCTL] | in=32[sizeof(inarg)];bytes[len == arg0.fuse_ioctl_in.in_size] | out=16[sizeof(*outarg)];bytes[len == arg0.fuse_ioctl_in.out_size] | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=opaque
 6.18- fs/fuse/ioctl.c:fuse_priv_ioctl_prepare reply#1 if `!S_ISREG(inode->i_mode) && !isdir`, which is `!(((inode->i_mode) & 61440) == 32768) && !isdir` | then returns -ENOTTY | else goes on, and what fuse_args.end calls may refuse too | for=FUSE_IOCTL, fuse_common_inode_operations.fileattr_get, fuse_common_inode_operations.fileattr_set, fuse_dir_inode_operations.fileattr_get, fuse_dir_inode_operations.fileattr_set
 6.18- fs/fuse/ioctl.c:fuse_send_ioctl reply#1 if `ret == -ENOSYS` | then returns -ENOTTY, and what fuse_args.end calls may refuse too | else goes on, and what fuse_args.end calls may refuse too | for=FUSE_IOCTL
@@ -1157,6 +1427,8 @@ releases 7.4
 7.2-7.3.3 fs/fuse/notify.c:fuse_notify_store reply#5 if `!S_ISREG(inode->i_mode)`, which is `!(((inode->i_mode) & 61440) == 32768)` where not `min(outarg.size, MAX_LFS_FILESIZE - pos)` | then returns -EINVAL | else goes on | for=FUSE_NOTIFY_STORE
 7.3.4- fs/fuse/notify.c:fuse_notify_store reply#5 if `!S_ISREG(inode->i_mode)`, which is `!(((inode->i_mode) & 61440) == 32768)` | then returns -EINVAL | else goes on | for=FUSE_NOTIFY_STORE
 7.4- fs/fuse/notify.c:fuse_notify_store reply#6 if `IS_DAX(inode)`, which is `((inode)->i_flags & 0)` | then returns -EIO | else goes on | for=FUSE_NOTIFY_STORE
+7.2- fs/fuse/notify.c:fuse_retrieve stores fuse_notify_retrieve_in.offset as `outarg->offset`
+7.2- fs/fuse/notify.c:fuse_retrieve stores fuse_notify_retrieve_in.size as `total_len`
 7.2- fs/fuse/notify.c:fuse_retrieve#1 derived | via=fuse_simple_notify_reply | op=41[FUSE_NOTIFY_REPLY] | in=0[sizeof(struct fuse_zero_header)];40[sizeof(ra->inarg)];bytes[len == arg1.fuse_notify_retrieve_in.size] | out=- | flags=in_pages:1,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=none | reply=no | interrupt=no | guard=opaque
 6.18-7.3.9 fs/fuse/passthrough.c:fuse_passthrough_open reply#1 if `backing_id <= 0` | then returns -EINVAL | else goes on | for=FUSE_CREATE, FUSE_TMPFILE, fuse_file_operations.open
 7.3.10-7.3.11 fs/fuse/passthrough.c:fuse_passthrough_open reply#1 if `backing_id <= 0` | then returns -EIO | else goes on | for=FUSE_CREATE, FUSE_TMPFILE, fuse_file_operations.open
@@ -1173,6 +1445,10 @@ releases 7.4
 6.18- fs/fuse/passthrough.c:fuse_passthrough_write_iter copy: not the daemon's memory, given to backing_file_write_iter
 7.2- fs/fuse/poll.c:fuse_file_poll reply#1 if `fm->fc->no_poll` | then returns 325 | else goes on, and what fuse_args.end calls may refuse too | for=FUSE_POLL
 7.2- fs/fuse/poll.c:fuse_file_poll reply#2 if `err == -ENOSYS` where not `fm->fc->no_poll` | then returns 325, and what fuse_args.end calls may refuse too | else returns 8, and what fuse_args.end calls may refuse too | for=FUSE_POLL
+7.2- fs/fuse/poll.c:fuse_file_poll stores fuse_poll_in.events as `mangle_poll(poll_requested_events(wait))`
+7.2- fs/fuse/poll.c:fuse_file_poll stores fuse_poll_in.fh as `ff->fh`
+7.2- fs/fuse/poll.c:fuse_file_poll stores fuse_poll_in.flags as |= `FUSE_POLL_SCHEDULE_NOTIFY`, which is `(1 << 0)` when `waitqueue_active(&ff->poll_wait)`
+7.2- fs/fuse/poll.c:fuse_file_poll stores fuse_poll_in.kh as `ff->kh`
 7.2- fs/fuse/poll.c:fuse_file_poll#1 derived | via=fuse_simple_request | op=40[FUSE_POLL] | in=24[sizeof(inarg)] | out=8[sizeof(outarg)] | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=opaque
 6.18- fs/fuse/readdir.c:fuse_direntplus_link reply#1 if `!o->nodeid` | then returns 0 | else goes on, and `inode` may be bad, and an inode of fuse_iget's may be bad | for=FUSE_FORGET, FUSE_READDIR, FUSE_READDIRPLUS
 6.18-6.18.66,6.19-7.3.7 fs/fuse/readdir.c:fuse_direntplus_link reply#10 if `fuse_is_bad(inode)` where not `!inode`, not `!o->nodeid`, not `fuse_stale_inode(inode, o->generation, &o->attr)` | then returns -EIO, and `inode` may be bad | else returns 0, and `inode` may be bad | for=FUSE_FORGET, FUSE_READDIR, FUSE_READDIRPLUS
@@ -1194,6 +1470,7 @@ releases 7.4
 6.18.67-6.18.71,7.3.8- fs/fuse/readdir.c:fuse_direntplus_link reply#9 if `!inode || fuse_stale_inode(inode, o->generation, &o->attr)` where not `!o->nodeid` | then goes on, and `inode` may be bad, and an inode of fuse_iget's may be bad | else returns -EIO or 0, and `inode` may be bad | for=FUSE_FORGET, FUSE_READDIR, FUSE_READDIRPLUS
 6.18-6.18.66,6.19-7.3.7 fs/fuse/readdir.c:fuse_direntplus_link reply#9 if `inode` where not `!o->nodeid` | then goes on, and `inode` is bad, and an inode of fuse_iget's may be bad | else goes on, and `inode` may be bad, and an inode of fuse_iget's may be bad | for=FUSE_FORGET, FUSE_READDIR, FUSE_READDIRPLUS
 6.18- fs/fuse/readdir.c:fuse_emit reply#1 holds if `dir_emit(ctx, dirent->name, dirent->namelen, dirent->ino, dirent->type | FILLDIR_FLAG_NOINTR)`, which is `dir_emit(ctx, dirent->name, dirent->namelen, dirent->ino, dirent->type | 4096)` | for=FUSE_FORGET, FUSE_READDIR, FUSE_READDIRPLUS
+6.18- fs/fuse/readdir.c:fuse_force_forget stores fuse_forget_in.nlookup as `1`
 6.18- fs/fuse/readdir.c:fuse_force_forget#1 derived | via=fuse_simple_request | op=2[FUSE_FORGET] | in=8[sizeof(inarg)] | out=- | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:1,page_zeroing:0,page_replace:0 | compat=adjusted | reply=no | interrupt=may | guard=opaque
 6.18- fs/fuse/readdir.c:fuse_parse_cache reply#1 if `nbytes < FUSE_NAME_OFFSET || !dirent->namelen`, which is `nbytes < __builtin_offsetof(struct fuse_dirent, name) || !dirent->namelen` | then returns 0 or 1 | else returns -1 or 0 or 1 or 2 | for=FUSE_READDIR, FUSE_READDIRPLUS, fuse_dir_operations.iterate_shared
 6.18- fs/fuse/readdir.c:fuse_parse_cache reply#2 if `WARN_ON(dirent->namelen > FUSE_NAME_MAX)` where not `!dirent->namelen`, not `nbytes < FUSE_NAME_OFFSET`, which is `nbytes < __builtin_offsetof(struct fuse_dirent, name)` | then returns -1 | else returns -1 or 0 or 1 or 2 | for=FUSE_READDIR, FUSE_READDIRPLUS, fuse_dir_operations.iterate_shared
@@ -1251,10 +1528,12 @@ releases 7.4
 7.2- fs/fuse/req_timeout.c:fuse_request_expired reply#1 holds if `time_is_before_jiffies(req->create_time + fch->timeout.req_timeout)` | for=FUSE_INIT
 6.18- fs/fuse/xattr.c:fuse_getxattr reply#1 if `fm->fc->no_getxattr` | then returns -EOPNOTSUPP | else goes on, and what fuse_args.end calls may refuse too | for=FUSE_GETXATTR
 6.18- fs/fuse/xattr.c:fuse_getxattr reply#2 if `ret == -ENOSYS` | then returns -EOPNOTSUPP, and what fuse_args.end calls may refuse too | else goes on, and what fuse_args.end calls may refuse too | for=FUSE_GETXATTR
+6.18- fs/fuse/xattr.c:fuse_getxattr stores fuse_getxattr_in.size as `size`
 6.18- fs/fuse/xattr.c:fuse_getxattr#1 derived | via=fuse_simple_request | op=22[FUSE_GETXATTR] | in=8[sizeof(inarg)];cstr[name] | out=8[sizeof(outarg)] | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=!(arg0.fuse_getxattr_in.size) && opaque
 6.18- fs/fuse/xattr.c:fuse_getxattr#1 derived | via=fuse_simple_request | op=22[FUSE_GETXATTR] | in=8[sizeof(inarg)];cstr[name] | out=bytes[len == arg0.fuse_getxattr_in.size] | flags=in_pages:0,out_pages:0,out_argvar:1,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=opaque
 6.18- fs/fuse/xattr.c:fuse_listxattr reply#1 if `fm->fc->no_listxattr` | then returns -EOPNOTSUPP | else goes on, and what fuse_args.end calls may refuse too | for=FUSE_LISTXATTR
 6.18- fs/fuse/xattr.c:fuse_listxattr reply#2 if `ret == -ENOSYS` | then returns -EOPNOTSUPP, and what fuse_args.end calls may refuse too | else goes on, and what fuse_args.end calls may refuse too | for=FUSE_LISTXATTR
+6.18- fs/fuse/xattr.c:fuse_listxattr stores fuse_getxattr_in.size as `size`
 6.18- fs/fuse/xattr.c:fuse_listxattr#1 derived | via=fuse_simple_request | op=23[FUSE_LISTXATTR] | in=8[sizeof(inarg)] | out=8[sizeof(outarg)] | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=!(arg0.fuse_getxattr_in.size) && opaque
 6.18- fs/fuse/xattr.c:fuse_listxattr#1 derived | via=fuse_simple_request | op=23[FUSE_LISTXATTR] | in=8[sizeof(inarg)] | out=bytes[len == arg0.fuse_getxattr_in.size] | flags=in_pages:0,out_pages:0,out_argvar:1,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=opaque
 6.18- fs/fuse/xattr.c:fuse_removexattr reply#1 if `fm->fc->no_removexattr` | then returns -EOPNOTSUPP | else goes on, and what fuse_args.end calls may refuse too | for=FUSE_REMOVEXATTR
@@ -1262,6 +1541,9 @@ releases 7.4
 6.18- fs/fuse/xattr.c:fuse_removexattr#1 derived | via=fuse_simple_request | op=24[FUSE_REMOVEXATTR] | in=0[sizeof(struct fuse_zero_header)];cstr[name] | out=- | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=opaque
 6.18- fs/fuse/xattr.c:fuse_setxattr reply#1 if `fm->fc->no_setxattr` | then returns -EOPNOTSUPP | else goes on, and what fuse_args.end calls may refuse too | for=FUSE_SETXATTR
 6.18- fs/fuse/xattr.c:fuse_setxattr reply#2 if `err == -ENOSYS` | then returns -EOPNOTSUPP, and what fuse_args.end calls may refuse too | else goes on, and what fuse_args.end calls may refuse too | for=FUSE_SETXATTR
+6.18- fs/fuse/xattr.c:fuse_setxattr stores fuse_setxattr_in.flags as `flags`
+6.18- fs/fuse/xattr.c:fuse_setxattr stores fuse_setxattr_in.setxattr_flags as `extra_flags`
+6.18- fs/fuse/xattr.c:fuse_setxattr stores fuse_setxattr_in.size as `size`
 6.18- fs/fuse/xattr.c:fuse_setxattr#1 derived | via=fuse_simple_request | op=21[FUSE_SETXATTR] | in=16[sizeof(inarg)];cstr[name];bytes[len == arg0.fuse_setxattr_in.size] | out=- | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=fuse_conn.setxattr_ext && opaque
 6.18- fs/fuse/xattr.c:fuse_setxattr#1 derived | via=fuse_simple_request | op=21[FUSE_SETXATTR] | in=8[FUSE_COMPAT_SETXATTR_IN_SIZE];cstr[name];bytes[len == arg0.fuse_setxattr_in.size] | out=- | flags=in_pages:0,out_pages:0,out_argvar:0,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=!(fuse_conn.setxattr_ext) && opaque
 6.18.67-6.18.71,7.3.8- fs/fuse/xattr.c:fuse_verify_xattr_list reply#1 if `!thislen || thislen == size || thislen > XATTR_NAME_MAX`, which is `!thislen || thislen == size || thislen > 255` where `size` | then returns -EIO | else goes on | for=FUSE_LISTXATTR

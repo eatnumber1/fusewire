@@ -555,6 +555,14 @@ TEST(ReferencesTest, AFieldThatHoldsAReferenceIsFollowedByItsName) {
        "  if (ia) send(&ia->args);"
        "}",
        "is not known to have 0 in it"},
+      {"void make(void **p, int n);"
+       "void more(int n) {"
+       "  void *p = (void *)0;"
+       "  make(&p, n);"
+       "  struct fuse_io_args *ia = p;"
+       "  if (ia) send(&ia->args);"
+       "}",
+       "is not known to have 0 in it"},
       {"void more(struct fuse_file *ff) {"
        "  struct fuse_io_args ia = {.ff = ff};"
        "  send(&ia.args);"
@@ -570,6 +578,15 @@ TEST(ReferencesTest, AFieldThatHoldsAReferenceIsFollowedByItsName) {
       "      ({ void *p = kzalloc_noprof(sizeof(*ia), 0); p; });"
       "  if (ia) send(&ia->args);"
       "}");
+  // What a caller gives is no new memory, and is refused as what it is.
+  EXPECT_THAT(
+      Follow(absl::StrCat(kFile,
+                          "void more(void *p) {"
+                          "  struct fuse_io_args *ia = p;"
+                          "  send(&ia->args);"
+                          "}"))
+          .refused,
+      ElementsAre(HasSubstr("unverified void * cast to tracked type")));
 }
 
 // Two structs with one reference between them would each have it dropped.
