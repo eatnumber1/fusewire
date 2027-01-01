@@ -181,6 +181,7 @@ instruction_counts_test(
     pins = "instruction_counts.txt",
     # BuildBuddy's executors have no io_uring: ENOSYS.
     tags = ["no-remote-exec"],
+    thin_lto = True,
     deps = [
         ":file_system",
         "//fusewire:file_system",
