@@ -3781,18 +3781,20 @@ constexpr std::string_view kDirectIo = R"(
 # 1 "include/linux/spinlock.h"
 static inline int *spinlock_check(struct spinlock *lock) { return &lock->raw; }
 # 1 "fs/fuse/file.c"
+static unsigned long frag_size(unsigned long max_size) {
+  return ({
+    unsigned long ux = ask_size();
+    unsigned long uy = max_size;
+    ux < uy ? ux : uy;
+  });
+}
 static int get_pages(struct fuse_io_args *ia, struct iov_iter *ii,
                      unsigned long *nbytesp, unsigned max_pages) {
   unsigned long nbytes = 0;
   long ret = 0;
   struct page **pages = (void *)0;
   if (ask()) {
-    unsigned long frag_size = ({
-      unsigned long ux = ask_size();
-      unsigned long uy = *nbytesp;
-      ux < uy ? ux : uy;
-    });
-    *nbytesp = frag_size;
+    *nbytesp = frag_size(*nbytesp);
     return 0;
   }
   while (nbytes < *nbytesp && ask()) {
