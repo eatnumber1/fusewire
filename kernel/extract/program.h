@@ -59,6 +59,10 @@ const clang::FunctionDecl *absl_nullable CalleeOf(
     const clang::Stmt *absl_nonnull s);
 std::string_view NameOf(const clang::FunctionDecl *absl_nonnull f);
 
+// What runs as the variables that `s` declares go out of scope: no statement
+// calls it.
+std::vector<const clang::FunctionDecl *> CleanupsOf(const clang::Stmt &s);
+
 // The value of each field of an initialised struct, by its name.
 absl::btree_map<std::string, const clang::Expr *> FieldsOf(
     const clang::InitListExpr *absl_nonnull list);

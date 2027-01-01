@@ -17,6 +17,7 @@
 #include "absl/strings/str_cat.h"
 #include "absl/strings/strip.h"
 #include "clang/AST/ASTContext.h"
+#include "clang/AST/Attr.h"
 #include "clang/AST/Decl.h"
 #include "clang/AST/DeclBase.h"
 #include "clang/AST/Expr.h"
@@ -80,6 +81,18 @@ const clang::FunctionDecl *absl_nullable CalleeOf(
 
 std::string_view NameOf(const clang::FunctionDecl *absl_nonnull f) {
   return f->getName();
+}
+
+std::vector<const clang::FunctionDecl *> CleanupsOf(const clang::Stmt &s) {
+  std::vector<const clang::FunctionDecl *> cleanups;
+  if (const auto *declared = llvm::dyn_cast<clang::DeclStmt>(&s)) {
+    for (const clang::Decl *d : declared->decls()) {
+      if (const auto *cleanup = d->getAttr<clang::CleanupAttr>()) {
+        cleanups.push_back(cleanup->getFunctionDecl());
+      }
+    }
+  }
+  return cleanups;
 }
 
 absl::btree_map<std::string, const clang::Expr *> FieldsOf(

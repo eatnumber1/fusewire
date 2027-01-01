@@ -406,7 +406,7 @@ LineKind KindOfLine(std::string_view line,
         " awaits fs/",
         " interrupts fs/", " value ", " lookup fs/", " forget fs/", " open fs/",
         " release fs/", " enosys ", " init ", " locks fs/", " field ",
-        " stores "}) {
+        " stores ", " outside "}) {
     if (absl::StrContains(line, known)) {
       return LineKind::kOther;
     }
@@ -468,7 +468,12 @@ std::string TableText() {
   return rows.ok() ? *std::move(rows) : "";
 }
 
-Table LoadTable() { return ReadTable(TableText()); }
+// What is read of many megabytes of rows: once, as every test has the same
+// file.
+const Table &LoadTable() {
+  static const absl::NoDestructor<Table> kTable(ReadTable(TableText()));
+  return *kTable;
+}
 
 // The derived rows this test parsed of each op on each kernel are as many as
 // the op rows count, so no row of the table went unread.
@@ -924,7 +929,7 @@ Shape ShapeOf(const std::string &name, const Op &op) {
 }
 
 TEST(DecoderCheckTest, TheDerivedRowsOfEveryKernelAreComparable) {
-  Table table = LoadTable();
+  const Table &table = LoadTable();
   ASSERT_FALSE(table.ops.empty());
   ExpectEveryDerivedRowRead(table);
   EXPECT_THAT(table.kernels, testing::Not(testing::IsEmpty()));
@@ -941,7 +946,7 @@ TEST(DecoderCheckTest, TheDerivedRowsOfEveryKernelAreComparable) {
 // must be the struct's, which only `len` says. The proofs say this of every
 // message up to a length; these are longer, and run with the sanitizers.
 TEST(DecoderCheckTest, TheRingsDecoderTakesWhatTheDevicesDoes) {
-  Table table = LoadTable();
+  const Table &table = LoadTable();
   size_t taken = 0;
   for (const auto &[name, opcode] : ServedOps(table)) {
     auto op = table.ops.find(name);
@@ -1049,7 +1054,7 @@ void ExpectReasonMatchesTable(const std::string &name, std::string_view reason,
 }
 
 TEST(DecoderCheckTest, EveryOpTheDecoderServesIsCheckedOrListed) {
-  Table table = LoadTable();
+  const Table &table = LoadTable();
   absl::btree_map<std::string, std::string> listed = ReadUnchecked();
   absl::btree_map<std::string, uint32_t> served = ServedOps(table);
   absl::btree_set<std::string> checked_fully;
@@ -1087,7 +1092,7 @@ TEST(DecoderCheckTest, EveryOpTheDecoderServesIsCheckedOrListed) {
 // different bytes than the one fusewire reads would be refused with every proof
 // green.
 TEST(DecoderCheckTest, EveryServedOpHasOneShapeFusewireIsSent) {
-  Table table = LoadTable();
+  const Table &table = LoadTable();
   size_t shapes = 0;
   for (const auto &[name, opcode] : ServedOps(table)) {
     auto op = table.ops.find(name);
@@ -1104,7 +1109,10 @@ TEST(DecoderCheckTest, EveryServedOpHasOneShapeFusewireIsSent) {
 // Each way the kernel is known to send these ops has a row on each kernel: one
 // that the extractor missed is in no count.
 TEST(DecoderCheckTest, EachKnownPathOfTheAsynchronousOpsHasARow) {
-  std::vector<std::string> lines = absl::StrSplit(TableText(), '\n');
+  std::vector<std::string> lines = absl::StrSplit(
+      TableText(), '\n', [](std::string_view line) {
+        return absl::StrContains(line, " derived | via=");
+      });
   struct SentBy {
     std::string_view function;
     std::string_view via;  // the callee that sends, or empty for any
@@ -1192,7 +1200,7 @@ TEST(DecoderCheckTest, EachKnownPathOfTheAsynchronousOpsHasARow) {
 // does not say so), so the name read ends in it and what is left is always
 // longer than the size.
 TEST(DecoderCheckTest, AShapeOfAFlagFusewireDoesNotGrantIsRefused) {
-  Table table = LoadTable();
+  const Table &table = LoadTable();
   const Op &op = table.ops.at("SETXATTR");
   absl::btree_set<std::string> kernels;
   size_t cases = 0;
@@ -1227,7 +1235,7 @@ TEST(DecoderCheckTest, AShapeOfAFlagFusewireDoesNotGrantIsRefused) {
 // fills it is missing from what is left, which is then always shorter than the
 // size says.
 TEST(DecoderCheckTest, AWriteOfAnOlderMinorIsRefused) {
-  Table table = LoadTable();
+  const Table &table = LoadTable();
   const Op &op = table.ops.at("WRITE");
   absl::btree_set<std::string> kernels;
   size_t cases = 0;
@@ -1279,7 +1287,7 @@ std::string FirstExtendedAccepted(uint32_t opcode, const Shape &extended,
 // sent with some bytes more, and the decoder refuses each message that is that,
 // of every op that has such a row.
 TEST(DecoderCheckTest, AnExtensionIsRefused) {
-  Table table = LoadTable();
+  const Table &table = LoadTable();
   absl::btree_map<std::string, uint32_t> served = ServedOps(table);
   size_t rows = 0;
   for (const auto &[name, op] : table.ops) {
@@ -1305,7 +1313,7 @@ TEST(DecoderCheckTest, AnExtensionIsRefused) {
 // The room the reply of a sized query has is what the table says counts it:
 // the size a handler is given is that field, whatever its value.
 TEST(DecoderCheckTest, ACountedReplysRoomIsTheSizeDecoded) {
-  Table table = LoadTable();
+  const Table &table = LoadTable();
   size_t rows = 0;
   for (const auto &[name, op] : table.ops) {
     for (const DerivedRow &row : op.rows) {
@@ -1336,7 +1344,7 @@ TEST(DecoderCheckTest, ACountedReplysRoomIsTheSizeDecoded) {
 // (fs/fuse/ioctl.c, fuse_do_ioctl). A row that says it, or another that does
 // not, fails here.
 TEST(DecoderCheckTest, TheRepliesWhoseSizeIsNotCheckedAreTheseAlone) {
-  Table table = LoadTable();
+  const Table &table = LoadTable();
   absl::btree_set<std::string> unsaid;
   for (const auto &[name, op] : table.ops) {
     if (std::ranges::any_of(op.rows, &DerivedRow::out_unsaid)) {
@@ -1379,7 +1387,7 @@ TEST(DecoderCheckTest, AnObjectSentUnfilledIsNoOpFusewireServes) {
       FUSE_LOOKUP, FUSE_SETLK,        FUSE_SETLKW,   FUSE_UNLINK,
       FUSE_RMDIR,  FUSE_BATCH_FORGET, FUSE_FALLOCATE};
   absl::btree_set<std::string> kernels;
-  Table table = LoadTable();
+  const Table &table = LoadTable();
   for (const UnfilledRow &row : table.unfilled) {
     kernels.insert(row.kernel);
     std::vector<uint32_t> opcodes = {0};
@@ -1447,7 +1455,7 @@ TEST(DecoderCheckTest, TheHeadersBuiltByHandHaveWhatFusewireReads) {
 // the kernel makes itself, fuse_priv_ioctl's. That a handler's reply is, is not
 // this test's.
 TEST(DecoderCheckTest, ThePayloadsThatMustFillTheirRoomAreTheseAlone) {
-  Table table = LoadTable();
+  const Table &table = LoadTable();
   absl::btree_set<std::string> exact;
   absl::btree_set<std::string> cut_short;
   for (const auto &[name, op] : table.ops) {
@@ -1470,7 +1478,7 @@ TEST(DecoderCheckTest, ThePayloadsThatMustFillTheirRoomAreTheseAlone) {
 }
 
 TEST(DecoderCheckTest, AnOpOfTheTableFusewireDoesNotServeIsAnsweredEnosys) {
-  Table table = LoadTable();
+  const Table &table = LoadTable();
   absl::btree_map<std::string, uint32_t> served = ServedOps(table);
   size_t cases = 0;
   for (const auto &[name, op] : table.ops) {
@@ -1524,7 +1532,7 @@ TEST(DecoderCheckTest, TheRepliesAreTheSizeTheTableGives) {
       {"WRITE", BodySize(EncodeWritten(0))},
       {"INIT", BodySize(EncodeInit(InitGrants(InitOffer{}), InitLimits{}))},
   };
-  Table table = LoadTable();
+  const Table &table = LoadTable();
   absl::btree_map<std::string, uint32_t> served = ServedOps(table);
   size_t compared = 0;
   for (const auto &[name, opcode] : served) {

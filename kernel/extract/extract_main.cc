@@ -55,6 +55,7 @@
 #include "kernel/extract/lookups.h"
 #include "kernel/extract/opcodes.h"
 #include "kernel/extract/opens.h"
+#include "kernel/extract/outside_waits.h"
 #include "kernel/extract/read_functions.h"
 #include "kernel/extract/read_request.h"
 #include "kernel/extract/replies.h"
@@ -80,7 +81,8 @@ namespace {
 constexpr char kUsage[] =
     "usage: fuse_extract --kernel=LABEL --bundle=FILE --excluded=FILE "
     "--read=FILE --rules=FILE --callers=FILE,FILE --bodies=FILE,FILE "
-    "--unproved=FILE --out=FILE --stats=FILE --claims=DIRECTORY\n";
+    "--outside=FILE,FILE --unproved=FILE --out=FILE --stats=FILE "
+    "--claims=DIRECTORY\n";
 
 // The funnel members that wait for the reply before they return (analysis.h,
 // SliceOptions::synchronous), as read from fs/fuse: each calls
@@ -113,6 +115,7 @@ struct Flags {
   std::string rules;     // reply_rules_read.txt, the same
   std::string callers;   // sources in the kernel's tree, by commas
   std::string bodies;    // the same, of what fs/fuse calls (end_once.h)
+  std::string outside;   // the same (outside_waits.h)
   std::string unproved;  // end_unproved.txt
   std::string out;
   std::string stats;
@@ -136,6 +139,7 @@ absl::StatusOr<Flags> ParseFlags(const std::vector<std::string> &arguments) {
         !value("--read=", flags.read) && !value("--rules=", flags.rules) &&
         !value("--callers=", flags.callers) &&
         !value("--bodies=", flags.bodies) &&
+        !value("--outside=", flags.outside) &&
         !value("--unproved=", flags.unproved) && !value("--out=", flags.out) &&
         !value("--stats=", flags.stats) && !value("--claims=", flags.claims)) {
       return absl::InvalidArgumentError(absl::StrCat("unknown ", argument));
@@ -143,8 +147,8 @@ absl::StatusOr<Flags> ParseFlags(const std::vector<std::string> &arguments) {
   }
   if (flags.kernel.empty() || flags.bundle.empty() || flags.excluded.empty() ||
       flags.read.empty() || flags.rules.empty() || flags.callers.empty() ||
-      flags.bodies.empty() || flags.unproved.empty() || flags.out.empty() ||
-      flags.stats.empty() || flags.claims.empty()) {
+      flags.bodies.empty() || flags.outside.empty() || flags.unproved.empty() ||
+      flags.out.empty() || flags.stats.empty() || flags.claims.empty()) {
     return absl::InvalidArgumentError("every flag is required");
   }
   return flags;
@@ -355,6 +359,13 @@ absl::StatusOr<std::vector<std::string>> Run(const Flags &flags) {
   std::vector<std::string> called =
       dcfs::CallerLockRows(flags.kernel, contexts, callers.contexts, kRoot);
   locks.insert(locks.end(), called.begin(), called.end());
+  ASSIGN_OR_RETURN(Units outside,
+                   ParseUnits(tree, absl::StrSplit(flags.outside, ','), log));
+  std::vector<clang::ASTContext *> others = callers.contexts;
+  others.insert(others.end(), outside.contexts.begin(), outside.contexts.end());
+  std::vector<std::string> waits = dcfs::OutsideWaitRows(
+      flags.kernel, contexts, others, kRoot, rows, declared);
+  locks.insert(locks.end(), waits.begin(), waits.end());
   ASSIGN_OR_RETURN(Units bodies,
                    ParseUnits(tree, absl::StrSplit(flags.bodies, ','), log));
   ASSIGN_OR_RETURN(std::string unproved_list, ReadFile(flags.unproved));
