@@ -13,7 +13,7 @@ op/getattr 151290
 op/getattr:allocations 200
 op/setattr 165490
 op/setattr:allocations 200
-op/open 209501
+op/open 211900
 op/open:allocations 303
 op/read 133545
 op/read:allocations 200
@@ -97,16 +97,16 @@ fn/setattr	3700	fusewire::RingSlot::Finished(int)
 fn/open	14283	_int_malloc
 fn/open	13400	dcfs::DecodeRingRequest(std::__1::span<char const, 18446744073709551615ul>, std::__1::span<char const, 18446744073709551615ul>, std::__1::span<char const, 18446744073709551615ul>)
 fn/open	12992	free
+fn/open	12300	_ZN8fusewire16FileSystemServerINS_12_GLOBAL__N_15StillEE3RunITnDaXadL_ZNS2_4OpenERKN4dcfs13RequestHeaderERNS1_9StillNodeERKNS5_11OpenRequestEEESB_EEN2co2CoIN4absl12lts_202608178StatusOrImEEEES8_RKT0_N...
 fn/open	11417	malloc
-fn/open	10889	std::__1::pair<absl::lts_20260817::container_internal::map_slot_type<unsigned long, std::__1::unique_ptr<fusewire::(anonymous namespace)::StillFile, std::__1::default_delete<fusewire::(anonymous names...
-fn/open	10300	_ZN8fusewire16FileSystemServerINS_12_GLOBAL__N_15StillEE3RunITnDaXadL_ZNS2_4OpenERKN4dcfs13RequestHeaderERNS1_9StillNodeERKNS5_11OpenRequestEEESB_EEN2co2CoIN4absl12lts_202608178StatusOrImEEEES8_RKT0_N...
+fn/open	10899	std::__1::pair<absl::lts_20260817::container_internal::map_slot_type<unsigned long, std::__1::unique_ptr<fusewire::(anonymous namespace)::StillFile, std::__1::default_delete<fusewire::(anonymous names...
 fn/open	9200	fusewire::RingSlot::Decode()
-fn/open	8100	fusewire::FileSystemServer<fusewire::(anonymous namespace)::Still>::Serve(fusewire::RingSlot&)
+fn/open	8400	fusewire::FileSystemServer<fusewire::(anonymous namespace)::Still>::Serve(fusewire::RingSlot&)
 fn/open	7860	bedrock::SteadyMap<unsigned long, std::__1::unique_ptr<fusewire::(anonymous namespace)::StillFile, std::__1::default_delete<fusewire::(anonymous namespace)::StillFile> > >::MoveSome()
 fn/open	6600	fusewire::FileSystemServer<fusewire::(anonymous namespace)::Still>::Hold(fusewire::Opened<fusewire::(anonymous namespace)::StillFile>)
 fn/open	6534	absl::lts_20260817::container_internal::PrepareInsertLarge(absl::lts_20260817::container_internal::CommonFields&, absl::lts_20260817::container_internal::PolicyFunctions const&, unsigned long, absl::l...
-fn/open	6349	absl::lts_20260817::container_internal::raw_hash_set<absl::lts_20260817::container_internal::FlatHashMapPolicy<unsigned long, std::__1::unique_ptr<fusewire::(anonymous namespace)::StillFile, std::__1:...
-fn/open	5800	_ZN8fusewire16FileSystemServerINS_12_GLOBAL__N_15StillEE3RunITnDaXadL_ZNS2_4OpenERKN4dcfs13RequestHeaderERNS1_9StillNodeERKNS5_11OpenRequestEEESB_EEN2co2CoIN4absl12lts_202608178StatusOrImEEEES8_RKT0_N...
+fn/open	6262	absl::lts_20260817::container_internal::raw_hash_set<absl::lts_20260817::container_internal::FlatHashMapPolicy<unsigned long, std::__1::unique_ptr<fusewire::(anonymous namespace)::StillFile, std::__1:...
+fn/open	6000	_ZN8fusewire16FileSystemServerINS_12_GLOBAL__N_15StillEE3RunITnDaXadL_ZNS2_4OpenERKN4dcfs13RequestHeaderERNS1_9StillNodeERKNS5_11OpenRequestEEESB_EEN2co2CoIN4absl12lts_202608178StatusOrImEEEES8_RKT0_N...
 fn/open	5700	fusewire::RingSlot::Fetch(co::Io&)
 fn/open	5000	co::Operation::Entry() const
 fn/open	4900	fusewire::RingSlot::TakeReply()

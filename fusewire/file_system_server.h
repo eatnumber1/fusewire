@@ -4,6 +4,7 @@
 #define FUSEWIRE_FILE_SYSTEM_SERVER_H_
 
 #include <asm-generic/errno.h>
+#include <fcntl.h>
 #include <linux/fuse.h>
 #include <linux/limits.h>
 #include <sys/stat.h>
@@ -122,6 +123,15 @@ class FileSystemServer final : public RequestServer {
       const {
     holds_.ForEachNode(visit);
   }
+  // Whether the file of the node numbered `id` may change with no request that
+  // says so: a program has opened it for writing, the reply named a backing
+  // file, and the kernel has not forgotten the node. The kernel writes the
+  // backing file itself then, and a shared mapping of it may be stored to after
+  // the last Release. It keeps the node until it is unmapped. So what a file
+  // system knows of the file's attributes may be old while this is true, and
+  // it can read them for good once the node is among those of Forgotten. True
+  // from before the reply to the open is sent. Any thread may ask.
+  bool MayChangeUnseen(uint64_t id) const { return holds_.MayChangeUnseen(id); }
 
  private:
   using Holds = KernelHolds<Node, OpenFile>;
@@ -588,6 +598,12 @@ class FileSystemServer final : public RequestServer {
   // this one goes on.
   Size Hold(Entry<Node> entry, std::span<char> out);
   absl::StatusOr<dcfs::OpenReply> Hold(Opened<OpenFile> open);
+  // For an open of `node` with `flags` that names this backing file.
+  void NoteUnseenWrites(uint64_t node, uint32_t flags,
+                        std::optional<int32_t> backing_id) {
+    if (!backing_id.has_value() || (flags & O_ACCMODE) == O_RDONLY) return;
+    holds_.NoteUnseenWrites(node);
+  }
 
   // The reply to a request, from the file system's result.
   Size Answer(Entry<Node> entry, const dcfs::LookupRequest &,
@@ -833,6 +849,7 @@ auto FileSystemServer<F>::Answer(Created<Node, OpenFile> created,
   dcfs::EntryReply entry = Wire(created.entry);
   holds_.AddLookup(created.entry.id, TypeOf(created.entry),
                    std::move(created.entry.node));
+  NoteUnseenWrites(created.entry.id, request.flags, open.backing_id);
   return PutBytes(dcfs::EncodeCreate(entry, open), out);
 }
 
@@ -874,7 +891,15 @@ auto FileSystemServer<F>::Run(const Header &header, const Request &request,
                               std::span<char> out) -> co::Co<Size> {
   auto held = Find(header, request);
   if (!held.ok()) co_return held.status();
-  if constexpr (std::tuple_size_v<std::remove_cvref_t<decltype(*held)>> == 1) {
+  if constexpr (std::same_as<Request, dcfs::OpenRequest>) {
+    absl::StatusOr<Opened<OpenFile>> opened = co_await CallMethod<kMethod>(
+        header, std::get<0>(*std::move(held)), request);
+    if (opened.ok()) {
+      NoteUnseenWrites(header.nodeid, request.flags, opened->backing_id);
+    }
+    co_return Answer(std::move(opened), request, out);
+  } else if constexpr (std::tuple_size_v<
+                           std::remove_cvref_t<decltype(*held)>> == 1) {
     co_return Answer(co_await CallMethod<kMethod>(
                          header, std::get<0>(*std::move(held)), request),
                      request, out);
