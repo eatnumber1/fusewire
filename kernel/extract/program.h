@@ -77,11 +77,13 @@ class FuseProgram {
   // `root` is the kernel's tree, which the units' files are named in. The
   // functions are those in the files that begin with one of `within`. `known`
   // are those outside fs/fuse that it may give an object; without it each is,
-  // for a test of something else.
+  // for a test of something else. `bodies` are units that may have the body of
+  // one that is not known.
   FuseProgram(std::span<clang::ASTContext *const> units, std::string_view root,
               std::span<const std::string_view> within = kFuseFiles,
               std::optional<std::span<const KernelFunction>> known =
-                  KernelFunctions());
+                  KernelFunctions(),
+              std::span<clang::ASTContext *const> bodies = {});
 
   // The file of `d`, in the kernel's tree.
   std::string FileOf(const clang::Decl *absl_nonnull d) const;

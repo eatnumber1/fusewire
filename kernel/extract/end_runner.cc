@@ -2188,8 +2188,8 @@ const FuseFunction *absl_nullable Runner::NamedBy(
              : ours_.Ours(llvm::dyn_cast<FunctionDecl>(ref->getDecl()));
 }
 
-// The functions that may run: all, but for an inline one of a header that
-// nothing names in its unit, neither one of `named` nor one that may run.
+// The functions that may run: all, but for one that only its unit can name, and
+// that nothing there does, neither one of `named` nor one that may run.
 std::vector<const FuseFunction *> Runner::LiveWith(
     const absl::flat_hash_set<const FuseFunction *> &named) const {
   absl::flat_hash_set<const FuseFunction *> live;
@@ -2200,8 +2200,7 @@ std::vector<const FuseFunction *> Runner::LiveWith(
     }
   };
   for (const auto &f : ours_.functions()) {
-    if (f->decl->isExternallyVisible() || !f->decl->isInlined() ||
-        f->decl->hasAttr<clang::UsedAttr>() || named.contains(f.get())) {
+    if (f->decl->isExternallyVisible() || f->decl->hasAttr<clang::UsedAttr>() || named.contains(f.get())) {
       add(f.get());
     }
   }

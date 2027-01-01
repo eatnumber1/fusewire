@@ -10,11 +10,12 @@
 #define KERNEL_EXTRACT_READ_BODIES_H_
 
 #include <functional>
+#include <span>
 #include <string>
-#include <utility>
 
 #include "absl/base/nullability.h"
 #include "absl/container/flat_hash_map.h"
+#include "clang/AST/ASTContext.h"
 #include "clang/AST/Decl.h"
 #include "kernel/extract/kernel_functions.h"
 
@@ -24,6 +25,8 @@ struct BodyUse {
   // Else `does` is kReads or kKeeps.
   bool is_known = false;
   Handling does = Handling::kReads;
+  bool returns = false;      // an address, which is one that it was given or
+                             // loaded through it
   std::string why_not = {};  // who does what, by the way there
 };
 
@@ -32,13 +35,19 @@ class ReadBodies {
   using Row = std::function<const KernelFunction *absl_nullable(
       const clang::FunctionDecl &)>;
 
-  // `row` is what is written of a function that is not to be read.
-  explicit ReadBodies(Row row) : row_(std::move(row)) {}
+  // `row` is what is written of a function that is not to be read. `more` are
+  // units beside that of the caller that have bodies.
+  explicit ReadBodies(Row row,
+                      std::span<clang::ASTContext *const> more = {});
 
   BodyUse Of(const clang::FunctionDecl &f);
 
  private:
+  const clang::FunctionDecl *absl_nullable BodyOf(
+      const clang::FunctionDecl &f) const;
+
   Row row_;
+  absl::flat_hash_map<std::string, const clang::FunctionDecl *> more_ = {};
   absl::flat_hash_map<const clang::FunctionDecl *, BodyUse> uses_ = {};
 };
 

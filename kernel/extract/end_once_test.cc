@@ -33,50 +33,68 @@ using ::testing::Not;
 using ::testing::UnorderedElementsAre;
 
 constexpr std::string_view kHeader = R"(
-# 1 "include/linux/kernel.h"
+# 1 "include/linux/types.h"
 typedef unsigned long size_t;
+typedef _Bool bool;
+typedef unsigned gfp_t;
 typedef struct { int refs; } refcount_t;
+struct list_head { struct list_head *next, *prev; };
+# 1 "include/linux/kernel.h"
 int ask(void);
 void look(void *p);
 void *memcpy(void *dst, const void *src, size_t n);
 void *memset(void *dst, int c, size_t n);
+# 1 "include/linux/err.h"
 void *ERR_PTR(long error);
 long PTR_ERR(const void *ptr);
-_Bool IS_ERR(const void *ptr);
-enum { ___GFP_IO_BIT, ___GFP_ZERO_BIT, ___GFP_NOFAIL_BIT };
+bool IS_ERR(const void *ptr);
+# 1 "include/linux/printk.h"
 int _printk(const char *fmt, ...);
-void *kmem_cache_alloc_noprof(void *cache, unsigned flags);
-void kmem_cache_free(void *cache, void *p);
-void *kzalloc_noprof(size_t size, unsigned flags);
-void *kmalloc_noprof(size_t size, unsigned flags);
-struct alloc_tag { int x; };
-struct alloc_tag *alloc_tag_save(struct alloc_tag *tag);
-void alloc_tag_restore(struct alloc_tag *tag, struct alloc_tag *old);
+# 1 "include/linux/slab.h"
+enum { ___GFP_IO_BIT, ___GFP_ZERO_BIT, ___GFP_NOFAIL_BIT };
+struct kmem_cache;
+void *kmem_cache_alloc_noprof(struct kmem_cache *cache, gfp_t flags);
+void kmem_cache_free(struct kmem_cache *cache, void *p);
+void *kzalloc_noprof(size_t size, gfp_t flags);
+void *kmalloc_noprof(size_t size, gfp_t flags);
 void kfree(const void *p);
+# 1 "include/linux/refcount.h"
 void refcount_set(refcount_t *r, int n);
 void refcount_inc(refcount_t *r);
-_Bool refcount_dec_and_test(refcount_t *r);
-struct list_head { struct list_head *next, *prev; };
+bool refcount_dec_and_test(refcount_t *r);
+# 1 "include/linux/list.h"
 void INIT_LIST_HEAD(struct list_head *list);
 void list_add_tail(struct list_head *one, struct list_head *head);
-void list_move_tail(struct list_head *one, struct list_head *head);
-void rb_erase(void *node, void *root);
+static inline void list_move_tail(struct list_head *one,
+                                  struct list_head *head) {
+  one->prev->next = one->next;
+  one->next->prev = one->prev;
+  list_add_tail(one, head);
+}
 void list_del_init(struct list_head *one);
-_Bool list_empty(const struct list_head *head);
+int list_empty(const struct list_head *head);
+# 1 "include/linux/rbtree.h"
+struct rb_node { struct rb_node *left; };
+struct rb_root { struct rb_node *node; };
+void rb_erase(struct rb_node *node, struct rb_root *root);
+# 1 "include/linux/wait.h"
 struct wait_queue_head { int v; };
-void init_waitqueue_head(struct wait_queue_head *wq);
-void wake_up(struct wait_queue_head *wq);
+struct lock_class_key;
+void __init_waitqueue_head(struct wait_queue_head *wq, const char *name,
+                           struct lock_class_key *key);
+#define init_waitqueue_head(wq) __init_waitqueue_head(wq, "wq", (void *)0)
+# 1 "include/asm-generic/bitops/bits.h"
 void set_bit(long nr, volatile unsigned long *addr);
 void clear_bit(long nr, volatile unsigned long *addr);
-_Bool test_and_set_bit(long nr, volatile unsigned long *addr);
-_Bool test_and_clear_bit(long nr, volatile unsigned long *addr);
+bool test_and_set_bit(long nr, volatile unsigned long *addr);
+bool test_and_clear_bit(long nr, volatile unsigned long *addr);
 void change_bit(long nr, volatile unsigned long *addr);
 void ___set_bit(unsigned long nr, volatile unsigned long *addr);
 void generic___set_bit(unsigned long nr, volatile unsigned long *addr);
 void ___clear_bit(unsigned long nr, volatile unsigned long *addr);
-_Bool ___test_and_set_bit(unsigned long nr, volatile unsigned long *addr);
-_Bool _test_bit(unsigned long nr, const volatile unsigned long *addr);
-_Bool const_test_bit(unsigned long nr, const volatile unsigned long *addr);
+bool ___test_and_set_bit(unsigned long nr, volatile unsigned long *addr);
+bool _test_bit(unsigned long nr, const volatile unsigned long *addr);
+bool const_test_bit(unsigned long nr, const volatile unsigned long *addr);
 #define bitop(op, nr, addr)                                      \
   ((__builtin_constant_p(nr) &&                                  \
     __builtin_constant_p((unsigned long)(addr) != 0UL) &&        \
@@ -88,6 +106,7 @@ _Bool const_test_bit(unsigned long nr, const volatile unsigned long *addr);
 #define __test_and_set_bit(nr, addr) ___test_and_set_bit(nr, addr)
 #define test_bit(nr, addr)                                       \
   (__builtin_constant_p(nr) ? const_test_bit(nr, addr) : _test_bit(nr, addr))
+# 1 "include/linux/kernel.h"
 #define container_of(ptr, type, member) ({                       \
   void *__mptr = (void *)(ptr);                                  \
   ((type *)(__mptr - __builtin_offsetof(type, member)));         \
@@ -111,11 +130,7 @@ struct io_uring_cmd { unsigned char pdu[32]; };
   ((void)sizeof(pdu_type), ((pdu_type *)&(cmd)->pdu))
 struct iomap_writepage_ctx { void *wb_ctx; };
 #define kzalloc_obj(x, gfp)                                      \
-  ({ struct alloc_tag _t = {};                                   \
-     struct alloc_tag *_old = alloc_tag_save(&_t);               \
-     void *_res = kzalloc_noprof(sizeof(x), (gfp));              \
-     alloc_tag_restore(&_t, _old);                               \
-     (x *)_res; })
+  ({ void *_res = kzalloc_noprof(sizeof(x), (gfp)); (x *)_res; })
 struct fuse_req;
 extern int ext_hdr_var;
 #define TRACE_EVENT(name, params)                   \
@@ -177,7 +192,7 @@ struct fuse_chan {
   struct fuse_iqueue iq;
   struct list_head bg_queue;
   struct fuse_ring *ring;
-  void *cache;
+  struct kmem_cache *cache;
   int connected;
 };
 )";

@@ -2,15 +2,20 @@
 #include "kernel/extract/read_bodies.h"
 
 #include <cstddef>
+#include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "absl/base/nullability.h"
+#include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
 #include "absl/strings/str_cat.h"
+#include "clang/AST/ASTContext.h"
 #include "clang/AST/Attr.h"
 #include "clang/AST/Decl.h"
+#include "clang/AST/DeclCXX.h"
 #include "clang/AST/Expr.h"
 #include "clang/AST/Stmt.h"
 #include "clang/AST/Type.h"
@@ -57,6 +62,76 @@ bool IsPointer(QualType type) {
   return type->isPointerType() || type->isArrayType();
 }
 
+// Whether the two are one type, but for a `const` or a `volatile`.
+bool Same(QualType one, QualType other) {
+  return one.getCanonicalType().getUnqualifiedType() ==
+         other.getCanonicalType().getUnqualifiedType();
+}
+
+// container_of: the field that the address is of, in a struct that it makes the
+// address of, and the address.
+struct Container {
+  const clang::FieldDecl *absl_nullable field = nullptr;
+  const Expr *absl_nullable address = nullptr;
+};
+
+Container ContainerIn(const Expr *absl_nullable e) {
+  const auto *block =
+      e == nullptr ? nullptr
+                   : llvm::dyn_cast<clang::StmtExpr>(e->IgnoreParens());
+  if (block == nullptr) {
+    return {};
+  }
+  std::vector<const Stmt *absl_nonnull> parts = PartsOf(block->getSubStmt());
+  const auto *cast =
+      parts.empty() ? nullptr
+                    : llvm::dyn_cast<CastExpr>(
+                          llvm::isa<Expr>(parts.back())
+                              ? llvm::cast<Expr>(parts.back())->IgnoreParens()
+                              : parts.back());
+  const auto *less =
+      cast == nullptr ? nullptr
+                      : llvm::dyn_cast<BinaryOperator>(
+                            cast->getSubExpr()->IgnoreParens());
+  if (less == nullptr || less->getOpcode() != clang::BO_Sub) {
+    return {};
+  }
+  const auto *offset = llvm::dyn_cast<clang::OffsetOfExpr>(
+      less->getRHS()->IgnoreParenImpCasts());
+  if (offset == nullptr || offset->getNumComponents() != 1 ||
+      offset->getComponent(0).getKind() != clang::OffsetOfNode::Field ||
+      !cast->getType()->isPointerType() ||
+      !Same(offset->getTypeSourceInfo()->getType(),
+            cast->getType()->getPointeeType())) {
+    return {};
+  }
+  Container found{.field = offset->getComponent(0).getField()};
+  const VarDecl *from = LocalNamedBy(less->getLHS()->IgnoreParenImpCasts());
+  parts.pop_back();
+  for (const Stmt *part : parts) {
+    const auto *declared = llvm::dyn_cast<clang::DeclStmt>(part);
+    if (declared == nullptr) {
+      return {};
+    }
+    for (const clang::Decl *d : declared->decls()) {
+      const auto *variable = llvm::dyn_cast<VarDecl>(d);
+      if (variable != nullptr && variable == from &&
+          variable->getInit() != nullptr) {
+        found.address = variable->getInit()->IgnoreParenCasts();
+      } else if (!llvm::isa<clang::StaticAssertDecl>(d)) {
+        return {};
+      }
+    }
+  }
+  // IgnoreParenCasts took a load away too, which changes no type.
+  if (found.address == nullptr || !found.address->getType()->isPointerType() ||
+      !Same(found.address->getType()->getPointeeType(),
+            found.field->getType())) {
+    return {};
+  }
+  return found;
+}
+
 // One body.
 class Reader {
  public:
@@ -74,8 +149,8 @@ class Reader {
     // A local has a given address from anywhere in the body on, so a loop is
     // no matter.
     size_t before = 0;
-    while (before != given_.size()) {
-      before = given_.size();
+    while (before != given_.size() + outer_.size()) {
+      before = given_.size() + outer_.size();
       FindGiven(f_.getBody());
     }
     Check(f_.getBody());
@@ -94,7 +169,7 @@ class Reader {
   // was loaded through it.
   bool Names(const Stmt *absl_nonnull s) const {
     if (const VarDecl *variable = LocalNamedBy(s)) {
-      return given_.contains(variable);
+      return given_.contains(variable) || outer_.contains(variable);
     }
     for (const Stmt *child : PartsOf(s)) {
       if (Names(child)) {
@@ -108,6 +183,69 @@ class Reader {
   bool IsGiven(const Expr &e) const {
     return (IsPointer(e.getType()) || e.getType()->isRecordType()) &&
            Names(&e);
+  }
+
+  // `local` has the address of a struct that `field` may be in. It is none where
+  // the address is that of a list's head, so what CheckOuter allows is no more
+  // than what may be done with the address of the field itself.
+  void MakeOuter(const VarDecl &local, const clang::FieldDecl &field) {
+    if (auto [it, is_new] = outer_.try_emplace(&local, &field);
+        !is_new && it->second != &field) {
+      Refuse("has two containers in one local");
+    }
+  }
+
+  // The field that `e` is in what a local of MakeOuter is the address of, where
+  // `is_read` says that no more is done than to load it.
+  bool IsOfOuter(const Expr &e, bool is_read) const {
+    const auto *member = llvm::dyn_cast<clang::MemberExpr>(e.IgnoreParens());
+    const VarDecl *local =
+        member == nullptr || !member->isArrow()
+            ? nullptr
+            : LocalNamedBy(member->getBase()->IgnoreParenImpCasts());
+    auto it = local == nullptr ? outer_.end() : outer_.find(local);
+    return it != outer_.end() &&
+           (member->getMemberDecl() == it->second ||
+            (is_read && member->getType()->isIntegralOrEnumerationType()));
+  }
+
+  // Whether `s` uses such a local, and only so; no part of it is to be checked.
+  bool CheckOuter(const Stmt &s) {
+    if (const auto *declared = llvm::dyn_cast<clang::DeclStmt>(&s);
+        declared != nullptr && declared->isSingleDecl()) {
+      const auto *local = llvm::dyn_cast<VarDecl>(declared->getSingleDecl());
+      if (local != nullptr && outer_.contains(local)) {
+        Container c = ContainerIn(local->getInit());
+        if (const Expr *address = c.address; address != nullptr) {
+          Check(address);
+          return true;
+        }
+      }
+    }
+    if (const auto *assign = llvm::dyn_cast<BinaryOperator>(&s);
+        assign != nullptr && assign->getOpcode() == clang::BO_Assign) {
+      const VarDecl *local = LocalNamedBy(assign->getLHS());
+      Container c = ContainerIn(assign->getRHS());
+      if (const Expr *address = c.address;
+          local != nullptr && outer_.contains(local) && address != nullptr) {
+        Check(address);
+        return true;
+      }
+    }
+    if (const auto *cast = llvm::dyn_cast<CastExpr>(&s);
+        cast != nullptr && cast->getCastKind() == clang::CK_LValueToRValue &&
+        IsOfOuter(*cast->getSubExpr(), true)) {
+      return true;
+    }
+    const auto *e = llvm::dyn_cast<Expr>(&s);
+    if (e == nullptr) {
+      return false;
+    }
+    if (const VarDecl *local = LocalNamedBy(e);
+        local != nullptr && outer_.contains(local)) {
+      Refuse("uses what an address may not be in");
+    }
+    return IsOfOuter(*e, false);
   }
 
   // Each local that `s` names may have such an address.
@@ -126,8 +264,14 @@ class Reader {
     if (const auto *declared = llvm::dyn_cast<clang::DeclStmt>(s)) {
       for (const clang::Decl *d : declared->decls()) {
         const auto *variable = llvm::dyn_cast<VarDecl>(d);
-        if (variable != nullptr && variable->getInit() != nullptr &&
-            IsGiven(*variable->getInit())) {
+        if (variable == nullptr || variable->getInit() == nullptr ||
+            !IsGiven(*variable->getInit())) {
+          continue;
+        }
+        if (Container c = ContainerIn(variable->getInit());
+            c.field != nullptr) {
+          MakeOuter(*variable, *c.field);
+        } else {
           given_.insert(variable);
         }
       }
@@ -135,7 +279,13 @@ class Reader {
     if (const auto *assign = llvm::dyn_cast<BinaryOperator>(s);
         assign != nullptr && assign->isAssignmentOp() &&
         IsGiven(*assign->getRHS())) {
-      GiveLocals(assign->getLHS());
+      const VarDecl *local = LocalNamedBy(assign->getLHS());
+      if (Container c = ContainerIn(assign->getRHS());
+          c.field != nullptr && local != nullptr) {
+        MakeOuter(*local, *c.field);
+      } else {
+        GiveLocals(assign->getLHS());
+      }
     }
     // Who has the address of a local may put anything in it.
     if (const auto *u = llvm::dyn_cast<UnaryOperator>(s);
@@ -153,13 +303,20 @@ class Reader {
     if (llvm::isa<clang::UnaryExprOrTypeTraitExpr>(s)) {
       return;  // sizeof runs nothing
     }
+    if (CheckOuter(*s)) {
+      return;
+    }
+    if (const auto *branch = llvm::dyn_cast<clang::IfStmt>(s);
+        branch != nullptr && IsNever(*branch)) {
+      return;
+    }
     if (const auto *e = llvm::dyn_cast<Expr>(s)) {
       CheckExpr(*e);
     } else if (const auto *declared = llvm::dyn_cast<clang::DeclStmt>(s)) {
       CheckDeclared(*declared);
     } else if (const auto *ret = llvm::dyn_cast<clang::ReturnStmt>(s)) {
       if (ret->getRetValue() != nullptr && IsGiven(*ret->getRetValue())) {
-        Refuse("returns an address");
+        use_.returns = true;
       }
     } else if (llvm::isa<clang::AsmStmt>(s)) {
       if (Names(s)) {
@@ -176,6 +333,23 @@ class Reader {
     for (const Stmt *child : PartsOf(s)) {
       Check(child);
     }
+  }
+
+  // Whether `branch` has nothing that is run, as what a config leaves out.
+  bool IsNever(const clang::IfStmt &branch) const {
+    clang::Expr::EvalResult result;
+    return branch.getElse() == nullptr && branch.getInit() == nullptr &&
+           branch.getCond()->EvaluateAsInt(result, f_.getASTContext()) &&
+           result.Val.getInt() == 0 && !HasLabel(branch.getThen());
+  }
+
+  static bool HasLabel(const Stmt *absl_nonnull s) {
+    for (const Stmt *part : PartsOf(s)) {
+      if (HasLabel(part)) {
+        return true;
+      }
+    }
+    return llvm::isa<clang::LabelStmt, clang::SwitchCase>(s);
   }
 
   void CheckDeclared(const clang::DeclStmt &declared) {
@@ -258,14 +432,14 @@ class Reader {
       case clang::CK_NoOp:
       case clang::CK_BitCast:
         // A cast may say `volatile`, as READ_ONCE does, and no other type.
-        if (sub.getType().getCanonicalType().getUnqualifiedType() ==
-                cast.getType().getCanonicalType().getUnqualifiedType() ||
+        // One of a `void *` loads nothing, and is refused when it becomes
+        // something else.
+        if (Same(sub.getType(), cast.getType()) ||
             (sub.getType()->isPointerType() &&
              cast.getType()->isPointerType() &&
-             sub.getType()->getPointeeType().getCanonicalType()
-                     .getUnqualifiedType() ==
-                 cast.getType()->getPointeeType().getCanonicalType()
-                     .getUnqualifiedType())) {
+             (Same(sub.getType()->getPointeeType(),
+                   cast.getType()->getPointeeType()) ||
+              cast.getType()->isVoidPointerType()))) {
           return;
         }
         break;
@@ -303,13 +477,37 @@ class Reader {
   ReadBodies &bodies_;
   const FunctionDecl &f_;
   absl::flat_hash_set<const VarDecl *> given_ = {};
+  absl::flat_hash_map<const VarDecl *, const clang::FieldDecl *> outer_ = {};
   BodyUse use_ = {};
 };
 
 }  // namespace
 
+ReadBodies::ReadBodies(Row row, std::span<clang::ASTContext *const> more)
+    : row_(std::move(row)) {
+  for (const clang::ASTContext *unit : more) {
+    for (const clang::Decl *d : unit->getTranslationUnitDecl()->decls()) {
+      const auto *f = llvm::dyn_cast<FunctionDecl>(d);
+      if (f != nullptr && f->doesThisDeclarationHaveABody() &&
+          f->isExternallyVisible()) {
+        more_[f->getName().str()] = f;
+      }
+    }
+  }
+}
+
+const FunctionDecl *absl_nullable ReadBodies::BodyOf(
+    const FunctionDecl &f) const {
+  if (const FunctionDecl *body = f.getDefinition();
+      body != nullptr || !f.isExternallyVisible()) {
+    return body;
+  }
+  auto it = more_.find(f.getName().str());
+  return it == more_.end() ? nullptr : it->second;
+}
+
 BodyUse ReadBodies::Of(const FunctionDecl &f) {
-  const FunctionDecl *body = f.getDefinition();
+  const FunctionDecl *body = BodyOf(f);
   const FunctionDecl *key = body == nullptr ? f.getCanonicalDecl() : body;
   std::string name(std::string_view(f.getName()));
   // One that comes back to itself is refused.

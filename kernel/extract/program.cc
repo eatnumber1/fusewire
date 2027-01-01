@@ -101,12 +101,13 @@ absl::btree_map<std::string, const clang::Expr *> FieldsOf(
 FuseProgram::FuseProgram(std::span<clang::ASTContext *const> units,
                          std::string_view root,
                          std::span<const std::string_view> within,
-                         std::optional<std::span<const KernelFunction>> known)
+                         std::optional<std::span<const KernelFunction>> known,
+                         std::span<clang::ASTContext *const> bodies)
     : root_(absl::StrCat(root, "/")),
       known_(known),
       bodies_([this](const clang::FunctionDecl &f) {
         return WrittenRowOf(f);
-      }) {
+      }, bodies) {
   for (const clang::ASTContext *unit : units) {
     for (const clang::Decl *decl : unit->getTranslationUnitDecl()->decls()) {
       if (const auto *var = llvm::dyn_cast<clang::VarDecl>(decl)) {
@@ -173,7 +174,7 @@ const KernelFunction *absl_nullable FuseProgram::RowOf(
     return it->second.get();
   }
   BodyUse use = bodies_.Of(f);
-  if (!use.is_known) {
+  if (!use.is_known || use.returns) {
     return nullptr;
   }
   std::unique_ptr<KernelFunction> &row = read_[&f];
@@ -187,7 +188,11 @@ const KernelFunction *absl_nullable FuseProgram::RowOf(
 }
 
 std::string FuseProgram::WhyNoRow(const clang::FunctionDecl &f) const {
-  return known_.has_value() ? bodies_.Of(f).why_not : "";
+  if (!known_.has_value()) {
+    return "";
+  }
+  BodyUse use = bodies_.Of(f);
+  return use.is_known && use.returns ? "it returns an address" : use.why_not;
 }
 
 const KernelFunction *absl_nullable FuseProgram::WrittenRowOf(

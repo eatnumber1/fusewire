@@ -28,7 +28,7 @@ namespace {
 constexpr std::string_view kTypes = R"(
 struct list { struct list *next, *prev; };
 struct lock { int n; };
-struct head { struct lock lock; struct list list; };
+struct head { struct lock lock; struct list list; int n; };
 struct list *somewhere;
 void leaf(struct lock *l);
 void no_body(struct lock *l);
@@ -37,6 +37,9 @@ void takes_any(void *p);
 void fill(struct list **p);
 #define WRITE_ONCE(x, v) \
   do { *(volatile typeof(x) *)&(x) = (v); } while (0)
+#define container_of(ptr, type, member) ({ \
+  void *__mptr = (void *)(ptr); \
+  ((type *)(__mptr - __builtin_offsetof(type, member))); })
 #define likely(x) __builtin_expect(!!(x), 1)
 static inline _Bool valid(struct list *e) {
   struct list *prev = e->prev;
@@ -97,7 +100,8 @@ TEST_P(ReadBodiesTest, SaysWhatBecomesOfAnAddress) {
                                         : nullptr;
       });
   const BodyUse use = bodies.Of(*f);
-  EXPECT_EQ(use.is_known ? (use.does == Handling::kReads ? "reads" : "keeps")
+  EXPECT_EQ(use.returns    ? "returns"
+            : use.is_known ? (use.does == Handling::kReads ? "reads" : "keeps")
                          : use.why_not,
             GetParam().says);
 }
@@ -144,7 +148,39 @@ INSTANTIATE_TEST_SUITE_P(
              "f copies a struct"},
         Body{"Returns",
              "struct list *f(struct list *l) { return l->next; }",
-             "f returns an address"},
+             "returns"},
+        Body{"AsksTheContainer",
+             "int f(struct list *h, struct list *e) { struct head *p;"
+             " int n = 0;"
+             " for (p = container_of(h->next, struct head, list);"
+             "      &p->list != h;"
+             "      p = container_of(p->list.next, struct head, list))"
+             "   if (p->n) { h = &p->list; break; }"
+             " e->next = h; return n; }",
+             "keeps"},
+        Body{"WritesTheContainer",
+             "void f(struct list *l) { struct head *p ="
+             " container_of(l, struct head, list); p->n = 1; }",
+             "f uses what an address may not be in"},
+        Body{"GivesTheContainer",
+             "void f(struct list *l) { struct head *p ="
+             " container_of(l, struct head, list); leaf(&p->lock); }",
+             "f uses what an address may not be in"},
+        Body{"AContainerOfAnotherType",
+             "int f(struct lock *l) { struct head *p ="
+             " container_of(l, struct head, list); return p->n; }",
+             "f makes struct head * of a void *"},
+        Body{"WhatIsLeftOut",
+             "int f(struct lock *l) { if (0) return (long)l; return l->n; }",
+             "reads"},
+        Body{"AJumpIntoWhatIsLeftOut",
+             "int f(struct lock *l) { goto in; if (0) { in: return (long)l; }"
+             " return l->n; }",
+             "f makes long of a struct lock *"},
+        Body{"AVoidPointer",
+             "void f(struct list *l) { void *p = l;"
+             " ((struct head *)p)->n = 1; }",
+             "f makes struct head * of a void *"},
         Body{"KeepsElsewhere", "void f(struct list *l) { somewhere = l; }",
              "f keeps an address where none that is given leads"},
         Body{"ThroughALocal",
