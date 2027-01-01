@@ -59,6 +59,7 @@ struct EndObject {
   bool end_set = true;  // `end` may be other than null
   Flight flight = Flight::kMaybe;
   bool attached = false;  // to a request that this path alone has
+  bool kept = false;  // by a request that nothing names any more
   // Who has it.
   bool fresh = false;   // it was made on this path, so no other name has it
   bool others = true;   // other threads, or code that is not read, may have it
@@ -70,6 +71,9 @@ struct EndObject {
   bool maybe_error = false;  // what IS_ERR says of it is not known
   bool freed = false;
   // Of a fuse_req.
+  EndValue sent = {};       // the arguments that it was sent with, which it
+                            // has until it is finished or freed
+  bool unfinished = false;  // FR_FINISHED was clear when it was sent
   bool finished = false;  // this path set FR_FINISHED
   bool ended = false;     // and ran `end`
 };

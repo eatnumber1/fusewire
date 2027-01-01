@@ -107,7 +107,11 @@ bool const_test_bit(unsigned long nr, const volatile unsigned long *addr);
 #define __clear_bit(nr, addr) ___clear_bit(nr, addr)
 #define __test_and_set_bit(nr, addr) ___test_and_set_bit(nr, addr)
 #define test_bit(nr, addr)                                       \
-  (__builtin_constant_p(nr) ? const_test_bit(nr, addr) : _test_bit(nr, addr))
+  ((__builtin_constant_p(nr) &&                                  \
+    __builtin_constant_p((unsigned long)(addr) != 0UL) &&        \
+    (unsigned long)(addr) != 0UL &&                              \
+    __builtin_constant_p(*(const unsigned long *)(addr)))        \
+       ? const_test_bit(nr, addr) : _test_bit(nr, addr))
 # 1 "include/linux/kernel.h"
 #define container_of(ptr, type, member) ({                       \
   void *__mptr = (void *)(ptr);                                  \
@@ -389,6 +393,7 @@ long __fuse_simple_request(struct fuse_chan *fch, struct fuse_args *args) {
   if (!args->noreply) __set_bit(FR_ISREPLY, &req->flags);
   refcount_inc(&req->count);
   fuse_send_one(&fch->iq, req);
+  while (!test_bit(FR_FINISHED, &req->flags)) ask();
   long ret = req->out.error;
   fuse_put_request(req);
   return ret;
@@ -1125,6 +1130,12 @@ long __fuse_simple_request(struct fuse_chan *fch, struct fuse_args *args) {
 // right place and for the right reason.
 TEST(EndOnceTest, RefusesWhenEndMayRunTwice) {
   for (const WrongCase &c : std::vector<WrongCase>{
+           // A request that may have FR_FINISHED from the start is waited for
+           // in vain.
+           {.was = "fch->cache, flags | +(1U << ___GFP_ZERO_BIT));",
+            .is = "fch->cache, flags | (ask() ? (1U << ___GFP_ZERO_BIT) : 0));",
+            .where = "fs/fuse/file.c:fuse_kill_sb",
+            .reason = "loses arguments of its stack that a request points to"},
            // Assigning fuse_req.args on a call result rather than a variable.
            {.was = "  fuse_args_to_req(req, args);\n"
                    "  fuse_send_one(&fch->iq, req);",
@@ -1210,10 +1221,9 @@ TEST(EndOnceTest, RefusesWhenEndMayRunTwice) {
             .is = "while (ask()) req->args->end(req->args, req->out.error);",
             .where = "fs/fuse/dev.c:fuse_request_end",
             .reason = "may call end more than once"},
-           // Missing FR_FINISHED guard leaves FR_FINISHED unused.
-           {.was = "if (test_and_set_bit(FR_FINISHED, &req->flags))\n"
-                   "    goto put_request;",
-            .is = "",
+           // Another bit everywhere leaves FR_FINISHED unused.
+           {.was = "(FR_FINISHED, &req->flags)",
+            .is = "(FR_ABORTED, &req->flags)",
             .where = "fs/fuse",
             .reason = "FR_FINISHED is not used"},
            // Non-atomic __test_and_set_bit instead of atomic test_and_set_bit.
@@ -1476,16 +1486,6 @@ TEST(EndOnceTest, FollowsWhatIsNotWrong) {
             "  fuse_send_one(&fch->iq, req);",
             "  fuse_args_to_req(fuse_get_req(fch, 0), args);\n"
             "  fuse_send_one(&fch->iq, req);"},
-           // A request that is not zeroed: its arguments are set before it is
-           // sent, and with FR_FINISHED set no end runs at all.
-           {"fch->cache, flags | +(1U << ___GFP_ZERO_BIT));",
-            "fch->cache, flags | (ask() ? (1U << ___GFP_ZERO_BIT) : 0));"},
-           // Arguments with no end, and then a request that is not new.
-           {"void fuse_retrieve(struct fuse_chan *fch) {",
-            "void attach_local(struct fuse_req *req) {\n"
-            "  struct fuse_args a = {}; req->args = &a;\n"
-            "}\n"
-            "void fuse_retrieve(struct fuse_chan *fch) {"},
            // One of two is freed, whichever that is.
            {"void fuse_retrieve(struct fuse_chan *fch) {",
             "static void free_two(struct fuse_io_args *a,\n"
@@ -1940,6 +1940,103 @@ TEST(EndOnceTest, FollowsAddedCode) {
                     "}",
             .where = "fs/fuse/file.c:end_of_void",
             .reason = "sets end to what is no function"},
+           // A request points to arguments of a stack that is gone.
+           {.code = "void attach_local(struct fuse_req *req) {\n"
+                    "  struct fuse_args a = {}; req->args = &a;\n"
+                    "}",
+            .where = "fs/fuse/file.c:attach_local",
+            .reason = "loses arguments of its stack that a request points to"},
+           {.code = "void send_local(struct fuse_chan *fch) {\n"
+                    "  struct fuse_args a = {};\n"
+                    "  struct fuse_req *req = fuse_get_req(fch, 0);\n"
+                    "  if (IS_ERR(req)) return;\n"
+                    "  fuse_args_to_req(req, &a);\n"
+                    "  fuse_send_one(&fch->iq, req);\n"
+                    "}",
+            .where = "fs/fuse/file.c:send_local",
+            .reason = "loses arguments of its stack that a request points to"},
+           {.code = "void notify_local(struct fuse_chan *fch) {\n"
+                    "  struct fuse_args a = {};\n"
+                    "  fuse_simple_notify_reply(fch, &a);\n"
+                    "}",
+            .where = "fs/fuse/file.c:notify_local",
+            .reason = "loses arguments of its stack that a request points to"},
+           {.code = "void attach_lost(struct fuse_chan *fch) {\n"
+                    "  struct fuse_args a = {};\n"
+                    "  struct fuse_req *req = fuse_get_req(fch, 0);\n"
+                    "  if (IS_ERR(req)) return;\n"
+                    "  fuse_args_to_req(req, &a);\n"
+                    "}",
+            .where = "fs/fuse/file.c:attach_lost",
+            .reason = "loses arguments of its stack that a request points to"},
+           {.code = "void asks_another(struct fuse_chan *fch) {\n"
+                    "  struct fuse_args a = {};\n"
+                    "  struct fuse_req *req = fuse_get_req(fch, 0);\n"
+                    "  if (IS_ERR(req)) return;\n"
+                    "  fuse_args_to_req(req, &a);\n"
+                    "  refcount_inc(&req->count);\n"
+                    "  fuse_send_one(&fch->iq, req);\n"
+                    "  while (!test_bit(FR_WAITING, &req->flags)) ask();\n"
+                    "  fuse_put_request(req);\n"
+                    "}",
+            .where = "fs/fuse/file.c:asks_another",
+            .reason = "loses arguments of its stack that a request points to"},
+           {.code = "void asks_once(struct fuse_chan *fch) {\n"
+                    "  struct fuse_args a = {};\n"
+                    "  struct fuse_req *req = fuse_get_req(fch, 0);\n"
+                    "  if (IS_ERR(req)) return;\n"
+                    "  fuse_args_to_req(req, &a);\n"
+                    "  refcount_inc(&req->count);\n"
+                    "  fuse_send_one(&fch->iq, req);\n"
+                    "  if (test_bit(FR_FINISHED, &req->flags)) {}\n"
+                    "  fuse_put_request(req);\n"
+                    "}",
+            .where = "fs/fuse/file.c:asks_once",
+            .reason = "loses arguments of its stack that a request points to"},
+           {.code = "void asks_before(struct fuse_chan *fch) {\n"
+                    "  struct fuse_args a = {};\n"
+                    "  struct fuse_req *req = fuse_get_req(fch, 0);\n"
+                    "  if (IS_ERR(req)) return;\n"
+                    "  __set_bit(FR_FINISHED, &req->flags);\n"
+                    "  fuse_args_to_req(req, &a);\n"
+                    "  refcount_inc(&req->count);\n"
+                    "  fuse_send_one(&fch->iq, req);\n"
+                    "  while (!test_bit(FR_FINISHED, &req->flags)) ask();\n"
+                    "  fuse_put_request(req);\n"
+                    "}",
+            .where = "fs/fuse/file.c:asks_before",
+            .reason = "loses arguments of its stack that a request points to"},
+           {.code = "void two_requests(struct fuse_chan *fch) {\n"
+                    "  struct fuse_args a = {};\n"
+                    "  fuse_simple_notify_reply(fch, &a);\n"
+                    "  fuse_simple_request(fch, &a);\n"
+                    "}",
+            .where = "fs/fuse/file.c:two_requests",
+            .reason = "loses arguments of its stack that a request points to"},
+           // Once it is finished, nobody reads them.
+           {.code = "void wait_local(struct fuse_chan *fch) {\n"
+                    "  struct fuse_args a = {};\n"
+                    "  struct fuse_req *req = fuse_get_req(fch, 0);\n"
+                    "  if (IS_ERR(req)) return;\n"
+                    "  fuse_args_to_req(req, &a);\n"
+                    "  refcount_inc(&req->count);\n"
+                    "  fuse_send_one(&fch->iq, req);\n"
+                    "  while (!test_bit(FR_FINISHED, &req->flags)) ask();\n"
+                    "  fuse_put_request(req);\n"
+                    "}"},
+           // A BUG_ON does not return with them.
+           {.code = "void stop_local(struct fuse_chan *fch) {\n"
+                    "  struct fuse_args a = {};\n"
+                    "  struct fuse_req *req = fuse_get_req(fch, 0);\n"
+                    "  if (IS_ERR(req)) return;\n"
+                    "  fuse_args_to_req(req, &a);\n"
+                    "  if (test_bit(FR_BACKGROUND, &req->flags))\n"
+                    "    __builtin_unreachable();\n"
+                    "  refcount_inc(&req->count);\n"
+                    "  fuse_send_one(&fch->iq, req);\n"
+                    "  while (!test_bit(FR_FINISHED, &req->flags)) ask();\n"
+                    "  fuse_put_request(req);\n"
+                    "}"},
        }) {
     constexpr std::string_view kNext =
         "void fuse_retrieve(struct fuse_chan *fch) {";
@@ -3141,7 +3238,7 @@ TEST(EndOnceTest, RefusesUnfollowedUsesOfEndAndFlags) {
                   "}\n"
                   "void fuse_retrieve(struct fuse_chan *fch) {",
             .where = "fs/fuse/file.c:bad_stack_async",
-            .reason = "loses arguments of its stack after async send"},
+            .reason = "loses arguments of its stack that a request points to"},
            {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
             .is = "void bad_stack_loop(struct fuse_chan *fch) {\n"
                   "  while (ask()) {\n"
@@ -3153,7 +3250,7 @@ TEST(EndOnceTest, RefusesUnfollowedUsesOfEndAndFlags) {
                   "}\n"
                   "void fuse_retrieve(struct fuse_chan *fch) {",
             .where = "fs/fuse/file.c:bad_stack_loop",
-            .reason = "loses arguments of its stack after async send"},
+            .reason = "loses arguments of its stack that a request points to"},
            {.was = "void fuse_retrieve(struct fuse_chan *fch) {",
             .is = "void bad_arm_id_ff(struct fuse_file *ff) {\n"
                   "  id_ff(ff)->args->release_args.args.end = fuse_release_end;\n"
