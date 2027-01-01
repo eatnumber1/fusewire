@@ -5,8 +5,8 @@
 // No proof: what Clang makes of C has no model to prove against. None tried.
 #include "kernel/extract/read_bodies.h"
 
+#include <array>
 #include <memory>
-#include <ostream>
 #include <string>
 #include <string_view>
 
@@ -61,11 +61,110 @@ struct Body {
   std::string_view name;
   std::string_view code;  // of `f`
   std::string_view says;  // "reads", "keeps" or why it is not known
-
-  friend std::ostream &operator<<(std::ostream &out, const Body &b) {
-    return out << b.name;
-  }
 };
+
+constexpr auto kBodies = std::to_array<Body>({
+    {.name = "Compares",
+     .code = "int f(struct list *a, struct list *b) { return a == b; }",
+     .says = "reads"},
+    {.name = "MovesAnEntry",
+     .code = "void f(struct list *e, struct list *h) {"
+         " del_entry(e); h->next->prev = e; e->next = h->next;"
+         " e->prev = h; WRITE_ONCE(h->next, e); }",
+     .says = "keeps"},
+    {.name = "AsksTheLeaf",
+     .code = "void f(struct head *h) { leaf(&h->lock); h->lock.n = 1; }",
+     .says = "reads"},
+    {.name = "AssemblyWithoutIt",
+     .code = R"(int f(struct lock *l) { int n; asm("nop" : "=r"(n)); l->n = n; return n; })",
+     .says = "reads"},
+    {.name = "NoBody",
+     .code = "void f(struct lock *l) { no_body(l); }",
+     .says = "f > no_body has no body here"},
+    {.name = "Frees",
+     .code = "void f(struct lock *l) { frees(l); }",
+     .says = "f > frees frees it"},
+    {.name = "Assembly",
+     .code = R"(void f(struct lock *l) { asm("" : "+m"(l->n)); })",
+     .says = "f gives an address to assembly"},
+    {.name = "AnotherType",
+     .code = "void f(struct list *l) { ((struct head *)l)->lock.n = 1; }",
+     .says = "f makes struct head * of a struct list *"},
+    {.name = "ANumber",
+     .code = "long f(struct list *l) { return (long)l; }",
+     .says = "f makes long of a struct list *"},
+    {.name = "Moves",
+     .code = "void f(struct lock *l) { (l + 1)->n = 1; }",
+     .says = "f moves an address"},
+    {.name = "MovesByIndex",
+     .code = "void f(struct lock *l) { l[1].n = 1; }",
+     .says = "f moves an address"},
+    {.name = "MovesItself",
+     .code = "void f(struct lock *l) { l++; l->n = 1; }",
+     .says = "f moves an address"},
+    {.name = "CopiesAStruct",
+     .code = "void f(struct lock *l) { struct lock n = {0}; *l = n; }",
+     .says = "f copies a struct"},
+    {.name = "Returns",
+     .code = "struct list *f(struct list *l) { return l->next; }",
+     .says = "returns"},
+    {.name = "AsksTheContainer",
+     .code = "int f(struct list *h, struct list *e) { struct head *p;"
+         " int n = 0;"
+         " for (p = container_of(h->next, struct head, list);"
+         "      &p->list != h;"
+         "      p = container_of(p->list.next, struct head, list))"
+         "   if (p->n) { h = &p->list; break; }"
+         " e->next = h; return n; }",
+     .says = "keeps"},
+    {.name = "WritesTheContainer",
+     .code = "void f(struct list *l) { struct head *p ="
+         " container_of(l, struct head, list); p->n = 1; }",
+     .says = "f uses what an address may not be in"},
+    {.name = "GivesTheContainer",
+     .code = "void f(struct list *l) { struct head *p ="
+         " container_of(l, struct head, list); leaf(&p->lock); }",
+     .says = "f uses what an address may not be in"},
+    {.name = "AsksTheContainerAsLinux7_3",
+     .code = R"(int f(struct list *h) { struct head *p = ({ _Static_assert(1, ""); (struct head *)((void *)(h->next) - __builtin_offsetof(struct head, list)); }); return p->n; })",
+     .says = "reads"},
+    {.name = "AContainerOfAVoidPointer",
+     .code = "int f(struct lock *l) { void *v = l; struct head *p = ({"
+         " (struct head *)((void *)(v) -"
+         " __builtin_offsetof(struct head, list)); }); return p->n; }",
+     .says = "f makes struct head * of a void *"},
+    {.name = "AContainerOfAnotherType",
+     .code = "int f(struct lock *l) { struct head *p ="
+         " container_of(l, struct head, list); return p->n; }",
+     .says = "f makes struct head * of a void *"},
+    {.name = "WhatIsLeftOut",
+     .code = "int f(struct lock *l) { if (0) return (long)l; return l->n; }",
+     .says = "reads"},
+    {.name = "AJumpIntoWhatIsLeftOut",
+     .code = "int f(struct lock *l) { goto in; if (0) { in: return (long)l; }"
+         " return l->n; }",
+     .says = "f makes long of a struct lock *"},
+    {.name = "AVoidPointer",
+     .code = "void f(struct list *l) { void *p = l;"
+         " ((struct head *)p)->n = 1; }",
+     .says = "f makes struct head * of a void *"},
+    {.name = "KeepsElsewhere",
+     .code = "void f(struct list *l) { somewhere = l; }",
+     .says = "f keeps an address where none that is given leads"},
+    {.name = "ThroughALocal",
+     .code = "void f(struct list *l) { struct list *a; struct list **p = &a;"
+         " *p = l; ((struct head *)a)->lock.n = 1; }",
+     .says = "f makes struct head * of a struct list *"},
+    {.name = "ByAPointer",
+     .code = "void f(struct lock *l, void (*g)(struct lock *)) { g(l); }",
+     .says = "f gives an address to a function that has no name"},
+    {.name = "Weak",
+     .code = "__attribute__((weak)) void f(struct lock *l) { l->n = 1; }",
+     .says = "f is weak or takes any arguments"},
+    {.name = "CallsItself",
+     .code = "void f(struct lock *l) { f(l); }",
+     .says = "f > f calls itself"},
+});
 
 std::string Says(const BodyUse &use) {
   if (!use.is_known) {
@@ -77,13 +176,13 @@ std::string Says(const BodyUse &use) {
   return use.does == Handling::kReads ? "reads" : "keeps";
 }
 
-class ReadBodiesTest : public ::testing::TestWithParam<Body> {};
-
-// NOLINTNEXTLINE(misc-override-with-different-visibility): gtest macro code
-TEST_P(ReadBodiesTest, SaysWhatBecomesOfAnAddress) {
+// What ReadBodies says of the `f` of `code`.
+std::string SaysOf(std::string_view code) {
   absl::StatusOr<std::unique_ptr<clang::ASTUnit>> unit =
-      ParseUnit(absl::StrCat(kTypes, GetParam().code), {"-std=gnu11"}, "x.c");
-  ASSERT_TRUE(unit.ok()) << unit.status();
+      ParseUnit(absl::StrCat(kTypes, code), {"-std=gnu11"}, "x.c");
+  if (!unit.ok()) {
+    return unit.status().ToString();
+  }
   const clang::FunctionDecl *f = nullptr;
   for (const clang::Decl *d :
        (*unit)->getASTContext().getTranslationUnitDecl()->decls()) {
@@ -92,7 +191,9 @@ TEST_P(ReadBodiesTest, SaysWhatBecomesOfAnAddress) {
       f = each;
     }
   }
-  ASSERT_NE(f, nullptr);
+  if (f == nullptr) {
+    return "no f";
+  }
   constexpr KernelFunction kLeaf = {.name = "leaf",
                                     .header = "x.h",
                                     .type = "",
@@ -110,111 +211,14 @@ TEST_P(ReadBodiesTest, SaysWhatBecomesOfAnAddress) {
         }
         return g.getName() == "frees" ? &kFrees : nullptr;
       });
-
-  EXPECT_EQ(Says(bodies.Of(*f)), GetParam().says);
-
+  return Says(bodies.Of(*f));
 }
 
-INSTANTIATE_TEST_SUITE_P(
-    Bodies, ReadBodiesTest,
-    ::testing::Values(
-        Body{"Compares",
-             "int f(struct list *a, struct list *b) { return a == b; }",
-             "reads"},
-        Body{"MovesAnEntry",
-             "void f(struct list *e, struct list *h) {"
-             " del_entry(e); h->next->prev = e; e->next = h->next;"
-             " e->prev = h; WRITE_ONCE(h->next, e); }",
-             "keeps"},
-        Body{"AsksTheLeaf",
-             "void f(struct head *h) { leaf(&h->lock); h->lock.n = 1; }",
-             "reads"},
-        Body{"AssemblyWithoutIt",
-             "int f(struct lock *l) { int n; asm(\"nop\" : \"=r\"(n)); "
-             "l->n = n; return n; }",
-             "reads"},
-        Body{"NoBody", "void f(struct lock *l) { no_body(l); }",
-             "f > no_body has no body here"},
-        Body{"Frees", "void f(struct lock *l) { frees(l); }",
-             "f > frees frees it"},
-        Body{"Assembly",
-             "void f(struct lock *l) { asm(\"\" : \"+m\"(l->n)); }",
-             "f gives an address to assembly"},
-        Body{"AnotherType",
-             "void f(struct list *l) { ((struct head *)l)->lock.n = 1; }",
-             "f makes struct head * of a struct list *"},
-        Body{"ANumber",
-             "long f(struct list *l) { return (long)l; }",
-             "f makes long of a struct list *"},
-        Body{"Moves", "void f(struct lock *l) { (l + 1)->n = 1; }",
-             "f moves an address"},
-        Body{"MovesByIndex", "void f(struct lock *l) { l[1].n = 1; }",
-             "f moves an address"},
-        Body{"MovesItself", "void f(struct lock *l) { l++; l->n = 1; }",
-             "f moves an address"},
-        Body{"CopiesAStruct",
-             "void f(struct lock *l) { struct lock n = {0}; *l = n; }",
-             "f copies a struct"},
-        Body{"Returns",
-             "struct list *f(struct list *l) { return l->next; }",
-             "returns"},
-        Body{"AsksTheContainer",
-             "int f(struct list *h, struct list *e) { struct head *p;"
-             " int n = 0;"
-             " for (p = container_of(h->next, struct head, list);"
-             "      &p->list != h;"
-             "      p = container_of(p->list.next, struct head, list))"
-             "   if (p->n) { h = &p->list; break; }"
-             " e->next = h; return n; }",
-             "keeps"},
-        Body{"WritesTheContainer",
-             "void f(struct list *l) { struct head *p ="
-             " container_of(l, struct head, list); p->n = 1; }",
-             "f uses what an address may not be in"},
-        Body{"GivesTheContainer",
-             "void f(struct list *l) { struct head *p ="
-             " container_of(l, struct head, list); leaf(&p->lock); }",
-             "f uses what an address may not be in"},
-        Body{"AsksTheContainerAsLinux7_3",
-             "int f(struct list *h) { struct head *p = ({"
-             " _Static_assert(1, \"\"); (struct head *)((void *)(h->next) -"
-             " __builtin_offsetof(struct head, list)); }); return p->n; }",
-             "reads"},
-        Body{"AContainerOfAVoidPointer",
-             "int f(struct lock *l) { void *v = l; struct head *p = ({"
-             " (struct head *)((void *)(v) -"
-             " __builtin_offsetof(struct head, list)); }); return p->n; }",
-             "f makes struct head * of a void *"},
-        Body{"AContainerOfAnotherType",
-             "int f(struct lock *l) { struct head *p ="
-             " container_of(l, struct head, list); return p->n; }",
-             "f makes struct head * of a void *"},
-        Body{"WhatIsLeftOut",
-             "int f(struct lock *l) { if (0) return (long)l; return l->n; }",
-             "reads"},
-        Body{"AJumpIntoWhatIsLeftOut",
-             "int f(struct lock *l) { goto in; if (0) { in: return (long)l; }"
-             " return l->n; }",
-             "f makes long of a struct lock *"},
-        Body{"AVoidPointer",
-             "void f(struct list *l) { void *p = l;"
-             " ((struct head *)p)->n = 1; }",
-             "f makes struct head * of a void *"},
-        Body{"KeepsElsewhere", "void f(struct list *l) { somewhere = l; }",
-             "f keeps an address where none that is given leads"},
-        Body{"ThroughALocal",
-             "void f(struct list *l) { struct list *a; struct list **p = &a;"
-             " *p = l; ((struct head *)a)->lock.n = 1; }",
-             "f makes struct head * of a struct list *"},
-        Body{"ByAPointer",
-             "void f(struct lock *l, void (*g)(struct lock *)) { g(l); }",
-             "f gives an address to a function that has no name"},
-        Body{"Weak",
-             "__attribute__((weak)) void f(struct lock *l) { l->n = 1; }",
-             "f is weak or takes any arguments"},
-        Body{"CallsItself", "void f(struct lock *l) { f(l); }",
-             "f > f calls itself"}),
-    [](const auto &body) { return std::string(body.param.name); });
+TEST(ReadBodiesTest, SaysWhatBecomesOfAnAddress) {
+  for (const Body &body : kBodies) {
+    EXPECT_EQ(SaysOf(body.code), body.says) << body.name;
+  }
+}
 
 }  // namespace
 }  // namespace dcfs
