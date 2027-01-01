@@ -1,8 +1,7 @@
 \* SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 ------------------------------ MODULE cpu_ring ------------------------------
 (* The ring threads of one CPU, which make calls that may block themselves.  *)
-(* This is the design, which the server does not have yet.  README.md says   *)
-(* what is modelled and what is not.                                         *)
+(* README.md says what is modelled and what is not.                          *)
 (*                                                                           *)
 (* What has not started, and each reply that is not sent, is on a list of    *)
 (* the CPU, and a thread that runs claims one request at a time.  Before a   *)
@@ -28,6 +27,7 @@ CONSTANTS Threads, Slots, Programs,
                        \* lock that nobody gives up.
           Device,      \* Whether messages come on /dev/fuse.
           MayEnd,      \* Whether the connection may end.
+          Late,        \* Whether all but one thread may come late, or never.
           Mistake      \* One that the model has to find, or "none".
 
 VARIABLES
@@ -45,7 +45,8 @@ VARIABLES
   tries,
   list,   \* The requests that have not started and are given to any thread.
   dev,    \* The messages that nobody has read: a forget, or whom to interrupt.
-  poll,   \* Of each thread: its poll of the device is armed, fired or off.
+  poll,   \* Of each thread: its poll of the device is armed, fired or off. With
+          \* a mistake also taken: fired, and no wake for the thread any more.
   unread, \* On the list: that somebody has to read the device.
   cut,    \* The slots whose request is interrupted.
   ended,  \* Whether the connection has ended.
@@ -79,8 +80,11 @@ Put(set, st, at) == [s \in Slots |->
 \* A thread that waits polls the device, for messages and for the end.
 Polls == Device \/ MayEnd
 
+\* A queue starts with one thread.  The others join it later, and not one that
+\* the system refuses: its absence looks like a call.
 Init ==
-  \E first \in Threads :
+  \E first \in Threads : \E there \in SUBSET Threads :
+    /\ IF Late THEN first \in there ELSE there = Threads
     /\ slot = [s \in Slots |-> IF s \in FirstSlots
                  THEN [st |-> "empty", at |-> first, item |-> Nil]
                  ELSE [st |-> "none", at |-> Nil, item |-> Nil]]
@@ -88,8 +92,8 @@ Init ==
     /\ open = [t \in Threads |->
                  IF t = first THEN Cardinality(FirstSlots) ELSE 0]
     /\ queue = <<>> /\ sent = {} /\ list = <<>>
-    /\ pc = [t \in Threads |-> "wait"]
-    /\ state = [t \in Threads |-> "waits"]
+    /\ pc = [t \in Threads |-> IF t \in there THEN "wait" ELSE "absent"]
+    /\ state = [t \in Threads |-> IF t \in there THEN "waits" ELSE "calls"]
     /\ mail = [t \in Threads |-> FALSE]
     /\ todo = [t \in Threads |-> <<>>]
     /\ cur = [t \in Threads |-> Nil]
@@ -98,7 +102,8 @@ Init ==
     /\ dev = {} /\ unread = FALSE /\ cut = {} /\ ended = FALSE
     /\ known = FALSE
     /\ passed = FALSE
-    /\ poll = [t \in Threads |-> IF Polls THEN "armed" ELSE "off"]
+    /\ poll = [t \in Threads |->
+                 IF Polls /\ t \in there THEN "armed" ELSE "off"]
 
 (* The kernel ****************************************************************)
 
@@ -169,6 +174,25 @@ Wake(t) ==
   /\ pc' = [pc EXCEPT ![t] = "mark"]
   /\ UNCHANGED <<free, queue, sent, state, open, cur, tries, list>>
 
+NoneFree(t) == \A o \in Threads \ {t} : state[o] = "calls"
+
+Join(t) ==
+  /\ pc[t] = "absent" /\ pc' = [pc EXCEPT ![t] = "mark"]
+  /\ UNCHANGED <<slot, free, queue, sent, state, open, mail, todo, cur, fills,
+                 tries, list>>
+
+\* A request whose answer has come goes on, as the thread handles its ring, and
+\* comes to another call. If the pool had to make that one, it would only be as
+\* if the first took longer.
+Again(t) ==
+  /\ pc[t] = "mark" /\ Cardinality(Started(t)) = 1 /\ ~NoneFree(t)
+  /\ \E s \in In(t, "done") :
+       /\ slot' = Put({s}, "serving", t)
+       /\ cur' = [cur EXCEPT ![t] = s]
+  /\ pc' = [pc EXCEPT ![t] = "begin"]
+  /\ UNCHANGED <<free, queue, sent, state, open, mail, todo, fills, tries,
+                 list>>
+
 \* A turn begins, under the lock. If it was woken for messages, or somebody left
 \* the reading of them, it reads all there are, once a turn: with messages that
 \* keep coming it would else never send its replies. It tells each thread if it
@@ -178,7 +202,7 @@ Wake(t) ==
 Mark(t) ==
   /\ pc[t] = "mark"
   /\ known' = (known \/ (ended /\ (poll[t] = "fired" \/ unread)))
-  /\ LET reads == poll[t] = "fired" \/ unread
+  /\ LET reads == poll[t] \in {"fired", "taken"} \/ unread
          hit == {s \in Slots : /\ reads /\ slot[s].item \in dev \cap Programs
                    /\ slot[s].st # "answered"
                    /\ \/ Mistake # "interrupt only what has started"
@@ -194,7 +218,9 @@ Mark(t) ==
                           /\ Mistake # "tell no thread of the end"]
         /\ dev' = IF reads THEN {} ELSE dev
   /\ unread' = FALSE
-  /\ poll' = [poll EXCEPT ![t] = IF @ = "fired" THEN "off" ELSE @]
+  /\ poll' = [poll EXCEPT ![t] =
+       IF Mistake = "sleep without a poll" /\ ~known' THEN "armed"
+       ELSE IF @ \in {"fired", "taken"} THEN "off" ELSE @]
   /\ state' = [state EXCEPT ![t] = "runs"]
   /\ pc' = [pc EXCEPT ![t] = "run"]
   /\ UNCHANGED <<free, queue, sent, open, todo, cur, fills, tries, list, ended,
@@ -233,54 +259,57 @@ Blocking(t) ==
   /\ UNCHANGED <<slot, free, queue, sent, state, open, mail, todo, cur, fills,
                  tries, list>>
 
-\* The shared pool makes the call. It has a thread for each.
+\* The shared pool makes the call. It has a thread for each. After Again the
+\* turn has yet to begin.
 Pool(t) ==
   /\ slot' = Put({cur[t]}, "pooled", t)
   /\ cur' = [cur EXCEPT ![t] = Nil]
-  /\ pc' = [pc EXCEPT ![t] = "run"]
-
-NoneFree(t) == \A o \in Threads \ {t} : state[o] = "calls"
+  /\ pc' = [pc EXCEPT ![t] = IF state'[t] = "runs" THEN "run" ELSE "mark"]
 
 \* Under the lock. It says that it calls only once its slots are filled: until
 \* then others may count on them (NeedsSlot).
 Begin(t) ==
   /\ pc[t] = "begin"
   /\ IF Started(t) # {} \/ NoneFree(t)
-     THEN Pool(t) /\ UNCHANGED tries
-     ELSE /\ tries' = [tries EXCEPT ![t] = 0]
+     THEN UNCHANGED <<state, tries>> /\ Pool(t)
+     ELSE /\ UNCHANGED state
+          /\ tries' = [tries EXCEPT ![t] = 0]
           /\ pc' = [pc EXCEPT ![t] =
                       IF Mistake = "do not fill" THEN "give" ELSE "fill"]
           /\ UNCHANGED <<slot, cur>>
-  /\ UNCHANGED <<free, queue, sent, state, open, mail, todo, fills, list>>
+  /\ UNCHANGED <<free, queue, sent, open, mail, todo, fills, list>>
 
-\* One no-op after another, for the kernel may give it to a slot of another
-\* thread, and a program may take the slot first.
+\* The kernel may give a no-op to a slot of another thread, and a program may
+\* take the slot first. So the thread asks again, in turns or for several.
 Fill(t) ==
   /\ pc[t] = "fill"
-  /\ IF In(t, "ready") # {}
-     THEN Take(t) /\ UNCHANGED <<free, queue, pc, tries>>
-     ELSE IF In(t, "empty") # {} /\ tries[t] < MostTries
-     THEN /\ Deliver(NoOp)
-          /\ fills' = [fills EXCEPT ![t] = @ + 1]
-          /\ tries' = [tries EXCEPT ![t] = @ + 1]
-          /\ UNCHANGED <<pc, todo>>
-     ELSE /\ pc' = [pc EXCEPT ![t] = "give"]
-          \* One that comes later is answered at once.
-          /\ fills' = [fills EXCEPT ![t] = 0]
-          /\ UNCHANGED <<slot, free, queue, todo, tries>>
-  \* It cancels its poll. The kernel may say "cancelled" of one that a message
-  \* has fired already (io_uring/poll.c:io_poll_check_events, Linux v6.18), and
-  \* has woken no other then. So the thread looks whether there is a message.
-  /\ \E hidden \in BOOLEAN :
-       poll' = [poll EXCEPT ![t] =
-         IF pc'[t] # "give" \/ @ = "off" \/ Mistake = "poll during a call"
-         THEN @
-         ELSE IF \/ @ = "fired" /\ ~hidden
-                 \/ /\ dev # {} \/ ended
-                    /\ Mistake # "trust a cancelled poll"
-         THEN "fired" ELSE "off"]
-  /\ UNCHANGED <<sent, state, open, mail, cur, list, dev, unread, cut, ended,
-                 known, passed>>
+  /\ \/ /\ In(t, "ready") # {}
+        /\ Take(t) /\ UNCHANGED <<free, queue, pc, tries>>
+     \/ /\ In(t, "empty") # {} /\ tries[t] < MostTries
+        /\ Deliver(NoOp)
+        /\ fills' = [fills EXCEPT ![t] = @ + 1]
+        /\ tries' = [tries EXCEPT ![t] = @ + 1]
+        /\ UNCHANGED <<pc, todo>>
+     \/ /\ In(t, "ready") = {}
+        /\ In(t, "empty") = {} \/ tries[t] = MostTries
+        /\ poll[t] # "armed" \/ Mistake = "poll during a call"
+        /\ pc' = [pc EXCEPT ![t] = "give"]
+        \* One that comes later is answered at once.
+        /\ fills' = [fills EXCEPT ![t] = 0]
+        /\ UNCHANGED <<slot, free, queue, todo, tries>>
+  /\ UNCHANGED <<sent, state, open, mail, cur, list, beside, passed>>
+
+\* Meanwhile it cancels its poll. The kernel may say "cancelled" of one that a
+\* message has fired already (io_uring/poll.c:io_poll_check_events, Linux
+\* v6.18), and has woken no other then. So the thread looks whether there is a
+\* message.
+Withdraw(t) ==
+  /\ pc[t] = "fill" /\ poll[t] # "off" /\ Mistake # "poll during a call"
+  /\ poll' = [poll EXCEPT ![t] =
+       IF (dev # {} \/ ended) /\ Mistake # "trust a cancelled poll"
+       THEN "fired" ELSE "off"]
+  /\ UNCHANGED <<slot, free, queue, sent, pc, state, open, mail, todo, cur,
+                 fills, tries, list, dev, unread, cut, ended, known, passed>>
 
 \* Whom to wake now that `calls` are in a call: nobody if a thread runs, for it
 \* looks at the list before it waits.
@@ -308,7 +337,7 @@ Give(t) ==
      /\ IF \/ /\ In(t, "empty") # {} \/ In(t, "ready") # {}
               /\ Mistake # "do not fill"
            \/ NoneFree(t)
-        THEN /\ Pool(t) /\ state' = [state EXCEPT ![t] = "runs"]
+        THEN /\ state' = [state EXCEPT ![t] = "runs"] /\ Pool(t)
              /\ UNCHANGED <<open, mail, todo, list>>
         ELSE IF mine = {} /\ (others \/ Mistake = "answer no no-op")
                 /\ ~left /\ ~reading
@@ -317,7 +346,7 @@ Give(t) ==
              /\ state' = [state EXCEPT ![t] = "calls"]
              /\ UNCHANGED <<slot, cur, mail, todo, list>>
         ELSE IF mine = {} /\ ~others /\ ~left /\ Held = {}
-        THEN /\ Pool(t) /\ state' = [state EXCEPT ![t] = "runs"]
+        THEN /\ state' = [state EXCEPT ![t] = "runs"] /\ Pool(t)
              /\ UNCHANGED <<open, mail, todo, list>>
         ELSE LET lent == IF mine = {} /\ ~left /\ ~others THEN Pick(Held, 1)
                          ELSE {}
@@ -352,11 +381,12 @@ PoolReturn(s) ==
   /\ UNCHANGED <<free, queue, sent, pc, state, open, mail, todo, cur, fills,
                  tries, list>>
 
-\* Under the lock. It takes nothing back: it claims next.
+\* Under the lock. It takes nothing back: it claims next, or begins its turn
+\* after Again.
 Back(t) ==
   /\ pc[t] = "back"
   /\ state' = [state EXCEPT ![t] = "runs"]
-  /\ pc' = [pc EXCEPT ![t] = "run"]
+  /\ \E next \in {"run", "mark"} : pc' = [pc EXCEPT ![t] = next]
   /\ UNCHANGED <<slot, free, queue, sent, open, mail, todo, cur, fills, tries,
                  list>>
 
@@ -379,7 +409,8 @@ End(t) ==
         /\ passed' = left
         \* It wakes itself for what is to be read, once it has sent, and so
         \* runs still.
-        /\ mail' = [mail EXCEPT ![t] = @ \/ unread]
+        /\ mail' = [mail EXCEPT ![t] = @ \/
+             (unread /\ Mistake # "do not wake itself to read")]
         /\ open' = [open EXCEPT ![t] = Cardinality(own \ Started(t))]
   /\ state' = [state EXCEPT ![t] = IF unread THEN "runs" ELSE "waits"]
   /\ pc' = [pc EXCEPT ![t] = "commit"]
@@ -420,32 +451,42 @@ Commit(t) ==
   /\ IF NeedsSlot(t)
      THEN IF Held # {}
           THEN /\ slot' = Put(Pick(Held, 1), "answered", t)
-               /\ UNCHANGED <<free, queue, sent, pc>>
+               /\ UNCHANGED <<free, queue, sent, open, pc>>
           ELSE \* A new one. The kernel gives it nothing that waits already, so
                \* a no-op follows, whose reply does.
                LET new == CHOOSE s \in Unmade : TRUE
                IN /\ slot' = [slot EXCEPT ![new] =
                         [st |-> "ready", at |-> t, item |-> NoOp]]
+                  /\ open' = [open EXCEPT ![t] = 1]
                   /\ UNCHANGED <<free, queue, sent, pc>>
      ELSE IF In(t, "answered") # {}
      THEN LET s == CHOOSE x \in In(t, "answered") : TRUE
           IN /\ sent' = sent \ {slot[s].item}
-             /\ UNCHANGED pc
+             /\ UNCHANGED <<open, pc>>
              /\ IF ended
                 THEN /\ slot' = [slot EXCEPT ![s].st = "gone", ![s].at = Nil,
                                              ![s].item = Nil]
                      /\ UNCHANGED <<free, queue>>
                 ELSE IF queue # <<>>
-                THEN /\ slot' = [slot EXCEPT ![s].st = "ready",
-                                             ![s].item = Head(queue)]
+                THEN \* What waited for a slot has the thread answer a no-op
+                     \* (Release), for one more. Only the size of the batches
+                     \* rests on that, so it may not happen.
+                     /\ \E n \in {0, Min(1, Cardinality(Held))} :
+                          LET more == Pick(Held, n)
+                          IN slot' = [Put(more, "answered", t) EXCEPT
+                                        ![s].st = "ready",
+                                        ![s].item = Head(queue)]
                      /\ queue' = Tail(queue) /\ UNCHANGED free
                 ELSE /\ slot' = [slot EXCEPT ![s].st = "empty",
                                              ![s].item = Nil]
                      /\ free' = <<s>> \o free /\ UNCHANGED queue
      ELSE /\ pc' = [pc EXCEPT ![t] = "wait"]
-          /\ UNCHANGED <<slot, free, queue, sent>>
+          /\ UNCHANGED <<slot, free, queue, sent, open>>
   \* An interrupt of a request that is answered does nothing any more. The poll
   \* is armed as it waits, and fires at once if there is something to read.
+  \* As it sends replies it looks at its ring, for what waited for a slot. The
+  \* look may take there what says that the poll has fired. The thread has to
+  \* wake itself then, which is as if the poll had fired later.
   /\ LET now == {s \in Slots : /\ slot[s].st = "answered"
                                 /\ slot'[s].st # "answered"}
          names == {slot[s].item : s \in now}
@@ -456,23 +497,31 @@ Commit(t) ==
                     \cup (IF dev \cap names # {} THEN {Forget} ELSE {})
   /\ poll' = [poll EXCEPT ![t] =
        IF pc'[t] = "wait" /\ @ = "off" /\ Polls /\ ~known
-       THEN IF dev # {} \/ ended THEN "fired" ELSE "armed" ELSE @]
-  /\ UNCHANGED <<state, open, mail, todo, cur, fills, tries, list, unread,
-                 ended, known, passed>>
+          \* With this one it arms it only as a turn begins, and a call of the
+          \* turn withdraws it.
+          /\ Mistake # "sleep without a poll"
+       THEN IF dev # {} \/ ended THEN "fired" ELSE "armed"
+       ELSE IF pc'[t] = "commit" /\ @ = "fired"
+               /\ Mistake = "sleep on a wake that a look took"
+       THEN "taken" ELSE @]
+  /\ UNCHANGED <<state, mail, todo, cur, fills, tries, list, unread, ended,
+                 known, passed>>
 
 Step(t) ==
   \/ /\ \/ Wake(t) \/ Claim(t) \/ Quick(t) \/ Blocking(t)
         \/ Begin(t) \/ Back(t) \/ Stop(t)
      /\ UNCHANGED <<beside, passed>>
-  \/ Mark(t) \/ End(t) \/ ReadOn(t) \/ Fill(t) \/ Give(t) \/ Commit(t)
+  \/ Mark(t) \/ End(t) \/ ReadOn(t) \/ Fill(t) \/ Withdraw(t) \/ Give(t)
+  \/ Commit(t)
 Next == \/ /\ \/ \E p \in Programs : Send(p)
               \/ \E t \in Threads : Return(t)
               \/ \E s \in Slots : PoolReturn(s)
+              \/ \E t \in Threads : Join(t) \/ Again(t)
            /\ UNCHANGED <<beside, passed>>
         \/ \E t \in Threads : Step(t)
         \/ Message(Forget) \/ \E p \in Programs : Signal(p)
         \/ Abort
-\* No fairness for Return, PoolReturn, Send, messages and the end.
+\* No fairness for Return, PoolReturn, Join, Again, Send, messages and the end.
 Spec == Init /\ [][Next]_vars /\ \A t \in Threads : WF_vars(Step(t))
 
 (* What has to hold **********************************************************)
@@ -482,7 +531,7 @@ Spec == Init /\ [][Next]_vars /\ \A t \in Threads : WF_vars(Step(t))
 NothingHeldUp == \A t \in Threads : pc[t] = "call" => Own(t) = {cur[t]}
 
 \* One thread of the CPU is always free.
-OneIsFree == \E t \in Threads : pc[t] # "call"
+OneIsFree == \E t \in Threads : pc[t] \notin {"call", "absent"}
 
 \* Each request that is not answered is in one place, and no other is.
 Places(p) == Cardinality({s \in Slots : slot[s].item = p
@@ -523,6 +572,6 @@ InterruptEnds == \A p \in Programs :
                    p \in dev ~> p \notin sent \/ (InCall(p) /\ ~IsWaiting(p))
 \* After the end each thread stops but one whose call goes on.
 EndEndsThreads == ended ~> \A t \in Threads :
-                    pc[t] \in {"stopped", "call"} \/ In(t, "pooled") # {}
+                    pc[t] \in {"stopped", "call", "absent"} \/ In(t, "pooled") # {}
 Served == \A p \in Programs : Waits(p) ~> ~Waits(p)
 =============================================================================

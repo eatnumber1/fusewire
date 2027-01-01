@@ -427,6 +427,11 @@ absl::Status Run(std::span<const std::string> args) {
   const std::string &by_server = args[1];
   const std::string &passthrough_hp = args[2];
   ASSIGN_OR_RETURN(Cpus cpus, fusewire::RingThreadsHere());
+  // One for each CPU: a single thread has the queues of CPUs that are not
+  // there.
+  std::erase_if(cpus, [](const fusewire::RingThread &planned) {
+    return planned.threads == 1;
+  });
   ASSIGN_OR_RETURN(std::string root, MakeRoot(args.back()));
   absl::Cleanup remove = [&root] { bedrock::RemoveAll(root); };
   ASSIGN_OR_RETURN(Place place, MakePlace(root, cpus.size()));

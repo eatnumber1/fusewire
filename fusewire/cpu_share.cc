@@ -1,20 +1,37 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #include "fusewire/cpu_share.h"
 
+#include <bit>
 #include <cstddef>
 #include <optional>
 #include <utility>
 
 #include "absl/base/nullability.h"
-#include "absl/functional/function_ref.h"
 #include "fusewire/shared_list.h"
 
 namespace fusewire {
 
-void CpuShare::SetOpen(size_t t, size_t open) { open_[t] = open > 0; }
+void CpuShare::SetRuns(size_t t) {
+  runs_ |= Bit(t);
+  waits_ &= ~Bit(t);
+}
+
+void CpuShare::SetWaits(size_t t) {
+  runs_ &= ~Bit(t);
+  waits_ |= Bit(t);
+}
+
+void CpuShare::SetCalls(size_t t) {
+  runs_ &= ~Bit(t);
+  waits_ &= ~Bit(t);
+}
+
+void CpuShare::SetOpen(size_t t, size_t open) {
+  open_ = (open_ & ~Bit(t)) | (open > 0 ? Bit(t) : 0);
+}
 
 bool CpuShare::Run(size_t t) {
-  state_[t] = State::kRuns;
+  SetRuns(t);
   return std::exchange(unread_, false);
 }
 
@@ -23,42 +40,26 @@ SharedSlot *absl_nullable CpuShare::Claim(size_t t, SharedList &arrived,
   arrived_.Append(arrived);
   answered_.Append(answered);
   SharedSlot *claimed = arrived_.Take();
-  if (claimed != nullptr) open_[t] = true;
+  if (claimed != nullptr) open_ |= Bit(t);
   return claimed;
 }
 
 bool CpuShare::MayCall(size_t t, size_t started) const {
-  if (started != 0) return false;
-  for (size_t o = 0; o < threads_; ++o) {
-    if (o != t && state_[o] != State::kCalls) return true;
-  }
-  return false;
-}
-
-CpuShare::Others CpuShare::OthersOf(size_t t) const {
-  Others others;
-  for (size_t o = 0; o < threads_; ++o) {
-    if (o == t) continue;
-    if (state_[o] == State::kRuns) others.run = true;
-    if (state_[o] == State::kWaits) others.sleeper = o;
-  }
-  return others;
+  return started == 0 && ((runs_ | waits_) & ~Bit(t)) != 0;
 }
 
 bool CpuShare::OtherHasOpen(size_t t) const {
-  for (size_t o = 0; o < threads_; ++o) {
-    if (o != t && state_[o] != State::kCalls && open_[o]) return true;
-  }
-  return false;
+  return (open_ & (runs_ | waits_) & ~Bit(t)) != 0;
 }
 
 CpuShare::Given CpuShare::Give(size_t t, Mine mine) {
-  auto [another_runs, sleeper] = OthersOf(t);
+  bool another_runs = AnotherRuns(t);
+  Threads sleepers = waits_ & ~Bit(t);
   // The order of the cases is the model's. A `t` that is refused runs on.
-  state_[t] = State::kRuns;
+  SetRuns(t);
   // The pool: a request could still come to `t`, or it is the last one that is
   // out of a call.
-  if (mine.has_free_slot || (!another_runs && !sleeper.has_value())) return {};
+  if (mine.has_free_slot || (!another_runs && sleepers == 0)) return {};
   bool none_of_mine = mine.arrived.empty() && mine.answered.empty();
   // A slot comes with each of these, but none with a message.
   bool left = !arrived_.empty() || !answered_.empty();
@@ -66,8 +67,8 @@ CpuShare::Given CpuShare::Give(size_t t, Mine mine) {
   bool others = OtherHasOpen(t);
   // Nothing is given, and nobody has to look.
   if (none_of_mine && others && !left && !reading) {
-    open_[t] = mine.open > 0;
-    state_[t] = State::kCalls;
+    SetOpen(t, mine.open);
+    SetCalls(t);
     return {.call = true, .wake = std::nullopt};
   }
   if (none_of_mine && !left && !others) {
@@ -79,17 +80,18 @@ CpuShare::Given CpuShare::Give(size_t t, Mine mine) {
   }
   arrived_.Append(mine.arrived);
   answered_.Append(mine.answered);
-  open_[t] = mine.open > 0;
+  SetOpen(t, mine.open);
   unread_ = unread_ || mine.woken_to_read;
-  state_[t] = State::kCalls;
+  SetCalls(t);
   // A thread that runs looks at the list before it waits.
   if (another_runs) return {.call = true, .wake = std::nullopt};
   // None runs, and one is out of a call: it waits.
-  state_[*sleeper] = State::kRuns;
+  auto sleeper = static_cast<size_t>(std::bit_width(sleepers) - 1);
+  SetRuns(sleeper);
   return {.call = true, .wake = sleeper};
 }
 
-void CpuShare::Back(size_t t) { state_[t] = State::kRuns; }
+void CpuShare::Back(size_t t) { SetRuns(t); }
 
 void CpuShare::Hold(SharedSlot &noop) { held_.Add(noop); }
 
@@ -99,17 +101,26 @@ std::optional<CpuShare::Ended> CpuShare::End(size_t t, SharedList &answered,
   bool replies = !answered.empty() || !answered_.empty();
   // Each reply is left once at most: with messages that keep coming, two
   // threads might leave them to each other for ever.
-  bool left = replies && OthersOf(t).run && started == 0 && !passed_;
+  bool left = replies && AnotherRuns(t) && started == 0 && !passed_;
   passed_ = left;
   if (left) {
     answered_.Append(answered);
   } else {
     answered.Append(answered_);
   }
-  open_[t] = open > 0 || (!left && replies);
+  SetOpen(t, open > 0 || (!left && replies) ? 1 : 0);
   // With something to read it wakes itself, and so runs still.
-  state_[t] = unread_ ? State::kRuns : State::kWaits;
-  return Ended{.send = !left, .read_again = unread_};
+  if (unread_) {
+    SetRuns(t);
+  } else {
+    SetWaits(t);
+  }
+  return Ended{.send = !left, .read_again = unread_, .held = !held_.empty()};
+}
+
+void CpuShare::Release(SharedList &answered) {
+  SharedSlot *noop = held_.Take();
+  if (noop != nullptr) answered.Add(*noop);
 }
 
 CpuShare::More CpuShare::NeedsSlot(size_t t, size_t slots, size_t started,
@@ -122,16 +133,10 @@ CpuShare::More CpuShare::NeedsSlot(size_t t, size_t slots, size_t started,
 }
 
 bool CpuShare::Stop(size_t t) {
-  if (state_[t] == State::kRuns) return false;
-  state_[t] = State::kCalls;
-  open_[t] = false;
+  if ((runs_ & Bit(t)) != 0) return false;
+  SetCalls(t);
+  open_ &= ~Bit(t);
   return true;
-}
-
-void CpuShare::ForEachArrived(absl::FunctionRef<void(SharedSlot &)> hit) const {
-  for (SharedSlot *slot = arrived_.first_; slot != nullptr; slot = slot->next) {
-    hit(*slot);
-  }
 }
 
 }  // namespace fusewire

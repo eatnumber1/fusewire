@@ -2,9 +2,9 @@
 // What each step of fusewire/cpu_share.h does, as formal/cpu_ring.tla has it,
 // from every state with up to 3 threads and 2 elements in each list, or 1 for
 // Give, which takes crux too long otherwise. Each proof says the whole state
-// after its step, so no element is lost or in two lists. But for Walk the lists
-// are proof_only/shared_list_stand_in.cc, which shared_list_test.cc is proved
-// of too.
+// after its step, so no element is lost or in two lists. The lists are
+// proof_only/shared_list_stand_in.cc, which shared_list_test.cc is proved of
+// too.
 //
 // Of the model's invariants, GivenIsSeen: if something is on the lists, some
 // thread runs. And OneIsFree: some thread is in no call. Stop says that a
@@ -24,17 +24,29 @@
 
 namespace fusewire {
 
-// Writes and reads what a CpuShare keeps. The states are 0 for runs, 1 for
-// waits and 2 for calls.
+// A thread's state.
+constexpr uint32_t kRuns = 0;
+constexpr uint32_t kWaits = 1;
+constexpr uint32_t kCalls = 2;
+
+// Writes and reads what a CpuShare keeps.
 struct CpuSharePeer {
   static void Set(CpuShare &share, size_t t, uint32_t state, bool open) {
-    share.state_[t] = static_cast<CpuShare::State>(state);
-    share.open_[t] = open;
+    if (state == kRuns) share.SetRuns(t);
+    if (state == kWaits) share.SetWaits(t);
+    if (state == kCalls) share.SetCalls(t);
+    share.SetOpen(t, open ? 1 : 0);
   }
   static uint32_t State(const CpuShare &share, size_t t) {
-    return static_cast<uint32_t>(share.state_[t]);
+    bool runs = ((share.runs_ >> t) & 1) != 0;
+    bool waits = ((share.waits_ >> t) & 1) != 0;
+    EXPECT_FALSE(runs && waits);
+    if (runs) return kRuns;
+    return waits ? kWaits : kCalls;
   }
-  static bool Open(const CpuShare &share, size_t t) { return share.open_[t]; }
+  static bool Open(const CpuShare &share, size_t t) {
+    return ((share.open_ >> t) & 1) != 0;
+  }
   static SharedList &Arrived(CpuShare &share) { return share.arrived_; }
   static SharedList &Answered(CpuShare &share) { return share.answered_; }
   static SharedList &Held(CpuShare &share) { return share.held_; }
@@ -48,9 +60,6 @@ using ::bedrock::Any32UpTo;
 using ::bedrock::Either;
 using Peer = CpuSharePeer;
 
-constexpr uint32_t kRuns = 0;
-constexpr uint32_t kWaits = 1;
-constexpr uint32_t kCalls = 2;
 constexpr uint32_t kStates = 3;
 constexpr size_t kThreads = 3;
 // The most of a choice: a state and whether it has a slot, a number of threads
@@ -271,30 +280,6 @@ void ForAThread(absl::FunctionRef<void(size_t threads, size_t t)> step) {
   }
 }
 
-// Whether it is called with the slots from the first on.
-struct InOrder {
-  void operator()(SharedSlot &slot) {
-    if (&slot != &g_shared_slots[hits]) in_order = false;
-    ++hits;
-  }
-  size_t hits = 0;
-  bool in_order = true;
-};
-
-// The walk of an interrupt follows the links, so this has the real list.
-PROVED_TEST(CpuShareProof, Walk) {
-  CpuShare share(1);
-  size_t count = Any32UpTo("count", 2);
-  for (size_t i = 0; i < count; ++i) {
-    Peer::Arrived(share).Add(g_shared_slots[i]);
-  }
-  SOMETIMES(count == 2);
-  InOrder seen;
-  share.ForEachArrived(seen);
-  EXPECT_TRUE(seen.in_order);
-  EXPECT_EQ(seen.hits, count);
-}
-
 // What Give has to decide.
 struct Decided {
   bool pool = false;
@@ -423,6 +408,7 @@ void EndOf(size_t threads, size_t t) {
   if (out.has_value()) {
     EXPECT_EQ(out->send, !left);
     EXPECT_EQ(out->read_again, b.unread);
+    EXPECT_EQ(out->held, Count(b.held) != 0);
     want.passed = left;
     want.threads[t].state = b.unread ? kRuns : kWaits;
     want.threads[t].open = open || (!left && replies);
@@ -441,7 +427,7 @@ void EndOf(size_t threads, size_t t) {
 
 PROVED_TEST(CpuShareProof, End) { ForAThread(EndOf); }
 
-// Claim and NeedsSlot, which move elements.
+// Claim, Release and NeedsSlot, which move elements.
 void MovesOf(size_t threads, size_t t) {
   uint32_t flags = Any32UpTo("flags", kTwoFlags);
   World w(threads, t);
@@ -466,6 +452,13 @@ void MovesOf(size_t threads, size_t t) {
     want.mine_arrived = {};
     want.mine_answered = {};
     if (some) want.threads[t].open = true;
+  } else if (Either("releases")) {
+    w.share.Release(w.mine_answered);
+    if (Count(b.held) != 0) {
+      want.mine_answered = {b.mine_answered[0],
+                            Row{.from = First(b.held), .n = 1}};
+      want.held = Rest(b.held);
+    }
   } else {
     size_t slots = counts & 1;
     size_t started = counts >> 1;

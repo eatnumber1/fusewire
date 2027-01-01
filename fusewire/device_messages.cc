@@ -318,7 +318,7 @@ DeviceMessages::Read(Thread &thread) {
 }
 
 void DeviceReader::Continue(co::Io &io) {
-  if (std::exchange(woken_, false)) {
+  if (!serving_.has_value() && std::exchange(woken_, false)) {
     serving_.emplace(io, messages_, thread_);
     serving_->request.Start();
   }
@@ -328,7 +328,11 @@ void DeviceReader::Continue(co::Io &io) {
     ended_ = *std::move(served);
     serving_.reset();
   }
-  if (ended_.ok() && !wait_.has_value()) Wait(io);
+  WaitAgain(io);
+}
+
+void DeviceReader::WaitAgain(co::Io &io) {
+  if (ended_.ok() && !in_flight() && !woken_) Wait(io);
 }
 
 void DeviceReader::CancelWait(co::Io &io) {

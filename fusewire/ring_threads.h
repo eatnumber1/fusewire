@@ -27,12 +27,14 @@ struct RingThread {
   friend bool operator==(const RingThread &, const RingThread &) = default;
 };
 
-// A thread for each CPU in `allowed`, which has at least one. The kernel
-// has a queue for each CPU that the machine can have, `possible` of them, and
-// serves no request until all are registered (fs/fuse/dev_uring.c:
-// is_ring_ready, Linux v6.18). So the queue of a CPU that is offline, or not
-// allowed, goes to the thread whose CPU has the nearest number, and of two such
-// to the first.
+// Threads for each CPU in `allowed`, which has at least one, as many as can
+// share its queue. The kernel has a queue for each CPU that the machine can
+// have, `possible` of them, and serves no request until all are registered
+// (fs/fuse/dev_uring.c:is_ring_ready, Linux v6.18). So the queue of a CPU that
+// is offline, or not allowed, goes to one thread more on the CPU with the
+// nearest number, and of two such on the first. That one has no other queue,
+// and makes no call that blocks, since a thread can empty its slots only in the
+// queue of its CPU.
 std::vector<RingThread> PlanRingThreads(int possible,
                                         std::span<const int> allowed);
 

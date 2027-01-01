@@ -7,6 +7,7 @@
 #include <fcntl.h>
 #include <linux/fuse.h>
 #include <sched.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/types.h>
 
@@ -58,9 +59,12 @@ namespace {
 
 using ::absl_testing::IsOk;
 using ::absl_testing::IsOkAndHolds;
+using ::testing::AnyOf;
 using ::testing::Contains;
+using ::testing::Each;
+using ::testing::Ge;
 using ::testing::Le;
-using ::testing::UnorderedElementsAreArray;
+using ::testing::SizeIs;
 
 constexpr PayloadSize kPayloadSize = {.bytes = 8192, .exact = true};
 // No file system has this st_dev.
@@ -112,6 +116,10 @@ class RingServerTest : public ::testing::Test {
   void SetUp() override {
     ASSERT_OK_AND_ASSIGN(pool_, bedrock::BlockingPool::Create("blocking"));
     ASSERT_OK_AND_ASSIGN(plan_, RingThreadsHere());
+    // A test that needs more says so. All of them, on a machine with many CPUs,
+    // are more than the limits of a run let it have: RLIMIT_DATA counts their
+    // stacks, and RLIMIT_MEMLOCK the rings of all runs at once.
+    for (RingThread &thread : plan_) thread.threads = 1;
     std::string path = ::testing::TempDir() + "/file.XXXXXX";
     ASSERT_OK_AND_ASSIGN(file_, bedrock::syscalls::mkstemp(path));
   }
@@ -148,9 +156,13 @@ TEST_F(RingServerTest, EachThreadServesOnItsCpuAndReportsItsFailure) {
   threads.reset();
   // Each thread also reads the messages, of which /dev/null has none, and that
   // has failed before.
-  std::vector<int> expected(plan_.size(), EOPNOTSUPP);
-  expected.insert(expected.end(), plan_.size() + kThreads - 1, EIO);
-  EXPECT_THAT(failures, UnorderedElementsAreArray(expected));
+  size_t count = 0;
+  for (const RingThread &thread : plan_) count += thread.threads;
+  EXPECT_THAT(failures, Contains(EIO).Times(count));
+  // Of the threads of a queue, those that sent a reply after that.
+  EXPECT_THAT(failures, Contains(EOPNOTSUPP).Times(Ge(plan_.size())));
+  EXPECT_THAT(failures, SizeIs(Le(2 * count)));
+  EXPECT_THAT(failures, Each(AnyOf(EIO, EOPNOTSUPP)));
 }
 
 // Has each request wait, and records the CPU of each that is cancelled.
@@ -191,6 +203,123 @@ TEST_F(RingServerTest, AnInterruptReachesEachThread) {
   // The number that every request of /dev/null has.
   threads->Interrupt(0);
   EXPECT_EQ(server.WaitForCancelled(cpus.size()), cpus);
+  ASSERT_THAT(bedrock::syscalls::dup2(file_, device), IsOk());
+  server.GoOn();
+  threads.reset();
+}
+
+// Blocks each thread at the first request that it starts. Has every other wait,
+// and counts those that were cancelled before they began.
+class LastRuns final : public RequestServer {
+ public:
+  co::Co<absl::StatusOr<size_t>> Serve(RingSlot &) override
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    if (BlocksThread()) co_return size_t{0};
+    absl::Status waited = co_await go_on_.Wait();
+    if (!waited.ok()) {
+      CountCancelled();
+      co_return waited;
+    }
+    co_return size_t{0};
+  }
+  co::Co<absl::Status> Forget(std::span<const dcfs::ForgetOne>) override {
+    co_return absl::OkStatus();
+  }
+
+  // Each thread asks this before it looks for requests. All but the first wait
+  // until that one is blocked, and so has listed what it got: they would end if
+  // they found nothing, as they can't read the messages.
+  bool zero_copy() const override ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    absl::MutexLock lock(mutex_);
+    auto listed = [&]() ABSL_SHARED_LOCKS_REQUIRED(mutex_) {
+      return !threads_.empty();
+    };
+    pid_t thread = bedrock::syscalls::gettid();
+    if (!first_.has_value()) first_ = thread;
+    if (first_ != thread) mutex_.Await(absl::Condition(&listed));
+    return false;
+  }
+
+  // Waits until `threads` threads are blocked, and no other will be.
+  void WaitForThreads(size_t threads) ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    absl::MutexLock lock(mutex_);
+    auto all = [&]() ABSL_SHARED_LOCKS_REQUIRED(mutex_) {
+      return threads_.size() == threads;
+    };
+    mutex_.Await(absl::Condition(&all));
+  }
+  // Lets the last of those go on alone, and waits until it has begun `count`
+  // requests. How many of them were cancelled by then.
+  size_t RunLast(size_t count) ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    absl::MutexLock lock(mutex_);
+    last_runs_ = true;
+    auto enough = [&]() ABSL_SHARED_LOCKS_REQUIRED(mutex_) {
+      return begun_ >= count;
+    };
+    mutex_.Await(absl::Condition(&enough));
+    return cancelled_;
+  }
+  void GoOn() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    go_on_.Set();
+    absl::MutexLock lock(mutex_);
+    all_run_ = true;
+  }
+
+ private:
+  // Blocks the thread if it is its first time here, and says whether it was.
+  bool BlocksThread() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    absl::MutexLock lock(mutex_);
+    if (!threads_.insert(bedrock::syscalls::gettid()).second) {
+      ++begun_;
+      return false;
+    }
+    size_t number = threads_.size();
+    auto runs = [&]() ABSL_SHARED_LOCKS_REQUIRED(mutex_) {
+      return all_run_ || (last_runs_ && number == threads_.size());
+    };
+    mutex_.Await(absl::Condition(&runs));
+    return true;
+  }
+  void CountCancelled() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    absl::MutexLock lock(mutex_);
+    ++cancelled_;
+  }
+
+  co::Event go_on_;
+  mutable absl::Mutex mutex_;
+  mutable std::optional<pid_t> first_ ABSL_GUARDED_BY(mutex_);
+  absl::btree_set<pid_t> threads_ ABSL_GUARDED_BY(mutex_);
+  bool last_runs_ ABSL_GUARDED_BY(mutex_) = false;
+  bool all_run_ ABSL_GUARDED_BY(mutex_) = false;
+  size_t begun_ ABSL_GUARDED_BY(mutex_) = 0;
+  size_t cancelled_ ABSL_GUARDED_BY(mutex_) = 0;
+};
+
+// The first thread gets all requests, and the others take theirs from the list.
+// No proof tried: crux-llvm runs no second thread. formal/cpu_ring.tla has the
+// step, and "interrupt only what has started" is the mistake.
+TEST_F(RingServerTest, AnInterruptGoesWithTheRequestToAnotherThread) {
+  ASSERT_OK_AND_ASSIGN(bedrock::FileDescriptor device,
+                       bedrock::syscalls::open("/dev/null", O_RDWR));
+  plan_.resize(1);
+  // chosen: the one that the interrupt finds, one more that blocks, and the one
+  // that goes on.
+  constexpr size_t kThreads = 3;
+  plan_.front() = {.cpu = plan_.front().cpu,
+                   .queues = {static_cast<uint16_t>(plan_.front().cpu)},
+                   .threads = kThreads};
+  LastRuns server;
+  std::optional<RingServer> threads(std::in_place, device, kNoMount,
+                                    kPayloadSize, server, *pool_,
+                                    [](const absl::Status &) {});
+  ASSERT_THAT(threads->Start(plan_), IsOk());
+  server.WaitForThreads(kThreads);
+  // The number that every request of /dev/null has. The first thread can't look
+  // for it now.
+  threads->Interrupt(0);
+  constexpr size_t kListed = kSlotsOfQueue - kThreads;
+  // One more has begun, so that the last of those has ended or waits.
+  EXPECT_THAT(server.RunLast(kListed + 1), Ge(kListed));
   ASSERT_THAT(bedrock::syscalls::dup2(file_, device), IsOk());
   server.GoOn();
   threads.reset();
@@ -484,6 +613,27 @@ TEST_F(RingServerTest, AStartThatTheKernelRefusesFails) {
                      on_failure);
   EXPECT_THAT(bedrock::GetErrnoFromStatus(threads.Start(plan_)),
               IsOkAndHolds(EOPNOTSUPP));
+}
+
+// No proof tried: crux-llvm runs no kernel.
+TEST_F(RingServerTest, AThreadThatCannotOpenItsRingFailsTheStart) {
+  auto on_failure = [](const absl::Status &status) {
+    ADD_FAILURE() << "Start says it: " << status;
+  };
+  RingServer threads(file_, kNoMount, kPayloadSize, server_, *pool_,
+                     on_failure);
+  ASSERT_OK_AND_ASSIGN(rlimit files,
+                       bedrock::syscalls::getrlimit(RLIMIT_NOFILE));
+  // The least with which there can be one file more: RingServer::Open has it,
+  // and a thread none.
+  rlimit one = {.rlim_cur = 0, .rlim_max = files.rlim_max};
+  do {
+    ++one.rlim_cur;
+    ASSERT_THAT(bedrock::syscalls::setrlimit(RLIMIT_NOFILE, one), IsOk());
+  } while (!bedrock::syscalls::eventfd(0).ok());
+  absl::Status started = threads.Start(plan_);
+  ASSERT_THAT(bedrock::syscalls::setrlimit(RLIMIT_NOFILE, files), IsOk());
+  EXPECT_THAT(bedrock::GetErrnoFromStatus(started), IsOkAndHolds(EMFILE));
 }
 
 TEST_F(RingServerTest, AThreadThatCannotStartFailsTheStart) {
