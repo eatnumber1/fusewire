@@ -886,6 +886,7 @@ cc_test(
         ":end_unproved_lib",
         "//third_party/clang:analysis",
         "//third_party/clang:tooling",
+        "@absl//absl/base:no_destructor",
         "@absl//absl/base:nullability",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",

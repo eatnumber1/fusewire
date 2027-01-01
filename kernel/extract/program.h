@@ -108,6 +108,9 @@ class FuseProgram {
   std::vector<int64_t> ReturnsOf(const clang::FunctionDecl &f) const {
     return bodies_.ReturnsOf(f);
   }
+  // Whether the body of `f` says that it does no more than read what it is
+  // given, or return an address that it found there.
+  bool OnlyReads(const clang::FunctionDecl &f) const;
   // Why there is no RowOf `f`; empty where nobody can say.
   std::string WhyNoRow(const clang::FunctionDecl &f) const;
   // Whether each declaration of `f` is that of `row`, by its name, file and type.
@@ -125,6 +128,7 @@ class FuseProgram {
       const FuseFunction &f) const;
 
  private:
+  bool IsToRead(const clang::FunctionDecl &f) const;
   const KernelFunction *absl_nullable WrittenRowOf(
       const clang::FunctionDecl &f) const;
 

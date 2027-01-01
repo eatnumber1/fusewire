@@ -574,6 +574,8 @@ class Walk {
   EndValue LoadFlag(const EndPlace &place, const EndState &state);
   void SetFlag(const EndPlace &place, const EndValue &value, EndState &state);
   void ForgetFlags(EndObject &object);
+  bool MayWriteFlags(const EndObject &object, QualType type) const;
+  void ForgetCast(const EndValue &value, QualType to, EndState &state);
   void SetSteady(const EndPlace &place, const EndValue &value, EndState &state);
   // Whether the path goes on.
   bool Store(const Expr *absl_nonnull at, const EndPlace &place,
@@ -1319,6 +1321,9 @@ std::optional<EndValue> Walk::ComputeCast(const CastExpr &cast,
           !IsSameType(part->getType(), cast.getType()->getPointeeType())) {
         value = Whole(value);
       }
+      if (!IsSameType(sub->getType(), cast.getType())) {
+        ForgetCast(value, cast.getType(), state);
+      }
       return Named(value, cast.getType(), state);
     }
     case clang::CK_IntegralToBoolean:
@@ -1828,13 +1833,37 @@ void Walk::ForgetFlags(EndObject &object) {
   object.flags_known = false;
 }
 
+// Whether a write of `type`, null where that is not known, through a pointer to
+// it may change a flag of a fuse_args in `object`. A number or a pointer is none
+// where the pointer was not made of one to arguments (ForgetCast).
+bool Walk::MayWriteFlags(const EndObject &object, QualType type) const {
+  return type.isNull() || IsStruct(type) || type->isBooleanType() ||
+         type->isAnyCharacterType() || runner_.HoldsArgs(object.record);
+}
+
+// `value` becomes a pointer of the type `to`, which may be written through.
+void Walk::ForgetCast(const EndValue &value, QualType to, EndState &state) {
+  QualType written = to->getPointeeType();
+  if (!value.Is(Kind::kObject) || PartOf(value) != nullptr ||
+      written.isNull() || written.isConstQualified() ||
+      written->isVoidType() || IsStruct(written)) {
+    return;
+  }
+  const EndObject &object = state.At(value);
+  if (object.record.empty() || runner_.HoldsArgs(object.record)) {
+    ForgetFlags(state.At(value));
+  }
+}
+
 // Something of `type`, null where that is not known, in `base` is written. What
 // was copied there has escaped (ComputeCast).
 void Walk::StoreStruct(const Expr *absl_nonnull at, const EndValue &base,
                        QualType type, EndState &state) {
   if (type.isNull() || !IsStruct(type) || RecordNameOf(type).empty() ||
       runner_.types().IsNonCbTracked(type)) {
-    ForgetFlags(state.At(base));
+    if (MayWriteFlags(state.At(base), type)) {
+      ForgetFlags(state.At(base));
+    }
     Escape(at, base, state);
     return;
   }
@@ -2606,8 +2635,10 @@ void Walk::CallOther(const CallExpr &call, const FunctionDecl &callee,
   } else if (!CallOnObject(call, name, args, state)) {
     const KernelFunction *row = runner_.ours().RowOf(callee);
     bool only_reads =
-        row != nullptr &&
-        (row->does == Handling::kReads || row->does == Handling::kGivesOn);
+        row == nullptr
+            ? !body_.path->used.contains(&call) &&
+                  runner_.ours().OnlyReads(callee)
+            : row->does == Handling::kReads || row->does == Handling::kGivesOn;
     for (const EndValue &arg : args) {
       if (!only_reads) {
         Escape(&call, arg, state);
