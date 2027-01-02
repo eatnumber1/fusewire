@@ -1,0 +1,26 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment any_error
+alignment begins
+alignment do_get_acl
+alignment i_user_ns
+alignment vfs_get_acl
+alignment vfs_posix_acl_to_xattr
+assembly_of_files
+changes_nothing any_id
+changes_nothing any_memory
+changes_nothing reads_name
+frees_none __get_acl
+frees_none any_id
+frees_none any_memory
+frees_none elsewhere
+frees_none reads_name
+memory i_user_ns
+memory vfs_get_acl
+memory vfs_posix_acl_to_xattr
+requires do_get_acl_gives_a_value do_get_acl_first
+trusted __get_acl
+trusted any_id
+trusted any_memory
+trusted elsewhere
+trusted reads_name
