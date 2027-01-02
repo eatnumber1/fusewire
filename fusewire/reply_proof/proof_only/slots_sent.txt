@@ -1,0 +1,12 @@
+# Of slots_in_flight.cc: each slot with a reply is fetched, once.
+# shrink-only: no
+true EachReplyOfAThreadIsSent
+requires EachReplyOfAThreadIsSent IsThePart
+right slot must
+trusted fusewire::SharedList::Take() GivesWhatWasListed
+makes slot fusewire::SharedList::Take()
+# As it has a claim of its own.
+requires "fusewire::(anonymous namespace)::Served::Fetch(fusewire::(anonymous namespace)::OfThread&)" "fusewire::Given::HasItsReply() const"
+trusted "fusewire::(anonymous namespace)::Served::Fetch(fusewire::(anonymous namespace)::OfThread&)"
+uses slot "fusewire::(anonymous namespace)::Served::Fetch(fusewire::(anonymous namespace)::OfThread&)" 0
+holds "fusewire::RingServer::Lane::SendReplies(fusewire::RingServer::Lane::Part&)" IsThePart while.cond

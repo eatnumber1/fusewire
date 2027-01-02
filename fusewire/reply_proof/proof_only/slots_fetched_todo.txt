@@ -1,0 +1,14 @@
+# What is taken for granted (@bedrock//bedrock/equivalence:README.md).
+# shrink-only: lines
+atomic std::__cxx_atomic_store<fusewire::(anonymous namespace)::OfThread*>(std::__cxx_atomic_base_impl<fusewire::(anonymous namespace)::OfThread*>*, fusewire::(anonymous namespace)::OfThread*, std::memory_order)
+changes_only ring_slot_is_held
+makes ring_slot_is_held ring_slot
+memory AFetchGoesToTheKernelOnce
+memory fusewire::(anonymous namespace)::Served::Fetch(fusewire::(anonymous namespace)::OfThread&)
+memory std::__cxx_atomic_store<fusewire::(anonymous namespace)::OfThread*>(std::__cxx_atomic_base_impl<fusewire::(anonymous namespace)::OfThread*>*, fusewire::(anonymous namespace)::OfThread*, std::memory_order)
+requires AFetchGoesToTheKernelOnce IsAnAnsweredSlot
+trusted fusewire::RingSlot::Fetch(co::Io&)
+trusted ring_slot_is_held
+unset_or_null AFetchGoesToTheKernelOnce
+unset_or_null fusewire::(anonymous namespace)::Served::Fetch(fusewire::(anonymous namespace)::OfThread&)
+uses fusewire::RingSlot::Fetch(co::Io&) ring_slot

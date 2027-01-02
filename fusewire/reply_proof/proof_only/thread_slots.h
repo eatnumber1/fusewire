@@ -66,6 +66,14 @@ struct Given {
   bool IsANoOpWithItsReply(const SharedSlot &noop) const;
   // Of RingSlot::TakeReply, where nobody has called Start.
   bool IsANoOpThatWaits() const;
+  // Of RingSlot::Fetch and RingSlot::Interrupt.
+  bool IsAnswered() const;
+  // Of what Arrivals::Fetched and Served::Fetch call last: whose the slot is
+  // then, and what its thread counts.
+  bool IsCountedAsCome() const;
+  bool IsListedByItsPages() const;
+  bool IsCountedAsEnded() const;
+  bool IsCountedAsFetched() const;
 };
 
 // Whether `name` is below kNamesEnd. The names are no part of the program, so
@@ -113,6 +121,17 @@ inline bool IsNobodys(const Served &served) {
   return served.of_.load(std::memory_order_relaxed) == nullptr;
 }
 
+// Whether `interrupted` is an optional: that it has a value is a byte of 0
+// or 1.
+inline bool HasAnOptional(const Served &served) {
+  struct Parts {
+    uint64_t value;
+    unsigned char has_value;
+  };
+  static_assert(sizeof(Parts) == sizeof(served.interrupted));
+  return reinterpret_cast<const Parts *>(&served.interrupted)->has_value <= 1;
+}
+
 [[gnu::used]] inline bool Given::IsListedRight(const SharedSlot &slot) const {
   const auto *list = reinterpret_cast<const SharedList *>(this);
   if (list == &the_thread->answered) return !Waits(slot);
@@ -157,6 +176,17 @@ extern "C" [[gnu::used]] inline bool IsALane(const Lane *absl_nullable lane) {
   // The threads of a lane are in its `parts_`, which is not in the lane.
   return IsAnObject(lane) && &lane->waiting_ == the_waiting &&
          IsApartFromTheThread(*lane);
+}
+
+[[gnu::used]] inline bool Given::IsAnswered() const {
+  return !reinterpret_cast<const RingSlot *>(this)->unanswered_;
+}
+
+extern "C" [[gnu::used]] inline bool GivesWhatWasListed(
+    const SharedList *absl_nonnull list, const SharedSlot *absl_nullable slot) {
+  return slot == nullptr || (IsAnObject(static_cast<const Served *>(slot)) &&
+                             (list == &the_thread->answered) != Waits(*slot) &&
+                             HasAnOptional(static_cast<const Served &>(*slot)));
 }
 
 }  // namespace fusewire
