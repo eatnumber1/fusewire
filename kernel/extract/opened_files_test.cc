@@ -250,12 +250,44 @@ TEST(OpenedFiles, IsRefusedWhereItIsNotSo) {
           {kReleases,
            "  int (*by)(struct inode *, struct file *) = file->f_op->release;\n"
            "  if (by) by(file->f_inode, file);\n",
+           kGives},
+          {kReleases,
+           "  int (*by)(struct inode *, struct file *) = file->f_op->release;\n"
+           "  extern void later(void *); later(&by);\n",
+           kGives},
+          {kReleases,
+           "  struct { int (*by)(struct inode *, struct file *); } kept;\n"
+           "  kept.by = file->f_op->release;\n"
+           "  extern void later(void *); later(&kept);\n",
+           kGives},
+          {kReleases,
+           "  struct file_operations kept = *file->f_op;\n"
+           "  extern void later(void *); later(&kept);\n",
+           kGives},
+          {kReleases,
+           "  extern void later(const void *); later(&file->f_op->release);\n",
+           kGives},
+          {kReleases, "  (*file->f_op->release)(file->f_inode, file);\n",
+           kGives},
+          {kReleases,
+           "  if (file->f_op->release != 0)\n"
+           "    file->f_op->release(file->f_inode, file);\n",
+           kGives},
+          {"  unsigned mode = file->f_mode;\n",
+           "  unsigned mode = file->f_mode;\n"
+           "  int (*by)(struct file *) = (int (*)(struct file *))(long)ask();\n"
+           "  by(file);\n",
            "__fput: it calls a pointer that it does not load from a field "
            "there"},
           {kReleases,
-           "  extern void later(void *); later(file->f_op->release);\n", kGives},
+           "  extern void later(void *); later(file->f_op->release);\n",
+           kGives},
+          {kReleases, "  extern void *later; later = file->f_op->release;\n",
+           kGives},
           {kReleases,
-           "  extern void *later; later = file->f_op->release;\n", kGives},
+           "  extern void later(int (*)(struct inode *, struct file *));\n"
+           "  later(file->f_op->release);\n",
+           kGives},
           {"  unsigned mode = file->f_mode;\n",
            "  unsigned *at = &file->f_mode, mode = *at;\n",
            "__fput: it uses the mode of a file in a way that is not followed"},
@@ -282,6 +314,25 @@ TEST(OpenedFiles, IsRefusedWhereItIsNotSo) {
       }) {
     EXPECT_THAT(Read(With(kVfs, from, to)).refused, ElementsAre(why))
         << from << " -> " << to;
+  }
+}
+
+TEST(OpenedFiles, TheReleaseMayBeAskedForInOtherWays) {
+  for (std::string_view asks :
+       {"  if (!file->f_op->release) return;\n"
+        "  file->f_op->release(file->f_inode, file);\n",
+        "  static const struct file_operations none = {};\n"
+        "  if (file->f_op->release && file->f_op != &none)\n"
+        "    file->f_op->release(file->f_inode, file);\n",
+        "  if (file->f_op->release && file->f_op)\n"
+        "    (file->f_op->release)(file->f_inode, file);\n"}) {
+    EXPECT_THAT(Read(With(kVfs,
+                          "  if (file->f_op->release) "
+                          "file->f_op->release(file->f_inode, file);\n",
+                          asks))
+                    .refused,
+                IsEmpty())
+        << asks;
   }
 }
 
