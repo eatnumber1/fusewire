@@ -57,6 +57,7 @@ read | G10 | a read by splice gives the whole request
 refusals | G4 | an error that a function stores in an unsigned field or one that is a `long long`, from a value that is unsigned, as a pointer that it was given, with its whole struct or by an operator as `|=`, or that it hands on as it was given it
 refusals | G5 | what code outside fs/fuse refuses, where it is not what it returns
 refusals | G15 | what the program gets, which is not what a function returns
+refusals | G49 | a function with `at least these` refuses by nothing else
 release | G7 | a request that is taken from its list, as a signal ended the wait for it, is not read: nor is it asked that who takes it holds the lock of that list
 release | G8 | the VFS releases each handle once
 release | G8 | the VFS keeps a file while it calls fs/fuse for it, and the file of a kiocb until its I/O is complete: no request has the handle after its release
@@ -64,9 +65,11 @@ reply | G4 | a condition that is in reply_conditions.txt refuses nothing, where 
 reply | G5 | what code outside fs/fuse refuses
 reply | G14 | with for=?, whose answer it is about
 reply | G15 | what the program gets, which is not what a function returns
+reply | G49 | a function whose `refusals` row has `at least these` has no other condition on what the daemon wrote
 ring | G9 | the request does not change while it is copied
 rule | G5 | what code outside fs/fuse refuses: a person read it
 stores | G24 | a condition of the path to the store that is not of an `if` around it
+unfollowed | G49 | what asks for what is stored there
 value | - | no gap but those of `*` is known
 whole | G10 | a read or an answer by splice is whole
 whole | G25 | the memory of kzalloc is new and all 0

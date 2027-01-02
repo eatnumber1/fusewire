@@ -321,6 +321,47 @@ cc_test(
     ],
 )
 
+# What the extractor does not know of each kernel, and why (listed_rows.h).
+cc_library(
+    name = "listed_rows_lib",
+    srcs = ["listed_rows.cc"],
+    hdrs = ["listed_rows.h"],
+    visibility = ["//visibility:private"],
+    deps = [
+        ":releases_lib",
+        "@absl//absl/container:btree",
+        "@absl//absl/status:status_macros",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:status",
+    ],
+)
+
+cc_test(
+    name = "listed_rows_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["listed_rows_test.cc"],
+    args = [
+        "--STORES=$(rootpath unfollowed_stores.txt)",
+        "--TABLE=$(rootpath table.txt)",
+    ],
+    data = [
+        "table.txt",
+        "unfollowed_stores.txt",
+    ],
+    deps = [
+        ":listed_rows_lib",
+        "//fusewire/testonly:test_arguments",
+        "//fusewire/testonly:test_arguments_main",
+        "@absl//absl/status",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock/testonly:files",
+        "@googletest//:gtest",
+    ],
+)
+
 # What is not shown of each kind of the table's rows (row_gaps.txt).
 cc_library(
     name = "row_gaps_lib",

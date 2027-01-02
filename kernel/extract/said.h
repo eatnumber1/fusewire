@@ -34,13 +34,22 @@ absl::StatusOr<absl::flat_hash_set<std::string>> SaidRecords(
     std::string_view kernel, std::span<clang::ASTContext *const> units,
     const FuseProgram &program);
 
+// What a store changes: a field of whatever object, or a local; neither for
+// what is not read.
+struct Place {
+  const clang::FieldDecl *absl_nullable field = nullptr;
+  const clang::VarDecl *absl_nullable var = nullptr;
+  bool through = false;  // what the local points to, or an element of it
+};
+
 // Which values of fs/fuse are made of what the daemon wrote: a field of a
 // record it writes, wherever that is; the locals, the parameters and the
 // results that are given such a value, or a pointer to one; and the fields of
 // fs/fuse's own structs, or of the VFS's inode, dentry and super_block, that
-// are; and those of its own that are set only where a condition on such a
-// value says so (`fc->no_open = 1` after an ENOSYS), which is how the kernel
-// keeps what an answer said for the next request.
+// are; and those that are set only where a condition on such a value says so
+// (`fc->no_open = 1` after an ENOSYS), which is how the kernel keeps what an
+// answer said for the next request. A local that is a flag is given one so too
+// (`ok = false`), and so is what a function returns that only says yes or no.
 class Said {
  public:
   Said(const FuseProgram &program, absl::flat_hash_set<std::string> records,
@@ -60,6 +69,14 @@ class Said {
   std::vector<Paths::Side> Around(const clang::Stmt *absl_nonnull branch,
                                   const clang::Expr *absl_nonnull asks,
                                   const FuseFunction &f, bool past = false);
+  // What `s`, of `f`, stores in, when that is what the daemon wrote, or a
+  // condition on it decides that `s` is run, and the value is not followed from
+  // there: each `FORM | STRUCT.FIELD`, or `FORM | TYPE` of a local.
+  std::vector<std::string> Unfollowed(const clang::Stmt *absl_nonnull s,
+                                      const FuseFunction &f);
+  // From now on it is followed from there too.
+  void FollowAll();
+
   const Paths &PathsOf(const FuseFunction &f) { return paths_.Of(f); }
   const FuseProgram &program() const { return program_; }
 
@@ -99,8 +116,24 @@ class Said {
                  const FuseFunction *absl_nullable by,
                  absl::flat_hash_set<const FuseFunction *> &handed);
   void NoteLocals(const clang::Stmt &s);
+  void NoteError(const clang::VarDecl *absl_nullable var,
+                 const clang::Expr *absl_nullable value);
+  void NoteDeclared(const clang::DeclStmt &declared);
+  void NoteFlags(const FuseFunction &f);
+  bool GiveFlag(const clang::Stmt *absl_nonnull s, const FuseFunction &f);
+  // IsUnder, by a condition of `f` itself.
+  bool IsUnderHere(const clang::Stmt *absl_nonnull s, const FuseFunction &f);
   bool Find(const clang::Stmt *absl_nonnull s, const FuseFunction &f);
+  bool IsNoMatter(const clang::FieldDecl &field) const;
+  std::string_view FormOf(const clang::Stmt *absl_nonnull s,
+                          const clang::FieldDecl &field) const;
+  bool IsFollowed(const clang::Stmt *absl_nonnull s,
+                  const clang::FieldDecl &field, const FuseFunction &f);
+  bool Chooses(const clang::Stmt *absl_nonnull s, const FuseFunction &f);
+  bool IsChosen(const clang::Stmt *absl_nonnull s, const clang::VarDecl &to,
+                const FuseFunction &f);
   bool Keep(const clang::Stmt *absl_nonnull s, const FuseFunction &f);
+  bool GivePlace(const Place &place);
   bool NoteCallees();
   bool Grow();
 
@@ -109,9 +142,16 @@ class Said {
   ErrorNames errors_;
   absl::flat_hash_set<const clang::VarDecl *> variables_;
   absl::flat_hash_set<const FuseFunction *> results_;
+  // Where each local is declared, and those that may have an error, and the
+  // functions that may return one (NoteFlags).
+  absl::flat_hash_map<const clang::VarDecl *, const clang::Stmt *> declared_;
+  absl::flat_hash_set<const clang::VarDecl *> errors_in_;
+  absl::flat_hash_set<const FuseFunction *> returns_errors_;
   // Those that return an error that is, as a pointer (ERR_PTR).
   absl::flat_hash_set<const FuseFunction *> fails_;
   absl::flat_hash_set<std::string> kept_;  // `STRUCT.FIELD`
+  // The parameters that a function stores such a value through.
+  absl::flat_hash_set<const clang::ParmVarDecl *> given_back_;
   // The structs of fs/fuse that a function has a variable of.
   absl::flat_hash_set<std::string> own_;
   // Pointers that a function gave for a value the daemon wrote, as the request
@@ -128,6 +168,7 @@ class Said {
   };
   absl::flat_hash_map<const FuseFunction *, std::vector<Call>> calls_;
   AllPaths paths_;
+  bool all_ = false;  // FollowAll
   absl::flat_hash_map<const clang::Stmt *, std::vector<const clang::Expr *>>
       deciding_;
 };
