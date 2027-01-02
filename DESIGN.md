@@ -666,6 +666,20 @@ obligations are the kernel's side of what `KernelHolds` keeps, so a change of
 `Entry`, `Opened`, `Created` or `KernelHolds` should wait for them or be agreed
 with whoever derives them.
 
+### In what is proven of the kernel
+
+The claims in `kernel/claims` about an answer take these for granted of other
+functions of the kernel. Each is a claim to write.
+
+- **No two requests that wait for an answer have one number.** Until then, that
+  an answer ends the request it finds does not say that the daemon meant that
+  one. The numbers that one queue gives are known to be of the right kind, and
+  not yet that none comes twice.
+- **A request is in the table before the daemon has its number**, in the list
+  for that number. This is of `fuse_dev_do_read`.
+- **`fuse_copy_one` gives no `ENOENT` for a header**, and the callers of
+  `fuse_dev_do_write` give it a copy that has no request yet.
+
 ## 12. The order of the work
 
 russ agreed to this order on 2026-12-28. It puts first what the first user

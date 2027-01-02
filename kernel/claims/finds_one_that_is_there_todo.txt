@@ -1,0 +1,10 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment finds_one_that_is_there
+alignment fuse_request_find
+changes_only steps
+memory finds_one_that_is_there
+memory fuse_request_find
+range goes_on
+requires finds_one_that_is_there is_in_the_list
+trusted steps

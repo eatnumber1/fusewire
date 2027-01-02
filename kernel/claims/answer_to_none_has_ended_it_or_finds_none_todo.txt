@@ -1,0 +1,16 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment answer_to_none_has_ended_it_or_finds_none
+alignment ends
+alignment fuse_dev_do_write
+alignment locks
+alignment looks_for
+changes_only copies
+changes_only finds
+memory fuse_dev_do_write
+memory locks
+memory looks_for
+requires answer_to_none_has_ended_it_or_finds_none begins
+trusted copies
+trusted elsewhere
+trusted finds
