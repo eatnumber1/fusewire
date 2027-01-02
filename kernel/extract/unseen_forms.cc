@@ -105,6 +105,10 @@ constexpr auto kDone = std::to_array<Done>({
     // A variable of the callers, which is given the attributes that they have.
     {.where = "fuse_attr in fuse_statx_to_attr", .what = kClears},
     {.where = "fuse_attr in fuse_fill_attr_from_inode", .what = kFills},
+    // refusals.cc reads the store in each field, for the `fails` and `refusals`
+    // rows. The others ask who loads one, and take it for the server's.
+    {.where = "fuse_out_header in fuse_dev_do_write", .what = kCopies},
+    {.where = "fuse_out_header in fuse_uring_commit", .what = kCopies},
     // hand_built.cc reads what these start with, and refuses what it does not.
     {.where = "fuse_forget_in in fuse_read_single_forget", .what = kFills},
     {.where = "fuse_in_header in fuse_read_single_forget", .what = kFills},
@@ -115,8 +119,6 @@ constexpr auto kDone = std::to_array<Done>({
 // The same where nobody has looked yet what the passes say for it. Each
 // function is named in row_gaps.txt: a test says so (WholesUnread).
 constexpr auto kUnread = std::to_array<Done>({
-    {.where = "fuse_out_header in fuse_dev_do_write", .what = kCopies},
-    {.where = "fuse_out_header in fuse_uring_commit", .what = kCopies},
     {.where = "fuse_in_header in fuse_uring_copy_to_ring", .what = kCopies},
     {.where = "fuse_in_arg in get_create_ext", .what = kCopies},
     {.where = "fuse_folio_desc in fuse_writepage_need_send", .what = kCopies},

@@ -612,10 +612,14 @@ void AddRuled(const Stmt &s, const Paths &paths, size_t number, Ruled &by) {
 // How a `refusals` row ends where nothing else refuses.
 constexpr std::string_view kNone = " | else none";
 
-// The row that `head` begins: what `f` refuses by but `by`.
+// The row that `head` begins: what `f` refuses by but `by`. Adds the names in
+// it to `values`.
 std::string RefusalsRow(std::string_view head, const FuseFunction &f,
-                        const Paths &paths, const Ruled &by) {
+                        const Paths &paths, const Ruled &by, Values &values) {
   Refusals found = RefusalsBut(f, paths, by.sides);
+  for (const Expr *absl_nonnull asked : found.asked) {
+    AddValues(*asked, f.decl->getASTContext(), values);
+  }
   std::string row = absl::StrCat(
       head,
       " refusals | by=", by.rules.empty() ? "-" : absl::StrJoin(by.rules, ","));
@@ -670,7 +674,8 @@ void AddAtLeast(std::string_view kernel, const FuseFunction &f, Said &said,
   });
   if (more) {
     std::string head = absl::StrCat(kernel, " ", f.where);
-    found.refusals.try_emplace(head, RefusalsRow(head, f, paths, Ruled()));
+    found.refusals.try_emplace(
+        head, RefusalsRow(head, f, paths, Ruled(), found.values));
     found.may_ask_more.insert(std::move(head));
   }
 }
@@ -730,7 +735,7 @@ void AddRows(std::string_view kernel, const FuseFunction &f, Said &said,
   }
   AddAsked(head, asked, rows);
   if (asks) {
-    refusals.emplace(head, RefusalsRow(head, f, paths, by));
+    refusals.emplace(head, RefusalsRow(head, f, paths, by, values));
   }
 }
 

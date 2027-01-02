@@ -6,10 +6,12 @@
 #include <string_view>
 #include <vector>
 
+#include "absl/base/nullability.h"
 #include "absl/container/btree_set.h"
 #include "absl/strings/str_cat.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/Decl.h"
+#include "clang/AST/Expr.h"
 #include "clang/AST/Type.h"
 #include "kernel/extract/outcomes.h"
 #include "kernel/extract/program.h"
@@ -49,6 +51,9 @@ void AddRows(std::string_view head, const FuseFunction &f, const Paths &paths,
   }
   Refusals rest = RefusalsBut(f, paths, errors.but);
   NameOnes(rest);
+  for (const clang::Expr *absl_nonnull asked : rest.asked) {
+    AddValues(*asked, context, values);
+  }
   std::string others = ElseText(rest, paths.errors());
   rows.insert(absl::StrCat(head, others.empty() ? " | else none" : others));
 }

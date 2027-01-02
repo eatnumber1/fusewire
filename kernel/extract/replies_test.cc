@@ -63,6 +63,7 @@ struct fuse_dirent { unsigned namelen; char name[]; };
 typedef unsigned long size_t;
 struct inode;
 struct iov_iter;
+struct time { int at; };
 void *ERR_PTR(long error);
 void *memchr(const void *s, int c, size_t n);
 size_t strnlen(const char *s, size_t n);
@@ -1747,6 +1748,21 @@ absl::StatusOr<std::string> RefusalsIn(std::string_view type,
           " struct inode *inode; };\n"
           "struct inode *find(void);\n"
           "_Bool IS_ERR(const void *ptr);\n"
+          "struct ring { struct fuse_out_header h; struct time time;"
+          " unsigned size; int (*by)(struct fuse_out_header *h); };\n"
+          "int asks(struct fuse_out_header *h) { return -5; }\n"
+          "size_t copy_from_user(void *to, const void *from, size_t n);\n"
+          "void reads(int type, void *header) { copy_from_user(header, 0, 8); "
+          "}\n"
+          "void looks(const struct fuse_out_header *h);\n"
+          "void drops(struct fuse_out_header *h) {"
+          " char own[8]; copy_from_user(own, 0, 8); }\n"
+          "void ends(struct ring *to, int error) {"
+          " if (error > 1) to->h.error = -5;"
+          " if (error) to->h.error = error; }\n"
+          "void keeps(struct ring *to, int error) { to->size = error; }\n"
+          "void changes(struct ring *to, int error) {"
+          " error = -7; to->h.error = error; }\n"
           "#define wait_event_killable(c) "
           "({ int r = 0; if (!(c)) r = raw(); r; })\n",
           type,
@@ -1952,6 +1968,118 @@ TEST(RepliesTest, AnErrorThatIsStoredIsSaid) {
                 IsOkAndHolds(absl::StrCat("by=reply#1 | else ", says)))
         << body;
   }
+}
+
+// dev.c's `req->out.h = oh`, and dev_uring.c's, which asks only then.
+// No proof: what the analysis makes of C has no model to prove against. None
+// tried.
+TEST(RepliesTest, AStructThatIsStoredIsAStoreInEachOfItsFields) {
+  constexpr std::string_view kStored =
+      "stores `error` of `oh` in fuse_out_header.error";
+  std::string asked = absl::StrCat(kStored, " where not `oh.error > 0`");
+  std::string from = "stores `err` of `*from` in fuse_io_priv.err";
+  for (const auto &[body, says] :
+       std::vector<std::pair<std::string_view, std::string>>{
+           {"to->h = oh;", std::string(kStored)},
+           {"if (oh.error <= -512 || oh.error > 0) return -22;"
+            " if (oh.len > 9 || to->h.error) return -22; to->h = oh;",
+            absl::StrCat(kStored,
+                         " where not `oh.error <= -512`, not `oh.error > 0`")},
+           {"if (oh.error == -ENOENT) to->h = oh;",
+            absl::StrCat(kStored, " where `oh.error == -ENOENT`")},
+           // Not each path was asked, or it was no question of yes or no.
+           {R"(asm goto("" : : "r"(oh.error) : : out); to->h = oh; out:;)",
+            std::string(kStored)},
+           {"switch (oh.error) { case -5: to->h = oh; }", std::string(kStored)},
+           {"if (oh.len && oh.error > 0) return -22; to->h = oh;",
+            std::string(kStored)},
+           {"if (oh.error > 0) {} while (1) { to->h = oh; return 0; }",
+            std::string(kStored)},
+           // It may be another number by then.
+           {"if (oh.error > 0) return -22; oh.error = err; to->h = oh;",
+            std::string(kStored)},
+           {"if (oh.error > 0) return -22; oh.error++; to->h = oh;",
+            std::string(kStored)},
+           {"if (oh.error > 0) return -22; copy_from_user(&oh.error, 0, 4);"
+            " to->h = oh;",
+            std::string(kStored)},
+           {R"(if (oh.error > 0) return -22; asm("" : "=r"(oh.error));)"
+            " to->h = oh;",
+            std::string(kStored)},
+           {"int *p = &oh.error; if (oh.error > 0) return -22; *p = err;"
+            " to->h = oh;",
+            std::string(kStored)},
+           {"if (oh.error > 0) return -22;"
+            " while (raw()) { to->h = oh; oh.error = err; }",
+            std::string(kStored)},
+           // It may not.
+           {"while (raw()) { if (oh.error > 0) return -22; to->h = oh;"
+            " oh.error = err; }",
+            asked},
+           {"int *p = &to->h.error; if (oh.error > 0) return -22;"
+            " if (oh.len) { oh.error = err; return 0; }"
+            " if (!time.at) drops(&to->h); to->h = oh;",
+            asked},
+           {"goto check; store: to->h = oh; return 0;"
+            " check: if (oh.error > 0) return -22; goto store;",
+            asked},
+           // The same of what is in no variable of the function.
+           {"extern struct fuse_io_priv *from; if ((*from).err) return 0;"
+            " err = 1; *io = *from;",
+            absl::StrCat(from, " where not `(*from).err`")},
+           {"extern struct fuse_io_priv *from; if ((*from).err) return 0;"
+            " raw(); *io = *from;",
+            from},
+           {"extern struct fuse_io_priv *from; if ((*from).err) return 0;"
+            " to->size = 1; *io = *from;",
+            from},
+           // Who is given it then, on each path or on one.
+           {"to->h = oh; if (oh.len) asks(&to->h);",
+            absl::StrCat(kStored, ", then asks may be given it")},
+           {"if (oh.len) to->h = oh; else err = asks(&to->h);",
+            std::string(kStored)},
+           {"to->h = oh; err = sizeof(asks(&to->h));", std::string(kStored)},
+           {"goto store; give: asks(&to->h); return 0;"
+            " store: to->h = oh; goto give;",
+            absl::StrCat(kStored, ", then asks is given it")},
+           {"to->h = oh; err = asks(&to->h); changes(to, err);",
+            absl::StrCat(kStored, ", then asks is given it")},
+           {"asks(&to->h); to->h = oh; asks(&oh); asks(0); err = asks(&to->h);"
+            " ends(to, 1); ends(to, err); keeps(to, err); ERR_PTR(err);",
+            absl::StrCat(kStored,
+                         ", then asks is given it, and ends may store "
+                         "what that returns over it")},
+           {"to->h = oh; to->by(&to->h);",
+            absl::StrCat(kStored, ", then `to->by` is given it")},
+           {"copy_from_user(&to->h, 0, 8);",
+            "stores `error` of what copy_from_user copies in "
+            "fuse_out_header.error"},
+           {"reads(1, &to->h);",
+            "stores `error` of what reads copies in fuse_out_header.error"},
+           {"extern struct fuse_io_priv *from; *io = *from;", from},
+           {"copy_from_user(&oh, 0, 8); copy_from_user(buffer, 0, 8);"
+            " oh = to->h; to->time = time; to->size = oh.len;"
+            " drops(&to->h); reads(1, &oh); asks(&to->h);"
+            " looks(&to->h);",
+            "none"},
+       }) {
+    absl::StatusOr<std::string> row = RefusalsIn(
+        "int",
+        absl::StrCat("extern struct ring *to; struct fuse_out_header oh = {0};"
+                     " extern struct time time; extern char buffer[8];"
+                     " if (o->nodeid) return -5; ",
+                     body, " return 0;"));
+    EXPECT_THAT(row, IsOkAndHolds(EndsWith(absl::StrCat("| else ", says))))
+        << body;
+  }
+  // A name in it that each architecture has a value of its own for.
+  EXPECT_THAT(
+      WholeRowsOf("struct fuse_io_priv { int err; };"
+                  "extern struct fuse_io_priv *from, *io;"
+                  "int f(struct fuse_entry_out *o) { if (o->nodeid) return -5;"
+                  " if ((*from).err == PAGE_SIZE) *io = *from; return 0; }",
+                  {}, {}),
+      IsOkAndHolds(Contains("k value PAGE_SIZE | 4096")));
 }
 
 // inode.c's process_init_reply, and a `switch`.
