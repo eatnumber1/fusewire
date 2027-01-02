@@ -74,6 +74,20 @@ struct Given {
   bool IsListedByItsPages() const;
   bool IsCountedAsEnded() const;
   bool IsCountedAsFetched() const;
+  // Of Served::Start.
+  bool IsInterruptedIfDue() const;
+  bool WaitsForItsReply() const;
+  // Of DeviceReader::ReadNext.
+  bool IsLeftToRead() const;
+  // Of both that make a Served, of Served::Fetch, and of CpuShare::SetOpen.
+  bool IsOfTheQueueWithMemory(const bedrock::FileDescriptor &device,
+                              uint16_t queue, size_t payload_size) const;
+  bool IsOfTheQueueWithPool(const bedrock::FileDescriptor &device,
+                            uint16_t queue, const PayloadPool &pool,
+                            uint16_t place) const;
+  // OfThread is of ring_server.cc alone, so no member here can name it.
+  bool IsForTheThread(const std::byte &by) const;
+  bool IsToldWhatIsOpen(size_t open) const;
 };
 
 // Whether `name` is below kNamesEnd. The names are no part of the program, so

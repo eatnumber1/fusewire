@@ -564,6 +564,7 @@ The source says what a kernel can send. Tests in guests say what it does:
 | Reply headers, INIT and directory entries are what the kernels take | Proofs of the encoders | A field that is only copied is a unit test's |
 | A request that is refused, and the INIT, are answered, or the caller ends the connection | [`reply_proof`](/fusewire/reply_proof/BUILD.bazel) proves it of the C++ | Each file there says what it takes for granted, such as what the kernel does with a reply |
 | A ring's slot keeps its request until its one reply, which has the request's own id | [`reply_proof`](/fusewire/reply_proof/BUILD.bazel) proves it of `RingSlot` | That the server's coroutine leaves the slot alone is taken for granted |
+| A ring's thread loses no slot, and starts each one that it claims | [`reply_proof`](/fusewire/reply_proof/BUILD.bazel) proves it of one thread's turn | Other threads are not in it, nor is that a server answers |
 | The proofs can fail | A planted mistake that the tool must find, for each kind | The kinds that were thought of |
 | The ring's splitting is as decoded | `ring_split_test` against the table's `ring` rows | |
 | The ring server works with a real kernel | `ring_connection_test`, `held_nodes_test` in guests with 6.18 and 7.3 | The cases that were written |

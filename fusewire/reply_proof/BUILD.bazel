@@ -553,6 +553,93 @@ property_mutants_test(
     spec = "proof_only/slots_sent.txt",
 )
 
+# Nor one that it claims in a turn, or makes.
+cc_library(
+    name = "slots_turned",
+    srcs = [
+        "proof_only/slots_turned.cc",
+        "proof_only/thread_slots.h",
+        "//fusewire:ring_server.h",
+    ],
+    # They read what the classes keep.
+    copts = ["-fno-access-control"],
+    textual_hdrs = ["//fusewire:ring_server.cc"],
+    deps = _RING_SERVER_DEPS,
+)
+
+program_text(
+    name = "slots_turned_text",
+    dep = ":slots_turned",
+)
+
+property_test(
+    name = "slots_next_test",
+    program = ":slots_turned_text.ll",
+    spec = "proof_only/slots_next.txt",
+    todo = "proof_only/slots_next_todo.txt",
+)
+
+property_test(
+    name = "slots_started_test",
+    program = ":slots_turned_text.ll",
+    spec = "proof_only/slots_started.txt",
+    todo = "proof_only/slots_started_todo.txt",
+)
+
+property_test(
+    name = "slots_added_test",
+    program = ":slots_turned_text.ll",
+    spec = "proof_only/slots_added.txt",
+    todo = "proof_only/slots_added_todo.txt",
+)
+
+property_mutants_test(
+    name = "slots_next_of_mutants_test",
+    function = "_ZN8fusewire10RingServer4Lane6NextOfERNS0_5QueueERNS1_4PartE",
+    not_found = [
+        # A number of clang's own that says where a clean-up goes on, as above.
+        "if.then 2: 1 is one more",
+        "cleanup.cont 11: 1 is one more",
+        "cleanup.cont 11: the store is left out",
+    ],
+    program = ":slots_turned_text.ll",
+    spec = "proof_only/slots_next.txt",
+)
+
+property_mutants_test(
+    name = "slots_turn_mutants_test",
+    function = "_ZN8fusewire10RingServer4Lane8TakeTurnERNS1_4PartE",
+    not_found = [
+        # A byte more of what has 16, which nothing reads.
+        "while.body 11: 9 is one more",
+        "if.then8 6: 9 is one more",
+        # What an Ended says of `send`, which a turn does not ask.
+        "while.end 26: 0 is one more",
+        "while.end 26: the store is left out",
+        # A number of clang's own that says where a clean-up goes on, as above.
+        "if.end48 2: 1 is one more",
+        "if.end48 2: the store is left out",
+    ],
+    program = ":slots_turned_text.ll",
+    spec = "proof_only/slots_started.txt",
+)
+
+property_mutants_test(
+    name = "slots_add_mutants_test",
+    function = "_ZN8fusewire10RingServer4Lane7AddSlotERNS1_4PartERKN7bedrock14FileDescriptorEm",
+    not_found = [
+        # A byte more of what has 16, which nothing reads.
+        "entry 26: 9 is one more",
+        # A number of clang's own that says where a clean-up goes on, as above.
+        "if.then 1: 1 is one more",
+        "if.then 1: the store is left out",
+        "cond.end 23: 1 is one more",
+        "cond.end 23: the store is left out",
+    ],
+    program = ":slots_turned_text.ll",
+    spec = "proof_only/slots_added.txt",
+)
+
 # Every C++ source of this package, for //fusewire:no_resend_test.
 filegroup(
     name = "all_cxx_sources",
