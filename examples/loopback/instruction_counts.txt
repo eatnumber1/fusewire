@@ -7,15 +7,15 @@
 # memory from the heap `op/NAME:allocations` times.
 # shrink-only: count prefix=op/
 # op/NAME COUNT, fn/NAME<TAB>COUNT<TAB>FUNCTION
-op/lookup 145815
+op/lookup 144315
 op/lookup:allocations 200
 op/lookup:close 100
 op/lookup:newfstat 100
 op/lookup:openat 100
-op/getattr 117710
+op/getattr 115310
 op/getattr:allocations 200
 op/getattr:io_uring_enter 100
-op/open 206662
+op/open 204362
 op/open:allocations 500
 op/open:io_uring_enter 100
 op/read 101210
@@ -26,14 +26,14 @@ op/write:allocations 200
 op/write:io_uring_enter 100
 fn/lookup	16000	__memcpy_avx_unaligned_erms
 fn/lookup	12800	free
-fn/lookup	11800	loopback::SourceNodes::Enter(bedrock::FileDescriptor)
-fn/lookup	8700	co::Co<std::__1::__invoke_result_impl<void, loopback::Loopback::Lookup(dcfs::RequestHeader const&, loopback::SourceNode&, dcfs::LookupRequest const&)::$_0&>::type> loopback::(anonymous namespace)::Cal...
+fn/lookup	11500	loopback::SourceNodes::Enter(bedrock::FileDescriptor)
+fn/lookup	8200	co::Co<std::__1::__invoke_result_impl<void, loopback::Loopback::Lookup(dcfs::RequestHeader const&, loopback::SourceNode&, dcfs::LookupRequest const&)::$_0&>::type> loopback::(anonymous namespace)::Cal...
 fn/lookup	7600	malloc
-fn/lookup	7300	co::Co<std::__1::__invoke_result_impl<void, loopback::Loopback::Lookup(dcfs::RequestHeader const&, loopback::SourceNode&, dcfs::LookupRequest const&)::$_0&>::type> loopback::(anonymous namespace)::Cal...
-fn/lookup	7300	loopback::(anonymous namespace)::Example::Lookup()
 fn/lookup	7200	bedrock::syscalls::openat(bedrock::DirFd, std::__1::basic_string_view<char, std::__1::char_traits<char> >, int, unsigned int)
+fn/lookup	7200	loopback::(anonymous namespace)::Example::Lookup()
+fn/lookup	6800	co::Co<std::__1::__invoke_result_impl<void, loopback::Loopback::Lookup(dcfs::RequestHeader const&, loopback::SourceNode&, dcfs::LookupRequest const&)::$_0&>::type> loopback::(anonymous namespace)::Cal...
 fn/lookup	6600	loopback::Loopback::Lookup(dcfs::RequestHeader const&, loopback::SourceNode&, dcfs::LookupRequest const&) [clone .resume]'2
-fn/lookup	6100	loopback::Loopback::Lookup(dcfs::RequestHeader const&, loopback::SourceNode&, dcfs::LookupRequest const&) [clone .resume]
+fn/lookup	6000	loopback::Loopback::Lookup(dcfs::RequestHeader const&, loopback::SourceNode&, dcfs::LookupRequest const&) [clone .resume]
 fn/lookup	5400	__internal_syscall_cancel
 fn/lookup	5400	absl::lts_20260817::container_internal::raw_hash_set<absl::lts_20260817::container_internal::FlatHashMapPolicy<std::__1::pair<unsigned long, unsigned long>, std::__1::weak_ptr<loopback::SourceNode> >>...
 fn/lookup	4900	loopback::LookUpName(loopback::SourceNodes&, loopback::SourceNode const&, std::__1::basic_string_view<char, std::__1::char_traits<char> >)
@@ -44,13 +44,13 @@ fn/lookup	2800	__syscall_cancel_arch
 fn/lookup	2600	bedrock::syscalls::close(bedrock::FileDescriptor&&)
 fn/lookup	2600	bedrock::syscalls::fstat(bedrock::FileDescriptor const&)
 fn/lookup	2600	openat
-fn/getattr	20700	loopback::Loopback::Getattr(dcfs::RequestHeader const&, loopback::SourceNode&, loopback::SourceFile*, dcfs::GetattrRequest const&) [clone .resume]
-fn/getattr	18900	co::syscalls::statx(bedrock::DirFd, std::__1::basic_string_view<char, std::__1::char_traits<char> >, int, unsigned int) [clone .resume]
+fn/getattr	20200	loopback::Loopback::Getattr(dcfs::RequestHeader const&, loopback::SourceNode&, loopback::SourceFile*, dcfs::GetattrRequest const&) [clone .resume]
+fn/getattr	17100	co::syscalls::statx(bedrock::DirFd, std::__1::basic_string_view<char, std::__1::char_traits<char> >, int, unsigned int) [clone .resume]
 fn/getattr	15100	co::Ring::RunOnce()
 fn/getattr	12800	free
 fn/getattr	12000	co::Ring::Submit(co::Operation&)
 fn/getattr	7600	malloc
-fn/getattr	6700	loopback::(anonymous namespace)::Count(std::__1::basic_string_view<char, std::__1::char_traits<char> >, loopback::(anonymous namespace)::Example&)::$_2::operator()() const
+fn/getattr	6600	loopback::(anonymous namespace)::Count(std::__1::basic_string_view<char, std::__1::char_traits<char> >, loopback::(anonymous namespace)::Example&)::$_2::operator()() const
 fn/getattr	4100	__memcpy_avx_unaligned_erms
 fn/getattr	4000	co::syscalls::statx(bedrock::DirFd, std::__1::basic_string_view<char, std::__1::char_traits<char> >, int, unsigned int)
 fn/getattr	3000	co::Ring::FillRing()
@@ -61,18 +61,18 @@ fn/getattr	2000	operator new(unsigned long)
 fn/getattr	1300	loopback::Loopback::Getattr(dcfs::RequestHeader const&, loopback::SourceNode&, loopback::SourceFile*, dcfs::GetattrRequest const&) [clone .destroy]
 fn/getattr	1100	co::syscalls::statx(bedrock::DirFd, std::__1::basic_string_view<char, std::__1::char_traits<char> >, int, unsigned int) [clone .destroy]
 fn/getattr	410	void loopback::(anonymous namespace)::Counted<loopback::(anonymous namespace)::Count(std::__1::basic_string_view<char, std::__1::char_traits<char> >, loopback::(anonymous namespace)::Example&)::$_2>(l...
-fn/getattr	200	0x000000000040d440
+fn/getattr	200	0x000000000040d080
 fn/getattr	200	__NoopCoro_ResumeDestroy
 fn/getattr	200	operator delete(void*)
 fn/open	25600	free
-fn/open	23600	loopback::(anonymous namespace)::OpenNode(loopback::SourceNode const&, bool, unsigned int) [clone .resume]
+fn/open	22200	loopback::(anonymous namespace)::OpenNode(loopback::SourceNode const&, bool, unsigned int) [clone .resume]
 fn/open	20300	malloc
-fn/open	18400	co::syscalls::openat(bedrock::DirFd, std::__1::basic_string_view<char, std::__1::char_traits<char> >, int) [clone .resume]
-fn/open	16900	loopback::Loopback::Open(dcfs::RequestHeader const&, loopback::SourceNode&, dcfs::OpenRequest const&) [clone .resume]
+fn/open	17700	co::syscalls::openat(bedrock::DirFd, std::__1::basic_string_view<char, std::__1::char_traits<char> >, int) [clone .resume]
+fn/open	16800	loopback::Loopback::Open(dcfs::RequestHeader const&, loopback::SourceNode&, dcfs::OpenRequest const&) [clone .resume]
 fn/open	15100	co::Ring::RunOnce()
 fn/open	14013	_int_malloc
 fn/open	12000	co::Ring::Submit(co::Operation&)
-fn/open	7700	loopback::(anonymous namespace)::Example::Open(loopback::SourceNode&, unsigned int)
+fn/open	7600	loopback::(anonymous namespace)::Example::Open(loopback::SourceNode&, unsigned int)
 fn/open	6500	absl::lts_20260817::StrCat(absl::lts_20260817::AlphaNum const&, absl::lts_20260817::AlphaNum const&)
 fn/open	5400	bedrock::FileDescriptor::~FileDescriptor()
 fn/open	5000	operator new(unsigned long)
