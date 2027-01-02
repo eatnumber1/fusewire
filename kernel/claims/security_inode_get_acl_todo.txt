@@ -1,0 +1,11 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment any_error
+alignment d_backing_inode
+alignment security_inode_get_acl
+alignment security_inode_get_acl_copies_nothing
+assembly_of_files
+memory d_backing_inode
+memory security_inode_get_acl
+requires security_inode_get_acl_copies_nothing begins
+trusted elsewhere
