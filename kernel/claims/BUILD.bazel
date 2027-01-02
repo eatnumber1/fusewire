@@ -291,6 +291,12 @@ _READLINK = [
     "requires {claim} has_room",
 ] + _ASKS[1:] + gives_any("any_link") + gives_any("any_length")
 
+_GETXATTR = _ASKS + [
+    "holds filename_getxattr tries_anew retry",
+] + gives_any("any_memory") + gives_any("any_word") + gives_no_memory(
+    "import_xattr_name",
+) + gives_no_memory("vfs_getxattr") + gives_no_memory("gives_acl")
+
 # Each claim, of what function it is, and what else its proof has.
 CLAIMS = {
     "abort_ends_each_or_was_before": ("fuse_dev_end_requests", _ABORTS),
@@ -314,6 +320,7 @@ CLAIMS = {
     "getversion_sets_an_int_btrfs": ("btrfs_ioctl", _ASKS_FOR_TEXT),
     "getversion_sets_an_int_ext4": ("ext4_ioctl", _ASKS),
     "getversion_sets_an_int_xfs": ("xfs_file_ioctl", _ASKS),
+    "getxattr_sets_what_it_answers": ("getxattr", _GETXATTR),
     "goes_on_short_of_one": ("fuse_copy_out_args", _GOES_ON),
     "goes_on_short_of_two": ("fuse_copy_out_args", _GOES_ON),
     "goes_on_whole": ("fuse_copy_out_args", _GOES_ON),
@@ -499,6 +506,18 @@ WRONG = {
         "getversion_sets_a_long_xfs",
         "xfs_file_ioctl",
         _ASKS,
+        _DIFFERS,
+    ),
+    "getxattr_never_answers_more_than_count": (
+        "getxattr_never_answers_more_than_count",
+        "getxattr",
+        _GETXATTR,
+        _DIFFERS,
+    ),
+    "getxattr_sets_one_byte_less": (
+        "getxattr_sets_one_byte_less",
+        "getxattr",
+        _GETXATTR,
         _DIFFERS,
     ),
     "goes_on_but_too_short": (

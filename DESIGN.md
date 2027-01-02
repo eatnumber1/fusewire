@@ -721,10 +721,14 @@ functions of the kernel. Each is a claim to write.
 
 The claims about what a system call writes to its caller's memory take these for
 granted. They are of `FS_IOC_GETVERSION` and `FS_IOC_GETFSLABEL` on ext4, XFS
-and btrfs, and of `FS_IOC_GETFSUUID`, `statx`, `fstat`, `fstatat`, `fstatfs` and
-`readlinkat` on any file system. bedrock's proofs about its own calls rest on
-them.
+and btrfs, and of `FS_IOC_GETFSUUID`, `statx`, `fstat`, `fstatat`, `fstatfs`,
+`readlinkat`, `getxattr` and `fgetxattr` on any file system. bedrock's proofs
+about its own calls rest on them.
 
+- **What `getdents64` writes** is not claimed yet: that each byte of its answer
+  is set, but for the padding after a name. The solver has no answer for one
+  step of its loop, that a further name leaves each byte of the records before
+  it as it was. To do: a claim about each store of `filldir64` alone.
 - **Each release between 6.18 and 7.4.** Those two are proven. Between them the
   handler of ext4 has 43 other programs and that of btrfs 58, as each has all
   its commands, and each release may add one. To do: a program of the two
@@ -739,16 +743,20 @@ them.
   a claim about each.
 - **A function that is not given the caller's memory writes nothing there**, and
   answers 0 or an error: `vfs_statx`, `vfs_statx_fd`, `vfs_fstat`,
-  `vfs_fstatat` and `fd_statfs`. To do, in this order: a claim about each with
-  the `getattr` of ext4, XFS and btrfs, on 6.18 and 7.4; then the file systems
-  that are left.
+  `vfs_fstatat`, `fd_statfs` and `import_xattr_name`. To do, in this order: a
+  claim about each with the `getattr` of ext4, XFS and btrfs, on 6.18 and 7.4;
+  then the file systems that are left.
 - **A hook of a security module gives 0 or any error**, and writes nothing to
   the caller's memory. No claim says which error. To do: a claim about each hook
   of AppArmor and SELinux on the way of these calls, as `inode_getattr` and
   `file_ioctl`; then of the other modules. Our guests' kernels are built with
   none of them, so a proof about those says nothing of a user's kernel.
+- **A file system gives no more of an attribute than there is room for**, and
+  neither does `do_get_acl`. To do: a claim about each handler of ext4, XFS and
+  btrfs, on 6.18 and 7.4, and about `fs/posix_acl.c`; then the others.
 - **The identity of a file system has at most 16 bytes.** To do: that
-  `super_set_uuid` alone stores `s_uuid_len`, and a claim about it.
+  `super_set_uuid` alone stores `s_uuid_len`, and a claim about it with what
+  ext4, XFS and btrfs give it.
 - **A link that has a `readlink` of its own**, as the magic links of `/proc`
   have, is claimed nothing of.
 - **`strnlen` gives at most the size that it is given.** To do: a claim about
