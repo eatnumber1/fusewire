@@ -8,6 +8,7 @@ alignment looks_for
 assembly_of_files
 changes_nothing copies
 changes_nothing finds
+frees_none finds
 memory fuse_dev_do_write
 memory locks
 memory looks_for
