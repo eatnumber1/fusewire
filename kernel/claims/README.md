@@ -2,9 +2,9 @@
 
 Each file of C here is compiled as a part of a source of the kernel, in each
 release, and has claims: functions that return true whatever they are given.
-Those about `ioctl` share `caller_memory.h`, and are of the first and the last
-release alone. The
-prover of bedrock
+Those about what a system call writes to its caller's memory share
+`caller_memory.h`, and are of the first and the last release alone. The prover
+of bedrock
 ([its README](https://github.com/eatnumber1/bedrock/blob/main/bedrock/equivalence/README.md))
 proves that they do. `BUILD.bazel` has a table of each kind of proof:
 

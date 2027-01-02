@@ -1,0 +1,16 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment __getname_maybe_null
+alignment copies
+alignment cp_statx
+alignment getname_flags
+alignment putname
+alignment statx_sets_its_struct
+changes_only any_memory
+changes_only leaves
+requires statx_sets_its_struct begins
+trusted any_memory
+trusted elsewhere
+trusted leaves
+trusted vfs_statx
+trusted vfs_statx_fd

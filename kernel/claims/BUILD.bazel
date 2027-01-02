@@ -4,8 +4,8 @@
 # granted of fuse_file_put, and which request has ended when a daemon's answer
 # is taken or refused.
 #
-# And what an ioctl writes to its caller's memory, in the file systems that
-# have one of their own.
+# And what a system call writes to its caller's memory, as statx and an ioctl
+# do.
 #
 # The claims are files of the kernel's (FUNCTION.c and caller_memory.h,
 # GPL-2.0-only). Only these proofs read them, and their text is in no program.
@@ -15,7 +15,13 @@ load("@bedrock//tools:run_program.bzl", "run_program")
 load("@bedrock//tools:style_checks.bzl", "style_findings_here")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
 load("//kernel/rows:rows.bzl", "RELEASES")
-load(":claims.bzl", "claimed_source", "row_spec")
+load(
+    ":claims.bzl",
+    "claimed_source",
+    "gives_any",
+    "gives_no_memory",
+    "row_spec",
+)
 load(":sources.bzl", "AT_THE_ENDS", "HEADERS", "SOURCES")
 
 package(default_testonly = True)
@@ -252,6 +258,29 @@ _ASKS_THE_HANDLER = [
     "changes_only any_word",
 ]
 
+_ASKS_FOR_THE_UUID = [
+    "requires {claim} asks_for_the_uuid",
+    "trusted leaves leaves_then",
+    "changes_only leaves",
+    "trusted meanwhile meanwhile_then",
+    "trusted any_word is_a_file",
+    "changes_only any_word",
+]
+
+_FSTATAT = _ASKS + gives_no_memory("vfs_fstatat")
+
+_FSTAT = _FSTATAT + gives_no_memory("vfs_fstat")
+
+_FSTATFS = [
+    "requires {claim} begins",
+    "trusted leaves leaves_then",
+    "changes_only leaves",
+] + gives_no_memory("fd_statfs")
+
+_STATX = _ASKS + gives_any("any_memory") + gives_no_memory(
+    "vfs_statx",
+) + gives_no_memory("vfs_statx_fd")
+
 # Each claim, of what function it is, and what else its proof has.
 CLAIMS = {
     "abort_ends_each_or_was_before": ("fuse_dev_end_requests", _ABORTS),
@@ -268,6 +297,10 @@ CLAIMS = {
     ),
     "finds_no_other": ("fuse_dev_do_write", _SEARCHES_FOR_ANY),
     "finds_one_that_is_there": ("fuse_dev_do_write", _SEARCHES_FOR_ONE),
+    "fstat_sets_its_struct": ("statx", _FSTAT),
+    "fstatat_sets_its_struct": ("statx", _FSTATAT),
+    "fstatfs_sets_its_struct": ("fstatfs", _FSTATFS),
+    "getfsuuid_sets_its_struct": ("ioctl", _ASKS_FOR_THE_UUID),
     "getversion_sets_an_int_btrfs": ("btrfs_ioctl", _ASKS_FOR_TEXT),
     "getversion_sets_an_int_ext4": ("ext4_ioctl", _ASKS),
     "getversion_sets_an_int_xfs": ("xfs_file_ioctl", _ASKS),
@@ -298,6 +331,7 @@ CLAIMS = {
         "fuse_file_put",
         _PUTS + ["requires sends sends_first"],
     ),
+    "statx_sets_its_struct": ("statx", _STATX),
     "taken_answer_has_ended_its_request": ("fuse_dev_do_write", _WRITES),
     "too_short": ("fuse_copy_out_args", _REFUSES),
     "way_asks_the_handler_alone": ("ioctl", _ASKS_THE_HANDLER),
@@ -369,6 +403,54 @@ WRONG = {
         "finds_none_that_is_there",
         "fuse_dev_do_write",
         _SEARCHES_FOR_ONE,
+        _DIFFERS,
+    ),
+    "fstat_never_sets_it": (
+        "fstat_never_sets_it",
+        "statx",
+        _FSTAT,
+        _DIFFERS,
+    ),
+    "fstat_sets_one_byte_less": (
+        "fstat_sets_one_byte_less",
+        "statx",
+        _FSTAT,
+        _DIFFERS,
+    ),
+    "fstatat_never_sets_it": (
+        "fstatat_never_sets_it",
+        "statx",
+        _FSTATAT,
+        _DIFFERS,
+    ),
+    "fstatat_sets_one_byte_less": (
+        "fstatat_sets_one_byte_less",
+        "statx",
+        _FSTATAT,
+        _DIFFERS,
+    ),
+    "fstatfs_never_sets_it": (
+        "fstatfs_never_sets_it",
+        "fstatfs",
+        _FSTATFS,
+        _DIFFERS,
+    ),
+    "fstatfs_sets_one_byte_less": (
+        "fstatfs_sets_one_byte_less",
+        "fstatfs",
+        _FSTATFS,
+        _DIFFERS,
+    ),
+    "getfsuuid_never_sets_it": (
+        "getfsuuid_never_sets_it",
+        "ioctl",
+        _ASKS_FOR_THE_UUID,
+        _DIFFERS,
+    ),
+    "getfsuuid_sets_one_byte_less": (
+        "getfsuuid_sets_one_byte_less",
+        "ioctl",
+        _ASKS_FOR_THE_UUID,
         _DIFFERS,
     ),
     "getversion_never_sets_it_btrfs": (
@@ -610,6 +692,18 @@ WRONG = {
         "fuse_file_put",
         _PUTS + ["requires sends sends_with_no_input"],
         _IS_SENT,
+    ),
+    "statx_never_sets_it": (
+        "statx_never_sets_it",
+        "statx",
+        _STATX,
+        _DIFFERS,
+    ),
+    "statx_sets_one_byte_less": (
+        "statx_sets_one_byte_less",
+        "statx",
+        _STATX,
+        _DIFFERS,
     ),
     "taken_interrupt_has_ended_its_request": (
         "taken_interrupt_has_ended_its_request",

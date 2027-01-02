@@ -721,7 +721,8 @@ functions of the kernel. Each is a claim to write.
 
 The claims about what a system call writes to its caller's memory take these for
 granted. They are of `FS_IOC_GETVERSION` and `FS_IOC_GETFSLABEL` on ext4, XFS
-and btrfs. bedrock's proofs about its own calls rest on them.
+and btrfs, and of `FS_IOC_GETFSUUID`, `statx`, `fstat`, `fstatat` and `fstatfs`
+on any file system. bedrock's proofs about its own calls rest on them.
 
 - **Each release between 6.18 and 7.4.** Those two are proven. Between them the
   handler of ext4 has 43 other programs and that of btrfs 58, as each has all
@@ -735,6 +736,18 @@ and btrfs. bedrock's proofs about its own calls rest on them.
 - **`fdget` gives an open file or none**, and what `ioctl(2)` calls beside the
   handler, as a security module, writes nothing to the caller's memory. To do:
   a claim about each.
+- **A function that is not given the caller's memory writes nothing there**, and
+  answers 0 or an error: `vfs_statx`, `vfs_statx_fd`, `vfs_fstat`,
+  `vfs_fstatat` and `fd_statfs`. To do, in this order: a claim about each with
+  the `getattr` of ext4, XFS and btrfs, on 6.18 and 7.4; then the file systems
+  that are left.
+- **A hook of a security module gives 0 or any error**, and writes nothing to
+  the caller's memory. No claim says which error. To do: a claim about each hook
+  of AppArmor and SELinux on the way of these calls, as `inode_getattr` and
+  `file_ioctl`; then of the other modules. Our guests' kernels are built with
+  none of them, so a proof about those says nothing of a user's kernel.
+- **The identity of a file system has at most 16 bytes.** To do: that
+  `super_set_uuid` alone stores `s_uuid_len`, and a claim about it.
 - **`strnlen` gives at most the size that it is given.** To do: a claim about
   `lib/string.c`.
 - **What a handler calls writes nothing to the caller's memory**, but for
