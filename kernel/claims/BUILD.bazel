@@ -460,6 +460,20 @@ _IN_6_18, _IN_7_4 = [
     ]
 ]
 
+# The function of a module is called by its place in the list of a hook. With
+# every module of Linux there are 14 (//kernel/rows:modules.config).
+_ASKS_EACH_MODULE = [
+    "requires {claim} has_variable",
+] + [
+    line % ("__SCT__lsm_static_call_inode_getsecurity_%d" % place)
+    for place in range(14)
+    for line in [
+        "requires %s has_variable",
+        "trusted %s gives_length gives_bytes",
+        "frees_none %s",
+    ]
+]
+
 _ASKS_NOTHING = [
     "requires {claim} begins",
     "trusted elsewhere elsewhere_then",
@@ -470,8 +484,24 @@ _FILLS = [
     "trusted elsewhere elsewhere_then",
 ]
 
-# The functions of fs/stat.c and fs/statfs.c with the three claims of
-# COPIES_NOTHING in caller_memory.h, each with the program that it is in and
+# The hooks on the way of the calls that have claims and may refuse a call, but
+# for inode_alloc_security (DESIGN.md, section 11).
+SECURITY_HOOKS = [
+    "capable",
+    "file_ioctl",
+    "file_permission",
+    "inode_follow_link",
+    "inode_get_acl",
+    "inode_getattr",
+    "inode_getxattr",
+    "inode_permission",
+    "inode_readlink",
+    "ptrace_access_check",
+    "sb_statfs",
+]
+
+# The functions of fs/stat.c, fs/statfs.c and security.c with the three claims
+# of COPIES_NOTHING in caller_memory.h, each with the program that it is in and
 # what else the proofs have. They rest on the claims of the functions that they
 # call.
 COPIES_NOTHING = {
@@ -520,6 +550,9 @@ COPIES_NOTHING = {
             "if.end5",
         ]],
     }.items()
+} | {
+    "security_" + hook: ("security_hooks", _ASKS_NOTHING)
+    for hook in SECURITY_HOOKS
 }
 
 # Each hands on what ext4_xattr_get answers.
@@ -670,6 +703,10 @@ CLAIMS = {
     "label_sets_at_most_255_btrfs": ("btrfs_ioctl", _ASKS_FOR_TEXT),
     "label_sets_its_text_btrfs": ("btrfs_ioctl", _ASKS_FOR_TEXT),
     "makes_ready": ("fuse_file_put", _PREPARES),
+    "modules_give_their_bytes": (
+        "security_inode_getsecurity",
+        _ASKS_EACH_MODULE,
+    ),
     "namespace_has_a_name_or_none": (
         "ns_get_name",
         _NAMES_A_NAMESPACE,
@@ -1094,6 +1131,18 @@ WRONG = {
         "makes_ready_with_no_input",
         "fuse_file_put",
         _PREPARES,
+        _DIFFERS,
+    ),
+    "modules_give_one_byte_more": (
+        "modules_give_one_byte_more",
+        "security_inode_getsecurity",
+        _ASKS_EACH_MODULE,
+        _DIFFERS,
+    ),
+    "modules_hide_their_length": (
+        "modules_hide_their_length",
+        "security_inode_getsecurity",
+        _ASKS_EACH_MODULE,
         _DIFFERS,
     ),
     "namespace_has_a_name": (
@@ -1571,6 +1620,13 @@ PROVEN = {
 
 # Where a release has other functions on the way than the rest.
 TODO = {
+    # With the claim's name a commit's line about the list is too long.
+    "security_%s_copies_nothing_%s" % (hook, release): (
+        "security_%s_todo.txt" % hook
+    )
+    for hook in SECURITY_HOOKS
+    for release in _FIRST_AND_LAST
+} | {
     "capability_gives_its_bytes_7.4": (
         "capability_gives_its_bytes_7.4_todo.txt"
     ),

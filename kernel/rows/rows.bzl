@@ -126,7 +126,10 @@ def _callers(release):
     return _CALLERS + (["fs/iomap/bio.c"] if since >= [6, 19] else [])
 
 # The sources of the security modules that //kernel/claims has claims about.
-MODULES = ["security/commoncap.c"]
+MODULES = [
+    "security/commoncap.c",
+    "security/security.c",
+]
 
 def kernel_bundle(
         name,
