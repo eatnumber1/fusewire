@@ -25,6 +25,7 @@
 #include "clang/AST/ParentMap.h"
 #include "clang/AST/Stmt.h"
 #include "clang/AST/Type.h"
+#include "kernel/extract/copy_ways.h"
 #include "kernel/extract/kinds.h"
 #include "kernel/extract/path_body.h"
 #include "kernel/extract/path_runner.h"
@@ -90,28 +91,33 @@ bool Leaves(const Stmt *absl_nonnull use) {
 // Which functions of fs/fuse are given an address, by their parameters.
 class Given {
  public:
-  // Whether `call`, which has `address` as an argument, only copies from it:
-  // it calls fuse_copy_one, whose row `whole` says what it does with it, or
-  // copy_to_user, which changes nothing there, or a function of fs/fuse, whose
-  // uses of its parameter are then to be asked for.
-  bool Take(const FuseProgram &program, const Stmt *absl_nonnull call,
+  Given(const FuseProgram &program, const CopyWays &ways)
+      : program_(program), ways_(ways) {}
+
+  // Whether `call`, of `by`, which has `address` as an argument, only copies
+  // from it: it calls fuse_copy_one, whose row `whole` says what it does with
+  // it, with a copy state that is shown to copy to the daemon; or copy_to_user,
+  // which changes nothing there; or a function of fs/fuse, whose uses of its
+  // parameter are then to be asked for.
+  bool Take(const FuseFunction &by, const Stmt *absl_nonnull call,
             const Stmt *absl_nonnull address);
+  // Whether each use of `param` in its function is one that Take takes.
+  bool IsOnlyGiven(const clang::ParmVarDecl *absl_nonnull param);
 
   // Those given it, each once.
   const std::vector<const clang::ParmVarDecl *> &all() const { return all_; }
 
  private:
+  const FuseProgram &program_;
+  const CopyWays &ways_;
   std::vector<const clang::ParmVarDecl *> all_;
 };
 
-bool Given::Take(const FuseProgram &program, const Stmt *absl_nonnull call,
+bool Given::Take(const FuseFunction &by, const Stmt *absl_nonnull call,
                  const Stmt *absl_nonnull address) {
   const FunctionDecl *callee = CalleeOf(call);
   if (callee == nullptr) {
     return false;
-  }
-  if (NameOf(callee) == "fuse_copy_one") {
-    return true;
   }
   auto arguments = llvm::cast<clang::CallExpr>(call)->arguments();
   auto at = absl::c_find_if(arguments, [&](const Expr *absl_nonnull one) {
@@ -121,7 +127,11 @@ bool Given::Take(const FuseProgram &program, const Stmt *absl_nonnull call,
   if (NameOf(callee) == "copy_to_user") {
     return number == 1;
   }
-  const FuseFunction *ours = program.Ours(callee);
+  if (NameOf(callee) == "fuse_copy_one") {
+    const Expr *state = *arguments.begin();
+    return number == 1 && ways_.Of(state, by) == CopyWays::kOut;
+  }
+  const FuseFunction *ours = program_.Ours(callee);
   if (ours == nullptr || number >= ours->decl->getNumParams()) {
     return false;
   }
@@ -132,36 +142,35 @@ bool Given::Take(const FuseProgram &program, const Stmt *absl_nonnull call,
   return true;
 }
 
-// Whether each use of `param` in its function is one that `given` takes.
-bool IsOnlyGiven(const FuseProgram &program,
-                 const clang::ParmVarDecl *absl_nonnull param, Given &given) {
+bool Given::IsOnlyGiven(const clang::ParmVarDecl *absl_nonnull param) {
   const FuseFunction *f =
-      program.Ours(llvm::cast<FunctionDecl>(param->getDeclContext()));
+      program_.Ours(llvm::cast<FunctionDecl>(param->getDeclContext()));
   clang::ParentMap parents(f->decl->getBody());
   return absl::c_all_of(f->stmts, [&](const Stmt *absl_nonnull one) {
     const auto *named = llvm::dyn_cast<clang::DeclRefExpr>(one);
     return named == nullptr || named->getDecl() != param ||
-           given.Take(program,
-                      parents.getParentIgnoreParenCasts(
-                          const_cast<clang::DeclRefExpr *>(named)),
-                      named);
+           Take(*f,
+                parents.getParentIgnoreParenCasts(
+                    const_cast<clang::DeclRefExpr *>(named)),
+                named);
   });
 }
 
-// Whether `use` is the address of a header that is only copied from.
-bool IsCopied(const FuseProgram &program, const Stmt *absl_nonnull use,
+// Whether `use`, of `by`, is the address of a header that is only copied from.
+bool IsCopied(const FuseProgram &program, const CopyWays &ways,
+              const FuseFunction &by, const Stmt *absl_nonnull use,
               const clang::ParentMap &parents) {
   const auto *address = llvm::dyn_cast<clang::UnaryOperator>(use);
   if (address == nullptr || address->getOpcode() != clang::UO_AddrOf) {
     return false;
   }
-  Given given;
-  bool copied = given.Take(program,
+  Given given(program, ways);
+  bool copied = given.Take(by,
                            parents.getParentIgnoreParenCasts(
                                const_cast<clang::UnaryOperator *>(address)),
                            address);
   for (size_t i = 0; copied && i < given.all().size(); ++i) {
-    copied = IsOnlyGiven(program, given.all()[i], given);
+    copied = given.IsOnlyGiven(given.all()[i]);
   }
   return copied;
 }
@@ -435,7 +444,7 @@ struct Stored {
 class Headers {
  public:
   Headers(std::string_view kernel, const FuseProgram &program)
-      : kernel_(kernel), program_(program) {}
+      : kernel_(kernel), program_(program), ways_(program) {}
 
   std::vector<std::string> Rows() &&;
 
@@ -455,6 +464,7 @@ class Headers {
 
   std::string kernel_;
   const FuseProgram &program_;
+  CopyWays ways_;
   std::vector<std::string> rows_;
 };
 
@@ -479,7 +489,7 @@ void Headers::Use(const FuseFunction &f, const HeaderPart &part,
                      SourceText(*assign->getRHS(), context), "`"));
     return;
   }
-  if (!Leaves(use) && !IsCopied(program_, use, parents)) {
+  if (!Leaves(use) && !IsCopied(program_, ways_, f, use, parents)) {
     NotDerived(f, absl::StrCat("its header is used as `",
                                SourceText(*use, context), "`"));
   }

@@ -1340,6 +1340,7 @@ cc_library(
     tags = ["clang_libraries"],
     visibility = ["//visibility:private"],
     deps = [
+        ":copy_ways_lib",
         ":kinds_lib",
         ":path_runner_lib",
         ":program_lib",
@@ -2173,7 +2174,8 @@ cc_test(
     ],
 )
 
-# Which way a copy state copies (copy_ways.h). copies_test asks it.
+# Which way a copy state copies (copy_ways.h). copies_test and
+# header_fields_test ask it.
 cc_library(
     name = "copy_ways_lib",
     srcs = ["copy_ways.cc"],

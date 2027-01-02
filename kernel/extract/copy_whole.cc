@@ -72,6 +72,8 @@ constexpr std::string_view kIsMore = "is more";
 // its start:
 constexpr std::string_view kPage = "page";
 constexpr std::string_view kNextAt = "next at";
+// Where in the page what is left ends:
+constexpr std::string_view kEndAt = "end at";
 constexpr std::string_view kMapped = "mapped";
 // What is some of those bytes, or of the state's page, but no more what is said
 // above:
@@ -143,6 +145,8 @@ constexpr auto kOfRequest =
 // These clear the page that they are given.
 constexpr auto kClear =
     std::to_array<std::string_view>({"clear_highpage", "folio_zero_range"});
+// This clears two parts of it, each from one place to another.
+constexpr std::string_view kClearParts = "folio_zero_segments";
 
 // The most pages a request is run with.
 constexpr int kMostPages = 3;
@@ -315,6 +319,9 @@ class CopyRunner : private PathRunner {
                     const Expr *absl_nonnull lvalue);
   static void HasAnotherPage(State &s);
   bool MayClear(const State &s, const Val &v) const;
+  // Whether kClearParts, which is given `given`, clears no byte that it was
+  // told to copy, where those are there already.
+  bool ClearsAround(const State &s, const std::vector<Val> &given) const;
   std::string WhyNoCall(const State &s, std::string_view name,
                         const std::vector<Val> &given) const;
   // What is given `given` stores where that leads.
@@ -611,6 +618,9 @@ std::optional<Val> CopyRunner::Added(State &s, clang::BinaryOperatorKind op,
   if (adds && to == kFilled && right.kind == Kind::kInt && right.n == 1) {
     return s.New({.field = std::string(kOneMore)});
   }
+  if (adds && to == kNextAt && by == kLeft) {
+    return s.New({.field = std::string(kEndAt)});
+  }
   if (adds && IsAnyOf(to, {kMapped, kStateMapped})) {
     std::string_view at = InPage(to, by);
     return at.empty() ? std::nullopt
@@ -759,6 +769,10 @@ CopyRunner::Outcomes CopyRunner::CopyPage(State s,
     Refuse("what it is given is not as it was known");
     return out;
   }
+  if (NameOfValue(s, given[0]) != kState) {
+    Refuse("it copies to another state than its own");
+    return out;
+  }
   const Val &size = given[kSize];
   if (!size.IsZero()) {
     // The place of the page in the request, or a variable that has the page.
@@ -811,7 +825,7 @@ void CopyRunner::Lose(State &s, const std::vector<Val> &given) {
 
 // Whether `v` is a page whose bytes are yet to be copied over.
 bool CopyRunner::MayClear(const State &s, const Val &v) const {
-  if (way_.write || v.kind != Kind::kPointer) {
+  if (way_.write || way_.skips || v.kind != Kind::kPointer) {
     return false;
   }
   std::string_view name = s.bases.at(v.base).field;
@@ -820,6 +834,15 @@ bool CopyRunner::MayClear(const State &s, const Val &v) const {
     return page >= absl::c_count(s.copied, kOne);
   }
   return name == kPage && !Has(s, kSome);
+}
+
+bool CopyRunner::ClearsAround(const State &s,
+                              const std::vector<Val> &given) const {
+  // folio_zero_segments(folio, start1, xend1, start2, xend2)
+  constexpr size_t kSecondStart = 3;
+  return !way_.write && way_.skips && NameOfValue(s, given[0]) == kPage &&
+         given[1].IsZero() && NameOfValue(s, given[2]) == kNextAt &&
+         NameOfValue(s, given[kSecondStart]) == kEndAt;
 }
 
 // Where the function `name` maps the page that it is given.
@@ -861,6 +884,8 @@ std::string CopyRunner::WhyNoCall(const State &s, std::string_view name,
         all([&](const Val &v) { return is_number(v) || is_in(v, {kRequest}); });
   } else if (absl::c_linear_search(kClear, name)) {
     may = !given.empty() && MayClear(s, given[0]);
+  } else if (name == kClearParts) {
+    may = ClearsAround(s, given);
   }
   return may ? ""
              : absl::StrCat("it calls ",
@@ -1063,6 +1088,8 @@ std::string Finder::RowOf(const Copier &c, const FuseFunction &f) {
                                 "skip_folio_copy") != nullptr;
   if (may_skip) {
     ways.push_back({.write = true, .skips = true});
+    ways.push_back({.write = false, .skips = true});
+    ways.push_back({.write = false, .skips = true, .zeroing = true});
   }
   ReadFunctions copiers;
   for (const Way &way : ways) {

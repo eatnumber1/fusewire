@@ -395,5 +395,19 @@ TEST(ReadRequestTest, AKernelWithNoneHasNoRow) {
   EXPECT_THAT(Rows("int nothing;"), IsEmpty());
 }
 
+// No proof: what the analysis makes of C has no model to prove against. None
+// tried.
+TEST(ReadRequestTest, ACopyToAnotherStateIsRefused) {
+  ExpectRefused(
+      "fuse_dev_do_read",
+      {{"  err = fuse_copy_one(cs, &req->in.h, sizeof(req->in.h));\n",
+        "  struct fuse_copy_state dummy = {0};\n"
+        "  err = fuse_copy_one(&dummy, &req->in.h, sizeof(req->in.h));\n",
+        "it copies to another state than its own"},
+       {"  err = fuse_copy_one(cs, &req->in.h, sizeof(req->in.h));\n",
+        "  err = fuse_copy_one(cs + 1, &req->in.h, sizeof(req->in.h));\n",
+        "it copies to another state than its own"}});
+}
+
 }  // namespace
 }  // namespace dcfs
