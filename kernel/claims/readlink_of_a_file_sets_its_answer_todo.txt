@@ -14,7 +14,7 @@ changes_nothing leaves
 memory d_inode
 memory proc_pid
 memory proc_pid_readlink
-requires readlink_of_a_file_sets_its_answer has_room
+requires readlink_of_a_file_sets_its_answer nothing_is_copied
 trusted any_memory
 trusted elsewhere
 trusted leaves

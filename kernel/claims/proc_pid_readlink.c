@@ -51,8 +51,6 @@ static __always_inline char *gives_text(char *buffer, unsigned int size) {
 #include "base.c"
 
 #define OF_LINK struct dentry *dentry, char __user *buffer, int count
-bool has_room(OF_LINK);
-bool has_room(OF_LINK) { return !copied.times & (count > 0); }
 #define LINK proc_pid_readlink(dentry, buffer, count)
 OF_ANSWER(readlink_of_a_file_sets_its_answer, LINK, (OF_LINK),
           SETS_ITS_ANSWER(answer, (unsigned long)buffer, (unsigned long)count))
@@ -60,6 +58,7 @@ OF_ANSWER(readlink_of_a_file_sets_its_answer, LINK, (OF_LINK),
 OF_ANSWER(readlink_of_a_file_sets_one_less, LINK, (OF_LINK),
           (answer <= 0) |
               IS_SET((unsigned long)buffer, (unsigned long)answer - 1))
-OF_ANSWER(readlink_of_a_file_has_a_byte_left, LINK, (OF_LINK), answer < count)
+OF_ANSWER(readlink_of_a_file_has_a_byte_left, LINK, (OF_LINK),
+          (answer < count) | (count <= 0))
 /* This is wrong. */
 LEAVES_A_BYTE(kmalloc_leaves_a_byte, kmalloc(1, GFP_KERNEL), false)

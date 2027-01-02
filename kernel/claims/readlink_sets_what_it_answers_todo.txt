@@ -12,7 +12,7 @@ changes_nothing leaves
 memory __d_entry_type
 memory d_inode
 memory vfs_readlink
-requires readlink_sets_what_it_answers has_room
+requires readlink_sets_what_it_answers has_an_inode
 trusted any_length
 trusted any_link
 trusted elsewhere

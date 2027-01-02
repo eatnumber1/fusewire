@@ -836,6 +836,9 @@ bedrock's proofs about its own calls rest on them.
 - **`copy_to_user` and `put_user` write only the bytes that they are asked
   for**, and say how many they did not. This stays assumed: it is assembly with
   tables of exceptions.
+- **`copy_to_user` copies nothing if it is asked for more than `INT_MAX`
+  bytes**, as `check_copy_size` refuses those. To do: a claim about it, in
+  `include/linux/ucopysize.h`.
 - **The entry of a system call hands the registers over as the C has them**, and
   a check of `lib/usercopy.c` that finds a fault does not return. These stay
   assumed too.
