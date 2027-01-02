@@ -120,7 +120,10 @@ _FIRST_AND_LAST = [
 [
     claimed_source(
         name = "%s_%s" % (function, release),
-        bundle = "//kernel/rows:tree_%s.bundle" % release,
+        bundle = "//kernel/rows:%s_%s.bundle" % (
+            "modules" if source.startswith("security/") else "tree",
+            release,
+        ),
         claims = function + ".c",
         headers = HEADERS.get(function, []),
         source = source,
@@ -429,6 +432,34 @@ _EXT4_XATTR_GET = _KEEPS_ALL + gives_and_keeps(
     "ext4_xattr_block_get",
 ) + gives_no_memory_and_keeps("ext4_xattr_ibody_get")
 
+# What was freed is noted, and the object that the caller gets is another one.
+_ASKS_THE_CAPABILITIES = [
+    "requires {claim} has_variable",
+    "trusted elsewhere elsewhere_then",
+    "frees_none elsewhere",
+    "trusted gives_bytes is_apart_from_notes has_bytes",
+    "changes_nothing gives_bytes",
+    "frees_none gives_bytes",
+    "trusted gives_room is_another is_room",
+    "changes_nothing gives_room",
+    "frees_none gives_room",
+] + gives_and_keeps("any_id") + gives_and_keeps("any_memory") + gives_and_keeps(
+    "reads_name",
+)
+
+# The loop over the user namespaces, whose function has a name in 6.18, of which
+# the wrong proofs are, and another in 7.4.
+_IN_6_18, _IN_7_4 = [
+    [
+        "holds %s keeps_address for.cond" % function,
+        "holds %s keeps_bytes for.cond" % function,
+    ]
+    for function in [
+        "rootid_owns_currentns",
+        "kuid_root_in_ns",
+    ]
+]
+
 _ASKS_NOTHING = [
     "requires {claim} begins",
     "trusted elsewhere elsewhere_then",
@@ -568,6 +599,10 @@ CLAIMS = {
     "answer_ends_no_other": ("fuse_dev_do_write", _WRITES),
     "answer_ends_what_it_finds": ("fuse_dev_do_write", _WRITES),
     "answer_to_none_ended_it_or_finds_none": ("fuse_dev_do_write", _WRITES),
+    "capability_gives_its_bytes": (
+        "cap_inode_getsecurity",
+        _ASKS_THE_CAPABILITIES,
+    ),
     "commit_tells_if_its_request_has_ended": (
         "fuse_uring_commit_fetch",
         _COMMITS,
@@ -717,6 +752,18 @@ WRONG = {
         "answer_to_none_has_ended_it",
         "fuse_dev_do_write",
         _WRITES,
+        _DIFFERS,
+    ),
+    "capability_gives_one_byte_more": (
+        "capability_gives_one_byte_more",
+        "cap_inode_getsecurity",
+        _ASKS_THE_CAPABILITIES + _IN_6_18,
+        _DIFFERS,
+    ),
+    "capability_hides_its_length": (
+        "capability_hides_its_length",
+        "cap_inode_getsecurity",
+        _ASKS_THE_CAPABILITIES + _IN_6_18,
         _DIFFERS,
     ),
     "commit_has_ended_its_request": (
@@ -1383,6 +1430,14 @@ WRONG = {
 
 # What the proof of a claim has in one release alone, beside its own lines.
 MORE = {
+    "capability_gives_its_bytes_6.18": (
+        "capability_gives_its_bytes",
+        _IN_6_18,
+    ),
+    "capability_gives_its_bytes_7.4": (
+        "capability_gives_its_bytes",
+        _IN_7_4,
+    ),
     # Its iterate_dir has a variable that the others have not.
     "getdents64_writes_within_its_room_7.4": (
         "getdents64_writes_within_its_room",
@@ -1501,6 +1556,9 @@ PROVEN = {
 
 # Where a release has other functions on the way than the rest.
 TODO = {
+    "capability_gives_its_bytes_7.4": (
+        "capability_gives_its_bytes_7.4_todo.txt"
+    ),
     "ext4_getattr_copies_nothing_7.4": (
         "ext4_getattr_copies_nothing_7.4_todo.txt"
     ),

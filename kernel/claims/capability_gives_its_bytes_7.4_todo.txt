@@ -1,0 +1,29 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment any_answer
+alignment cap_inode_getsecurity
+alignment capability_gives_its_bytes
+alignment is_v2header
+alignment is_v3header
+alignment kuid_root_in_ns
+assembly_of_files
+changes_nothing any_id
+changes_nothing any_memory
+changes_nothing gives_bytes
+changes_nothing gives_room
+changes_nothing reads_name
+frees_none any_id
+frees_none any_memory
+frees_none elsewhere
+frees_none gives_bytes
+frees_none gives_room
+frees_none reads_name
+memory cap_inode_getsecurity
+memory kuid_root_in_ns
+requires capability_gives_its_bytes has_variable
+trusted any_id
+trusted any_memory
+trusted elsewhere
+trusted gives_bytes
+trusted gives_room
+trusted reads_name
