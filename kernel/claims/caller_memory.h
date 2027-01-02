@@ -63,6 +63,16 @@ bool elsewhere_then(unsigned int times, unsigned long to, unsigned long size,
 #undef spin_unlock
 #define spin_unlock(lock) ((void)ELSEWHERE)
 
+/* Neither is a part of the other: of `size` bytes at `start`, and of a note. */
+static __always_inline int are_apart(unsigned long start, unsigned long size,
+                                     const void *note,
+                                     unsigned long note_size) {
+  unsigned long note_start = (unsigned long)note;
+
+  return (int)(start - note_start >= note_size) &
+         (int)(note_start - start >= size);
+}
+
 /* Nothing was copied yet. */
 bool begins(void);
 bool begins(void) { return !copied.times & !copied.note; }

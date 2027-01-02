@@ -1,0 +1,19 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment __do_sys_ioctl
+alignment do_vfs_ioctl
+alignment file_inode
+alignment fput
+alignment handles
+alignment vfs_ioctl
+alignment way_asks_the_handler_alone
+changes_only any_answer
+changes_only any_word
+memory __do_sys_ioctl
+memory do_vfs_ioctl
+memory file_inode
+memory vfs_ioctl
+requires way_asks_the_handler_alone is_one_of_the_two
+trusted any_answer
+trusted any_word
+trusted meanwhile
