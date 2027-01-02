@@ -731,6 +731,8 @@ kernel_fact(
         "G12": "one configuration of x86-64",
         "G23": "a later kernel that does otherwise is noticed",
         "G25": "the memory of kzalloc is new and all 0",
+        "G35": "what is sent from a pointer of any type that a function is " +
+               "given, or from memory of krealloc, is no struct of a request",
     },
     deps = ["//fusewire:linux_uapi_fuse"],
 )
@@ -752,6 +754,8 @@ kernel_fact(
                "no kernel from 6.18 on has them would prove (5.15 took them " +
                "out)",
         "G25": "the memory of kzalloc is new and all 0",
+        "G35": "what is sent from a pointer of any type that a function is " +
+               "given, or from memory of krealloc, is no struct of a request",
     },
     deps = ["//fusewire:linux_uapi_fuse"],
 )
