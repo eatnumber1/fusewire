@@ -1,0 +1,29 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment __vfs_getxattr
+alignment any_answer
+alignment any_error
+alignment begins
+alignment vfs_getxattr
+alignment xattr_getsecurity
+alignment xattr_permission
+alignment xattr_prefix
+alignment xattr_resolve_name
+assembly_of_files
+changes_nothing any_memory
+changes_nothing reads_name
+frees_none any_memory
+frees_none elsewhere
+frees_none reads_name
+memory __vfs_getxattr
+memory strcmp_prefix
+memory vfs_getxattr
+memory xattr_getsecurity
+memory xattr_permission
+memory xattr_prefix
+memory xattr_resolve_name
+requires vfs_getxattr_gives_a_value vfs_getxattr_first
+trusted any_memory
+trusted elsewhere
+trusted handler_get
+trusted reads_name

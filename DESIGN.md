@@ -750,18 +750,36 @@ bedrock's proofs about its own calls rest on them.
 - **A function that is not given the caller's memory writes nothing there**, and
   answers 0 or an error. This is proven of `vfs_getattr`, `vfs_statx`,
   `vfs_statx_fd`, `vfs_fstat`, `vfs_fstatat`, and the `getattr` of ext4, XFS and
-  btrfs. To do, in this order: `fd_statfs` and `import_xattr_name`; what those
-  call outside their own file, as `fdget_raw`, `bdev_statx`, `filename_lookup`
-  and what listens to a tracepoint; the `getattr` of an encrypted link of ext4;
-  and the file systems that are left.
+  btrfs, and of `import_xattr_name`. To do, in this order: `fd_statfs`; what
+  those call outside their own file, as `fdget_raw`, `bdev_statx`,
+  `filename_lookup` and what listens to a tracepoint; the `getattr` of an
+  encrypted link of ext4; and the file systems that are left.
 - **A hook of a security module gives 0 or any error**, and writes nothing to
   the caller's memory. No claim says which error. To do: a claim about each hook
   of AppArmor and SELinux on the way of these calls, as `inode_getattr` and
   `file_ioctl`; then of the other modules. Our guests' kernels are built with
   none of them, so a proof about those says nothing of a user's kernel.
-- **A file system gives no more of an attribute than there is room for**, and
-  neither does `do_get_acl`. To do: a claim about each handler of ext4, XFS and
-  btrfs, on 6.18 and 7.4, and about `fs/posix_acl.c`; then the others.
+- **A file system gives no more of an attribute than there is room for**, if it
+  is asked with room or for no bytes: who is asked for some and is given no room
+  may answer more, as ext4 does. `vfs_getxattr` is proven to answer so if the
+  handler does, and to ask it only so. To do: a claim about `do_get_acl`, and
+  one about each handler with a `get`. Those of ext4, XFS and btrfs come first,
+  on 6.18 and 7.4. Then they are of 9p, AFS, Ceph, eCryptfs, EROFS, ext2, F2FS,
+  FUSE, GFS2, HFS, HFS+, JFFS2, JFS, kernfs, NFS, both NTFS, OCFS2, OrangeFS,
+  overlayfs, pidfs, SMB, SquashFS, tmpfs and UBIFS. The XFS of 6.18 before
+  6.18.61 does not keep this for a disk that says that a value has 2^31 bytes or
+  more: upstream's 0643549ffeca and 15ccd92a782a look for that.
+- **`getxattr` of a name asks `vfs_getxattr` and `do_get_acl` only with room, or
+  for no bytes**, as `fgetxattr` of an open file is proven to. To do: the same
+  for `filename_getxattr`, which asks again after ESTALE. After the `kvfree` of
+  one try bedrock's prover knows no object, so not the next one's either.
+- **A security module that is asked for an attribute** gives its length, with as
+  many bytes if it is asked for them, or an error. To do: a claim about each
+  hook `inode_getsecurity`, and about that of `commoncap.c`.
+- **`kvzalloc` gives nothing, or an object of its own of the size that it is
+  asked for**, and nobody else ends that. To do: a claim about `mm/slub.c` and
+  `mm/vmalloc.c`. It is one of zeros, too, so of what a handler leaves unset the
+  caller gets a 0. No claim rests on that.
 - **Only `super_set_uuid` stores how long the identity of a file system is.** It
   is proven to store at most 16. To do: who stores `s_uuid_len` (bedrock's
   `who_stores_test`).

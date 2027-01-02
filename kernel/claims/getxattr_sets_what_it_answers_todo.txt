@@ -14,13 +14,16 @@ alignment putname
 assembly_of_files
 changes_nothing any_memory
 changes_nothing any_word
+changes_nothing gives_room
 changes_nothing leaves
 memory file_getxattr
 requires getxattr_sets_what_it_answers begins
 trusted any_memory
 trusted any_word
 trusted elsewhere
+trusted ends
 trusted gives_acl
+trusted gives_room
 trusted import_xattr_name
 trusted leaves
 trusted vfs_getxattr

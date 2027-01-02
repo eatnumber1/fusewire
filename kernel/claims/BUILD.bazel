@@ -19,6 +19,7 @@ load(
     ":claims.bzl",
     "claimed_source",
     "copies_nothing",
+    "gives_and_keeps",
     "gives_any",
     "gives_no_memory",
     "row_spec",
@@ -317,11 +318,48 @@ _GETDENTS64 = [
     "holds iterates stays_within while.cond",
 ] + gives_any("any_number")
 
+# The room for a value has one owner, who asked for it. So nothing else ends it
+# on the way to who is asked for the value, and no proof knows of another
+# object.
+_KEEPS_ROOM = [
+    "frees_none elsewhere",
+] + gives_and_keeps("any_memory") + gives_and_keeps("reads_name")
+
+# Less is asked of the calls than their claims need: getxattr.c says why.
 _GETXATTR = _ASKS + [
     "holds filename_getxattr tries_anew retry",
-] + gives_any("any_memory") + gives_any("any_word") + gives_no_memory(
+    "trusted ends elsewhere_then",
+    "requires vfs_getxattr begins",
+    "trusted vfs_getxattr vfs_getxattr_then",
+    "requires gives_acl begins",
+    "trusted gives_acl gives_acl_then",
+] + gives_any("any_memory") + gives_any("any_word") + gives_any(
+    "gives_room",
+) + gives_no_memory("import_xattr_name")
+
+_GETXATTR_OF_A_FILE = [
+    "requires {claim} asks_a_file",
+] + _ASKS[1:] + [
+    "frees_none elsewhere",
+    "trusted gives_room is_no_note is_room",
+    "changes_nothing gives_room",
+    "frees_none gives_room",
+    "trusted ends elsewhere_then",
+    "frees_none import_xattr_name",
+] + gives_and_keeps("any_memory") + gives_and_keeps("any_word") + gives_no_memory(
     "import_xattr_name",
 ) + gives_no_memory("vfs_getxattr") + gives_no_memory("gives_acl")
+
+_VFS_GETXATTR = [
+    "trusted elsewhere elsewhere_then",
+    "holds strcmp_prefix begins while.cond",
+    "holds xattr_resolve_name begins for.cond",
+] + _KEEPS_ROOM + gives_no_memory("handler_get")
+
+_ASKS_NOTHING = [
+    "requires {claim} begins",
+    "trusted elsewhere elsewhere_then",
+]
 
 _FILLS = [
     "requires {claim} is_apart",
@@ -350,6 +388,18 @@ COPIES_NOTHING = {
         ) + ["holds vfs_statx is_apart retry"],
         "vfs_statx_fd": gives_any("any_word") + copies_nothing("vfs_getattr"),
     }.items()
+}
+
+# The functions with the claims of OF_VALUE in xattr_value.h: the program that
+# each is in, what the proofs have, and what the solver finds wrong if it may be
+# asked with a size and no room. Its caller is proven to ask it only with room
+# or for no bytes, but for the getxattr of a name (_GETXATTR).
+VALUES = {
+    "vfs_getxattr": (
+        "getxattr",
+        _VFS_GETXATTR,
+        "handler_get is not called as the specification says",
+    ),
 }
 
 # A part of XFS's getattr, which has a claim of its own.
@@ -420,6 +470,7 @@ CLAIMS = {
     "getversion_sets_an_int_btrfs": ("btrfs_ioctl", _ASKS_FOR_TEXT),
     "getversion_sets_an_int_ext4": ("ext4_ioctl", _ASKS),
     "getversion_sets_an_int_xfs": ("xfs_file_ioctl", _ASKS),
+    "getxattr_of_a_file_sets_its_answer": ("getxattr", _GETXATTR_OF_A_FILE),
     "getxattr_sets_what_it_answers": ("getxattr", _GETXATTR),
     "goes_on_short_of_one": ("fuse_copy_out_args", _GOES_ON),
     "goes_on_short_of_two": ("fuse_copy_out_args", _GOES_ON),
@@ -435,6 +486,7 @@ CLAIMS = {
     ),
     "granted_of_references": ("fuse_file_put", _GRANTED),
     "identity_has_at_most_16_bytes": ("ioctl", []),
+    "import_xattr_name_copies_nothing": ("getxattr", _ASKS_NOTHING),
     "io_release_leaves_args": ("fuse_file_io_release", _LEAVES),
     "ioctl_of_btrfs_dir_file_operations": ("btrfs_dir_file_operations", []),
     "ioctl_of_btrfs_file_operations": ("btrfs_file_operations", []),
@@ -485,6 +537,12 @@ CLAIMS = {
         lines + more,
     )
     for function, (program, lines, more) in GETATTR.items()
+} | {
+    function + "_gives_a_value": (
+        program,
+        ["requires {claim} %s_first" % function] + lines,
+    )
+    for function, (program, lines, _) in VALUES.items()
 }
 
 _IS_CALLED = "fuse_copy_args is not called as the specification says"
@@ -700,6 +758,12 @@ WRONG = {
         _GETXATTR,
         _DIFFERS,
     ),
+    "getxattr_of_a_file_sets_one_less": (
+        "getxattr_of_a_file_sets_one_less",
+        "getxattr",
+        _GETXATTR_OF_A_FILE,
+        _DIFFERS,
+    ),
     "getxattr_sets_one_byte_less": (
         "getxattr_sets_one_byte_less",
         "getxattr",
@@ -736,6 +800,18 @@ WRONG = {
         _LEAVES,
         _DIFFERS,
     ),
+    "import_xattr_name_always_fails": (
+        "import_xattr_name_always_fails",
+        "getxattr",
+        _ASKS_NOTHING,
+        _DIFFERS,
+    ),
+    "import_xattr_name_never_fails": (
+        "import_xattr_name_never_fails",
+        "getxattr",
+        _ASKS_NOTHING,
+        _DIFFERS,
+    ),
     # As if the args could be a part of the file or of the inode.
     "io_release_with_any_args": (
         "io_release_leaves_args",
@@ -747,6 +823,16 @@ WRONG = {
         "kmalloc_leaves_a_byte",
         "proc_pid_readlink",
         ["trusted elsewhere elsewhere_then"] + gives_any("any_memory"),
+        _DIFFERS,
+    ),
+    "kvzalloc_leaves_a_byte": (
+        "kvzalloc_leaves_a_byte",
+        "getxattr",
+        [
+            "trusted elsewhere elsewhere_then",
+            "trusted gives_room is_no_note is_room",
+            "changes_nothing gives_room",
+        ],
         _DIFFERS,
     ),
     "label_never_sets_it_btrfs": (
@@ -1096,6 +1182,26 @@ WRONG = {
         "_always_fails",
         "_leaves_the_mask",
     ]
+} | {
+    function + wrong: (
+        function + wrong,
+        program,
+        ["requires {claim} %s_first" % function] + lines,
+        _DIFFERS,
+    )
+    for function, (program, lines, _) in VALUES.items()
+    for wrong in [
+        "_always_fails",
+        "_leaves_a_byte",
+    ]
+} | {
+    function + "_with_any_size": (
+        function + "_gives_a_value",
+        program,
+        ["requires {claim} begins"] + lines,
+        check,
+    )
+    for function, (program, lines, check) in VALUES.items()
 }
 
 # What the proof of a claim has in one release alone, beside its own lines.
@@ -1220,6 +1326,9 @@ PROVEN = {
 TODO = {
     "ext4_getattr_copies_nothing_7.4": (
         "ext4_getattr_copies_nothing_7.4_todo.txt"
+    ),
+    "getxattr_of_a_file_sets_its_answer_7.4": (
+        "getxattr_of_a_file_sets_its_answer_7.4_todo.txt"
     ),
     "identity_has_at_most_16_bytes_7.4": (
         "identity_has_at_most_16_bytes_7.4_todo.txt"
