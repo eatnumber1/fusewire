@@ -757,10 +757,10 @@ bedrock's proofs about its own calls rest on them.
 - **A function that is not given the caller's memory writes nothing there**, and
   answers 0 or an error. This is proven of `vfs_getattr`, `vfs_statx`,
   `vfs_statx_fd`, `vfs_fstat`, `vfs_fstatat`, `vfs_statfs`, `fd_statfs`, the
-  `getattr` of ext4, XFS and btrfs, and `import_xattr_name`. To do, in this
-  order: the `statfs` of ext4, XFS and btrfs; what those call outside their own
-  file, as `fdget_raw`, `bdev_statx`, `filename_lookup` and what listens to a
-  tracepoint; the `getattr` of an encrypted link of ext4; and the file systems
+  `getattr` and the `statfs` of ext4, XFS and btrfs, and `import_xattr_name`. To
+  do, in this order: what those call outside their own file, as `fdget_raw`,
+  `bdev_statx`, `filename_lookup`, `xfs_qm_statvfs`, `dqget` and what listens to
+  a tracepoint; the `getattr` of an encrypted link of ext4; and the file systems
   that are left.
 - **A kernel whose block layer encrypts is not covered** in ext4's `getattr`, up
   to Linux 7.2. With `CONFIG_FS_ENCRYPTION_INLINE_CRYPT`, to answer for

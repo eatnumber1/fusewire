@@ -517,10 +517,10 @@ APPARMOR_HOOKS = [
     "ptrace_access_check",
 ]
 
-# The functions of fs/stat.c, fs/statfs.c and security/ with the three claims
-# of COPIES_NOTHING in caller_memory.h, each with the program that it is in and
-# what else the proofs have. They rest on the claims of the functions that they
-# call.
+# The functions of fs/stat.c, fs/statfs.c, btrfs and security/ with the three
+# claims of COPIES_NOTHING in caller_memory.h, each with the program that it is
+# in and what else the proofs have. They rest on the claims of the functions
+# that they call.
 COPIES_NOTHING = {
     function: (
         "statx",
@@ -634,6 +634,22 @@ COPIES_NOTHING = {
         [
             "requires {claim} is_told_of_an_error",
         ] + _ASKS_PROFILES + gives_any("any_memory"),
+    ),
+    # What the loops of btrfs's statfs write is in the room that they have.
+    "btrfs_calc_avail_data_space": (
+        "btrfs_statfs",
+        [
+            "requires {claim} gives_a_number",
+            "trusted elsewhere elsewhere_then",
+            "trusted allocates allocates_then",
+            "changes_nothing allocates",
+        ] + ["holds btrfs_calc_avail_data_space " + line for line in [
+            "goes_down while.cond",
+            "goes_up for.cond for.inc for.end",
+            "goes_up if.end28 if.end29 if.end30 if.then46",
+            "is_at_one if.end134 if.end135",
+            "takes_from for.cond123 for.cond124",
+        ]],
     ),
 }
 
@@ -795,6 +811,62 @@ GETATTR = {
     ),
 }
 
+_STATFS = _FILLS_A_KSTATFS + gives_any("any_memory")
+
+# The statfs of a file system, with the claims of STATFS_COPIES_NOTHING in
+# kstatfs.h: what each proof has, and where its ways come together, so that
+# there are few. That of btrfs has the sum of the devices in a claim of its own.
+STATFS = {
+    "btrfs_statfs": (
+        _STATFS + gives_no_memory("btrfs_calc_avail_data_space") +
+        ["holds btrfs_statfs adds_up " + block for block in [
+            "for.cond",
+            "for.cond6",
+            "for.cond7",
+            "if.end",
+            "if.end16",
+            "if.end30",
+            "if.end31",
+            "if.end62",
+            "if.end63",
+            "if.end91",
+            "if.end92",
+            "if.end102",
+            "if.end149",
+            "if.then89",
+            "if.then90",
+        ]],
+        [],
+    ),
+    # A wrong one without those shows that they don't hide anything.
+    "ext4_statfs": (
+        _STATFS,
+        ["holds ext4_statfs is_no_note if.end19"] +
+        ["holds ext4_statfs_project is_no_note " + block for block in [
+            "cond.end34",
+            "cond.end59",
+            "cond.end70",
+            "cond.end81",
+            "cond.end130",
+            "cond.end151",
+            "cond.end162",
+            "if.end84",
+            "if.end165",
+        ]],
+    ),
+    "xfs_fs_statfs": (
+        _STATFS + ["holds xfs_statfs_data is_no_note cond.end"] +
+        ["holds xfs_statfs_inodes is_no_note " + block for block in [
+            "cond.end",
+            "cond.end11",
+            "cond.end19",
+            "cond.end28",
+            "if.end",
+        ]],
+        [],
+    ),
+}
+
 # Each claim, of what function it is, and what else its proof has.
 CLAIMS = {
     "abort_ends_each_or_was_before": ("fuse_dev_end_requests", _ABORTS),
@@ -837,6 +909,10 @@ CLAIMS = {
     "granted_of_a_whole_kstatfs": (
         "fstatfs",
         ["requires {claim} is_whole_kstatfs"],
+    ),
+    "granted_of_a_whole_number": (
+        "btrfs_statfs",
+        ["requires {claim} btrfs_calc_avail_data_space_first"],
     ),
     "granted_of_a_whole_variable": (
         "statx",
@@ -925,6 +1001,12 @@ CLAIMS = {
         lines + more,
     )
     for function, (program, lines, more) in GETATTR.items()
+} | {
+    function + "_copies_nothing": (
+        function,
+        lines + more,
+    )
+    for function, (lines, more) in STATFS.items()
 } | {
     function + "_gives_a_value": (
         program,
@@ -1683,6 +1765,18 @@ WRONG = {
 } | {
     function + wrong: (
         function + wrong,
+        function,
+        lines,
+        _DIFFERS,
+    )
+    for function, (lines, _) in STATFS.items()
+    for wrong in [
+        "_always_fails",
+        "_leaves_the_kind",
+    ]
+} | {
+    function + wrong: (
+        function + wrong,
         program,
         ["requires {claim} %s_first" % function] + lines,
         _DIFFERS,
@@ -1879,6 +1973,12 @@ TODO = {
     }.items()
 } | {
     "audits_file_copies_nothing_7.4": "audits_file_7.4_todo.txt",
+    "btrfs_calc_avail_data_space_copies_nothing_6.18": (
+        "btrfs_calc_space_copies_nothing_todo.txt"
+    ),
+    "btrfs_calc_avail_data_space_copies_nothing_7.4": (
+        "btrfs_calc_space_copies_nothing_todo.txt"
+    ),
     "capability_gives_its_bytes_7.4": (
         "capability_gives_its_bytes_7.4_todo.txt"
     ),
@@ -1919,6 +2019,9 @@ TODO = {
     ),
     "xfs_attr_get_gives_a_length_7.4": (
         "xfs_attr_get_gives_a_length_7.4_todo.txt"
+    ),
+    "xfs_fs_statfs_copies_nothing_7.4": (
+        "xfs_fs_statfs_copies_nothing_7.4_todo.txt"
     ),
 }
 

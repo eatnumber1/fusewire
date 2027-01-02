@@ -17,12 +17,14 @@ SOURCES = {
     "btrfs_getxattr": "fs/btrfs/xattr.c",
     "btrfs_ioctl": "fs/btrfs/ioctl.c",
     "btrfs_read_extent_buffer": "fs/btrfs/extent_io.c",
+    "btrfs_statfs": "fs/btrfs/super.c",
     "cap_inode_getsecurity": "security/commoncap.c",
     "do_get_acl": "fs/posix_acl.c",
     "ext4_dir_operations": "fs/ext4/dir.c",
     "ext4_file_operations": "fs/ext4/file.c",
     "ext4_getattr": "fs/ext4/inode.c",
     "ext4_ioctl": "fs/ext4/ioctl.c",
+    "ext4_statfs": "fs/ext4/super.c",
     "ext4_xattr_get": "fs/ext4/xattr.c",
     "ext4_xattr_hurd_get": "fs/ext4/xattr_hurd.c",
     "ext4_xattr_security_get": "fs/ext4/xattr_security.c",
@@ -49,6 +51,7 @@ SOURCES = {
     "xfs_attr_getvalue": "fs/xfs/libxfs/xfs_attr_leaf.c",
     "xfs_file_ioctl": "fs/xfs/xfs_ioctl.c",
     "xfs_file_operations": "fs/xfs/xfs_file.c",
+    "xfs_fs_statfs": "fs/xfs/xfs_super.c",
     "xfs_vn_getattr": "fs/xfs/xfs_iops.c",
     "xfs_xattr_get": "fs/xfs/xfs_xattr.c",
 }
@@ -84,6 +87,10 @@ HEADERS = {
         "caller_memory.h",
         "xattr_value.h",
     ],
+    "btrfs_statfs": [
+        "caller_memory.h",
+        "kstatfs.h",
+    ],
     "cap_inode_getsecurity": [
         "caller_memory.h",
         "xattr_value.h",
@@ -94,6 +101,10 @@ HEADERS = {
     ],
     "ext4_getattr": ["caller_memory.h"],
     "ext4_ioctl": ["caller_memory.h"],
+    "ext4_statfs": [
+        "caller_memory.h",
+        "kstatfs.h",
+    ],
     "ext4_xattr_get": [
         "caller_memory.h",
         "xattr_value.h",
@@ -118,7 +129,10 @@ HEADERS = {
         "ext4_xattr_handler.h",
         "xattr_value.h",
     ],
-    "fstatfs": ["caller_memory.h"],
+    "fstatfs": [
+        "caller_memory.h",
+        "kstatfs.h",
+    ],
     "getxattr": [
         "caller_memory.h",
         "xattr_value.h",
@@ -145,6 +159,10 @@ HEADERS = {
         "xfs_value.h",
     ],
     "xfs_file_ioctl": ["caller_memory.h"],
+    "xfs_fs_statfs": [
+        "caller_memory.h",
+        "kstatfs.h",
+    ],
     "xfs_vn_getattr": ["caller_memory.h"],
     "xfs_xattr_get": [
         "caller_memory.h",
@@ -169,12 +187,14 @@ AT_THE_ENDS = [
     "btrfs_getxattr",
     "btrfs_ioctl",
     "btrfs_read_extent_buffer",
+    "btrfs_statfs",
     "cap_inode_getsecurity",
     "do_get_acl",
     "ext4_dir_operations",
     "ext4_file_operations",
     "ext4_getattr",
     "ext4_ioctl",
+    "ext4_statfs",
     "ext4_xattr_get",
     "ext4_xattr_hurd_get",
     "ext4_xattr_security_get",
@@ -195,6 +215,7 @@ AT_THE_ENDS = [
     "xfs_attr_getvalue",
     "xfs_file_ioctl",
     "xfs_file_operations",
+    "xfs_fs_statfs",
     "xfs_vn_getattr",
     "xfs_xattr_get",
 ]

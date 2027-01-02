@@ -1,0 +1,11 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment btrfs_calc_avail_data_space
+alignment btrfs_calc_avail_data_space_copies_nothing
+alignment btrfs_descending_sort_devices
+assembly_of_files
+changes_nothing allocates
+memory btrfs_calc_avail_data_space
+requires btrfs_calc_avail_data_space_copies_nothing gives_a_number
+trusted allocates
+trusted elsewhere
