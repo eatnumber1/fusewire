@@ -26,7 +26,7 @@ passes slot "fusewire::(anonymous namespace)::Served::Answer()" 0 unless IsStill
 requires "fusewire::SharedList::Add(fusewire::SharedSlot&)" "fusewire::Given::IsListedRight(fusewire::SharedSlot const&) const"
 trusted "fusewire::SharedList::Add(fusewire::SharedSlot&)"
 uses slot "fusewire::SharedList::Add(fusewire::SharedSlot&)" 1
-trusted "fusewire::CpuShare::End(unsigned long, fusewire::SharedList&, unsigned long, unsigned long)"
+trusted "fusewire::CpuShare::End(unsigned long, fusewire::SharedList&, unsigned long, unsigned long)" GivesAnEnd
 takes_none "fusewire::CpuShare::End(unsigned long, fusewire::SharedList&, unsigned long, unsigned long)" slot
 # As slots_sent.txt proves.
 trusted "fusewire::RingServer::Lane::SendReplies(fusewire::RingServer::Lane::Part&)"
