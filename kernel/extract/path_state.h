@@ -85,6 +85,20 @@ struct PathBase {
   // whether it said one that is not known.
   const clang::FunctionDecl *absl_nullable end = nullptr;
   bool other_end = false;
+  // Of an object with the count, who keeps it but for the references of this
+  // path: who calls or the VFS, or the memory that holds one each, in order.
+  // And the file whose private_data it is.
+  bool kept = false;
+  std::vector<int> held_by = {};
+  int of_file = -1;
+  // Of such an object or a file: whether the VFS keeps it for a kiocb.
+  bool of_kiocb = false;
+  // Of a number, the object whose handle it is; and of memory, those whose
+  // handle was stored in it, in order.
+  int handle_of = -1;
+  std::vector<int> handles = {};
+  // Whether the address of this variable went where this path does not follow.
+  bool away = false;
   bool was_read = false;  // on this path, which an error cannot be
   int sent_by = -1;       // of what such an object sends, that object
   // Where in memory that others have it was loaded from, and the field.

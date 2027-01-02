@@ -6,6 +6,7 @@
 // No proof: what Clang makes of C has no model to prove against. None tried.
 #include "kernel/extract/references.h"
 
+#include <array>
 #include <memory>
 #include <optional>
 #include <ostream>
@@ -53,7 +54,7 @@ void kfree(const void *p);
 void *ERR_PTR(long e);
 _Bool IS_ERR(const void *p);
 int PTR_ERR_OR_ZERO(const void *p);
-struct inode { struct fuse_file *files; };
+struct inode { struct queue *queue; struct fuse_file *files; };
 struct file { int flags; unsigned f_mode; const struct file_operations *f_op; void *private_data; };
 struct file_operations {
   int (*open)(struct inode *, struct file *);
@@ -65,15 +66,15 @@ struct address_space_operations {
   int (*direct_IO)(struct file *);
 };
 int finish_open(struct file *file), do_dentry_open(struct file *f);
-struct fuse_args { int opcode; int nodeid; void (*end)(struct fuse_args *, int); };
+struct fuse_args { int opcode; int nodeid; void (*end)(struct fuse_args *, int); void *in; };
 struct fuse_release_args { struct fuse_args args; int flags; };
-struct fuse_file { int id; struct fuse_release_args *args; refcount_t count; };
+struct fuse_file { int id; int fh; struct fuse_release_args *args; refcount_t count; };
 struct fuse_io_args { struct fuse_args args; struct fuse_file *ff; };
 void send(struct fuse_args *args);
 int fuse_simple_background(int gfp, struct fuse_args *args);
-int ask(void);
+int ask(void), fuse_simple_request(struct fuse_args *args);
 void schedule(void);
-struct wpc;
+struct wpc; struct kiocb { struct file *ki_filp; };
 struct wpc_ops { int (*range)(struct wpc *); int (*submit)(struct wpc *, int); };
 struct wpc { const struct wpc_ops *ops; struct inode *inode; void *priv; };
 int iomap_writepages(struct wpc *wpc);
@@ -842,6 +843,371 @@ TEST(ReferencesTest, WhoIsGivenMemoryWithAReferenceIsFollowed) {
       {absl::StrCat(kMade, R"(  asm volatile("" : : "r"(ia));})"),
        "gives a reference to assembly"},
   });
+}
+
+// A request that has the handle of an object goes out while somebody keeps that
+// object: its RELEASE goes out once nobody does.
+// No proof: what the analysis makes of C has no model to prove against. None
+// tried.
+TEST(ReferencesTest, NoRequestHasTheHandleOfAnObjectThatNobodyKeeps) {
+  constexpr std::string_view kNobody =
+      "it reads the handle of an object that nobody keeps";
+  constexpr std::string_view kLate =
+      "it sends a request after the object whose handle it read was dropped";
+  constexpr std::string_view kAlone =
+      "it sends a request with a handle and does not wait, and its memory has "
+      "no reference to the object";
+  constexpr std::string_view kListed =
+      "void more(struct inode *inode) {"
+      "  struct fuse_args args = {};"
+      "  struct fuse_file *ff = fuse_write_file_get(inode);"
+      "  if (!ff) return;";
+  constexpr std::string_view kMade =
+      "  struct fuse_io_args *ia = kzalloc_noprof(sizeof(*ia), 0);"
+      "  if (!ia) return;"
+      "  ia->args.end = fuse_read_end;"
+      "  ia->args.nodeid = ff->fh;";
+  constexpr std::string_view kSent =
+      "  if (fuse_simple_background(0, &ia->args)) fuse_read_end(&ia->args, 0);"
+      "}";
+  ExpectShown(absl::StrCat(kListed,
+                           "  args.nodeid = ff->fh;"
+                           "  fuse_simple_request(&args);"
+                           "  fuse_file_put(ff);"
+                           "}"));
+  // Who calls, or the VFS, has one.
+  for (std::string_view has :
+       {"void more(struct fuse_file *ff) {",
+        "void more(struct file *file) {"
+        "  struct fuse_file *ff = file->private_data;"}) {
+    ExpectShown(absl::StrCat(has,
+                             "  struct fuse_args args = {};"
+                             "  fuse_file_put(fuse_file_get(ff));"
+                             "  args.nodeid = ff->fh;"
+                             "  fuse_simple_request(&args);"
+                             "}"));
+    ExpectShown(
+        absl::StrCat(has, kMade, "  ia->ff = fuse_file_get(ff);", kSent));
+    ExpectRefused(Additions{{absl::StrCat(has, kMade, kSent), kAlone}});
+  }
+  // Memory of who calls has one, and keeps it also where this path no longer
+  // knows that memory.
+  constexpr std::string_view kTheirs =
+      "void more(struct fuse_io_args *ia, struct queue *queue, int n) {"
+      "  struct fuse_args args = {};"
+      "  struct fuse_file *ff = ia->ff;";
+  constexpr std::string_view kAsks =
+      "  args.nodeid = ff->fh;"
+      "  fuse_simple_request(&args);"
+      "  fuse_simple_request((void *)0);"
+      "}";
+  ExpectShown(absl::StrCat(kTheirs, kAsks));
+  // Memory that leads to itself goes nowhere by that.
+  ExpectShown(
+      "struct list_head { struct list_head *next, *prev; };"
+      "struct queued { struct fuse_io_args ia; struct list_head entry; };"
+      "void more(struct queued *one) {"
+      "  struct fuse_args args = {};"
+      "  one->entry.next = &one->entry;"
+      "  args.nodeid = one->ia.ff->fh;"
+      "  fuse_simple_request(&args);"
+      "}");
+  ExpectShown(absl::StrCat("struct queue { struct fuse_io_args *last; };",
+                           kTheirs,
+                           "  ia = queue->last; ff = ia->ff; ia = (void *)0;"
+                           "  while (n) n = ask();",
+                           kAsks));
+  // It is given on with the reference that it has.
+  for (std::string_view has :
+       {"void more(struct queued *one, struct queue *queue,"
+        "          struct fuse_file *ff) {"
+        "  list_del(&one->entry); fuse_file_put(fuse_file_get(ff));"
+        "  struct fuse_io_args *ia = &one->ia;",
+        "void more(struct fuse_io_args *ia, struct queue *queue,"
+        "          struct fuse_file *ff) {"
+        "  ia->ff = fuse_file_get(ff);"
+        "  ia->args.end = fuse_read_end;"
+        "  ask();"}) {
+    ExpectShown(absl::StrCat(
+        "struct list_head { struct list_head *next, *prev; };"
+        "struct queued { struct fuse_io_args ia; struct list_head entry; };"
+        "struct queue { struct fuse_io_args *last; };"
+        "void list_del(struct list_head *entry);",
+        has, "  queue->last = ia;}"));
+  }
+  // The file is asked again for what it has, as by a function that fills.
+  constexpr std::string_view kFills =
+      "static void fill(struct fuse_io_args *ia, struct file *file) {"
+      "  struct fuse_file *ff = file->private_data;"
+      "  ia->args.nodeid = ff->fh;"
+      "}";
+  constexpr std::string_view kFilled =
+      "void more(struct file *file, struct file *other) {"
+      "  struct fuse_file *ff = file->private_data;"
+      "  struct fuse_io_args *ia = kzalloc_noprof(sizeof(*ia), 0);"
+      "  if (!ia) return;"
+      "  ask();"
+      "  ia->args.end = fuse_read_end;";
+  constexpr std::string_view kHolds = "  ia->ff = fuse_file_get(ff);";
+  ExpectShown(
+      absl::StrCat(kFills, kFilled, "  fill(ia, file);", kHolds, kSent));
+  ExpectRefused(Additions{
+      {absl::StrCat(kFills, kFilled, "  fill(ia, other);", kHolds, kSent),
+       kAlone},
+      {absl::StrCat(kFills, kFilled, "  fill(ia, file);", kSent), kAlone},
+      {absl::StrCat(kListed,
+                    "  fuse_file_put(ff);"
+                    "  args.nodeid = ff->fh;"
+                    "  fuse_simple_request(&args);"
+                    "}"),
+       kNobody},
+      {absl::StrCat(kListed,
+                    "  args.nodeid = ff->fh;"
+                    "  fuse_file_put(ff);"
+                    "  fuse_simple_request(&args);"
+                    "}"),
+       kLate},
+      {"int more(struct inode *inode) { return inode->files->fh; }", kNobody},
+      {"extern struct fuse_args others;"
+       "void more(struct fuse_file *ff) { others.nodeid = ff->fh; }",
+       "it stores a handle in memory that is not followed"},
+      {"int more(struct fuse_file *all, int n) { return all[n].fh; }",
+       "it reads the handle of an object that is not followed"},
+      // What has the reference is somebody else's once it is sent.
+      {absl::StrCat(kListed, kMade, "  ia->ff = ff;",
+                    "  int err = fuse_simple_background(0, &ia->args);"
+                    "  if (err) fuse_read_end(&ia->args, 0);"
+                    "  args.nodeid = ff->fh;"
+                    "}"),
+       kNobody},
+      // The reference that memory had is dropped.
+      {"static void last_end(struct fuse_args *args, int err) {"
+       "  struct fuse_io_args *ia = (void *)((char *)args -"
+       "      __builtin_offsetof(struct fuse_io_args, args));"
+       "  struct fuse_file *ff = ia->ff;"
+       "  fuse_file_put(ff);"
+       "  kfree(ia);"
+       "  ask();"
+       "  struct fuse_args more = {.nodeid = ff->fh};"
+       "  fuse_simple_request(&more);"
+       "}"
+       "void more(struct fuse_file *ff) {"
+       "  struct fuse_io_args *ia = kzalloc_noprof(sizeof(*ia), 0);"
+       "  if (!ia) return;"
+       "  ia->ff = fuse_file_get(ff);"
+       "  ia->args.end = last_end;"
+       "  if (fuse_simple_background(0, &ia->args)) last_end(&ia->args, 0);"
+       "}",
+       kNobody},
+  });
+  // What is in other memory that the request leads to, or the reference is to
+  // another object.
+  constexpr std::string_view kTwo =
+      "struct in { int fh; };"
+      "void more(struct fuse_file *ff, struct fuse_file *other) {"
+      "  struct fuse_io_args *ia = kzalloc_noprof(sizeof(*ia), 0);"
+      "  if (!ia) return;"
+      "  ia->args.end = fuse_read_end;";
+  ExpectRefused(Additions{
+      {absl::StrCat(kTwo,
+                    "  struct in in = {.fh = ff->fh};"
+                    "  ia->args.in = &in;",
+                    kSent),
+       kAlone},
+      {absl::StrCat(kTwo,
+                    "  struct in *in = kzalloc_noprof(sizeof(*in), 0);"
+                    "  if (!in) { kfree(ia); return; }"
+                    "  in->fh = ff->fh;"
+                    "  ia->args.in = in;",
+                    kSent),
+       kAlone},
+      {absl::StrCat(kTwo,
+                    "  ia->args.nodeid = ff->fh;"
+                    "  ia->ff = fuse_file_get(other);",
+                    kSent),
+       kAlone},
+      // Memory that was sent keeps it no more.
+      {absl::StrCat(kTwo,
+                    "  ia->ff = fuse_file_get(ff);"
+                    "  struct fuse_args args = {};"
+                    "  if (fuse_simple_background(0, &ia->args)) {"
+                    "    fuse_read_end(&ia->args, 0);"
+                    "    return;"
+                    "  }"
+                    "  args.nodeid = ia->ff->fh;"
+                    "  fuse_simple_request(&args);"
+                    "}"),
+       kNobody},
+  });
+  // A function that the count is no matter of sends it.
+  constexpr std::string_view kSends =
+      "static void sends(struct fuse_io_args *ia) {"
+      "  ask();"
+      "  if (fuse_simple_background(0, &ia->args)) ask();"
+      "}";
+  ExpectRefused(
+      Additions{{absl::StrCat(kSends, "void more(struct fuse_file *ff) {",
+                              kMade, "  sends(ia); }"),
+                 kAlone}});
+  // What was queued is no more this path's, as another request is sent.
+  ExpectShown(
+      absl::StrCat("struct queue { struct fuse_io_args *last, *next; };"
+                   "void more(struct queue *queue, struct fuse_file *ff) {",
+                   kMade,
+                   "  ia->ff = fuse_file_get(ff);"
+                   "  ask();"
+                   "  queue->last = ia;"
+                   "  struct fuse_io_args *next = queue->next;"
+                   "  if (fuse_simple_background(0, &next->args))"
+                   "    fuse_read_end(&next->args, 0);"
+                   "}"));
+  // Nor has one that was queued what a variable has for a later request.
+  constexpr std::string_view kVariable =
+      "struct in { int fh; };"
+      "void more(struct fuse_io_args *next, struct fuse_file *ff) {"
+      "  struct in in = {.fh = ff->fh};"
+      "  struct fuse_args args = {.in = &in};";
+  constexpr std::string_view kNext =
+      "  if (fuse_simple_background(0, &next->args))"
+      "    fuse_read_end(&next->args, 0);"
+      "  fuse_simple_request(&args);"
+      "}";
+  ExpectShown(absl::StrCat(kVariable, kNext));
+  // Nor where its address was only used to store in it.
+  constexpr std::string_view kClears =
+      "struct in; void *memset(void *at, int to, size_t n);"
+      "extern int others[2], *kept; static void clear(struct in *in);";
+  for (std::string_view clears :
+       {"  memset(&in, 0, sizeof(in));", "  clear(&in);"}) {
+    ExpectShown(absl::StrCat(kClears, kVariable, clears, "  in.fh = ff->fh;",
+                             kNext,
+                             "void clear(struct in *in) {"
+                             "  in->fh = 0; kept = &others[1];"
+                             "}"));
+  }
+  constexpr std::string_view kLater =
+      "struct in { int fh; };"
+      "void more(struct fuse_io_args *next, struct fuse_file *ff) {"
+      "  struct in in = {};"
+      "  struct fuse_args args = {.in = &in};";
+  ExpectRefused(Additions{
+      {absl::StrCat("extern void *kept;", kVariable, "  kept = &in;", kNext),
+       kAlone}});
+  for (const auto &[declared, called, defined] :
+       std::vector<std::array<std::string_view, 3>>{
+           {"extern void (*keep)(void *);", "  keep(&in);", ""},
+           {"void keep(void *in);", "  keep(&in);", ""},
+           {"static void keep(int n, ...);", "  keep(0, &in);",
+            "void keep(int n, ...) {}"},
+           {"extern void *kept; static void keep(struct in *in);",
+            "  keep(&in);", "void keep(struct in *in) { kept = in; }"},
+           {"extern void *kept; static void keep(struct in *in);",
+            "  keep(&in);", "void keep(struct in *in) { kept = &in->fh; }"},
+           {"extern int *kept; struct all { int all[2]; };"
+            "static void keep(struct all *in);",
+            "  keep((struct all *)&in);",
+            "void keep(struct all *in) { kept = in->all; }"},
+       }) {
+    ExpectRefused(
+        Additions{{absl::StrCat("struct in;", declared, kLater, called,
+                                "  in.fh = ff->fh;", kNext, defined),
+                   kAlone}});
+  }
+  // Nor has one that is sent once the request with that ended.
+  ExpectShown(absl::StrCat(
+      "static void fill(struct fuse_args *args, void *in) { args->in = in; }"
+      "struct in { int fh; };"
+      "void more(struct fuse_io_args *next, struct fuse_file *ff) {"
+      "  struct in in = {.fh = ff->fh};"
+      "  struct fuse_args args = {};"
+      "  fill(&args, &in);"
+      "  fuse_simple_request(&args);"
+      "  if (fuse_simple_background(0, &next->args))"
+      "    fuse_read_end(&next->args, 0);"
+      "}"));
+  ExpectRefused(Additions{
+      {absl::StrCat(kVariable, "  next->args.in = &in;", kNext), kAlone},
+      {absl::StrCat("void set(struct fuse_args *args, void *in) {"
+                    "  args->in = in;"
+                    "}",
+                    kVariable, "  set(&next->args, &in);", kNext),
+       kAlone},
+      {absl::StrCat("void set(struct fuse_args *args, void *in);", kVariable,
+                    "  set(&next->args, &in);", kNext),
+       kAlone},
+      {absl::StrCat(kVariable,
+                    "  void *all[2]; all[ask()] = &in; next->args.in = all[0];",
+                    kNext),
+       kAlone}});
+  // The same where that is in the next round of write-back.
+  ExpectShown(
+      "struct queue { struct fuse_io_args *last, *next; };"
+      "static void add(struct fuse_io_args *ia, struct inode *inode) {"
+      "  struct queue *queue = inode->queue;"
+      "  queue->last = ia;"
+      "  struct fuse_io_args *next = queue->next;"
+      "  if (fuse_simple_background(0, &next->args))"
+      "    fuse_read_end(&next->args, 0);"
+      "}"
+      "static int more_range(struct wpc *wpc) {"
+      "  struct fill *data = wpc->priv;"
+      "  if (!data->ff) data->ff = fuse_write_file_get(wpc->inode);"
+      "  if (!data->ff) return -5;"
+      "  if (data->ia) add(data->ia, wpc->inode);"
+      "  data->ia = (void *)0;"
+      "  struct fuse_io_args *ia = kzalloc_noprof(sizeof(*ia), 0);"
+      "  if (!ia) return -12;"
+      "  ia->args.nodeid = data->ff->fh;"
+      "  ia->ff = data->ff;"
+      "  fuse_file_get(ia->ff);"
+      "  ia->args.end = fuse_read_end;"
+      "  data->ia = ia;"
+      "  return 0;"
+      "}"
+      "static int more_submit(struct wpc *wpc, int error) {"
+      "  struct fill *data = wpc->priv;"
+      "  if (data->ia) add(data->ia, wpc->inode);"
+      "  if (data->ff) fuse_file_put(data->ff);"
+      "  return error;"
+      "}"
+      "static const struct wpc_ops more_ops = {"
+      "  .range = more_range, .submit = more_submit,"
+      "};"
+      "static int more_writepages(struct file *file) {"
+      "  struct fill data = {};"
+      "  struct wpc wpc = { .ops = &more_ops, .priv = &data };"
+      "  return iomap_writepages(&wpc);"
+      "}"
+      "static const struct address_space_operations more_aops = {"
+      "  .writepages = more_writepages, .direct_IO = fuse_direct_IO,"
+      "};");
+  // Memory that another function makes is known to have no reference.
+  ExpectShown(
+      "static void free_end(struct fuse_args *args, int err) {"
+      "  struct fuse_io_args *ia = (void *)((char *)args -"
+      "      __builtin_offsetof(struct fuse_io_args, args));"
+      "  kfree(ia);"
+      "}"
+      "static struct fuse_io_args *make(void) {"
+      "  struct fuse_io_args *ia = kzalloc_noprof(sizeof(*ia), 0);"
+      "  return ia;"
+      "}"
+      "static void sends(struct fuse_io_args *ia, struct kiocb *iocb) {"
+      "  struct fuse_file *ff = iocb->ki_filp->private_data;"
+      "  ia->args.nodeid = ff->fh;"
+      "  ia->args.end = free_end;"
+      "  if (fuse_simple_background(0, &ia->args)) free_end(&ia->args, 0);"
+      "}"
+      "void more(struct kiocb *iocb) {"
+      "  struct fuse_io_args *ia = make();"
+      "  if (ia) sends(ia, iocb);"
+      "}");
+  // That a kiocb's file is the VFS's until its I/O ended is not asked here.
+  ExpectShown(absl::StrCat(kSends,
+                           "void more(struct kiocb *iocb) {"
+                           "  struct file *file = iocb->ki_filp;"
+                           "  struct fuse_file *ff = file->private_data;",
+                           kMade, "  sends(ia); }"));
 }
 
 // From Linux 7.4 on fs/fuse asks whether the VFS has the file before it drops

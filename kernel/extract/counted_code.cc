@@ -14,6 +14,7 @@
 #include "absl/base/nullability.h"
 #include "absl/container/btree_set.h"
 #include "absl/container/flat_hash_set.h"
+#include "absl/functional/function_ref.h"
 #include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/strip.h"
@@ -37,9 +38,6 @@ using clang::Expr;
 using clang::FunctionDecl;
 using clang::Stmt;
 using clang::VarDecl;
-
-// Where a file that is open has its object.
-constexpr std::string_view kPrivateData = "file.private_data";
 
 // The function that `s` names; null when it names none.
 const FunctionDecl *absl_nullable FunctionIn(const Stmt *absl_nonnull s) {
@@ -186,6 +184,69 @@ const clang::MemberExpr *absl_nullable CountIn(
   return to == nullptr ? nullptr : MemberOf(to);
 }
 
+namespace {
+
+// The variable that `e` is a part of what it points to, or is; null when it is
+// of none.
+const VarDecl *absl_nullable RootOf(const Expr *absl_nonnull e) {
+  const Expr *at = e->IgnoreParenImpCasts();
+  while (const auto *member = llvm::dyn_cast<clang::MemberExpr>(at)) {
+    at = member->getBase()->IgnoreParenImpCasts();
+  }
+  const auto *ref = llvm::dyn_cast<clang::DeclRefExpr>(at);
+  return ref == nullptr ? nullptr : llvm::dyn_cast<VarDecl>(ref->getDecl());
+}
+
+// Whether `s` takes an address in what `var` points to.
+bool TakesAddressIn(const Stmt *absl_nonnull s,
+                    const VarDecl *absl_nonnull var) {
+  const auto *unary = llvm::dyn_cast<clang::UnaryOperator>(s);
+  const auto *cast = llvm::dyn_cast<clang::CastExpr>(s);
+  const Expr *of = nullptr;
+  if (unary != nullptr && unary->getOpcode() == clang::UO_AddrOf) {
+    of = unary->getSubExpr();
+  } else if (cast != nullptr &&
+             cast->getCastKind() == clang::CK_ArrayToPointerDecay) {
+    of = cast->getSubExpr();
+  }
+  return of != nullptr && RootOf(of) == var;
+}
+
+}  // namespace
+
+bool CountedCode::MayKeep(const FunctionDecl *absl_nullable callee,
+                          unsigned index) const {
+  const FunctionDecl *known = callee;
+  if (known == nullptr) {
+    return true;
+  }
+  if (std::string_view name = NameOf(known);
+      absl::EndsWith(name, "memset") || name == kSendsAndWaits) {
+    return false;
+  }
+  // Of other units no statements are kept.
+  const FunctionDecl *body = Defined(known);
+  if (!statements_.contains(body) || index >= body->getNumParams()) {
+    return true;
+  }
+  const VarDecl *given = body->getParamDecl(index);
+  // Each place that names it but for those that load or store by it.
+  int loose = 0;
+  for (const Stmt *s : StatementsOf(body)) {
+    const auto *ref = llvm::dyn_cast<clang::DeclRefExpr>(s);
+    const auto *member = llvm::dyn_cast<clang::MemberExpr>(s);
+    if (ref != nullptr && ref->getDecl() == given) {
+      ++loose;
+    } else if (member != nullptr && member->isArrow() &&
+               LocalIn(member->getBase()->IgnoreParenImpCasts()) == given) {
+      --loose;
+    } else if (TakesAddressIn(s, given)) {
+      return true;
+    }
+  }
+  return loose != 0;
+}
+
 CountedCode::CountedCode(const clang::FieldDecl *absl_nonnull count,
                          std::span<clang::ASTContext *const> units,
                          std::span<clang::ASTContext *const> callers,
@@ -212,6 +273,8 @@ CountedCode::CountedCode(const clang::FieldDecl *absl_nonnull count,
   for (const clang::ASTContext *unit : callers) {
     AddUnit(*unit, /*ours=*/false);
   }
+  Spread(handlers_,
+         [&](const Stmt *absl_nonnull s) { return MattersToHandles(s); });
 }
 
 void CountedCode::AddUnit(const clang::ASTContext &unit, bool ours) {
@@ -302,18 +365,30 @@ void CountedCode::SetHolders(absl::btree_set<std::string> holders) {
   absl::c_copy_if(records_, std::back_inserter(wholes_),
                   [&](clang::QualType type) { return MayHoldReference(type); });
   relevant_.clear();
+  Spread(relevant_, [&](const Stmt *absl_nonnull s) { return Matters(s); });
+}
+
+void CountedCode::Spread(
+    absl::flat_hash_set<const FunctionDecl *> &found,
+    absl::FunctionRef<bool(const Stmt *absl_nonnull)> matters) const {
   for (bool more = true; more;) {
     more = false;
     for (const FunctionDecl *f : functions_) {
-      if (!relevant_.contains(f) &&
-          absl::c_any_of(StatementsOf(f), [&](const Stmt *absl_nonnull s) {
-            return Matters(s);
-          })) {
-        relevant_.insert(f);
+      if (!found.contains(f) && absl::c_any_of(StatementsOf(f), matters)) {
+        found.insert(f);
         more = true;
       }
     }
   }
+}
+
+bool CountedCode::MattersToHandles(const Stmt *absl_nonnull s) const {
+  if (const auto *member = llvm::dyn_cast<clang::MemberExpr>(s)) {
+    return NameOfField(FieldOf(member)) == kHandle;
+  }
+  const FunctionDecl *callee = CalleeOf(s);
+  return callee != nullptr &&
+         (NameOf(callee) == kSendsInBackground || UsesHandle(Defined(callee)));
 }
 
 std::vector<std::pair<std::string, int64_t>> CountedCode::HoldersIn(
