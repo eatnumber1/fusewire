@@ -1,0 +1,9 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment any_error
+alignment apparmor_file_permission_copies_nothing
+alignment common_file_perm
+changes_nothing any_memory
+requires apparmor_file_permission_copies_nothing begins
+trusted any_memory
+trusted elsewhere

@@ -777,15 +777,18 @@ bedrock's proofs about its own calls rest on them.
 - **A hook of a security module gives 0 or any error**, and writes nothing to
   the caller's memory. No claim says which error. `security.c`, which asks each
   module in turn, is proven to answer so if each module does, for 11 of the
-  hooks on the way of these calls. To do: a claim about the function of each
-  module for each of them, first of AppArmor and SELinux; one that the list of a
-  hook has only those; and the same for the other hooks that are come to when a
-  name is looked up or a file is closed: `inode_alloc_security`, and
-  `d_instantiate`, `task_to_inode` and `file_release`, which answer nothing. Our
-  guests' kernels are built with none of the modules, so the claims are about a
-  kernel that has each (`kernel/rows/modules.config`). **No BPF program is
-  attached to such a hook**: one that root attaches may write to the caller's
-  memory (`bpf_probe_write_user`), so of a kernel with one nothing is claimed.
+  hooks on the way of these calls. So are AppArmor's functions for four of them,
+  `capable`, `file_permission`, `inode_getattr` and `ptrace_access_check`, which
+  are all that it has, if its `aa_capable`, `aa_file_perm`, `aa_path_perm` and
+  `aa_may_ptrace` do. To do: a claim about each of those, and about the function
+  of each other module, first of SELinux; one that the list of a hook has only
+  those; and the same for the other hooks that are come to when a name is looked
+  up or a file is closed: `inode_alloc_security`, and `d_instantiate`,
+  `task_to_inode` and `file_release`, which answer nothing. Our guests' kernels
+  are built with none of the modules, so the claims are about a kernel that has
+  each (`kernel/rows/modules.config`). **No BPF program is attached to such a
+  hook**: one that root attaches may write to the caller's memory
+  (`bpf_probe_write_user`), so of a kernel with one nothing is claimed.
 - **A file system gives no more of an attribute than there is room for**, if it
   is asked with room, which may be a part of more, or for no bytes: who is asked
   for some and is given no room may answer more, as ext4 does. `vfs_getxattr` is

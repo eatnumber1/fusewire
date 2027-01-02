@@ -500,7 +500,15 @@ SECURITY_HOOKS = [
     "sb_statfs",
 ]
 
-# The functions of fs/stat.c, fs/statfs.c and security.c with the three claims
+# Those of them that AppArmor has a function for.
+APPARMOR_HOOKS = [
+    "capable",
+    "file_permission",
+    "inode_getattr",
+    "ptrace_access_check",
+]
+
+# The functions of fs/stat.c, fs/statfs.c and security/ with the three claims
 # of COPIES_NOTHING in caller_memory.h, each with the program that it is in and
 # what else the proofs have. They rest on the claims of the functions that they
 # call.
@@ -553,6 +561,12 @@ COPIES_NOTHING = {
 } | {
     "security_" + hook: ("security_hooks", _ASKS_NOTHING)
     for hook in SECURITY_HOOKS
+} | {
+    "apparmor_" + hook: (
+        "apparmor_hooks",
+        _ASKS_NOTHING + gives_any("any_memory"),
+    )
+    for hook in APPARMOR_HOOKS
 }
 
 # Each hands on what ext4_xattr_get answers.
@@ -1673,6 +1687,15 @@ TODO = {
     )
     for hook in SECURITY_HOOKS
     for release in _FIRST_AND_LAST
+} | {
+    "apparmor_%s_copies_nothing_%s" % (hook, release): (
+        "apparmor_%s%s_todo.txt" % (hook, which)
+    )
+    for hook in APPARMOR_HOOKS
+    for release, which in {
+        "6.18": "",
+        "7.4": "_7.4",
+    }.items()
 } | {
     "capability_gives_its_bytes_7.4": (
         "capability_gives_its_bytes_7.4_todo.txt"
