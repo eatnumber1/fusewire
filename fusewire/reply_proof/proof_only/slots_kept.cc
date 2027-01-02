@@ -54,6 +54,8 @@ extern const unsigned char the_unread;
 extern const unsigned char the_replies;
 // Whether Run says that the reading of the device was left to it: 0 or 1.
 extern const unsigned char the_reading_is_left;
+// Whether ReadNext was called since Run: 0 or 1. Nobody else writes it.
+extern unsigned char has_read;
 // Whether Wake was called since SendReplies: 0 or 1.
 extern unsigned char woken;
 // Whether Take was called, and whether Hold was: 0 or 1. Nobody else writes
@@ -139,6 +141,8 @@ bool GivesAClaimedOne(const CpuShare *absl_nonnull share, size_t t,
                       const SharedList *absl_nonnull answered,
                       const SharedSlot *absl_nullable slot);
 bool SaysWhatIsLeft(const CpuShare *absl_nonnull share, size_t t, bool is_left);
+bool IsRead(const DeviceReader *absl_nonnull reader);
+bool HasReadIfLeft(const absl::Mutex *absl_nonnull mutex);
 bool IsNextToStart(const Queue *absl_nonnull queue,
                    const Part *absl_nonnull part,
                    const SharedSlot *absl_nullable slot);
@@ -281,7 +285,7 @@ bool AreNamesOfATurn() {
   return IsLow(the_request) && IsLow(the_interrupt) &&
          IsLow(the_interrupt_is_due) && IsLow(the_cancelled) &&
          IsLow(the_held) && IsLow(the_unread) && IsLow(the_replies) &&
-         IsLow(the_reading_is_left) && IsLow(woken);
+         IsLow(has_read) && IsLow(the_reading_is_left) && IsLow(woken);
 }
 
 bool AreNamesOfANewSlot() {
@@ -610,7 +614,16 @@ bool GivesAnEnd(const CpuShare *absl_nonnull /*share*/, size_t /*t*/,
 }
 bool SaysWhatIsLeft(const CpuShare *absl_nonnull /*share*/, size_t /*t*/,
                     bool is_left) {
-  return is_left == (the_reading_is_left == 1);
+  return is_left == (the_reading_is_left == 1) && the_reading_is_left <= 1 &&
+         has_read == 0;
+}
+bool IsRead(const DeviceReader *absl_nonnull /*reader*/) {
+  return has_read == 1;
+}
+// Of the lock that ends a round of TakeTurn's loop, which begins only once what
+// was left is read (IsInATurn). Before Run this says nothing.
+bool HasReadIfLeft(const absl::Mutex *absl_nonnull /*mutex*/) {
+  return has_read == the_reading_is_left;
 }
 bool Given::IsLeftToRead() const { return the_reading_is_left == 1; }
 // What slots_next.txt proves, and what the slot has then.
@@ -651,7 +664,8 @@ bool IsThePartOf(const Lane *absl_nullable lane,
 // `queue` is the variable of TakeTurn.
 bool IsInATurn(const Lane *absl_nullable lane, const Part *absl_nullable part,
                const Queue *absl_nullable queue) {
-  return IsThePartOf(lane, part) && IsAnObject(queue);
+  return IsThePartOf(lane, part) && IsAnObject(queue) && IsLow(has_read) &&
+         IsLow(the_reading_is_left) && has_read == the_reading_is_left;
 }
 bool IsATurn(const Lane *absl_nullable lane, const Part *absl_nullable part) {
   return IsThePartOf(lane, part) && IsAnObject(&part->queue) &&

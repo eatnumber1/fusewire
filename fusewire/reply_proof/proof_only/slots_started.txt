@@ -3,7 +3,7 @@
 true EachClaimedSlotIsStartedAndKept
 requires EachClaimedSlotIsStartedAndKept IsATurn
 right slot must
-trusted absl::Mutex::lock()
+trusted absl::Mutex::lock() HasReadIfLeft
 takes_none absl::Mutex::lock() slot
 # What another thread changes then, this reads only after the next lock().
 trusted absl::Mutex::unlock() LetsGo
@@ -11,7 +11,7 @@ changes_only absl::Mutex::unlock()
 takes_none absl::Mutex::unlock() slot
 trusted "fusewire::CpuShare::Run(unsigned long)" SaysWhatIsLeft
 requires "fusewire::DeviceReader::ReadNext()" "fusewire::Given::IsLeftToRead() const"
-trusted "fusewire::DeviceReader::ReadNext()"
+trusted "fusewire::DeviceReader::ReadNext()" IsRead
 # As slots_next.txt proves.
 trusted "fusewire::RingServer::Lane::NextOf(fusewire::RingServer::Queue&, fusewire::RingServer::Lane::Part&)" IsNextToStart
 makes slot "fusewire::RingServer::Lane::NextOf(fusewire::RingServer::Queue&, fusewire::RingServer::Lane::Part&)"
