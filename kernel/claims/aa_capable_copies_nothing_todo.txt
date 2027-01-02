@@ -1,0 +1,13 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment aa_capable
+alignment aa_capable_copies_nothing
+alignment any_error
+alignment profile_capable
+changes_nothing any_memory
+memory aa_capable
+memory profile_capable
+requires aa_capable_copies_nothing is_a_capability
+trusted any_memory
+trusted audit_caps
+trusted elsewhere
