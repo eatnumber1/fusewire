@@ -1,0 +1,263 @@
+# The stores of fs/fuse that said.cc does not follow, each a row `unfollowed` of
+# table.txt, and why. A function that asks for what comes of one has `at least
+# these` in its `refusals` row.
+#   FORM | STRUCT.FIELD, or the TYPE of a local | WHY
+# A kernel with one more fails listed_rows_test: follow it, or say why not.
+# shrink-only: bars:2
+a field of one request | fuse_args.abort_on_kill | each request has such an object, so one request that stores the daemon's there would make it the daemon's in all
+a field of one request | fuse_args.end | each request has such an object, so one request that stores the daemon's there would make it the daemon's in all
+a field of one request | fuse_args.ext_idx | each request has such an object, so one request that stores the daemon's there would make it the daemon's in all
+a field of one request | fuse_args.force | each request has such an object, so one request that stores the daemon's there would make it the daemon's in all
+a field of one request | fuse_args.in_args | each request has such an object, so one request that stores the daemon's there would make it the daemon's in all
+a field of one request | fuse_args.in_numargs | each request has such an object, so one request that stores the daemon's there would make it the daemon's in all
+a field of one request | fuse_args.in_pages | each request has such an object, so one request that stores the daemon's there would make it the daemon's in all
+a field of one request | fuse_args.invalidate_vmap | each request has such an object, so one request that stores the daemon's there would make it the daemon's in all
+a field of one request | fuse_args.is_ext | each request has such an object, so one request that stores the daemon's there would make it the daemon's in all
+a field of one request | fuse_args.is_pinned | each request has such an object, so one request that stores the daemon's there would make it the daemon's in all
+a field of one request | fuse_args.may_block | each request has such an object, so one request that stores the daemon's there would make it the daemon's in all
+a field of one request | fuse_args.nocreds | each request has such an object, so one request that stores the daemon's there would make it the daemon's in all
+a field of one request | fuse_args.noreply | each request has such an object, so one request that stores the daemon's there would make it the daemon's in all
+a field of one request | fuse_args.out_argvar | each request has such an object, so one request that stores the daemon's there would make it the daemon's in all
+a field of one request | fuse_args.out_numargs | each request has such an object, so one request that stores the daemon's there would make it the daemon's in all
+a field of one request | fuse_args.out_pages | each request has such an object, so one request that stores the daemon's there would make it the daemon's in all
+a field of one request | fuse_args.page_replace | each request has such an object, so one request that stores the daemon's there would make it the daemon's in all
+a field of one request | fuse_args.page_zeroing | each request has such an object, so one request that stores the daemon's there would make it the daemon's in all
+a field of one request | fuse_args.user_pages | each request has such an object, so one request that stores the daemon's there would make it the daemon's in all
+a field of one request | fuse_args.vmap_base | each request has such an object, so one request that stores the daemon's there would make it the daemon's in all
+a field of one request | fuse_args_pages.num_folios | each request has such an object, so one request that stores the daemon's there would make it the daemon's in all
+a field of one request | fuse_copy_state.currbuf | each request has such an object, so one request that stores the daemon's there would make it the daemon's in all
+a field of one request | fuse_copy_state.is_uring | each request has such an object, so one request that stores the daemon's there would make it the daemon's in all
+a field of one request | fuse_copy_state.move_folios | each request has such an object, so one request that stores the daemon's there would make it the daemon's in all
+a field of one request | fuse_copy_state.nr_segs | each request has such an object, so one request that stores the daemon's there would make it the daemon's in all
+a field of one request | fuse_copy_state.pg | each request has such an object, so one request that stores the daemon's there would make it the daemon's in all
+a field of one request | fuse_copy_state.pipebufs | each request has such an object, so one request that stores the daemon's there would make it the daemon's in all
+a field of one request | fuse_copy_state.req | each request has such an object, so one request that stores the daemon's there would make it the daemon's in all
+a field of one request | fuse_copy_state.skip_folio_copy | each request has such an object, so one request that stores the daemon's there would make it the daemon's in all
+a field of one request | fuse_fill_read_data.ia | each request has such an object, so one request that stores the daemon's there would make it the daemon's in all
+a field of one request | fuse_fill_read_data.nr_bytes | each request has such an object, so one request that stores the daemon's there would make it the daemon's in all
+a field of one request | fuse_fill_wb_data.nr_bytes | each request has such an object, so one request that stores the daemon's there would make it the daemon's in all
+a field of one request | fuse_fill_wb_data.wpa | each request has such an object, so one request that stores the daemon's there would make it the daemon's in all
+a field of one request | fuse_io_args.ff | each request has such an object, so one request that stores the daemon's there would make it the daemon's in all
+a field of one request | fuse_io_priv.blocking | each request has such an object, so one request that stores the daemon's there would make it the daemon's in all
+a field of one request | fuse_io_priv.done | each request has such an object, so one request that stores the daemon's there would make it the daemon's in all
+a field of one request | fuse_io_priv.iocb | each request has such an object, so one request that stores the daemon's there would make it the daemon's in all
+a field of one request | fuse_io_priv.lock | each request has such an object, so one request that stores the daemon's there would make it the daemon's in all
+a field of one request | fuse_io_priv.reqs | each request has such an object, so one request that stores the daemon's there would make it the daemon's in all
+a field of one request | fuse_io_priv.should_dirty | each request has such an object, so one request that stores the daemon's there would make it the daemon's in all
+a field of one request | fuse_io_priv.write | each request has such an object, so one request that stores the daemon's there would make it the daemon's in all
+a field of one request | fuse_writepage_args.bucket | each request has such an object, so one request that stores the daemon's there would make it the daemon's in all
+a field that is given no flag | fuse_backing.extents | a pointer, a count, a time or a version: that one is there does not say that the daemon chose it
+a field that is given no flag | fuse_backing.file | a pointer, a count, a time or a version: that one is there does not say that the daemon chose it
+a field that is given no flag | fuse_chan.ring | a pointer, a count, a time or a version: that one is there does not say that the daemon chose it
+a field that is given no flag | fuse_conn.curr_bucket | a pointer, a count, a time or a version: that one is there does not say that the daemon chose it
+a field that is given no flag | fuse_file.args | a pointer, a count, a time or a version: that one is there does not say that the daemon chose it
+a field that is given no flag | fuse_file.cred | a pointer, a count, a time or a version: that one is there does not say that the daemon chose it
+a field that is given no flag | fuse_file.passthrough | a pointer, a count, a time or a version: that one is there does not say that the daemon chose it
+a field that is given no flag | fuse_forget_link.next | a pointer, a count, a time or a version: that one is there does not say that the daemon chose it
+a field that is given no flag | fuse_iext.backing | a pointer, a count, a time or a version: that one is there does not say that the daemon chose it
+a field that is given no flag | fuse_iext.end | a pointer, a count, a time or a version: that one is there does not say that the daemon chose it
+a field that is given no flag | fuse_inode.forget | a pointer, a count, a time or a version: that one is there does not say that the daemon chose it
+a field that is given no flag | fuse_inode.iversion | a pointer, a count, a time or a version: that one is there does not say that the daemon chose it
+a field that is given no flag | fuse_inode.mtime | a pointer, a count, a time or a version: that one is there does not say that the daemon chose it
+a field that is given no flag | fuse_inode.submount_lookup | a pointer, a count, a time or a version: that one is there does not say that the daemon chose it
+a field that is given no flag | fuse_iqueue.ops | a pointer, a count, a time or a version: that one is there does not say that the daemon chose it
+a field that is given no flag | fuse_req.ring_entry | a pointer, a count, a time or a version: that one is there does not say that the daemon chose it
+a field that is given no flag | fuse_req.ring_queue | a pointer, a count, a time or a version: that one is there does not say that the daemon chose it
+a field that is given no flag | fuse_ring.chan | a pointer, a count, a time or a version: that one is there does not say that the daemon chose it
+a field that is given no flag | fuse_ring.nr_queues | a pointer, a count, a time or a version: that one is there does not say that the daemon chose it
+a field that is given no flag | fuse_ring.queues | a pointer, a count, a time or a version: that one is there does not say that the daemon chose it
+a field that is given no flag | fuse_ring.teardown_time | a pointer, a count, a time or a version: that one is there does not say that the daemon chose it
+a field that is given no flag | fuse_ring_ent.cmd | a pointer, a count, a time or a version: that one is there does not say that the daemon chose it
+a field that is given no flag | fuse_ring_ent.fuse_req | a pointer, a count, a time or a version: that one is there does not say that the daemon chose it
+a field that is given no flag | fuse_ring_ent.headers | a pointer, a count, a time or a version: that one is there does not say that the daemon chose it
+a field that is given no flag | fuse_ring_ent.payload | a pointer, a count, a time or a version: that one is there does not say that the daemon chose it
+a field that is given no flag | fuse_ring_ent.queue | a pointer, a count, a time or a version: that one is there does not say that the daemon chose it
+a field that is given no flag | fuse_submount_lookup.forget | a pointer, a count, a time or a version: that one is there does not say that the daemon chose it
+a field that is given no flag | inode.i_acl | a pointer, a count, a time or a version: that one is there does not say that the daemon chose it
+a field that is given no flag | inode.i_default_acl | a pointer, a count, a time or a version: that one is there does not say that the daemon chose it
+a field that is given no flag | inode.i_fop | a pointer, a count, a time or a version: that one is there does not say that the daemon chose it
+a field that is given no flag | inode.i_op | a pointer, a count, a time or a version: that one is there does not say that the daemon chose it
+a field that is given no flag | super_block.s_export_op | a pointer, a count, a time or a version: that one is there does not say that the daemon chose it
+a field that is not of fs/fuse | address_space.a_ops | an object of the kernel that every file system has, and that other code changes
+a field that is not of fs/fuse | backing_dev_info.io_pages | an object of the kernel that every file system has, and that other code changes
+a field that is not of fs/fuse | backing_dev_info.ra_pages | an object of the kernel that every file system has, and that other code changes
+a field that is not of fs/fuse | bio_vec.bv_len | where the bytes of one copy are, or a name of one call
+a field that is not of fs/fuse | bio_vec.bv_offset | where the bytes of one copy are, or a name of one call
+a field that is not of fs/fuse | bio_vec.bv_page | where the bytes of one copy are, or a name of one call
+a field that is not of fs/fuse | dir_context.pos | what the VFS or the program is given, in an object that every file system fills
+a field that is not of fs/fuse | file.f_mode | an object of the kernel that every file system has, and that other code changes
+a field that is not of fs/fuse | file.private_data | an object of the kernel that every file system has, and that other code changes
+a field that is not of fs/fuse | file_kattr.fsx_cowextsize | what the VFS or the program is given, in an object that every file system fills
+a field that is not of fs/fuse | file_kattr.fsx_extsize | what the VFS or the program is given, in an object that every file system fills
+a field that is not of fs/fuse | file_kattr.fsx_nextents | what the VFS or the program is given, in an object that every file system fills
+a field that is not of fs/fuse | file_kattr.fsx_projid | what the VFS or the program is given, in an object that every file system fills
+a field that is not of fs/fuse | file_lock.fl_end | what the VFS or the program is given, in an object that every file system fills
+a field that is not of fs/fuse | file_lock.fl_start | what the VFS or the program is given, in an object that every file system fills
+a field that is not of fs/fuse | file_lock_core.flc_pid | what the VFS or the program is given, in an object that every file system fills
+a field that is not of fs/fuse | file_lock_core.flc_type | what the VFS or the program is given, in an object that every file system fills
+a field that is not of fs/fuse | fuse_access_in.mask | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_batch_forget_in.count | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_bmap_in.block | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_bmap_in.blocksize | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_create_in.flags | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_create_in.mode | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_create_in.open_flags | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_create_in.umask | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_ext_header.size | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_ext_header.type | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_flush_in.fh | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_flush_in.lock_owner | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_forget_one.nlookup | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_forget_one.nodeid | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_fsync_in.fh | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_fsync_in.fsync_flags | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_getattr_in.fh | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_getattr_in.getattr_flags | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_in_header.gid | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_in_header.len | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_in_header.opcode | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_in_header.pid | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_in_header.total_extlen | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_in_header.uid | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_in_header.unique | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_interrupt_in.unique | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_ioctl_in.flags | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_ioctl_in.in_size | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_ioctl_in.out_size | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_link_in.oldnodeid | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_lk_in.fh | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_lk_in.lk_flags | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_lk_in.owner | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_mkdir_in.mode | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_mknod_in.mode | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_notify_retrieve_in.offset | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_notify_retrieve_in.size | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_open_in.flags | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_open_in.open_flags | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_poll_in.events | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_poll_in.flags | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_read_in.fh | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_read_in.lock_owner | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_read_in.offset | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_read_in.read_flags | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_read_in.size | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_release_in.fh | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_release_in.flags | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_release_in.lock_owner | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_release_in.release_flags | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_rename2_in.newdir | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_secctx.size | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_secctx_header.nr_secctx | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_secctx_header.size | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_setattr_in.atime | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_setattr_in.atimensec | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_setattr_in.ctime | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_setattr_in.ctimensec | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_setattr_in.fh | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_setattr_in.gid | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_setattr_in.lock_owner | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_setattr_in.mode | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_setattr_in.mtime | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_setattr_in.mtimensec | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_setattr_in.size | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_setattr_in.uid | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_setattr_in.valid | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_setxattr_in.setxattr_flags | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_statx_in.fh | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_statx_in.getattr_flags | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_statx_in.sx_flags | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_statx_in.sx_mask | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_supp_groups.groups | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_supp_groups.nr_groups | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_write_in.fh | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_write_in.flags | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_write_in.lock_owner | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_write_in.offset | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_write_in.size | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | fuse_write_in.write_flags | what the kernel sends, which the rows of the request say
+a field that is not of fs/fuse | iattr.ia_file | what the program asked to change, in an object of one call
+a field that is not of fs/fuse | iattr.ia_mode | what the program asked to change, in an object of one call
+a field that is not of fs/fuse | iattr.ia_size | what the program asked to change, in an object of one call
+a field that is not of fs/fuse | iattr.ia_valid | what the program asked to change, in an object of one call
+a field that is not of fs/fuse | iomap.addr | what the VFS or the program is given, in an object that every file system fills
+a field that is not of fs/fuse | iomap.length | what the VFS or the program is given, in an object that every file system fills
+a field that is not of fs/fuse | iomap.offset | what the VFS or the program is given, in an object that every file system fills
+a field that is not of fs/fuse | iovec.iov_base | where the bytes of one copy are, or a name of one call
+a field that is not of fs/fuse | iovec.iov_len | where the bytes of one copy are, or a name of one call
+a field that is not of fs/fuse | kstat.blksize | what the VFS or the program is given, in an object that every file system fills
+a field that is not of fs/fuse | kstat.blocks | what the VFS or the program is given, in an object that every file system fills
+a field that is not of fs/fuse | kstat.btime | what the VFS or the program is given, in an object that every file system fills
+a field that is not of fs/fuse | kstat.dev | what the VFS or the program is given, in an object that every file system fills
+a field that is not of fs/fuse | kstat.gid | what the VFS or the program is given, in an object that every file system fills
+a field that is not of fs/fuse | kstat.ino | what the VFS or the program is given, in an object that every file system fills
+a field that is not of fs/fuse | kstat.mode | what the VFS or the program is given, in an object that every file system fills
+a field that is not of fs/fuse | kstat.nlink | what the VFS or the program is given, in an object that every file system fills
+a field that is not of fs/fuse | kstat.rdev | what the VFS or the program is given, in an object that every file system fills
+a field that is not of fs/fuse | kstat.result_mask | what the VFS or the program is given, in an object that every file system fills
+a field that is not of fs/fuse | kstat.size | what the VFS or the program is given, in an object that every file system fills
+a field that is not of fs/fuse | kstat.uid | what the VFS or the program is given, in an object that every file system fills
+a field that is not of fs/fuse | kstatfs.f_bavail | what the VFS or the program is given, in an object that every file system fills
+a field that is not of fs/fuse | kstatfs.f_bfree | what the VFS or the program is given, in an object that every file system fills
+a field that is not of fs/fuse | kstatfs.f_blocks | what the VFS or the program is given, in an object that every file system fills
+a field that is not of fs/fuse | kstatfs.f_bsize | what the VFS or the program is given, in an object that every file system fills
+a field that is not of fs/fuse | kstatfs.f_ffree | what the VFS or the program is given, in an object that every file system fills
+a field that is not of fs/fuse | kstatfs.f_files | what the VFS or the program is given, in an object that every file system fills
+a field that is not of fs/fuse | kstatfs.f_frsize | what the VFS or the program is given, in an object that every file system fills
+a field that is not of fs/fuse | kstatfs.f_namelen | what the VFS or the program is given, in an object that every file system fills
+a field that is not of fs/fuse | kstatfs.f_type | what the VFS or the program is given, in an object that every file system fills
+a field that is not of fs/fuse | pipe_buffer.flags | where the bytes of one copy are, or a name of one call
+a field that is not of fs/fuse | pipe_buffer.len | where the bytes of one copy are, or a name of one call
+a field that is not of fs/fuse | pipe_buffer.offset | where the bytes of one copy are, or a name of one call
+a field that is not of fs/fuse | pipe_buffer.ops | where the bytes of one copy are, or a name of one call
+a field that is not of fs/fuse | pipe_buffer.page | where the bytes of one copy are, or a name of one call
+a field that is not of fs/fuse | qstr.hash | where the bytes of one copy are, or a name of one call
+a field that is not of fs/fuse | rb_node.__rb_parent_color | a tree or a piece of work of the kernel, which says when and not what was answered
+a field that is not of fs/fuse | vm_area_struct.vm_ops | an object of the kernel that every file system has, and that other code changes
+a field that is not of fs/fuse | work_struct.data | a tree or a piece of work of the kernel, which says when and not what was answered
+a field that is not of fs/fuse | work_struct.func | a tree or a piece of work of the kernel, which says when and not what was answered
+a field whose address is handed out | delayed_work.timer | a lock, a list, a count or a piece of work, which the kernel changes too: it says when, not what was answered
+a field whose address is handed out | delayed_work.work | a lock, a list, a count or a piece of work, which the kernel changes too: it says when, not what was answered
+a field whose address is handed out | fuse_io_priv.lock | a lock, a list, a count or a piece of work, which the kernel changes too: it says when, not what was answered
+a field whose address is handed out | fuse_io_priv.refcnt | a lock, a list, a count or a piece of work, which the kernel changes too: it says when, not what was answered
+a field whose address is handed out | fuse_io_priv.work | a lock, a list, a count or a piece of work, which the kernel changes too: it says when, not what was answered
+a field whose address is handed out | fuse_writepage_args.queue_entry | a lock, a list, a count or a piece of work, which the kernel changes too: it says when, not what was answered
+a field whose address is handed out | lockref.lock | a lock, a list, a count or a piece of work, which the kernel changes too: it says when, not what was answered
+a field whose address is handed out | static_key_false.key | a lock, a list, a count or a piece of work, which the kernel changes too: it says when, not what was answered
+a field whose address is handed out | wait_queue_head.lock | a lock, a list, a count or a piece of work, which the kernel changes too: it says when, not what was answered
+a field whose address is handed out | work_struct.entry | a lock, a list, a count or a piece of work, which the kernel changes too: it says when, not what was answered
+a local that may have an error | int | an error is a question for who refused, as the `refusals` rows say; what is kept for one is asked elsewhere
+a local that may have an error | loff_t | an error is a question for who refused, as the `refusals` rows say; what is kept for one is asked elsewhere
+a local that may have an error | ssize_t | an error is a question for who refused, as the `refusals` rows say; what is kept for one is asked elsewhere
+a local that points | struct address_space * | which object it is, and seldom a question of its own: nearly every `if` of it asks for memory
+a local that points | struct dentry * | which object it is, and seldom a question of its own: nearly every `if` of it asks for memory
+a local that points | struct file * | which object it is, and seldom a question of its own: nearly every `if` of it asks for memory
+a local that points | struct folio * | which object it is, and seldom a question of its own: nearly every `if` of it asks for memory
+a local that points | struct fuse_args * | which object it is, and seldom a question of its own: nearly every `if` of it asks for memory
+a local that points | struct fuse_args_pages * | which object it is, and seldom a question of its own: nearly every `if` of it asks for memory
+a local that points | struct fuse_backing * | which object it is, and seldom a question of its own: nearly every `if` of it asks for memory
+a local that points | struct fuse_bufpool * | which object it is, and seldom a question of its own: nearly every `if` of it asks for memory
+a local that points | struct fuse_conn * | which object it is, and seldom a question of its own: nearly every `if` of it asks for memory
+a local that points | struct fuse_dentry * | which object it is, and seldom a question of its own: nearly every `if` of it asks for memory
+a local that points | struct fuse_dev * | which object it is, and seldom a question of its own: nearly every `if` of it asks for memory
+a local that points | struct fuse_ext_header * | which object it is, and seldom a question of its own: nearly every `if` of it asks for memory
+a local that points | struct fuse_file * | which object it is, and seldom a question of its own: nearly every `if` of it asks for memory
+a local that points | struct fuse_forget_link * | which object it is, and seldom a question of its own: nearly every `if` of it asks for memory
+a local that points | struct fuse_in_arg * | which object it is, and seldom a question of its own: nearly every `if` of it asks for memory
+a local that points | struct fuse_inode * | which object it is, and seldom a question of its own: nearly every `if` of it asks for memory
+a local that points | struct fuse_io_args * | which object it is, and seldom a question of its own: nearly every `if` of it asks for memory
+a local that points | struct fuse_io_priv * | which object it is, and seldom a question of its own: nearly every `if` of it asks for memory
+a local that points | struct fuse_mount * | which object it is, and seldom a question of its own: nearly every `if` of it asks for memory
+a local that points | struct fuse_pqueue * | which object it is, and seldom a question of its own: nearly every `if` of it asks for memory
+a local that points | struct fuse_req * | which object it is, and seldom a question of its own: nearly every `if` of it asks for memory
+a local that points | struct fuse_ring_ent * | which object it is, and seldom a question of its own: nearly every `if` of it asks for memory
+a local that points | struct fuse_ring_queue * | which object it is, and seldom a question of its own: nearly every `if` of it asks for memory
+a local that points | struct fuse_secctx * | which object it is, and seldom a question of its own: nearly every `if` of it asks for memory
+a local that points | struct fuse_secctx_header * | which object it is, and seldom a question of its own: nearly every `if` of it asks for memory
+a local that points | struct fuse_supp_groups * | which object it is, and seldom a question of its own: nearly every `if` of it asks for memory
+a local that points | struct fuse_writepage_args * | which object it is, and seldom a question of its own: nearly every `if` of it asks for memory
+a local that points | struct inode * | which object it is, and seldom a question of its own: nearly every `if` of it asks for memory
+a local that points | struct io_uring_cmd * | which object it is, and seldom a question of its own: nearly every `if` of it asks for memory
+a local that points | struct iovec * | which object it is, and seldom a question of its own: nearly every `if` of it asks for memory
+a local that points | struct kvfree_rcu_head * | which object it is, and seldom a question of its own: nearly every `if` of it asks for memory
+a local that points | struct rb_node * | which object it is, and seldom a question of its own: nearly every `if` of it asks for memory
+a local that points | struct super_block * | which object it is, and seldom a question of its own: nearly every `if` of it asks for memory

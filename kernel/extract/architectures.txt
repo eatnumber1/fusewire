@@ -22,6 +22,8 @@
 6.18 arm64
 + 6.18 config CONFIG_PM_SLEEP | is 1
 - 6.18 config CONFIG_PM_SLEEP | is not set
++ 6.18 fs/fuse/inode.c:fuse_fill_super_common refusals | by=reply#1 | else returns -EINVAL or -ENOMEM or 0 | else gives what fuse_bdi_init returns, what fuse_ctl_add_conn returns | else stores what fuse_dev_alloc_install returns in `*ctx->fudptr` | else stores what d_make_root returns in super_block.s_root | else an inode of fuse_iget's may be bad | at least these
+- 6.18 fs/fuse/inode.c:fuse_fill_super_common refusals | by=reply#1 | else returns -EINVAL or -ENOMEM or 0 | else gives what fuse_bdi_init returns, what fuse_ctl_add_conn returns | else stores what fuse_dev_alloc_install returns in `*ctx->fudptr` | else stores what fuse_sync_bucket_alloc returns in `rcu_assign_pointer(fc->curr_bucket, fuse_sync_bucket_alloc())` | else stores what d_make_root returns in super_block.s_root | else an inode of fuse_iget's may be bad | at least these
 - 6.18 locks fs/fuse/./fuse_trace.h:__bpf_trace_fuse_request_end | may wait in bpf_trace_run1
 - 6.18 locks fs/fuse/./fuse_trace.h:__bpf_trace_fuse_request_send | may wait in bpf_trace_run1
 - 6.18 locks fs/fuse/./fuse_trace.h:__traceiter_fuse_request_end | may call what is not known
@@ -747,6 +749,7 @@
 - 6.18 outside writeback_inodes_sb_nr | may wait in schedule | may call what is not known | may come to what is not read | named in writeback_inodes_sb
 + 6.18 outside writeback_iter | may wait for folio.flags | may wait in folio_wait_writeback | may call address_space_operations.dirty_folio | may come to what is not read | named in iomap_writepages
 - 6.18 outside writeback_iter | may wait for folio.flags | may wait in folio_wait_writeback | may call address_space_operations.dirty_folio, what is not known | may come to what is not read | named in iomap_writepages
+- 6.18 unfollowed a field whose address is handed out | static_key_false.key
 6.18 mips
 - 6.18 config CONFIG_COMPAT | is 1
 + 6.18 config CONFIG_COMPAT | is not set
@@ -754,7 +757,18 @@
 - 6.18 fs/fuse/dir.c:__fuse_release_nowrite before FUSE_RELEASE,FUSE_RELEASEDIR,FUSE_WRITE | if `BUG_ON(fi->writectr != FUSE_NOWRITE)` | returns nothing
 - 6.18 fs/fuse/dir.c:__fuse_release_nowrite refusals | by=- | else what fuse_args.end calls may refuse too
 - 6.18 fs/fuse/dir.c:fuse_access before FUSE_ACCESS | if `BUG_ON(mask & MAY_NOT_BLOCK)` | returns nothing
++ 6.18 fs/fuse/dir.c:fuse_create_open asks `BUG_ON((mode & S_IFMT) != S_IFREG)`
 - 6.18 fs/fuse/dir.c:fuse_create_open before FUSE_CREATE,FUSE_RELEASE,FUSE_RELEASEDIR,FUSE_TMPFILE | if `BUG_ON((mode & S_IFMT) != S_IFREG)` | returns nothing
++ 6.18 fs/fuse/dir.c:fuse_create_open refusals | by=reply#1,reply#2 | else returns -ENOMEM or 0 | else gives what finish_open returns, what fuse_simple_idmap_request returns, what generic_file_open returns, what get_create_ext returns | else stores what fuse_file_alloc returns in file.private_data | else an inode of fuse_iget's may be bad | else what fuse_args.end calls may refuse too
+- 6.18 fs/fuse/dir.c:fuse_create_open refusals | by=reply#2,reply#3,reply#4,reply#5 | else returns 0 | else gives what finish_open returns, what fuse_simple_idmap_request returns, what generic_file_open returns, what get_create_ext returns | else stores what fuse_file_alloc returns in file.private_data | else an inode of fuse_iget's may be bad | else what fuse_args.end calls may refuse too
++ 6.18 fs/fuse/dir.c:fuse_create_open reply#1 if `!S_ISREG(outentry.attr.mode) || invalid_nodeid(outentry.nodeid) || fuse_invalid_attr(&outentry.attr)`, which is `!(((outentry.attr.mode) & 61440) == 32768) || invalid_nodeid(outentry.nodeid) || fuse_invalid_attr(&outentry.attr)` | then returns -EIO, and what fuse_args.end calls may refuse too | else goes on, and an inode of fuse_iget's may be bad, and what fuse_args.end calls may refuse too | for=FUSE_CREATE, FUSE_TMPFILE
+- 6.18 fs/fuse/dir.c:fuse_create_open reply#1 if `BUG_ON((mode & S_IFMT) != S_IFREG)` | then goes on | else goes on, and an inode of fuse_iget's may be bad, and what fuse_args.end calls may refuse too | for=FUSE_CREATE, FUSE_TMPFILE
+- 6.18 fs/fuse/dir.c:fuse_create_open reply#2 if `!forget` where not `BUG_ON((mode & S_IFMT) != S_IFREG)` | then returns -ENOMEM | else goes on, and an inode of fuse_iget's may be bad, and what fuse_args.end calls may refuse too | for=FUSE_CREATE, FUSE_TMPFILE
++ 6.18 fs/fuse/dir.c:fuse_create_open reply#2 if `!inode` | then returns -ENOMEM, and an inode of fuse_iget's may be bad, and what fuse_args.end calls may refuse too | else goes on, and an inode of fuse_iget's may be bad, and what fuse_args.end calls may refuse too | for=FUSE_CREATE, FUSE_TMPFILE
+- 6.18 fs/fuse/dir.c:fuse_create_open reply#3 if `!ff` where not `BUG_ON((mode & S_IFMT) != S_IFREG)` | then returns -ENOMEM | else goes on, and an inode of fuse_iget's may be bad, and what fuse_args.end calls may refuse too | for=FUSE_CREATE, FUSE_TMPFILE
+- 6.18 fs/fuse/dir.c:fuse_create_open reply#4 if `!S_ISREG(outentry.attr.mode) || invalid_nodeid(outentry.nodeid) || fuse_invalid_attr(&outentry.attr)`, which is `!(((outentry.attr.mode) & 61440) == 32768) || invalid_nodeid(outentry.nodeid) || fuse_invalid_attr(&outentry.attr)` where not `BUG_ON((mode & S_IFMT) != S_IFREG)` | then returns -EIO, and what fuse_args.end calls may refuse too | else goes on, and an inode of fuse_iget's may be bad, and what fuse_args.end calls may refuse too | for=FUSE_CREATE, FUSE_TMPFILE
+- 6.18 fs/fuse/dir.c:fuse_create_open reply#5 if `!inode` where not `BUG_ON((mode & S_IFMT) != S_IFREG)` | then returns -ENOMEM, and an inode of fuse_iget's may be bad, and what fuse_args.end calls may refuse too | else goes on, and an inode of fuse_iget's may be bad, and what fuse_args.end calls may refuse too | for=FUSE_CREATE, FUSE_TMPFILE
+- 6.18 fs/fuse/file.c:fuse_register_polled_file asks `BUG_ON(*link)`
 + 6.18 fs/fuse/ioctl.c:fuse_copy_ioctl_iovec refusals | by=reply#2,reply#3 | else returns 0 | else gives what fuse_copy_ioctl_iovec_old returns
 - 6.18 fs/fuse/ioctl.c:fuse_copy_ioctl_iovec refusals | by=reply#2,reply#3,reply#4 | else returns 0 | else gives what fuse_copy_ioctl_iovec_old returns
 - 6.18 fs/fuse/ioctl.c:fuse_copy_ioctl_iovec reply#4 if `is_compat && (ptr_to_compat(dst[i].iov_base) != fiov[i].base || (compat_size_t) dst[i].iov_len != fiov[i].len)` where `i < count`, not `fc->minor < 16` | then returns -EIO | else returns -EIO or 0 | for=FUSE_IOCTL
@@ -1569,6 +1583,9 @@
 - 6.18 outside xas_get_order | is not read | named in __filemap_add_folio, find_lock_entries
 - 6.18 outside xas_try_split | is not read | named in __filemap_add_folio
 - 6.18 outside xas_try_split_min_order | is not read | named in __filemap_add_folio
+- 6.18 unfollowed a field that is not of fs/fuse | fuse_create_in.umask
+- 6.18 unfollowed a field whose address is handed out | static_key_false.key
+- 6.18 unfollowed a local that points | struct fuse_forget_link *
 - 6.18 value ECANCELED | 125
 + 6.18 value ECANCELED | 158
 - 6.18 value ECONNABORTED | 103
@@ -1599,6 +1616,8 @@
 - 6.18 value O_CREAT | 64
 + 6.18 value O_EXCL | 1024
 - 6.18 value O_EXCL | 128
++ 6.18 value O_NONBLOCK | 128
+- 6.18 value O_NONBLOCK | 2048
 + 6.18 value PAGE_MASK | -16384
 - 6.18 value PAGE_MASK | 18446744073709547520
 - 6.18 value PAGE_SHIFT | 12
@@ -1608,6 +1627,33 @@
 7.4 arm64
 + 7.4 config CONFIG_PM_SLEEP | is 1
 - 7.4 config CONFIG_PM_SLEEP | is not set
++ 7.4 fs/fuse/dev.c:fuse_block_alloc refusals | by=- | else returns 1 | else gives `(for_background && fch->blocked) || (fch->io_uring && fch->connected && !fuse_uring_ready(fch))`
+- 7.4 fs/fuse/dev.c:fuse_block_alloc reply#1 holds if `(for_background && fch->blocked) || (fch->io_uring && fch->connected && !fuse_uring_ready(fch))` where not `!smp_load_acquire(&fch->initialized)` | for=?, FUSE_ACCESS, FUSE_BMAP, FUSE_COPY_FILE_RANGE, FUSE_COPY_FILE_RANGE_64, FUSE_CREATE, FUSE_DESTROY, FUSE_FALLOCATE, FUSE_FLUSH, FUSE_FORGET, FUSE_FSYNC, FUSE_FSYNCDIR, FUSE_GETATTR, FUSE_GETLK, FUSE_GETXATTR, FUSE_INIT, FUSE_IOCTL, FUSE_LINK, FUSE_LISTXATTR, FUSE_LOOKUP, FUSE_LSEEK, FUSE_MKDIR, FUSE_MKNOD, FUSE_NOTIFY_REPLY, FUSE_OPEN, FUSE_OPENDIR, FUSE_POLL, FUSE_READ, FUSE_READDIR, FUSE_READDIRPLUS, FUSE_READLINK, FUSE_RELEASE, FUSE_RELEASEDIR, FUSE_REMOVEXATTR, FUSE_RENAME, FUSE_RENAME2, FUSE_RMDIR, FUSE_SETATTR, FUSE_SETLK, FUSE_SETLKW, FUSE_SETXATTR, FUSE_STATFS, FUSE_STATX, FUSE_SYMLINK, FUSE_SYNCFS, FUSE_TMPFILE, FUSE_UNLINK, FUSE_WRITE
++ 7.4 fs/fuse/dev.c:fuse_block_alloc reply#1 if `!smp_load_acquire(&fch->initialized)` | then returns 1 | else goes on | for=?, FUSE_ACCESS, FUSE_BMAP, FUSE_COPY_FILE_RANGE, FUSE_COPY_FILE_RANGE_64, FUSE_CREATE, FUSE_DESTROY, FUSE_FALLOCATE, FUSE_FLUSH, FUSE_FORGET, FUSE_FSYNC, FUSE_FSYNCDIR, FUSE_GETATTR, FUSE_GETLK, FUSE_GETXATTR, FUSE_INIT, FUSE_IOCTL, FUSE_LINK, FUSE_LISTXATTR, FUSE_LOOKUP, FUSE_LSEEK, FUSE_MKDIR, FUSE_MKNOD, FUSE_NOTIFY_REPLY, FUSE_OPEN, FUSE_OPENDIR, FUSE_POLL, FUSE_READ, FUSE_READDIR, FUSE_READDIRPLUS, FUSE_READLINK, FUSE_RELEASE, FUSE_RELEASEDIR, FUSE_REMOVEXATTR, FUSE_RENAME, FUSE_RENAME2, FUSE_RMDIR, FUSE_SETATTR, FUSE_SETLK, FUSE_SETLKW, FUSE_SETXATTR, FUSE_STATFS, FUSE_STATX, FUSE_SYMLINK, FUSE_SYNCFS, FUSE_TMPFILE, FUSE_UNLINK, FUSE_WRITE
++ 7.4 fs/fuse/dev.c:fuse_block_alloc reply#2 holds if `(for_background && fch->blocked) || (fch->io_uring && fch->connected && !fuse_uring_ready(fch))` where not `!smp_load_acquire(&fch->initialized)` | for=?, FUSE_ACCESS, FUSE_BMAP, FUSE_COPY_FILE_RANGE, FUSE_COPY_FILE_RANGE_64, FUSE_CREATE, FUSE_DESTROY, FUSE_FALLOCATE, FUSE_FLUSH, FUSE_FORGET, FUSE_FSYNC, FUSE_FSYNCDIR, FUSE_GETATTR, FUSE_GETLK, FUSE_GETXATTR, FUSE_INIT, FUSE_IOCTL, FUSE_LINK, FUSE_LISTXATTR, FUSE_LOOKUP, FUSE_LSEEK, FUSE_MKDIR, FUSE_MKNOD, FUSE_NOTIFY_REPLY, FUSE_OPEN, FUSE_OPENDIR, FUSE_POLL, FUSE_READ, FUSE_READDIR, FUSE_READDIRPLUS, FUSE_READLINK, FUSE_RELEASE, FUSE_RELEASEDIR, FUSE_REMOVEXATTR, FUSE_RENAME, FUSE_RENAME2, FUSE_RMDIR, FUSE_SETATTR, FUSE_SETLK, FUSE_SETLKW, FUSE_SETXATTR, FUSE_STATFS, FUSE_STATX, FUSE_SYMLINK, FUSE_SYNCFS, FUSE_TMPFILE, FUSE_UNLINK, FUSE_WRITE
++ 7.4 fs/fuse/dev.c:fuse_get_conn_for_passthrough refusals | by=reply#1 | else gives `fud->chan->conn`, what fuse_get_dev returns
++ 7.4 fs/fuse/dev.c:fuse_get_conn_for_passthrough reply#1 if `!smp_load_acquire(&fud->chan->initialized) || !READ_ONCE(fud->chan->connected)` | then returns -ENOTCONN | else goes on | for=fuse_dev_operations.unlocked_ioctl
++ 7.4 fs/fuse/dev_uring.c:fuse_uring_add_queue refusals | by=reply#1,reply#2,reply#3 | else returns -EINVAL or 0 | else gives what fuse_uring_create_queue returns
+- 7.4 fs/fuse/dev_uring.c:fuse_uring_add_queue refusals | by=reply#1,reply#2,reply#3 | else returns -EINVAL or 0 | else gives what fuse_uring_create_queue returns | at least these
+- 7.4 fs/fuse/dev_uring.c:fuse_uring_cmd refusals | by=reply#1,reply#2,reply#3 | else returns -EIOCBQUEUED or -ENOTCONN or -EINVAL or -EAGAIN or 0 | else gives what fuse_get_dev returns, what fuse_uring_add_bufpool returns, what fuse_uring_add_queue returns, what fuse_uring_commit_fetch returns, what fuse_uring_register returns | else what fuse_args.end calls may refuse too
++ 7.4 fs/fuse/dev_uring.c:fuse_uring_cmd refusals | by=reply#1,reply#2,reply#3,reply#4 | else returns -EIOCBQUEUED or -ENOTCONN or -EINVAL or 0 | else gives what fuse_get_dev returns, what fuse_uring_add_bufpool returns, what fuse_uring_add_queue returns, what fuse_uring_commit_fetch returns, what fuse_uring_register returns | else what fuse_args.end calls may refuse too
++ 7.4 fs/fuse/dev_uring.c:fuse_uring_cmd reply#1 if `!smp_load_acquire(&fch->initialized)` | then returns -EAGAIN | else goes on, and what fuse_args.end calls may refuse too | for=fuse_dev_operations.uring_cmd
+- 7.4 fs/fuse/dev_uring.c:fuse_uring_cmd reply#1 if `fch->abort_with_err` | then returns -ECONNABORTED | else goes on, and what fuse_args.end calls may refuse too | for=fuse_dev_operations.uring_cmd
+- 7.4 fs/fuse/dev_uring.c:fuse_uring_cmd reply#2 if `!enable_uring && !fch->io_uring` | then returns -EOPNOTSUPP | else goes on, and what fuse_args.end calls may refuse too | for=fuse_dev_operations.uring_cmd
++ 7.4 fs/fuse/dev_uring.c:fuse_uring_cmd reply#2 if `fch->abort_with_err` | then returns -ECONNABORTED | else goes on, and what fuse_args.end calls may refuse too | for=fuse_dev_operations.uring_cmd
++ 7.4 fs/fuse/dev_uring.c:fuse_uring_cmd reply#3 if `!enable_uring && !fch->io_uring` | then returns -EOPNOTSUPP | else goes on, and what fuse_args.end calls may refuse too | for=fuse_dev_operations.uring_cmd
+- 7.4 fs/fuse/dev_uring.c:fuse_uring_cmd reply#3 if `!fch->io_uring` | then returns -EOPNOTSUPP | else goes on, and what fuse_args.end calls may refuse too | for=fuse_dev_operations.uring_cmd
++ 7.4 fs/fuse/dev_uring.c:fuse_uring_cmd reply#4 if `!fch->io_uring` | then returns -EOPNOTSUPP | else goes on, and what fuse_args.end calls may refuse too | for=fuse_dev_operations.uring_cmd
++ 7.4 fs/fuse/dev_uring.c:fuse_uring_register refusals | by=reply#1 | else returns -EINVAL | else gives what fuse_uring_create_queue returns, what fuse_uring_create_ring_ent returns, what fuse_uring_do_register returns
+- 7.4 fs/fuse/dev_uring.c:fuse_uring_register refusals | by=reply#1 | else returns -EINVAL | else gives what fuse_uring_create_queue returns, what fuse_uring_create_ring_ent returns, what fuse_uring_do_register returns | at least these
+- 7.4 fs/fuse/fuse_i.h:fuse_inode_is_exclusive refusals | by=- | else gives what _test_bit returns, what const_test_bit returns
++ 7.4 fs/fuse/fuse_i.h:fuse_inode_is_exclusive refusals | by=- | else gives what const_test_bit returns, what generic_test_bit returns
+- 7.4 fs/fuse/fuse_trace.h:trace_fuse_request_end_enabled refusals | by=- | else gives what __trace_fuse_request_end_enabled returns | at least these
+- 7.4 fs/fuse/fuse_trace.h:trace_fuse_request_send_enabled refusals | by=- | else gives what __trace_fuse_request_send_enabled returns | at least these
+- 7.4 fs/fuse/fuse_trace.h:trace_fuse_request_sent_enabled refusals | by=- | else gives what __trace_fuse_request_sent_enabled returns | at least these
++ 7.4 fs/fuse/inode.c:fuse_fill_super_common refusals | by=reply#1 | else returns -EINVAL or -ENOMEM or 0 | else gives what fuse_bdi_init returns, what fuse_ctl_add_conn returns | else stores what d_make_root returns in super_block.s_root | else an inode of fuse_iget's may be bad | else the connection may be aborted | else what fuse_args.end calls may refuse too | at least these
+- 7.4 fs/fuse/inode.c:fuse_fill_super_common refusals | by=reply#1 | else returns -EINVAL or -ENOMEM or 0 | else gives what fuse_bdi_init returns, what fuse_ctl_add_conn returns | else stores what fuse_sync_bucket_alloc returns in `rcu_assign_pointer(fc->curr_bucket, fuse_sync_bucket_alloc())` | else stores what d_make_root returns in super_block.s_root | else an inode of fuse_iget's may be bad | else the connection may be aborted | else what fuse_args.end calls may refuse too | at least these
+- 7.4 fs/fuse/iomode.c:fuse_inode_uncached_io_end asks `oldfb`
 + 7.4 init asked fuse_chan.ring | by=fs/fuse/dev_uring.c:fuse_uring_add_bufpool,fs/fuse/dev_uring.c:fuse_uring_add_queue,fs/fuse/dev_uring.c:fuse_uring_commit_fetch,fs/fuse/dev_uring.c:fuse_uring_create,fs/fuse/dev_uring.c:fuse_uring_destruct,fs/fuse/dev_uring.c:fuse_uring_queue_bq_req,fs/fuse/dev_uring.c:fuse_uring_queue_fuse_req,fs/fuse/dev_uring.c:fuse_uring_register,fs/fuse/dev_uring.c:fuse_uring_request_expired,fs/fuse/dev_uring_i.h:fuse_uring_abort,fs/fuse/dev_uring_i.h:fuse_uring_ready,fs/fuse/dev_uring_i.h:fuse_uring_wait_stopped_queues
 + 7.4 init sets fs/fuse/inode.c:process_init_reply | fuse_chan.ring=kzalloc_obj(*ring, GFP_KERNEL_ACCOUNT) | if FUSE_INIT_EXT && FUSE_OVER_IO_URING && enable_uring && fuse_chan.connected && fuse_init_out.minor >= 6 && kzalloc_obj(*ring, GFP_KERNEL_ACCOUNT) && kzalloc_objs(struct fuse_ring_queue *, nr_queues, GFP_KERNEL_ACCOUNT)
 - 7.4 locks fs/fuse/./fuse_trace.h:__bpf_trace_fuse_request_end | may wait in bpf_trace_run1
@@ -2357,14 +2403,33 @@
 - 7.4 outside writeback_inodes_sb_nr | may wait in schedule | may call what is not known | may come to what is not read | named in writeback_inodes_sb
 + 7.4 outside writeback_iter | may wait for folio.flags | may wait in folio_wait_writeback | may call address_space_operations.dirty_folio | may come to what is not read | named in iomap_writepages
 - 7.4 outside writeback_iter | may wait for folio.flags | may wait in folio_wait_writeback | may call address_space_operations.dirty_folio, what is not known | may come to what is not read | named in iomap_writepages
+- 7.4 unfollowed a field whose address is handed out | static_key_false.key
 7.4 mips
 - 7.4 config CONFIG_COMPAT | is 1
 + 7.4 config CONFIG_COMPAT | is not set
 - 7.4 fs/fuse/dev.c:__fuse_request_send before any | if `BUG_ON(test_bit(FR_BACKGROUND, &req->flags))` | returns nothing
+- 7.4 fs/fuse/dev.c:fuse_dev_queue_req asks `test_and_clear_bit(FR_SYNC_WAKEUP, &req->flags)`
 - 7.4 fs/fuse/dir.c:__fuse_release_nowrite before FUSE_RELEASE,FUSE_RELEASEDIR,FUSE_WRITE | if `BUG_ON(fi->writectr != FUSE_NOWRITE)` | returns nothing
 - 7.4 fs/fuse/dir.c:__fuse_release_nowrite refusals | by=- | else what fuse_args.end calls may refuse too
 - 7.4 fs/fuse/dir.c:fuse_access before FUSE_ACCESS | if `BUG_ON(mask & MAY_NOT_BLOCK)` | returns nothing
++ 7.4 fs/fuse/dir.c:fuse_create_open asks `BUG_ON((mode & S_IFMT) != S_IFREG)`
 - 7.4 fs/fuse/dir.c:fuse_create_open before FUSE_CREATE,FUSE_RELEASE,FUSE_RELEASEDIR,FUSE_TMPFILE | if `BUG_ON((mode & S_IFMT) != S_IFREG)` | returns nothing
++ 7.4 fs/fuse/dir.c:fuse_create_open refusals | by=reply#1,reply#2,reply#3 | else returns -ENOMEM or 0 | else gives what finish_open returns, what fuse_simple_idmap_request returns, what generic_file_open returns, what get_create_ext returns | else stores what fuse_file_alloc returns in file.private_data | else an inode of fuse_iget's may be bad | else what fuse_args.end calls may refuse too
+- 7.4 fs/fuse/dir.c:fuse_create_open refusals | by=reply#2,reply#3,reply#4,reply#5,reply#6 | else returns 0 | else gives what finish_open returns, what fuse_simple_idmap_request returns, what generic_file_open returns, what get_create_ext returns | else stores what fuse_file_alloc returns in file.private_data | else an inode of fuse_iget's may be bad | else what fuse_args.end calls may refuse too
++ 7.4 fs/fuse/dir.c:fuse_create_open reply#1 if `!S_ISREG(outentry.attr.mode) || invalid_nodeid(outentry.nodeid) || fuse_invalid_attr(&outentry.attr)`, which is `!(((outentry.attr.mode) & 61440) == 32768) || invalid_nodeid(outentry.nodeid) || fuse_invalid_attr(&outentry.attr)` | then returns -EIO, and what fuse_args.end calls may refuse too | else goes on, and an inode of fuse_iget's may be bad, and what fuse_args.end calls may refuse too | for=FUSE_CREATE, FUSE_TMPFILE
+- 7.4 fs/fuse/dir.c:fuse_create_open reply#1 if `BUG_ON((mode & S_IFMT) != S_IFREG)` | then goes on | else goes on, and an inode of fuse_iget's may be bad, and what fuse_args.end calls may refuse too | for=FUSE_CREATE, FUSE_TMPFILE
+- 7.4 fs/fuse/dir.c:fuse_create_open reply#2 if `!forget` where not `BUG_ON((mode & S_IFMT) != S_IFREG)` | then returns -ENOMEM | else goes on, and an inode of fuse_iget's may be bad, and what fuse_args.end calls may refuse too | for=FUSE_CREATE, FUSE_TMPFILE
++ 7.4 fs/fuse/dir.c:fuse_create_open reply#2 if `!inode` | then returns -ENOMEM, and an inode of fuse_iget's may be bad, and what fuse_args.end calls may refuse too | else goes on, and an inode of fuse_iget's may be bad, and what fuse_args.end calls may refuse too | for=FUSE_CREATE, FUSE_TMPFILE
+- 7.4 fs/fuse/dir.c:fuse_create_open reply#3 if `!ff` where not `BUG_ON((mode & S_IFMT) != S_IFREG)` | then returns -ENOMEM | else goes on, and an inode of fuse_iget's may be bad, and what fuse_args.end calls may refuse too | for=FUSE_CREATE, FUSE_TMPFILE
++ 7.4 fs/fuse/dir.c:fuse_create_open reply#3 if `fm->fc->atomic_o_trunc && trunc && FUSE_IS_EXTMAP_DAX(inode)` | then returns -EINVAL, and an inode of fuse_iget's may be bad, and what fuse_args.end calls may refuse too | else goes on, and an inode of fuse_iget's may be bad, and what fuse_args.end calls may refuse too | for=FUSE_CREATE, FUSE_TMPFILE
+- 7.4 fs/fuse/dir.c:fuse_create_open reply#4 if `!S_ISREG(outentry.attr.mode) || invalid_nodeid(outentry.nodeid) || fuse_invalid_attr(&outentry.attr)`, which is `!(((outentry.attr.mode) & 61440) == 32768) || invalid_nodeid(outentry.nodeid) || fuse_invalid_attr(&outentry.attr)` where not `BUG_ON((mode & S_IFMT) != S_IFREG)` | then returns -EIO, and what fuse_args.end calls may refuse too | else goes on, and an inode of fuse_iget's may be bad, and what fuse_args.end calls may refuse too | for=FUSE_CREATE, FUSE_TMPFILE
+- 7.4 fs/fuse/dir.c:fuse_create_open reply#5 if `!inode` where not `BUG_ON((mode & S_IFMT) != S_IFREG)` | then returns -ENOMEM, and an inode of fuse_iget's may be bad, and what fuse_args.end calls may refuse too | else goes on, and an inode of fuse_iget's may be bad, and what fuse_args.end calls may refuse too | for=FUSE_CREATE, FUSE_TMPFILE
+- 7.4 fs/fuse/dir.c:fuse_create_open reply#6 if `fm->fc->atomic_o_trunc && trunc && FUSE_IS_EXTMAP_DAX(inode)` where not `BUG_ON((mode & S_IFMT) != S_IFREG)` | then returns -EINVAL, and an inode of fuse_iget's may be bad, and what fuse_args.end calls may refuse too | else goes on, and an inode of fuse_iget's may be bad, and what fuse_args.end calls may refuse too | for=FUSE_CREATE, FUSE_TMPFILE
+- 7.4 fs/fuse/fuse_i.h:fuse_inode_is_exclusive refusals | by=- | else gives what _test_bit returns, what const_test_bit returns
++ 7.4 fs/fuse/fuse_i.h:fuse_inode_is_exclusive refusals | by=- | else gives what const_test_bit returns, what generic_test_bit returns
+- 7.4 fs/fuse/fuse_trace.h:trace_fuse_request_end_enabled refusals | by=- | else gives what __trace_fuse_request_end_enabled returns | at least these
+- 7.4 fs/fuse/fuse_trace.h:trace_fuse_request_send_enabled refusals | by=- | else gives what __trace_fuse_request_send_enabled returns | at least these
+- 7.4 fs/fuse/fuse_trace.h:trace_fuse_request_sent_enabled refusals | by=- | else gives what __trace_fuse_request_sent_enabled returns | at least these
 + 7.4 fs/fuse/ioctl.c:fuse_copy_ioctl_iovec refusals | by=reply#2,reply#3 | else returns 0 | else gives what fuse_copy_ioctl_iovec_old returns
 - 7.4 fs/fuse/ioctl.c:fuse_copy_ioctl_iovec refusals | by=reply#2,reply#3,reply#4 | else returns 0 | else gives what fuse_copy_ioctl_iovec_old returns
 - 7.4 fs/fuse/ioctl.c:fuse_copy_ioctl_iovec reply#4 if `is_compat && (ptr_to_compat(dst[i].iov_base) != fiov[i].base || (compat_size_t) dst[i].iov_len != fiov[i].len)` where `i < count`, not `fc->minor < 16` | then returns -EIO | else returns -EIO or 0 | for=FUSE_IOCTL
@@ -2381,12 +2446,14 @@
 - 7.4 fs/fuse/ioctl.c:fuse_do_ioctl#1 derived | via=fuse_send_ioctl | op=39[FUSE_IOCTL] | in=32[sizeof(inarg)];bytes[len == arg0.fuse_ioctl_in.in_size] | out=16[sizeof(*outarg)];any[out_size] | flags=in_pages:1,out_pages:1,out_argvar:1,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=opaque
 + 7.4 fs/fuse/ioctl.c:fuse_priv_ioctl stores fuse_ioctl_in.flags as |= `FUSE_IOCTL_32BIT`, which is `(1 << 3)`; or |= `FUSE_IOCTL_DIR`, which is `(1 << 4)` when `S_ISDIR(inode->i_mode)`, which is `(((inode->i_mode) & 61440) == 16384)`
 - 7.4 fs/fuse/ioctl.c:fuse_priv_ioctl stores fuse_ioctl_in.flags as |= `FUSE_IOCTL_DIR`, which is `(1 << 4)` when `S_ISDIR(inode->i_mode)`, which is `(((inode->i_mode) & 61440) == 16384)`
+- 7.4 fs/fuse/iomode.c:fuse_inode_uncached_io_end asks `oldfb`
 + 7.4 fs/fuse/notify.c:fuse_notify_retrieve before FUSE_NOTIFY_REPLY | if `outarg.offset >= MAX_LFS_FILESIZE` | returns -EINVAL
 - 7.4 fs/fuse/notify.c:fuse_notify_retrieve before FUSE_NOTIFY_REPLY | if `outarg.offset >= MAX_LFS_FILESIZE`, which is `outarg.offset >= ((loff_t)((long long)(~0ULL >> 1)))` | returns -EINVAL
 + 7.4 fs/fuse/notify.c:fuse_notify_retrieve reply#2 if `outarg.offset >= MAX_LFS_FILESIZE` | then returns -EINVAL | else goes on, and what fuse_args.end calls may refuse too | for=FUSE_NOTIFY_REPLY, FUSE_NOTIFY_RETRIEVE
 - 7.4 fs/fuse/notify.c:fuse_notify_retrieve reply#2 if `outarg.offset >= MAX_LFS_FILESIZE`, which is `outarg.offset >= ((loff_t)((long long)(~0ULL >> 1)))` | then returns -EINVAL | else goes on, and what fuse_args.end calls may refuse too | for=FUSE_NOTIFY_REPLY, FUSE_NOTIFY_RETRIEVE
 + 7.4 fs/fuse/notify.c:fuse_notify_store reply#3 if `outarg.offset >= MAX_LFS_FILESIZE` | then returns -EINVAL | else goes on | for=FUSE_NOTIFY_STORE
 - 7.4 fs/fuse/notify.c:fuse_notify_store reply#3 if `outarg.offset >= MAX_LFS_FILESIZE`, which is `outarg.offset >= ((loff_t)((long long)(~0ULL >> 1)))` | then returns -EINVAL | else goes on | for=FUSE_NOTIFY_STORE
+- 7.4 fs/fuse/poll.c:fuse_register_polled_file asks `BUG_ON(*link)`
 + 7.4 fs/fuse/xattr.c:fuse_getxattr#1 derived | via=fuse_simple_request | op=22[FUSE_GETXATTR] | in=8[sizeof(inarg)];cstr[name] | out=bytes[len == arg0.fuse_getxattr_in.size] | flags=in_pages:0,out_pages:0,out_argvar:1,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=arg0.fuse_getxattr_in.size && opaque
 - 7.4 fs/fuse/xattr.c:fuse_getxattr#1 derived | via=fuse_simple_request | op=22[FUSE_GETXATTR] | in=8[sizeof(inarg)];cstr[name] | out=bytes[len == arg0.fuse_getxattr_in.size] | flags=in_pages:0,out_pages:0,out_argvar:1,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=opaque
 + 7.4 fs/fuse/xattr.c:fuse_listxattr#1 derived | via=fuse_simple_request | op=23[FUSE_LISTXATTR] | in=8[sizeof(inarg)] | out=bytes[len == arg0.fuse_getxattr_in.size] | flags=in_pages:0,out_pages:0,out_argvar:1,is_ext:0,ext_idx:0,noreply:0,page_zeroing:0,page_replace:0 | compat=adjusted | reply=yes | interrupt=may | guard=arg0.fuse_getxattr_in.size && opaque
@@ -3301,6 +3368,9 @@
 - 7.4 outside xas_get_order | is not read | named in __filemap_add_folio, find_lock_entries
 - 7.4 outside xas_try_split | is not read | named in __filemap_add_folio
 - 7.4 outside xas_try_split_min_order | is not read | named in __filemap_add_folio
+- 7.4 unfollowed a field that is not of fs/fuse | fuse_create_in.umask
+- 7.4 unfollowed a field whose address is handed out | static_key_false.key
+- 7.4 unfollowed a local that points | struct fuse_forget_link *
 - 7.4 value ECANCELED | 125
 + 7.4 value ECANCELED | 158
 - 7.4 value ECONNABORTED | 103
@@ -3323,6 +3393,8 @@
 + 7.4 value ENOTEMPTY | 93
 + 7.4 value EOPNOTSUPP | 122
 - 7.4 value EOPNOTSUPP | 95
+- 7.4 value EOVERFLOW | 75
++ 7.4 value EOVERFLOW | 79
 - 7.4 value ESTALE | 116
 + 7.4 value ESTALE | 151
 + 7.4 value F_GETLK | 14
