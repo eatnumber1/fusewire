@@ -369,18 +369,21 @@ std::string RingRunner::OfEntry(
              : "";
 }
 
-// Whether the copy state at `to` leaves the pages out; nothing when that is not
-// known.
-std::optional<bool> Skips(const State &s, const Val &to) {
+// Whether the copy state at `to` leaves the pages out.
+constexpr std::string_view kSkips = "skip_folio_copy";
+// Whether it copies from a request, or else to one.
+constexpr std::string_view kWrites = "write";
+
+// Whether the copy state at `to` has `name` set; nothing when that is not
+// known. Where it has no such field, `without`.
+std::optional<bool> FlagOf(const State &s, const Val &to, std::string_view name,
+                           std::optional<bool> without) {
   if (to.kind != Kind::kPointer || to.n != 0 || !s.IsLocal(to.base)) {
     return std::nullopt;
   }
-  const FieldDecl *skip = FieldNamed(
-      RecordOf(s.bases.at(to.base).var->getType()), "skip_folio_copy");
-  if (skip == nullptr) {
-    return false;
-  }
-  return s.Truth(FieldOfBase(s, to.base, skip));
+  const FieldDecl *flag =
+      FieldNamed(RecordOf(s.bases.at(to.base).var->getType()), name);
+  return flag == nullptr ? without : s.Truth(FieldOfBase(s, to.base, flag));
 }
 
 std::string RingRunner::WhatIs(const State &s, const Val &from,
@@ -481,10 +484,19 @@ std::optional<RingRunner::Outcomes> RingRunner::Known(
              : std::nullopt;
 }
 
+// Has the field `name` of `cs`, the first argument of `e`, be `is`.
+void SetFlag(State &s, const CallExpr &e, const Val &cs, std::string_view name,
+             bool is) {
+  if (const FieldDecl *flag =
+          FieldNamed(RecordOf(e.getArg(0)->getType()), name)) {
+    s.Put({cs.base, PlaceOf(flag)}, WidthOf(flag), Val::Int(is ? 1 : 0));
+  }
+}
+
 RingRunner::Outcomes RingRunner::CopyToPayload(State s, bool pages,
                                                const CallExpr *absl_nonnull e,
                                                const std::vector<Val> &given) {
-  std::optional<bool> skips = Skips(s, given[0]);
+  std::optional<bool> skips = FlagOf(s, given[0], kSkips, /*without=*/false);
   std::string what;
   if (pages) {
     // The last argument's size is how many bytes the pages have.
@@ -501,6 +513,10 @@ RingRunner::Outcomes RingRunner::CopyToPayload(State s, bool pages,
     Refuse("whether it copies the pages is not known");
     return {};
   }
+  if (FlagOf(s, given[0], kWrites, /*without=*/std::nullopt) != true) {
+    Refuse("it may copy to the request what is in the ring's memory");
+    return {};
+  }
   // It stores in the copy state, and in the ring where that says (ring.h).
   for (int base : s.Give(given)) {
     if (s.IsLocal(base)) {
@@ -508,11 +524,8 @@ RingRunner::Outcomes RingRunner::CopyToPayload(State s, bool pages,
     }
   }
   s.DropShared();
-  if (const FieldDecl *skip =
-          FieldNamed(RecordOf(e->getArg(0)->getType()), "skip_folio_copy")) {
-    s.Put({given[0].base, PlaceOf(skip)}, WidthOf(skip),
-          Val::Int(*skips ? 1 : 0));
-  }
+  SetFlag(s, *e, given[0], kSkips, *skips);
+  SetFlag(s, *e, given[0], kWrites, true);
   if (!pages || !*skips) {
     return Copy(std::move(s), std::string(kPayload), what, Val::NonZero());
   }

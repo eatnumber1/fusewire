@@ -635,6 +635,7 @@ kernel_fact(
         "G18": "no other module calls the exported senders",
         "G20": "of 11 opcodes no kernel was seen to send one",
         "G23": "a later kernel that does otherwise is noticed",
+        "G37": "the payload is where the arguments are copied to",
         "R3": "which requests of a ring have no copy of their pages",
     },
     deps = ["//fusewire:decoder_reference_lib"],
