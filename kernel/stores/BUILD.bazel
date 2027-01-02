@@ -1,0 +1,170 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# Who stores the file operations of an inode, i_fop, and of an open file, f_op,
+# in ext4 and what it is opened by: DESIGN.md, section 11, rests on it.
+load("@bazel_skylib//rules:write_file.bzl", "write_file")
+load("@bedrock//tools:run_program.bzl", "run_program")
+load("@bedrock//tools:style_checks.bzl", "style_findings_here")
+load("@rules_cc//cc:defs.bzl", "cc_test")
+load("//kernel/claims:claims.bzl", "claimed_source")
+
+package(default_testonly = True)
+
+# The first and the last release, as of the claims about ext4.
+_RELEASES = [
+    "6.18",
+    "7.4",
+]
+
+# All of ext4 that is compiled, which stores_test checks, and what makes an
+# inode and a file.
+_SOURCES = [
+    "fs/ext4/acl.c",
+    "fs/ext4/balloc.c",
+    "fs/ext4/bitmap.c",
+    "fs/ext4/block_validity.c",
+    "fs/ext4/crypto.c",
+    "fs/ext4/dir.c",
+    "fs/ext4/ext4_jbd2.c",
+    "fs/ext4/extents.c",
+    "fs/ext4/extents_status.c",
+    "fs/ext4/fast_commit.c",
+    "fs/ext4/file.c",
+    "fs/ext4/fsmap.c",
+    "fs/ext4/fsync.c",
+    "fs/ext4/hash.c",
+    "fs/ext4/ialloc.c",
+    "fs/ext4/indirect.c",
+    "fs/ext4/inline.c",
+    "fs/ext4/inode.c",
+    "fs/ext4/ioctl.c",
+    "fs/ext4/mballoc.c",
+    "fs/ext4/migrate.c",
+    "fs/ext4/mmp.c",
+    "fs/ext4/move_extent.c",
+    "fs/ext4/namei.c",
+    "fs/ext4/orphan.c",
+    "fs/ext4/page-io.c",
+    "fs/ext4/readpage.c",
+    "fs/ext4/resize.c",
+    "fs/ext4/super.c",
+    "fs/ext4/symlink.c",
+    "fs/ext4/sysfs.c",
+    "fs/ext4/verity.c",
+    "fs/ext4/xattr.c",
+    "fs/ext4/xattr_hurd.c",
+    "fs/ext4/xattr_security.c",
+    "fs/ext4/xattr_trusted.c",
+    "fs/ext4/xattr_user.c",
+    "fs/file_table.c",
+    "fs/inode.c",
+    "fs/open.c",
+]
+
+# Each source alone, with nothing beside it.
+[
+    write_file(
+        name = "only_%s_file" % source,
+        out = "only_" + source,
+        content = [
+            '#include "%s"' % source.split("/")[-1],
+            "",
+        ],
+    )
+    for source in _SOURCES
+]
+
+[
+    claimed_source(
+        name = "%s_%s" % (source, release),
+        bundle = "//kernel/rows:tree_%s.bundle" % release,
+        claims = ":only_" + source,
+        source = source,
+    )
+    for source in _SOURCES
+    for release in _RELEASES
+]
+
+[
+    run_program(
+        name = "ext4_" + release,
+        srcs = [
+            ":%s_%s.ll" % (source, release)
+            for source in _SOURCES
+        ],
+        outs = ["ext4_%s.ll" % release],
+        arguments = [
+            "-S",
+            "-o",
+            "$(execpath :ext4_%s.ll)" % release,
+        ] + [
+            "$(execpath :%s_%s.ll)" % (source, release)
+            for source in _SOURCES
+        ],
+        program = "@llvm_release//:bin/llvm-link",
+        tools = ["@llvm_release//:llvm-link"],
+    )
+    for release in _RELEASES
+]
+
+# Who stores in i_fop (nine) and f_op (three) by its type. Owed: that no store
+# through an address of another kind reaches it. That is one that was a number,
+# as an error is, or that went on or back by bytes, also if a function gave it
+# back to the one that stores; what copies or clears bytes that nothing names;
+# and for f_op the address of the member, taken for that of another struct.
+# The report names each function that has such a store.
+[
+    run_program(
+        name = "%s_%s_report" % (member, release),
+        srcs = [
+            member + ".txt",
+            ":ext4_%s.ll" % release,
+        ],
+        outs = ["%s_%s_report.txt" % (member, release)],
+        arguments = [
+            "$(execpath :ext4_%s.ll)" % release,
+            "$(execpath %s.txt)" % member,
+            "$(execpath :%s_%s_report.txt)" % (member, release),
+        ],
+        program = "@bedrock//bedrock/equivalence:who_stores_main",
+    )
+    for member in [
+        "i_fop",
+        "f_op",
+    ]
+    for release in _RELEASES
+]
+
+[
+    cc_test(
+        name = "%s_%s_test" % (member, release),
+        size = "small",
+        timeout = "short",
+        srcs = ["stores_test.cc"],
+        args = [
+            "--BUNDLE=$(rootpath //kernel/rows:tree_%s.bundle)" % release,
+            "--REPORT=$(rootpath :%s_%s_report.txt)" % (member, release),
+            "'--SOURCES=%s'" % " ".join(_SOURCES),
+        ],
+        data = [
+            ":%s_%s_report.txt" % (member, release),
+            "//kernel/rows:tree_%s.bundle" % release,
+        ],
+        deps = [
+            "//fusewire/testonly:test_arguments",
+            "//fusewire/testonly:test_arguments_main",
+            "@absl//absl/container:btree",
+            "@absl//absl/strings",
+            "@bedrock//bedrock/testonly:assert_ok_and_assign",
+            "@bedrock//bedrock/testonly:files",
+            "@googletest//:gtest",
+        ],
+    )
+    for member in [
+        "i_fop",
+        "f_op",
+    ]
+    for release in _RELEASES
+]
+
+# Last: it takes the targets declared above it.
+style_findings_here()

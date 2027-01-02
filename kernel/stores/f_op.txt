@@ -1,0 +1,4 @@
+# The file operations of an open file, struct.file's f_op.
+# Each function here is one more whose store has to be proven.
+# shrink-only: lines
+stores struct.file 2 do_dentry_open file_init_path init_file

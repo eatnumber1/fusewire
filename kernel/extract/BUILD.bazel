@@ -77,7 +77,10 @@ cc_library(
     name = "bundle_lib",
     srcs = ["bundle.cc"],
     hdrs = ["bundle.h"],
-    visibility = ["//kernel/claims:__pkg__"],
+    visibility = [
+        "//kernel/claims:__pkg__",
+        "//kernel/stores:__pkg__",
+    ],
     deps = [
         "@absl//absl/container:btree",
         "@absl//absl/status:statusor",
