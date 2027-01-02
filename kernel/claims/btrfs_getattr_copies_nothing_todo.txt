@@ -1,0 +1,12 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment btrfs_getattr
+alignment btrfs_getattr_copies_nothing
+alignment btrfs_sb
+alignment d_inode
+memory btrfs_getattr
+memory btrfs_root_id
+memory btrfs_sb
+memory d_inode
+requires btrfs_getattr_copies_nothing is_apart
+trusted elsewhere

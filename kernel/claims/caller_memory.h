@@ -95,9 +95,12 @@ static __always_inline int any_error(void) {
  * comes before all that is copied. Owed by each such function: that, and that
  * it returns 0 or an error.
  */
-#define GIVES_NO_MEMORY(name, parameters, and_returned)       \
+#define GIVES_NO_MEMORY(name, parameters, and_returned) \
+  GIVES_ONLY(name, parameters, and_returned, 1)
+/* The same of one of which more has to hold. */
+#define GIVES_ONLY(name, parameters, and_returned, also)      \
   bool name##_first parameters;                               \
-  bool name##_first parameters { return begins(); }           \
+  bool name##_first parameters { return begins() && also; }   \
   bool name##_then and_returned;                              \
   bool name##_then and_returned {                             \
     return begins() & ((returned == 0) | IS_ERROR(returned)); \
@@ -130,8 +133,55 @@ static __always_inline int any_error(void) {
                                                  \
     return holds;                                \
   }
+/* That a function copies nothing, and gives 0 or an error. The two claims after
+ * that are a little wrong, to see that the prover finds it. Where a claim reads
+ * a note before the call, the prover learns that the notes are no part of an
+ * object that it is given.
+ */
+#define COPIES_NOTHING(name, parameters, given)                               \
+  OF_ANSWER(name##_copies_nothing, copied.times ? 0 : name given, parameters, \
+            !copied.times & ((answer == 0) | IS_ERROR(answer)))               \
+  OF_ANSWER(name##_never_fails, copied.times ? 0 : name given, parameters,    \
+            !copied.times & (answer == 0))                                    \
+  OF_ANSWER(name##_always_fails, copied.times ? 0 : name given, parameters,   \
+            !copied.times & IS_ERROR(answer))
 void *any_memory(void);
 void *any_memory(void) { return NULL; }
+/* What is given a kstat of the kernel's. The caller gives all of a variable. */
+bool bedrock_is_object(const void *place, size_t size);
+#define IS_ALL bedrock_is_object(stat, sizeof(*stat))
+/* The same as numbers, which stays so when other threads had their turn. The
+ * claim granted_of_a_whole_variable shows that it says no more.
+ */
+#define IS_APART \
+  are_apart((unsigned long)stat, sizeof(*stat), &copied, sizeof(copied))
+bool is_apart(struct kstat *stat);
+bool is_apart(struct kstat *stat) { return begins() & IS_APART; }
+/* The size of a block. Owed by who makes an inode: its shift is that of one. */
+#define i_blocksize(inode) ((unsigned int)ELSEWHERE)
+/* That `getattr` of a file system copies nothing, and gives 0 or an error. The
+ * two claims after that are a little wrong, to see that the prover finds it.
+ */
+#define OF_GETATTR                                                      \
+  struct mnt_idmap *idmap, const struct path *path, struct kstat *stat, \
+      u32 request_mask, unsigned int query_flags
+#define GETATTR_COPIES_NOTHING(getattr)                                       \
+  OF_ANSWER(getattr##_copies_nothing,                                         \
+            getattr(idmap, path, stat, request_mask, query_flags),            \
+            (OF_GETATTR), !copied.times & ((answer == 0) | IS_ERROR(answer))) \
+  OF_ANSWER(getattr##_always_fails,                                           \
+            getattr(idmap, path, stat, request_mask, query_flags),            \
+            (OF_GETATTR), !copied.times & IS_ERROR(answer))                   \
+  bool getattr##_leaves_the_mask(OF_GETATTR);                                 \
+  bool getattr##_leaves_the_mask(OF_GETATTR) {                                \
+    u64 mask = stat->attributes_mask;                                         \
+                                                                              \
+    getattr(idmap, path, stat, request_mask, query_flags);                    \
+    return !copied.times & (stat->attributes_mask == mask);                   \
+  }
+/* Any user and group that a mount maps, or none. Owed by fs/mnt_idmapping.c. */
+#define i_uid_into_vfsuid(idmap, inode) ((vfsuid_t){(uid_t)ELSEWHERE})
+#define i_gid_into_vfsgid(idmap, inode) ((vfsgid_t){(gid_t)ELSEWHERE})
 /* For a source whose calls take a name: it is found, or not. */
 #define NAMES_ARE_FOUND                                                   \
   struct filename *getname_flags(const char __user *name, int flags) {    \

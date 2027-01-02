@@ -1,0 +1,24 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment inode_get_atime_nsec
+alignment inode_get_atime_sec
+alignment xfs_get_extsz_hint
+alignment xfs_has_allocsize
+alignment xfs_has_large_iosize
+alignment xfs_inode_alloc_unitsize
+alignment xfs_report_dioalign
+alignment xfs_stat_blksize
+alignment xfs_vn_getattr
+alignment xfs_vn_getattr_copies_nothing
+changes_only any_memory
+memory inode_get_atime_nsec
+memory inode_get_atime_sec
+memory xfs_has_allocsize
+memory xfs_has_large_iosize
+memory xfs_report_dioalign
+memory xfs_stat_blksize
+memory xfs_vn_getattr
+requires xfs_vn_getattr_copies_nothing is_apart
+trusted any_memory
+trusted elsewhere
+trusted xfs_report_atomic_write

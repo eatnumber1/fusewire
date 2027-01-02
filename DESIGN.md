@@ -742,10 +742,12 @@ about its own calls rest on them.
   handler, as a security module, writes nothing to the caller's memory. To do:
   a claim about each.
 - **A function that is not given the caller's memory writes nothing there**, and
-  answers 0 or an error: `vfs_statx`, `vfs_statx_fd`, `vfs_fstat`,
-  `vfs_fstatat`, `fd_statfs` and `import_xattr_name`. To do, in this order: a
-  claim about each with the `getattr` of ext4, XFS and btrfs, on 6.18 and 7.4;
-  then the file systems that are left.
+  answers 0 or an error. This is proven of `vfs_getattr`, `vfs_statx`,
+  `vfs_statx_fd`, `vfs_fstat`, `vfs_fstatat`, and the `getattr` of ext4, XFS and
+  btrfs. To do, in this order: `fd_statfs` and `import_xattr_name`; what those
+  call outside their own file, as `fdget_raw`, `bdev_statx`, `filename_lookup`
+  and what listens to a tracepoint; the `getattr` of an encrypted link of ext4;
+  and the file systems that are left.
 - **A hook of a security module gives 0 or any error**, and writes nothing to
   the caller's memory. No claim says which error. To do: a claim about each hook
   of AppArmor and SELinux on the way of these calls, as `inode_getattr` and
