@@ -53,9 +53,10 @@ class CopyWays {
 
   // The ways of the state that `state`, an argument of a call in `f`, leads to:
   // what its function's callers give, for a parameter, and what the function
-  // and those it calls make of it. Either, for one that is read from memory,
-  // has an initialiser, or is not made anywhere; none for a parameter of a
-  // function that only calls itself.
+  // and those it calls make of it. It is kOut alone only where each place that
+  // makes one first has a function store that, and nobody may change it after.
+  // Either, for one that is read from memory, has an initialiser, or is not
+  // made anywhere; none for a parameter of a function that only calls itself.
   unsigned Of(const clang::Expr *absl_nonnull state,
               const FuseFunction &f) const;
 
@@ -86,6 +87,8 @@ class CopyWays {
                     std::vector<Setting> &work) const;
   unsigned WaysSet(const FuseFunction &f,
                    const clang::VarDecl *absl_nonnull state) const;
+  bool IsSetFirst(const FuseFunction &f,
+                  const clang::VarDecl *absl_nonnull state) const;
   bool SettleWay(const FuseFunction &f,
                  const clang::ParmVarDecl *absl_nonnull p);
   void SettleWays();

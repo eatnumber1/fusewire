@@ -427,6 +427,9 @@ ReadRunner::Outcomes ReadRunner::Copy(State s, const Val &state,
   if (what == kNotKnown) {
     Refuse(absl::StrCat("it copies ", what));
   }
+  if (!Refused() && (state.n != 0 || s.bases.at(state.base).field != kState)) {
+    Refuse("it copies to another state than its own");
+  }
   if (Refused()) {
     return {};
   }

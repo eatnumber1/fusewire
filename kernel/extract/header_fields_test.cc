@@ -37,7 +37,6 @@ int ask(void);
 void look(void *p);
 void done(int (*own)[2]);
 extern int limit;
-int fuse_copy_one(void *cs, void *val, unsigned size);
 unsigned long copy_to_user(void *to, const void *from, unsigned long n);
 struct fuse_in_header { unsigned len, opcode; unsigned long unique;
                         unsigned short total_extlen; };
@@ -47,6 +46,16 @@ struct fuse_args { unsigned opcode; unsigned short in_numargs; _Bool is_ext;
                    struct fuse_in_arg in_args[4]; };
 struct fuse_req { struct fuse_args *args; struct fuse_args *other;
                   struct { struct fuse_in_header h; } in; };
+struct fuse_copy_state { struct fuse_req *req; _Bool write; void *iter; };
+void fuse_copy_init(struct fuse_copy_state *cs, _Bool write, void *iter)
+{
+  cs->write = write;
+  cs->iter = iter;
+}
+int fuse_copy_one(struct fuse_copy_state *cs, void *val, unsigned size)
+{
+  return cs->write && val ? size : 0;
+}
 unsigned int fuse_len_args(unsigned int numargs, struct fuse_arg *args)
 {
   unsigned nbytes = 0;
@@ -77,16 +86,22 @@ void number(struct fuse_req *req, unsigned long n)
     req->in.h.unique = 1;
   req->in.h.unique |= 1UL << 63;
 }
-int read(struct fuse_req *req, void *cs)
+int read(struct fuse_req *req, struct fuse_copy_state *cs)
 {
   struct fuse_in_header copied = req->in.h;
   struct fuse_in_header own;
   own.len = 7;
   look(&copied);
-  if (copy_to_user(cs, &req->in.h, sizeof(req->in.h))) return -14;
+  if (copy_to_user(cs->iter, &req->in.h, sizeof(req->in.h))) return -14;
   if (req->in.h.len > 4096)
     return sizeof(req->in.h);
   return fuse_copy_one(cs, &req->in.h, sizeof(req->in.h));
+}
+int top(struct fuse_req *req, void *to)
+{
+  struct fuse_copy_state cs;
+  fuse_copy_init(&cs, 1, to);
+  return read(req, &cs);
 }
 )";
 
@@ -222,6 +237,110 @@ TEST(HeaderFieldsTest, AFunctionMayCopyFromTheHeaderItIsGiven) {
                                     row, "to_req header not derived: ");
                               }),
               copies)
+        << body;
+  }
+}
+
+// fuse_copy_one stores in the header unless the state is shown to be one that
+// copies to the daemon.
+constexpr std::string_view kTaken =
+    "read header not derived: its header is used as `&req->in.h`";
+
+// No proof: the input is the kernel's C code. None tried.
+TEST(HeaderFieldsTest, AHeaderIsOnlyCopiedToTheDaemon) {
+  EXPECT_THAT(RowsOf(kDev), Not(Contains(HasSubstr(kTaken))));
+  // The header is no state, and a state comes from a caller.
+  EXPECT_THAT(RowsWith("return fuse_copy_one(cs, &req->in.h, ",
+                       "return fuse_copy_one((void *)&req->in.h, cs, "),
+              Contains(HasSubstr(kTaken)));
+  EXPECT_THAT(RowsWith("  return read(req, &cs);", "  return 0;"),
+              Contains(HasSubstr(kTaken)));
+  EXPECT_THAT(RowsWith("  return read(req, &cs);", "  return read(req, to);"),
+              Contains(HasSubstr(kTaken)));
+  constexpr std::string_view kMakers = R"(
+extern struct fuse_copy_state kept;
+extern void (*set)(struct fuse_copy_state *cs, _Bool write, void *iter);
+void *memset(void *p, int byte, unsigned long size);
+void clean(struct fuse_copy_state *cs, int way)
+{ memset(cs, 0, sizeof(*cs)); cs->write = way; }
+void spoil(struct fuse_copy_state *cs, int way)
+{ cs->write = way; memset(cs, 0, sizeof(*cs)); }
+void some(struct fuse_copy_state *cs, int way) { if (way) cs->write = way; }
+void early(struct fuse_copy_state *cs, int way)
+{ if (!way) return; cs->write = way; }
+void past(struct fuse_copy_state *cs, int way)
+{ if (!way) goto out; cs->write = way; out:; }
+void second(int way, struct fuse_copy_state *cs) { cs->write = way; }
+void more(struct fuse_copy_state *cs, ...) { cs->write = 1; }
+int top()";
+  constexpr std::string_view kMade =
+      "  struct fuse_copy_state cs;\n  fuse_copy_init(&cs, 1, to);\n";
+  using Maker = std::pair<std::string_view, bool>;
+  for (const auto &[body, shown] : std::initializer_list<Maker>{
+           {"struct fuse_copy_state cs; clean(&cs, 1);", true},
+           {"struct fuse_copy_state cs; if (!to) return 1;"
+            " fuse_copy_init(&cs, 1, to); cs.req = req;"
+            " if (cs.write) look(to);",
+            true},
+           // It copies from the daemon, or may.
+           {"struct fuse_copy_state cs; fuse_copy_init(&cs, 0, to);", false},
+           {"struct fuse_copy_state cs; fuse_copy_init(&cs, limit, to);",
+            false},
+           {"struct fuse_copy_state cs; clean(&cs, 1); clean(&cs, 0);", false},
+           // It is made in another way, or not at all.
+           {"struct fuse_copy_state cs;", false},
+           {"struct fuse_copy_state cs = {};", false},
+           {"struct fuse_copy_state cs = {.iter = to};", false},
+           {"struct fuse_copy_state cs = {.write = 1};", false},
+           {"struct fuse_copy_state cs; cs = kept;", false},
+           {"struct fuse_copy_state cs; set(&cs, 1, to);", false},
+           {"struct fuse_copy_state cs; spoil(&cs, 1);", false},
+           {"struct fuse_copy_state cs; some(&cs, 1);", false},
+           {"struct fuse_copy_state cs; early(&cs, 1);", false},
+           {"struct fuse_copy_state cs; past(&cs, 1);", false},
+           {"struct fuse_copy_state cs; second(1, &cs);", false},
+           {"struct fuse_copy_state cs; more(&cs, 1);", false},
+           // Not on each way, or only after it is used.
+           {"struct fuse_copy_state cs; if (to) fuse_copy_init(&cs, 1, to);",
+            false},
+           {"struct fuse_copy_state cs; if (!to) goto out;"
+            " fuse_copy_init(&cs, 1, to); out:",
+            false},
+           {"struct fuse_copy_state cs; read(req, &cs);"
+            " fuse_copy_init(&cs, 1, to);",
+            false},
+           // It is changed after that.
+           {"struct fuse_copy_state cs; fuse_copy_init(&cs, 1, to);"
+            " cs.write = 0;",
+            false},
+           {"struct fuse_copy_state cs; fuse_copy_init(&cs, 1, to);"
+            " cs.write--;",
+            false},
+           {"struct fuse_copy_state cs; fuse_copy_init(&cs, 1, to);"
+            " look(&cs.write);",
+            false},
+           {"struct fuse_copy_state cs; fuse_copy_init(&cs, 1, to);"
+            " cs = kept;",
+            false},
+           {"struct fuse_copy_state cs; fuse_copy_init(&cs, 1, to);"
+            " memset(&cs, 0, sizeof(cs));",
+            false},
+           // Another is used too.
+           {"struct fuse_copy_state cs; fuse_copy_init(&cs, 1, to);"
+            " read(req, &kept);",
+            false},
+           {"struct fuse_copy_state cs; fuse_copy_init(&cs, 1, to);"
+            " read(req, kept.iter);",
+            false},
+       }) {
+    EXPECT_THAT(kDev, HasSubstr(kMade));
+    std::vector<std::string> rows = RowsOf(absl::StrReplaceAll(
+        kDev, {{"\nint top(", kMakers}, {kMade, absl::StrCat(body, "\n")}}));
+    EXPECT_EQ(absl::c_none_of(rows,
+                              [&](std::string_view row) {
+                                return absl::StrContains(row, kTaken);
+                              }),
+              shown)
         << body;
   }
 }

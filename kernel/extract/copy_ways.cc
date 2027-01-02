@@ -97,6 +97,65 @@ bool Clears(const clang::CallExpr &call, const Function &f) {
   return Int(call.getArg(1), f) == 0 && Int(call.getArg(2), f) == size;
 }
 
+// Whether `e` is the `write` of the state that `state` is or leads to.
+bool IsWay(const Expr *absl_nonnull e, const VarDecl *absl_nonnull state) {
+  const auto *member = llvm::dyn_cast<clang::MemberExpr>(e->IgnoreParens());
+  return member != nullptr && VariableOf(member->getBase()) == state &&
+         FieldOf(member)->getName() == "write";
+}
+
+// Whether `f` uses the way of `state` but to read it, or to store one there: by
+// its address somebody else may.
+bool GivesWayAway(const Function &f, const VarDecl *absl_nonnull state) {
+  absl::flat_hash_set<const Expr *> known;
+  for (const Stmt *s : f.stmts) {
+    if (const auto *cast = llvm::dyn_cast<clang::CastExpr>(s);
+        cast != nullptr && cast->getCastKind() == clang::CK_LValueToRValue) {
+      known.insert(cast->getSubExpr()->IgnoreParens());
+    } else if (const auto *assign = llvm::dyn_cast<clang::BinaryOperator>(s);
+               assign != nullptr && assign->isAssignmentOp()) {
+      known.insert(assign->getLHS()->IgnoreParens());
+    }
+  }
+  return absl::c_any_of(f.stmts, [&](const Stmt *absl_nonnull s) {
+    const auto *member = llvm::dyn_cast<clang::MemberExpr>(s);
+    return member != nullptr && IsWay(member, state) && !known.contains(member);
+  });
+}
+
+// Whether each run of `f` stores a way in `state`, and clears none after it.
+bool SetsAlways(const Function &f, const VarDecl *absl_nonnull state) {
+  auto own = f.decl->getBody()->children();
+  bool sets = false;
+  for (const Stmt *s : f.stmts) {
+    // It may be left, or a part of it be passed by, before the store.
+    if (llvm::isa<clang::ReturnStmt, clang::LabelStmt>(s)) {
+      return false;
+    }
+    const auto *call = llvm::dyn_cast<clang::CallExpr>(s);
+    const auto *assign = llvm::dyn_cast<clang::BinaryOperator>(s);
+    if (call != nullptr && Clears(*call, f)) {
+      sets = false;
+    } else if (assign != nullptr && IsWay(assign->getLHS(), state) &&
+               absl::c_linear_search(own, s)) {
+      sets = true;
+    }
+  }
+  return sets;
+}
+
+// Whether `s` names `state`, or may go past what is after it.
+bool NamesOrJumps(const Stmt *absl_nonnull s,
+                  const VarDecl *absl_nonnull state) {
+  Statements parts;
+  parts.TraverseStmt(s);
+  return absl::c_any_of(parts.all, [&](const Stmt *absl_nonnull one) {
+    const auto *ref = llvm::dyn_cast<clang::DeclRefExpr>(one);
+    return llvm::isa<clang::GotoStmt>(one) ||
+           (ref != nullptr && ref->getDecl() == state);
+  });
+}
+
 // Where `f` names the variable `state` but to use a field of what it is or
 // leads to, to give it to a call, or to ask its size.
 bool IsUsedOtherwise(const Function &f, const VarDecl *absl_nonnull state) {
@@ -269,10 +328,7 @@ unsigned CopyWays::WayStored(const clang::BinaryOperator &assign,
   if (VariableOf(assign.getLHS()) == setting.state) {
     return kIn | kOut;
   }
-  const auto *member =
-      llvm::dyn_cast<clang::MemberExpr>(assign.getLHS()->IgnoreParens());
-  if (member == nullptr || VariableOf(member->getBase()) != setting.state ||
-      FieldOf(member)->getName() != "write") {
+  if (!IsWay(assign.getLHS(), setting.state)) {
     return 0;
   }
   std::optional<bool> set = assign.getOpcode() == clang::BO_Assign
@@ -312,11 +368,14 @@ unsigned CopyWays::WaysGiven(const clang::CallExpr &call,
 }
 
 // The ways that one function makes a state go by its own stores, and WaysGiven.
-// Where it clears the state and stores no way, that is in.
+// Where it clears the state and may store no way after that, in is one.
 unsigned CopyWays::WaysHere(const Setting &setting, std::deque<Frame> &frames,
                             std::vector<Setting> &work) const {
-  unsigned ways = IsUsedOtherwise(*setting.in, setting.state) ? kIn | kOut : 0;
-  for (const Stmt *s : setting.in->stmts) {
+  const Function &in = *setting.in;
+  const VarDecl *state = setting.state;
+  unsigned ways =
+      IsUsedOtherwise(in, state) || GivesWayAway(in, state) ? kIn | kOut : 0;
+  for (const Stmt *s : in.stmts) {
     const auto *assign = llvm::dyn_cast<clang::BinaryOperator>(s);
     if (assign != nullptr && assign->isAssignmentOp()) {
       ways |= WayStored(*assign, setting);
@@ -325,7 +384,10 @@ unsigned CopyWays::WaysHere(const Setting &setting, std::deque<Frame> &frames,
       ways |= WaysGiven(*call, setting, frames, work);
     }
   }
-  return ways == kCleared ? kIn : ways & (kIn | kOut);
+  if ((ways & kCleared) != 0 && !SetsAlways(in, state)) {
+    ways |= kIn;
+  }
+  return ways & (kIn | kOut);
 }
 
 // The ways that `f`, and those it gives it to, make the state go that the
@@ -348,6 +410,23 @@ unsigned CopyWays::WaysSet(const Function &f,
   return ways;
 }
 
+// Whether the first that `f` does with its variable `state`, one that it gives
+// to a call, is to have a function set the way of it.
+bool CopyWays::IsSetFirst(const Function &f,
+                          const VarDecl *absl_nonnull state) const {
+  auto all = f.decl->getBody()->children();
+  const Stmt *first = *absl::c_find_if(
+      all, [&](const Stmt *absl_nonnull s) { return NamesOrJumps(s, state); });
+  const Function *callee = program_.Ours(CalleeOf(first));
+  if (callee == nullptr) {
+    return false;
+  }
+  const auto *call = llvm::cast<clang::CallExpr>(first);
+  return call->getNumArgs() == callee->decl->getNumParams() &&
+         VariableOf(call->getArg(0)) == state &&
+         SetsAlways(*callee, callee->decl->getParamDecl(0));
+}
+
 unsigned CopyWays::Of(const Expr *absl_nonnull state, const Function &f) const {
   const VarDecl *var = VariableOf(state);
   if (var == nullptr || !IsRecord(var->getType(), kCopyState)) {
@@ -358,10 +437,11 @@ unsigned CopyWays::Of(const Expr *absl_nonnull state, const Function &f) const {
     return it == ways_.end() ? 0 : it->second;
   }
   unsigned ways = WaysSet(f, var);
-  return ways == 0 || var->hasInit() || !var->hasLocalStorage() ||
-                 var->getType()->isPointerType()
-             ? kIn | kOut
-             : ways;
+  if (ways == 0 || var->hasInit() || !var->hasLocalStorage() ||
+      var->getType()->isPointerType()) {
+    return kIn | kOut;
+  }
+  return IsSetFirst(f, var) ? ways : ways | kIn;
 }
 
 // Adds to the ways of `p`, a state that `f` is given, those that each caller
