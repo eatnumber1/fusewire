@@ -1,0 +1,28 @@
+# What is taken for granted (@bedrock//bedrock/equivalence:README.md).
+# shrink-only: lines
+atomic std::__cxx_atomic_load<fusewire::(anonymous namespace)::OfThread*>(std::__cxx_atomic_base_impl<fusewire::(anonymous namespace)::OfThread*> const*, std::memory_order)
+atomic std::__cxx_atomic_store<fusewire::(anonymous namespace)::OfThread*>(std::__cxx_atomic_base_impl<fusewire::(anonymous namespace)::OfThread*>*, fusewire::(anonymous namespace)::OfThread*, std::memory_order)
+changes_only fusewire::SlotRequest::pages() const
+changes_only slot_is_held
+changes_only slot_is_kept
+keeps_none fusewire::SlotRequest::pages() const
+makes slot_is_held slot
+memory fusewire::(anonymous namespace)::Served::Answer()
+memory fusewire::Waits(fusewire::SharedSlot const&)
+memory std::__cxx_atomic_load<fusewire::(anonymous namespace)::OfThread*>(std::__cxx_atomic_base_impl<fusewire::(anonymous namespace)::OfThread*> const*, std::memory_order)
+memory std::__cxx_atomic_store<fusewire::(anonymous namespace)::OfThread*>(std::__cxx_atomic_base_impl<fusewire::(anonymous namespace)::OfThread*>*, fusewire::(anonymous namespace)::OfThread*, std::memory_order)
+range fusewire::Waits(fusewire::SharedSlot const&)
+requires AnAnsweredSlotIsListedOrFetched IsServedByTheThread
+takes_none fusewire::RingSlot::TakeReply() slot
+takes_none fusewire::SlotRequest::pages() const slot
+trusted fusewire::(anonymous namespace)::Served::Fetch(fusewire::(anonymous namespace)::OfThread&)
+trusted fusewire::RingSlot::TakeReply()
+trusted fusewire::SharedList::Add(fusewire::SharedSlot&)
+trusted fusewire::SlotRequest::pages() const
+trusted slot_is_held
+trusted slot_is_kept
+unset_or_null AnAnsweredSlotIsListedOrFetched
+unset_or_null fusewire::(anonymous namespace)::Served::Answer()
+uses fusewire::(anonymous namespace)::Served::Fetch(fusewire::(anonymous namespace)::OfThread&) slot
+uses fusewire::SharedList::Add(fusewire::SharedSlot&) slot
+uses slot_is_kept slot

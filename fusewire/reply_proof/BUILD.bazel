@@ -14,6 +14,44 @@ load("@rules_cc//cc:defs.bzl", "cc_library")
 
 package(default_testonly = True)
 
+# What a program has that includes ring_server.cc (thread_slots.h).
+_RING_SERVER_DEPS = [
+    "//fusewire:cpu_share",
+    "//fusewire:device_messages",
+    "//fusewire:init_answer",
+    "//fusewire:linux_uapi_fuse",
+    "//fusewire:own_file",
+    "//fusewire:own_requests",
+    "//fusewire:payload_pool",
+    "//fusewire:ring_slot",
+    "//fusewire:ring_threads",
+    "//fusewire:shared_list",
+    "//fusewire:shared_list_header",
+    "@absl//absl/algorithm:container",
+    "@absl//absl/base:core_headers",
+    "@absl//absl/base:nullability",
+    "@absl//absl/debugging:leak_check",
+    "@absl//absl/functional:function_ref",
+    "@absl//absl/log",
+    "@absl//absl/status",
+    "@absl//absl/status:status_macros",
+    "@absl//absl/status:statusor",
+    "@absl//absl/strings",
+    "@absl//absl/synchronization",
+    "@bedrock//bedrock:blocking",
+    "@bedrock//bedrock:blocking_pool",
+    "@bedrock//bedrock:status",
+    "@bedrock//bedrock:syscalls",
+    "@bedrock//bedrock:syscalls_process",
+    "@bedrock//bedrock:thread",
+    "@ringwork//ringwork:co",
+    "@ringwork//ringwork:inbox",
+    "@ringwork//ringwork:io",
+    "@ringwork//ringwork:pool",
+    "@ringwork//ringwork:ring",
+    "@ringwork//ringwork:status_macros",
+]
+
 # No request on /dev/fuse that Refuse refuses waits for ever.
 cc_library(
     name = "refused",
@@ -312,6 +350,112 @@ property_mutants_test(
     function = "_ZN8fusewire8RingSlot9InterruptEm",
     program = ":slot_answered_text.ll",
     spec = "proof_only/slot_interrupted.txt",
+)
+
+# A ring's thread loses no slot that has a request (thread_slots.h).
+cc_library(
+    name = "slots_listed",
+    srcs = [
+        "proof_only/slots_listed.cc",
+        "proof_only/thread_slots.h",
+        "//fusewire:ring_server.h",
+    ],
+    # They read what the classes keep.
+    copts = ["-fno-access-control"],
+    textual_hdrs = ["//fusewire:ring_server.cc"],
+    deps = _RING_SERVER_DEPS,
+)
+
+program_text(
+    name = "slots_listed_text",
+    dep = ":slots_listed",
+)
+
+property_test(
+    name = "slots_answered_test",
+    program = ":slots_listed_text.ll",
+    spec = "proof_only/slots_answered.txt",
+    todo = "proof_only/slots_answered_todo.txt",
+)
+
+property_test(
+    name = "slots_noop_test",
+    program = ":slots_listed_text.ll",
+    spec = "proof_only/slots_noop.txt",
+    todo = "proof_only/slots_noop_todo.txt",
+)
+
+property_test(
+    name = "slots_held_test",
+    program = ":slots_listed_text.ll",
+    spec = "proof_only/slots_held.txt",
+    todo = "proof_only/slots_held_todo.txt",
+)
+
+property_test(
+    name = "slots_waited_test",
+    program = ":slots_listed_text.ll",
+    spec = "proof_only/slots_waited.txt",
+    todo = "proof_only/slots_waited_todo.txt",
+)
+
+property_mutants_test(
+    name = "slots_answer_mutants_test",
+    function = "_ZN8fusewire12_GLOBAL__N_16Served6AnswerEv",
+    not_found = [
+        # As in slots_noop_mutants_test.
+        "if.end 2: 0 is one more",
+        "if.end6 1: 0 is one more",
+        # A number of clang's own that says where a clean-up goes on, as above.
+        "if.then5 6: 1 is one more",
+        "if.then5 6: the store is left out",
+        "if.end6 6: 1 is one more",
+        "if.end6 6: the store is left out",
+    ],
+    program = ":slots_listed_text.ll",
+    spec = "proof_only/slots_answered.txt",
+)
+
+property_mutants_test(
+    name = "slots_noop_mutants_test",
+    function = "_ZN8fusewire12_GLOBAL__N_16Served10AnswerNoOpEv",
+    not_found = [
+        # The order of an atomic (Served::of_), which a proof of one thread can't see.
+        "if.end 1: 0 is one more",
+    ],
+    program = ":slots_listed_text.ll",
+    spec = "proof_only/slots_noop.txt",
+)
+
+property_mutants_test(
+    name = "slots_hold_mutants_test",
+    function = "_ZN8fusewire10RingServer4Lane9HoldNoOpsERNS1_4PartEm",
+    not_found = [
+        # What SharedList's constructor writes again.
+        "entry 27: 0 is one more",
+        "entry 27: 0 is one more",
+        # The last of a list from which slots are only taken: nobody reads it.
+        "entry 35: the store is left out",
+        # A number of clang's own that says where a clean-up goes on, as above.
+        "while.end 1: 1 is one more",
+        "while.end 1: the store is left out",
+    ],
+    program = ":slots_listed_text.ll",
+    spec = "proof_only/slots_held.txt",
+)
+
+property_mutants_test(
+    name = "slots_answer_ended_mutants_test",
+    function = "_ZN8fusewire10RingServer4Lane11AnswerEndedEv",
+    not_found = [
+        # What SharedList's constructor writes again.
+        "entry 10: 0 is one more",
+        "entry 10: 0 is one more",
+        # The last of a list from which slots are only taken: nobody reads it.
+        "entry 18: the store is left out",
+    ],
+    program = ":slots_listed_text.ll",
+    spec = "proof_only/slots_waited.txt",
 )
 
 # Every C++ source of this package, for //fusewire:no_resend_test.

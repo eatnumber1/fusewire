@@ -1,0 +1,14 @@
+# What is taken for granted (@bedrock//bedrock/equivalence:README.md).
+# shrink-only: lines
+atomic std::__cxx_atomic_store<fusewire::(anonymous namespace)::OfThread*>(std::__cxx_atomic_base_impl<fusewire::(anonymous namespace)::OfThread*>*, fusewire::(anonymous namespace)::OfThread*, std::memory_order)
+memory ANoOpIsAnsweredOrStillWaits
+memory fusewire::(anonymous namespace)::Served::AnswerNoOp()
+memory fusewire::SlotRequest::header() const
+memory fusewire::Waits(fusewire::SharedSlot const&)
+memory std::__cxx_atomic_store<fusewire::(anonymous namespace)::OfThread*>(std::__cxx_atomic_base_impl<fusewire::(anonymous namespace)::OfThread*>*, fusewire::(anonymous namespace)::OfThread*, std::memory_order)
+range fusewire::Waits(fusewire::SharedSlot const&)
+requires ANoOpIsAnsweredOrStillWaits IsASlotThatWaits
+trusted fusewire::RingSlot::TakeReply()
+unset_or_null ANoOpIsAnsweredOrStillWaits
+unset_or_null fusewire::(anonymous namespace)::Served::AnswerNoOp()
+unset_or_null fusewire::SlotRequest::header() const

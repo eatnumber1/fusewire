@@ -1,0 +1,16 @@
+# Of slots_listed.cc: each slot whose request has started is listed again or
+# answered.
+# shrink-only: no
+true EachStartedRequestIsListedAgainOrAnswered
+requires EachStartedRequestIsListedAgainOrAnswered IsALaneBefore
+right slot must
+trusted fusewire::SharedList::Take() TakesAStartedOne
+makes slot fusewire::SharedList::Take()
+requires "fusewire::SharedList::Add(fusewire::SharedSlot&)" "fusewire::Given::IsListedRight(fusewire::SharedSlot const&) const"
+trusted "fusewire::SharedList::Add(fusewire::SharedSlot&)" AddsOneTaken
+uses slot "fusewire::SharedList::Add(fusewire::SharedSlot&)" 1
+# As slots_answered.txt proves.
+requires "fusewire::(anonymous namespace)::Served::Answer()" "fusewire::Given::IsToBeAnswered() const"
+trusted "fusewire::(anonymous namespace)::Served::Answer()" AnswersOneTaken
+passes slot "fusewire::(anonymous namespace)::Served::Answer()" 0 unless IsStillHeld
+holds "fusewire::RingServer::Lane::AnswerEnded()" HasOneListOfThem while.cond
