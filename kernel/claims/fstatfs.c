@@ -8,11 +8,10 @@
 #include <linux/mount.h>
 #include <linux/namei.h>
 #include <linux/security.h>
-#include <linux/statfs.h>
 #include <linux/syscalls.h>
 #include <linux/uaccess.h>
 
-#include "caller_memory.h"
+#include "kstatfs.h"
 
 /* Owed by fs/file.c: an open file or none. */
 unsigned long any_word(void);
@@ -25,7 +24,8 @@ void fput(struct file *file) { (void)ELSEWHERE; }
 #undef security_sb_statfs
 #define security_sb_statfs(entry) any_error()
 /* The handler of the file system is given a struct that is none of the notes.
- * Owed by each: it copies nothing, and gives 0 or an error.
+ * ext4_statfs.c and its like show that it copies nothing, and gives 0 or an
+ * error. Owed by each that has no such file.
  */
 int fills(struct kstatfs *st, unsigned int times, unsigned long to,
           unsigned long size, unsigned long left, unsigned long note);
@@ -54,11 +54,6 @@ bool fills_then(struct kstatfs *st, unsigned int times, unsigned long to,
 /* The caller gives all of a variable. granted_of_a_whole_kstatfs shows that
  * is_no_note says no more of it.
  */
-bool is_no_note(struct kstatfs *st);
-bool is_no_note(struct kstatfs *st) {
-  return begins() &
-         are_apart((unsigned long)st, sizeof(*st), &copied, sizeof(copied));
-}
 #define IS_WHOLE bedrock_is_object(st, sizeof(*st))
 bool is_whole_kstatfs(struct kstatfs *st);
 bool is_whole_kstatfs(struct kstatfs *st) { return begins() && IS_WHOLE; }

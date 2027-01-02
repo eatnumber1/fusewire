@@ -104,6 +104,7 @@ _CLAIMED = [
     "fs/btrfs/file.c",
     "fs/btrfs/inode.c",
     "fs/btrfs/ioctl.c",
+    "fs/btrfs/super.c",
     "fs/btrfs/xattr.c",
     "fs/ext4/",
     "fs/nsfs.c",
@@ -114,6 +115,7 @@ _CLAIMED = [
     "fs/xfs/xfs_file.c",
     "fs/xfs/xfs_ioctl.c",
     "fs/xfs/xfs_iops.c",
+    "fs/xfs/xfs_super.c",
     "fs/xfs/xfs_xattr.c",
 ]
 
