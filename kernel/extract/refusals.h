@@ -81,6 +81,9 @@ struct GivenUp {
 // ` | if `X` | returns A or B`; of an asm goto nobody says which way it is.
 std::string SideText(const GivenUp &side, const clang::ASTContext &context,
                      const ErrorNames &errors);
+// Adds the constants that it names.
+void AddSideValues(const GivenUp &side, const clang::ASTContext &context,
+                   Values &values);
 
 // Each such side of `f`, whose Paths are `paths`, that a path may take before
 // it came to any of `steps`. A path that ends and came to none took one of
