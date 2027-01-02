@@ -32,6 +32,7 @@
 #include "kernel/extract/kinds.h"
 #include "kernel/extract/path_body.h"
 #include "kernel/extract/program.h"
+#include "kernel/extract/syntax_gate.h"
 #include "kernel/extract/written.h"
 #include "llvm/Support/Casting.h"
 
@@ -223,17 +224,79 @@ bool IsLoad(const Stmt *absl_nullable use) {
   return cast != nullptr && cast->getCastKind() == clang::CK_LValueToRValue;
 }
 
-// The record whose address `s`, of a function that sends `by_hand` or not,
-// sends, if it does; null for none.
-const RecordDecl *absl_nullable SentBy(const Stmt *absl_nonnull s,
-                                       bool by_hand) {
+// What `s`, of a function that sends `by_hand` or not, sends from, if it does;
+// null for none.
+const Expr *absl_nullable SentFrom(const Stmt *absl_nonnull s, bool by_hand) {
   if (const auto *assign = llvm::dyn_cast<BinaryOperator>(s);
       assign != nullptr && assign->isAssignmentOp() &&
       IsSent(assign->getLHS())) {
-    return PointedToBy(assign->getRHS());
+    return assign->getRHS();
   }
-  const Expr *copied = by_hand ? CopiedBy(s) : nullptr;
-  return copied == nullptr ? nullptr : PointedToBy(copied);
+  const auto *list = llvm::dyn_cast<clang::InitListExpr>(s);
+  const clang::FieldDecl *value =
+      list != nullptr && list->isSemanticForm() &&
+              IsRecord(list->getType(), "fuse_in_arg")
+          ? FieldNamed(RecordIn(list->getType()), "value")
+          : nullptr;
+  if (value != nullptr) {
+    return list->getInit(value->getFieldIndex());
+  }
+  return by_hand ? CopiedBy(s) : nullptr;
+}
+
+// What a function sends by one statement.
+struct Sent {
+  std::vector<const RecordDecl *> records = {};
+  // What it is sent from of which nobody knows what it points to.
+  std::vector<const Expr *> unknown = {};
+};
+
+// Whether the type of `e` does not say what it points to: `void *`, or a
+// number.
+bool IsOfAnyType(const Expr *absl_nonnull e) {
+  QualType type = e->IgnoreParenCasts()->getType();
+  return type->isVoidPointerType() || type->isIntegerType();
+}
+
+// Whether row_gaps.txt names `e`, of any type, as left: a parameter, what
+// krealloc gives for the `value` that was there before, and the address that a
+// program gave for its own bytes.
+bool IsLeft(const Expr *absl_nonnull e) {
+  const VarDecl *var = NamedVariable(e);
+  const FunctionDecl *callee = CalleeOf(e);
+  return llvm::isa_and_nonnull<clang::ParmVarDecl>(var) ||
+         (callee != nullptr && (absl::StartsWith(NameOf(callee), "krealloc_") ||
+                                NameOf(callee) == "fuse_get_user_addr"));
+}
+
+// What `f` sends by `s`; `by_hand` as above.
+Sent SentBy(const FuseFunction &f, const Stmt *absl_nonnull s, bool by_hand) {
+  const Expr *from = SentFrom(s, by_hand);
+  Sent sent;
+  if (from == nullptr) {
+    return sent;
+  }
+  const clang::ASTContext &context = f.decl->getASTContext();
+  Sources sources = SourcesOf(from, f.stmts, context);
+  sent.records.push_back(PointedToBy(from));
+  for (const Expr *source : sources.found) {
+    sent.records.push_back(PointedToBy(source));
+  }
+  std::erase(sent.records, nullptr);
+  if (!IsOfAnyType(from)) {
+    return sent;
+  }
+  absl::c_copy_if(
+      sources.found, std::back_inserter(sent.unknown),
+      [](const Expr *absl_nonnull e) { return IsOfAnyType(e) && !IsLeft(e); });
+  absl::c_copy_if(sources.unknown, std::back_inserter(sent.unknown),
+                  IsOfAnyType);
+  // New memory, or NULL by a variable: who fills it does not say as what.
+  if (sources.found.empty() &&
+      ConstantOf(from->IgnoreParenCasts(), context) != 0) {
+    sent.unknown.push_back(from);
+  }
+  return sent;
 }
 
 // What the part `path` of a request's struct, or what may have one in it when
@@ -260,6 +323,7 @@ class Arguments {
  private:
   // Notes the structs that are sent, and so which ones have rows.
   void FindSent();
+  void NoteSent(const FuseFunction &f, const Sent &sent);
   // Whether `record` is the struct of a request.
   bool IsArguments(const RecordDecl *absl_nonnull record) const {
     return sent_.contains(record->getName());
@@ -317,8 +381,11 @@ class Arguments {
                std::vector<std::string> &rows);
 
   void Refuse(const Body &body, std::string_view why, const Stmt &s) {
-    refused_.insert(absl::StrCat(body.f().where, ": ", why, " `",
-                                 SourceText(s, body.context()), "`"));
+    Refuse(body.f(), why, s);
+  }
+  void Refuse(const FuseFunction &f, std::string_view why, const Stmt &s) {
+    refused_.insert(absl::StrCat(f.where, ": ", why, " `",
+                                 SourceText(s, f.decl->getASTContext()), "`"));
   }
 
   std::string kernel_;
@@ -338,16 +405,21 @@ void Arguments::FindSent() {
   for (const auto &f : program_.functions()) {
     bool by_hand = SendsByHand(*f);
     for (const Stmt *s : f->stmts) {
-      const RecordDecl *record = SentBy(s, by_hand);
-      if (record == nullptr || record->getName() == "fuse_in_header") {
-        continue;  // whose rows header_fields.h makes
-      }
-      std::string name = record->getName().str();
-      if (IsNamedAsSent(record)) {
-        sent_.insert(name);
-      } else {
-        without_[name].insert(f->where);
-      }
+      NoteSent(*f, SentBy(*f, s, by_hand));
+    }
+  }
+}
+
+void Arguments::NoteSent(const FuseFunction &f, const Sent &sent) {
+  for (const Expr *from : sent.unknown) {
+    Refuse(f, "it is not known what is sent from", *from);
+  }
+  for (const RecordDecl *record : sent.records) {
+    std::string name = record->getName().str();
+    if (IsNamedAsSent(record)) {
+      sent_.insert(name);
+    } else if (name != "fuse_in_header") {  // whose rows header_fields.h makes
+      without_[name].insert(f.where);
     }
   }
 }
@@ -779,6 +851,16 @@ void Arguments::GiveAddress(const Body &body,
   }
 }
 
+// Whether `cast` makes what a container_of gives, of a field of that type: what
+// a struct that was made has in it.
+bool IsAround(const Body &body, const CastExpr *absl_nonnull cast) {
+  // In the form that the macro has no other conversion stands by itself.
+  const auto *value = llvm::dyn_cast_or_null<clang::StmtExpr>(
+      body.parents().getParent(body.Parent(cast)));
+  return value != nullptr &&
+         CanonicalContainerOf(value, body.context()).has_value();
+}
+
 void Arguments::TakeAddress(const Body &body,
                             const CastExpr *absl_nonnull cast) {
   QualType to = cast->getType();
@@ -786,13 +868,11 @@ void Arguments::TakeAddress(const Body &body,
     to = to->getPointeeType();
   }
   AddFields(*RecordIn(to));
+  if (IsAround(body, cast)) {
+    return;
+  }
   Sources sources =
       SourcesOf(cast->getSubExpr(), body.f().stmts, body.context());
-  // container_of's: of what a struct that was made has in it.
-  std::erase_if(sources.found, [](const Expr *absl_nonnull source) {
-    const auto *less = llvm::dyn_cast<BinaryOperator>(source);
-    return less != nullptr && less->getOpcode() == clang::BO_Sub;
-  });
   absl::c_copy(sources.unknown, std::back_inserter(sources.found));
   for (const Expr *source : sources.found) {
     Refuse(body, "a struct may be made, not as 0, by", *source);
@@ -835,6 +915,11 @@ void Arguments::ReadExpr(const Body &body, const Expr *absl_nonnull e) {
   if (member != nullptr && IsArguments(FieldOf(member)->getParent())) {
     UseField(body, member);
     return;
+  }
+  if (const Stmt *use = member == nullptr ? nullptr : body.Parent(member);
+      use != nullptr && IsSent(member) && !IsLoad(use) &&
+      SentFrom(use, /*by_hand=*/false) == nullptr) {
+    Refuse(body, "what is sent is said by", *use);
   }
   if (Holds(e->getType())) {
     UseWhole(body, e);
