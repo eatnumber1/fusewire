@@ -18,6 +18,7 @@
 #include "absl/status/statusor.h"
 #include "bedrock/fd.h"
 #include "fusewire/fuse_wire.h"
+#include "fusewire/queued_first.h"
 #include "fusewire/ring_slot.h"
 #include "ringwork/co.h"
 #include "ringwork/event.h"
@@ -184,12 +185,17 @@ class DeviceReader {
 };
 
 // `server`, whose requests come after the forgets when it wants that
-// (RequestServer::ForgetsFirst). `thread` is the number that the thread of the
-// requests has in `messages`. `server` and `messages` outlive this.
+// (RequestServer::ForgetsFirst), and after the requests before them
+// (RequestServer::AfterQueued), if `queued` is not null. `thread` is the number
+// that the thread of the requests has in `messages`. The others outlive this.
 class AfterForgets final : public SlotServer {
  public:
-  AfterForgets(RequestServer &server, DeviceMessages &messages, size_t thread)
-      : server_(server), messages_(messages), thread_(thread) {}
+  AfterForgets(RequestServer &server, DeviceMessages &messages, size_t thread,
+               QueuedFirst *absl_nullable queued = nullptr)
+      : server_(server),
+        messages_(messages),
+        thread_(thread),
+        queued_(queued) {}
   AfterForgets(const AfterForgets &) = delete;
   AfterForgets &operator=(const AfterForgets &) = delete;
   AfterForgets(AfterForgets &&) = delete;
@@ -201,10 +207,12 @@ class AfterForgets final : public SlotServer {
 
  private:
   co::Co<absl::StatusOr<size_t>> ServeAfter(SlotRequest &slot);
+  co::Co<absl::StatusOr<size_t>> ServeAfterQueued(SlotRequest &slot);
 
   RequestServer &server_;
   DeviceMessages &messages_;
   const size_t thread_;
+  QueuedFirst *const absl_nullable queued_;
 };
 
 }  // namespace fusewire

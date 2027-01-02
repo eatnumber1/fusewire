@@ -41,6 +41,7 @@
 #include "bedrock/testonly/assert_ok_and_assign.h"
 #include "bedrock/thread.h"
 #include "fusewire/fuse_wire.h"
+#include "fusewire/queued_first.h"
 #include "fusewire/ring_slot.h"
 #include "fusewire/testonly/refuse_writes.h"
 #include "fusewire/testonly/serving_slot.h"
@@ -380,6 +381,67 @@ TEST_F(DeviceMessagesTest, ARequestThatIsCancelledAsItWaitsIsServed) {
   EXPECT_THAT(server_.requests, Eq(1));
   EXPECT_THAT(request.result(), Optional(::testing::Not(IsOk())));
   io_.FinishWith(0, -ENOMEM);
+}
+
+// Has every request wait for those before it.
+class LastServer final : public RequestServer {
+ public:
+  bool AfterQueued(const SlotRequest & /*slot*/) const override { return true; }
+  bool wants_order() const override { return true; }
+  co::Co<absl::Status> Forget(
+      std::span<const dcfs::ForgetOne> /*forgets*/) override {
+    co_return absl::OkStatus();
+  }
+  co::Co<absl::StatusOr<size_t>> Serve(SlotRequest & /*slot*/) override {
+    ++requests;
+    co_return size_t{0};
+  }
+  int requests = 0;
+};
+
+// formal/ring_wait.tla has no forgets, for which a request may wait once it has
+// come. No proof tried: crux-llvm runs no coroutine.
+TEST_F(DeviceMessagesTest, ARequestWaitsForOneThatWaitsForForgets) {
+  SendBatch(kForgetsOfMany);
+  QueuedFirst queued;
+  LastServer last;
+  AfterForgets before(server_, messages_, 1, &queued);
+  AfterForgets after(last, messages_, 1, &queued);
+  // Never started: only slots to be asked about.
+  ServingSlot one(io_, device_, 0, kPayloadSize, before);
+  ServingSlot other(io_, device_, 0, kPayloadSize, after);
+  co::Request<absl::StatusOr<size_t>> first(io_, before.Serve(one.slot()));
+  co::Request<absl::StatusOr<size_t>> second(io_, after.Serve(other.slot()));
+  second.Start();
+  first.Start();
+  auto shown = [](size_t) { return true; };
+  ASSERT_TRUE(queued.WantsMark(shown));
+  queued.MarkSent();
+  queued.MarkIsBack(1, shown, [](size_t) { ADD_FAILURE() << "It is shown."; });
+  queued.LetGo();
+  while (server_.requests == 0) {
+    ASSERT_THAT(last.requests, Eq(0));
+    RunOnce();
+  }
+  RunAll();
+  EXPECT_THAT(last.requests, Eq(1));
+}
+
+// The model has a queue that is given up (ring_wait_full_test), but no cancel
+// of one request alone. No proof tried, as above.
+TEST_F(DeviceMessagesTest, ARequestThatWaitsForOthersCanBeCancelled) {
+  QueuedFirst queued;
+  LastServer last;
+  AfterForgets after(last, messages_, 1, &queued);
+  ServingSlot slot(io_, device_, 0, kPayloadSize, after);
+  co::Request<absl::StatusOr<size_t>> request(io_, after.Serve(slot.slot()));
+  request.Start();
+  EXPECT_TRUE(queued.any());
+  EXPECT_THAT(last.requests, Eq(0));
+  request.Cancel();
+  io_.inbox().FinishAnswered();
+  EXPECT_THAT(last.requests, Eq(1));
+  EXPECT_FALSE(queued.any());
 }
 
 // Asks for the forgets on the thread of `io`.

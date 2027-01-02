@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #include "fusewire/ring_server.h"
 
+#include <liburing.h>
 #include <linux/fuse.h>
 #include <sched.h>
 #include <sys/types.h>
@@ -23,6 +24,7 @@
 #include "absl/base/nullability.h"
 #include "absl/base/thread_annotations.h"
 #include "absl/debugging/leak_check.h"
+#include "absl/functional/any_invocable.h"
 #include "absl/functional/function_ref.h"
 #include "absl/log/log.h"
 #include "absl/status/status.h"
@@ -43,6 +45,7 @@
 #include "fusewire/own_file.h"
 #include "fusewire/own_requests.h"
 #include "fusewire/payload_pool.h"
+#include "fusewire/queued_first.h"
 #include "fusewire/ring_slot.h"
 #include "fusewire/ring_threads.h"
 #include "fusewire/shared_list.h"
@@ -59,6 +62,13 @@ namespace {
 // chosen: more operations than a thread has in flight at most times. Others
 // wait their turn (co::Ring::Create).
 constexpr unsigned kRingEntries = 256;
+
+// IORING_NOP_TW (include/uapi/linux/io_uring.h, Linux v6.18), which liburing
+// 2.15 does not have yet.
+constexpr unsigned kNopByTaskWork = 1U << 4U;
+
+// A kernel that has FUSE over io_uring has a NOP.
+int OnlyInARing() { return -EOPNOTSUPP; }
 
 // The number, in its CpuShare, of the thread that has a queue's first slots.
 constexpr size_t kFirstThread = 0;
@@ -160,6 +170,10 @@ struct OfThread {
   SharedList answered;
   // How many the kernel has: empty, or with a request on its way to `arrived`.
   size_t fetching = 0;
+  // How many of them it has got by no reply, but anew, once there could be
+  // requests. It gives such a one no request that waited before
+  // (fs/fuse/dev_uring.c:fuse_uring_do_register, Linux v6.18).
+  size_t fetching_new = 0;
   // How many have a request that has started and is not answered.
   size_t started = 0;
   // Whether a reply that was never in `answered` was sent since the last turn.
@@ -218,6 +232,12 @@ class Served final : public SharedSlot {
     ++by.fetching;
     slot_.Fetch(by.io);
   }
+  // The first Fetch of a slot, if the kernel may have requests by now.
+  void FetchAsNew(OfThread &by) {
+    is_new_ = true;
+    ++by.fetching_new;
+    Fetch(by);
+  }
 
   // For one that has just left OfThread::of_all: puts it on the list of its
   // queue. The queue's OfThread::place.
@@ -248,6 +268,7 @@ class Served final : public SharedSlot {
     void Fetched(RingSlot & /*slot*/, const absl::Status &status) override {
       OfThread &of = *served_.of_.load(std::memory_order_relaxed);
       --of.fetching;
+      if (std::exchange(served_.is_new_, false)) --of.fetching_new;
       if (status.ok()) {
         if (of.of_all != nullptr) {
           of.of_all->Add(served_);
@@ -268,6 +289,8 @@ class Served final : public SharedSlot {
   // Whose it is, and who alone writes this. Null while it is nobody's: its
   // reply is made, or it has ended.
   std::atomic<OfThread *absl_nullable> of_ = nullptr;
+  // Whether it is one of OfThread::fetching_new.
+  bool is_new_ = false;
   Arrivals arrivals_{*this};
   RingSlot slot_;
 };
@@ -384,7 +407,8 @@ class RingServer::Lane {
         file_(file),
         thread_(place.number),
         cpu_(place.cpu),
-        in_order_(server, messages, place.number),
+        in_order_(server, messages, place.number,
+                  server.wants_order() ? &queued_ : nullptr),
         requests_(mount),
         wake_(place.queues.front()->wakes.at(place.of_queue)),
         reader_(device, messages, place.number) {}
@@ -463,7 +487,9 @@ class RingServer::Lane {
     for (Part &part : parts_) {
       // MakePools has seen to their room.
       for (size_t i = 0; i < kSlotsOfQueue; ++i) {
-        AddSlot(part, device, payload_size);
+        // Requests come once each queue has one slot.
+        bool is_new = &part == &parts_.back() && i > 0;
+        AddSlot(part, device, payload_size, is_new);
       }
     }
   }
@@ -477,15 +503,22 @@ class RingServer::Lane {
     if (!look_) return;
     look_ = false;
     for (Part &part : parts_) {
+      // A reply since the mark has taken what waited, and the next mark tells.
+      // With a request of the thread's own each time, that could take the slot
+      // before each mark.
+      if (std::exchange(part.hidden, false) && !Shows(part.mine.place)) {
+        part.take = true;
+      }
       CpuShare::More more = NeedsSlot(part);
       if (more == CpuShare::More::kHeld) {
         // The kernel gives its slot what waits.
         SendReplies(part);
       } else if (more == CpuShare::More::kNew) {
-        if (!AddSlot(part, device, payload_size)) {
+        if (!AddSlot(part, device, payload_size, /*is_new=*/true)) {
           LOG_FIRST_N(WARNING, 1)
               << "Each slot of a queue serves a request, and it can't have "
                  "more. Others wait until one is answered.";
+          queued_.GiveUp(part.mine.place);
           continue;
         }
         part.take = true;
@@ -493,10 +526,49 @@ class RingServer::Lane {
         // The next RunOnce hands it over and returns.
         Wake();
       } else if (std::exchange(part.take, false)) {
-        TakeWaiting(part.queue);
+        if (!TakeWaiting(part.queue)) queued_.GiveUp(part.mine.place);
       }
     }
   }
+
+  // What RequestServer::AfterQueued asks for, as in formal/ring_wait.tla. Each
+  // does nothing while no request waits for others.
+  //
+  // Right after RunOnce, before anything is sent: if the mark is back, looks at
+  // what the slots then tell. A queue that tells nothing gets a request of the
+  // thread's own, whose reply takes what waits, unless it has another reply now
+  // (AddFreeSlots).
+  void LookAfterMark() {
+    if (!std::exchange(mark_is_back_, false)) return;
+    queued_.MarkIsBack(
+        parts_.size(), [this](size_t queue) { return Shows(queue); },
+        [this](size_t queue) {
+          parts_[queue].hidden = true;
+          look_ = true;
+        });
+  }
+  // After StartArrived: lets those go on that have nothing before them.
+  void LetWaitersGo() {
+    if (queued_.any()) queued_.LetGo();
+  }
+  // Last before RunOnce: sends the next mark, if one would tell something. It
+  // comes back behind all that had a slot by then, as the ring takes what it is
+  // given before it does any of that, and that in the order in which it came
+  // (io_uring/io_uring.c:__io_run_local_work, Linux v6.18).
+  void SendMark() {
+    if (!queued_.any()) return;
+    // AddFreeSlots may have given a queue up.
+    queued_.LetGo();
+    if (mark_.has_value() ||
+        !queued_.WantsMark([this](size_t queue) { return Shows(queue); })) {
+      return;
+    }
+    queued_.MarkSent();
+    mark_.emplace(prepare_mark_, OnlyInARing, mark_finished_);
+    if (std::optional<int> answer = ring_->Submit(*mark_)) MarkEnded(*answer);
+  }
+  // What a mark failed with. Without it those that wait would do so for ever.
+  const absl::Status &MarkFailed() const { return mark_failed_; }
 
   // Has the thread take the requests that wait, for the own file is there now.
   // From any thread, once.
@@ -650,7 +722,7 @@ class RingServer::Lane {
   // done before it has sent it (CpuShare::Stop).
   bool AllEnded() {
     if (!cancel_all_ && ends_.first().ok() && ReaderEnded().ok()) return false;
-    if (reader_.in_flight()) return false;
+    if (reader_.in_flight() || mark_.has_value()) return false;
     if (Works()) return false;
     if (absl::c_any_of(parts_, [](const Part &part) {
           return part.mine.fetching != 0 || part.mine.started != 0;
@@ -725,6 +797,8 @@ class RingServer::Lane {
     // Whether TakeWaiting has to follow, once a slot is free: it has a slot
     // more, or the own file is new.
     bool take = false;
+    // Whether the last mark showed nothing of the queue (LookAfterMark).
+    bool hidden = false;
   };
 
   // Does StartArrived's work for the queues that no other thread serves: one
@@ -936,9 +1010,10 @@ class RingServer::Lane {
     return place;
   }
 
-  // False if the queue of `part` can't have more.
+  // False if the queue of `part` can't have more. `is_new` says whether the
+  // kernel may have requests by now.
   bool AddSlot(Part &part, const bedrock::FileDescriptor &device,
-               size_t payload_size) {
+               size_t payload_size, bool is_new) {
     Queue &queue = part.queue;
     std::optional<size_t> place = TakePlace(queue);
     if (!place.has_value()) return false;
@@ -947,21 +1022,41 @@ class RingServer::Lane {
             ? std::make_unique<Served>(device, queue.number, *queue.pool,
                                        static_cast<uint16_t>(*place))
             : std::make_unique<Served>(device, queue.number, payload_size);
-    slot->Fetch(part.mine);
+    if (is_new) {
+      slot->FetchAsNew(part.mine);
+    } else {
+      slot->Fetch(part.mine);
+    }
     absl::MutexLock lock(queue.mutex);
     queue.slots.push_back(std::move(slot));
     queue.share.SetOpen(part.number, part.mine.fetching);
     return true;
   }
 
-  // Has a free slot of `queue` take a request that found none.
-  void TakeWaiting(const Queue &queue) {
+  // Has a free slot of `queue` take a request that found none. False if it
+  // can't.
+  bool TakeWaiting(const Queue &queue) {
     if (CanFill(queue) &&
         TakeWaitingRequest(device_, OwnFile::kNode, NextNoOp()).ok()) {
-      return;
+      return true;
     }
-    bedrock::LogIfFailed(requests_.Ask(queue.number),
-                         "a slot for a request that waits");
+    absl::Status asked = requests_.Ask(queue.number);
+    bedrock::LogIfFailed(asked, "a slot for a request that waits");
+    return asked.ok();
+  }
+
+  // Whether the queue has a slot in the kernel that it got by a reply, or
+  // before there were requests. Of a mark that is back: then no request from
+  // before the mark waits there.
+  bool Shows(size_t queue) const {
+    const OfThread &mine = parts_[queue].mine;
+    return mine.fetching > mine.fetching_new;
+  }
+  // Takes the answer to the mark.
+  void MarkEnded(int result) {
+    mark_.reset();
+    mark_is_back_ = true;
+    if (result < 0) mark_failed_ = bedrock::ErrnoToStatus(-result, "a mark");
   }
 
   // Once the own file is new: a request may have waited from before, when it
@@ -983,6 +1078,8 @@ class RingServer::Lane {
   OwnFile &file_;
   const size_t thread_;
   const int cpu_;
+  // Only with RequestServer::wants_order.
+  QueuedFirst queued_;
   AfterForgets in_order_;
   // The queues are this thread's, so what it asks for comes to it.
   OwnRequests requests_;
@@ -1008,6 +1105,20 @@ class RingServer::Lane {
   std::optional<PoolMaking> making_;
   // How many places of the ring's table of buffers the slots have.
   size_t places_ = 0;
+  // What `mark_` refers to.
+  absl::AnyInvocable<void(co::RingEntry &)> prepare_mark_ =
+      [](co::RingEntry &entry) {
+        io_uring_prep_nop(&entry.sqe);
+        // It completes by task work, and not at once.
+        entry.sqe.nop_flags = kNopByTaskWork;
+      };
+  absl::AnyInvocable<void(int)> mark_finished_ = [this](int result) {
+    MarkEnded(result);
+  };
+  // The mark that is on its way.
+  std::optional<co::FunctionOperation> mark_;
+  bool mark_is_back_ = false;
+  absl::Status mark_failed_;
   // How many no-ops it has asked for.
   uint64_t noops_ = 0;
   // Does nothing unless the thread reads the device (ReadDevice).
@@ -1053,6 +1164,10 @@ absl::Status RingServer::Open(size_t threads) {
 }
 
 absl::Status RingServer::Start(std::span<const RingThread> plan) {
+  if (server_.wants_order() && (plan.size() != 1 || plan[0].threads != 1)) {
+    return absl::InvalidArgumentError(
+        "requests are served in order by one thread alone");
+  }
   size_t threads = 0;
   for (const RingThread &planned : plan) threads += planned.threads;
   RETURN_IF_ERROR(Open(threads));
@@ -1202,20 +1317,25 @@ void RingServer::Run(const Place &place) {
 absl::Status RingServer::RunToEnd(Lane &lane, bool reported) {
   bool reader_reported = false;
   bool work_reported = false;
+  bool mark_reported = false;
   bool ended = false;
   while (true) {
+    lane.LookAfterMark();
     lane.ContinueToRead();
     lane.AnswerEnded();
     lane.ReturnToCpu();
     lane.HandleInterrupts();
     lane.StartArrived();
+    lane.LetWaitersGo();
     lane.StartWorkIfAsked(server_);
     ReportOnce(on_failure_, lane.ends().failure(), reported);
     ReportOnce(on_failure_, lane.ReaderFailed(), reader_reported);
     ReportOnce(on_failure_, lane.WorkFailed(), work_reported);
+    ReportOnce(on_failure_, lane.MarkFailed(), mark_reported);
     if (lane.MetTheEnd() && !std::exchange(ended, true)) CancelAll();
     if (lane.AllEnded()) return absl::OkStatus();
     lane.AddFreeSlots(device_, payload_.bytes);
+    lane.SendMark();
     if (absl::Status ran = lane.RunOnce(); !ran.ok()) {
       if (!reported) on_failure_(ran);
       return ran;

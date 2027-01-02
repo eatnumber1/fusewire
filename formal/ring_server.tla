@@ -13,6 +13,11 @@
 (* A lane is a thread with its ring and the one queue of its CPU.  What a  *)
 (* lane does in one call of the kernel, or between two such calls, is one  *)
 (* step where no other thread and no program can tell the difference.      *)
+(*                                                                         *)
+(* This is not the whole: a thread with several queues is in two modules   *)
+(* of their own, which take its slots and its steps from here.  They are   *)
+(* ring_order.tla, the order in which it starts their requests, and        *)
+(* ring_wait.tla, how one waits for all that were queued before it.        *)
 (***************************************************************************)
 EXTENDS Naturals, Sequences, FiniteSets, kernel_interrupts
 

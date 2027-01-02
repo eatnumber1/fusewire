@@ -618,6 +618,32 @@ TEST_F(RingServerTest, ARefusalThatIsNotSentIsAFailure) {
   EXPECT_THAT(failures, Contains(ENOMEM));
 }
 
+// A server that asks for requests in the order of the kernel.
+class InOrder final : public RequestServer {
+ public:
+  bool wants_order() const override { return true; }
+  co::Co<absl::Status> Forget(
+      std::span<const dcfs::ForgetOne> /*forgets*/) override {
+    co_return absl::OkStatus();
+  }
+  co::Co<absl::StatusOr<size_t>> Serve(SlotRequest & /*slot*/) override {
+    co_return size_t{0};
+  }
+};
+
+// No proof tried: crux-llvm runs no thread, which Start needs.
+TEST_F(RingServerTest, AnOrderNeedsOneThread) {
+  InOrder server;
+  auto on_failure = [](const absl::Status &status) {
+    ADD_FAILURE() << "Start says it: " << status;
+  };
+  RingServer threads(file_, kNoMount, kPayloadSize, server, *pool_, on_failure);
+  RingThread two = plan_.front();
+  two.threads = 2;
+  EXPECT_THAT(threads.Start({&two, 1}),
+              StatusIs(absl::StatusCode::kInvalidArgument));
+}
+
 TEST_F(RingServerTest, AStartThatTheKernelRefusesFails) {
   auto on_failure = [](const absl::Status &status) {
     ADD_FAILURE() << "Start says it: " << status;

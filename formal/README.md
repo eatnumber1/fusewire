@@ -12,9 +12,10 @@ reader thinks of.
 | [ring_server.tla](ring_server.tla) | The threads, their slots and the kernel's entries for them: the slots that are added, the interrupts, and the end of a connection. [MCring_server.tla](MCring_server.tla) has the values for its constants |
 | [cpu_ring.tla](cpu_ring.tla) | The threads of one CPU that make calls that may block themselves, and steal from a list what others have not started. |
 | [ring_order.tla](ring_order.tla) | The order in which one thread starts the requests of several queues, as with `OneRingThreadHere` |
+| [ring_wait.tla](ring_wait.tla) | How a request waits for all that the kernel queued before it (`RequestServer::AfterQueued`) |
 | [uring_end.tla](uring_end.tla) | The end of a connection while the kernel copies requests to and from the ring. It is of the kernel alone |
 
-The first four describe the code as it is, against Linux 6.18.68, and the steps
+The first five describe the code as it is, against Linux 6.18.68, and the steps
 of all but `cpu_ring` name the function that each stands for. The last describes
 Linux 7.3 and 6.18 so. dircachefs, whose
 [formal/README.md](https://github.com/eatnumber1/dircachefs/blob/main/formal/README.md#tla-in-five-minutes)
@@ -44,6 +45,9 @@ explains TLA+ in five minutes, has the rule that runs TLC.
 | `Served` | A request ends or gets into a call of its own, also when no call ever returns |
 | `DeviceRead` | Each message of `/dev/fuse` is read, also when no call ever returns |
 | `StartsByArrival` | Of two requests that have come to a thread, the one whose completion came first starts first, whatever their queues are. This is `ring_order`'s |
+| `WaitsForAll` | When a request that waits for others goes on, each that was queued before it has started, whichever queue it is of. This and the next two are `ring_wait`'s |
+| `WaitsUnlessFull` | The same where a queue can have no slot more: but for those of such a queue |
+| `WaitEnds` | The wait ends, also if some of the requests before it are never answered, and if the connection ends |
 | `NoCopyAfterReturn` | The kernel copies no arguments of a request whose program has gone on: they were on its stack. This and the rest are `uring_end`'s |
 | `EndedOnce` | The kernel ends a request once, so it frees none that is in use |
 | `AbortEndsRequests` | After an abort each request ends, also when the server commits nothing more. It needs `ServerRuns`, below |
@@ -122,6 +126,12 @@ had come to the next. So an OPEN could start before the RELEASE of a file whose
 `close` had returned before the `open` was called, if the two were on different
 CPUs. `ring_order` has that as the mistake `start queue by queue`.
 
+`WaitEnds` failed in a first design of `AfterQueued`. A queue of which a mark
+shows nothing gets a request of the thread's own. That request can take the one
+free slot before the next mark, which then shows nothing again, and so on for
+ever. Now a queue that has had a reply since the mark gets none. `ring_wait` has
+the first design as the mistake `a no-op each time`.
+
 `StartsByArrival` is not the order in which the kernel queued them. A request
 that finds no empty slot comes only when a reply frees one, and may then pass
 one that was queued before it at another queue, or be passed
@@ -130,6 +140,26 @@ one that was queued before it at another queue, or be passed
 request that no program waits for, as a RELEASE, though a slot is free, while
 `max_background` of them are not answered and its queue has one of those
 (`fs/fuse/dev_uring.c:fuse_uring_flush_bg`).
+
+A server for which that matters asks for the order of the kernel with
+`AfterQueued`. The wait rests on these facts of Linux 6.18 to 7.3, each of which
+is a step of `ring_wait`:
+
+- A RELEASE is queued before the `close` returns
+  (`fs/fuse/file.c:fuse_file_put`), and a program that waits for a request has
+  sent nothing after it. So an order of the queues is an order of the programs.
+- A request gets an empty slot of its queue, or waits in the queue
+  (`fs/fuse/dev_uring.c:fuse_uring_queue_fuse_req` and
+  `fuse_uring_queue_bq_req`).
+- What is queued comes to the ring by task work, in its order
+  (`io_uring/io_uring.c:__io_run_local_work`). A NOP with `IORING_NOP_TW` takes
+  the same way (`io_uring/nop.c:io_nop`). That is the mark. The end of an
+  `io_uring_enter` is none: one call may leave some of that work.
+- A commit takes the oldest request that waits in its queue
+  (`fs/fuse/dev_uring.c:fuse_uring_commit_fetch`). So a slot that was committed
+  and is still empty says that none waits.
+- A slot that is registered takes none
+  (`fs/fuse/dev_uring.c:fuse_uring_do_register`), so it says nothing.
 
 ## Mistakes that the models find
 
@@ -174,6 +204,12 @@ and `count no invalid entry` show both sides.
 - In `ring_order`: the limit on background requests, queues that several threads
   serve, for which the server promises no order, the slots that are added, and
   forgets, for which a request may still wait once it has started.
+- In `ring_wait`: the limit on background requests. What the kernel holds back
+  for it is not waited for. Nor the forgets, for which a request may wait
+  before its turn: whoever waits for it waits for that too
+  (`QueuedFirst::Coming`), which `device_messages_test` checks. Nor a slot for
+  the thread's own request that can't be asked for: that queue is given up, as
+  one that is full.
 - The start: `ring_server` begins when the kernel has the first slots of each
   queue. Nor a ring that fails, whose slots are leaked.
 - **The limit on the slots of a queue for zero copy**, 4095 where a buffer has 1
