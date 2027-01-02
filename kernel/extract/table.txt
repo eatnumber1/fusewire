@@ -338,14 +338,16 @@
 # 7.4 on: until 7.3 that was in fuse_iomap_ops.
 #   RELEASES FILE:FUNC reply#N if `COND` where WHERE | then END | else END |
 #       for=NAME, NAME
-#   RELEASES FILE:FUNC reply#N holds if `COND` | for=NAME, NAME
+#   RELEASES FILE:FUNC reply#N holds if `COND` where WHERE | for=NAME, NAME
 #   RELEASES FILE:FUNC refusals | by=reply#N,reply#N|- | else WHAT | else WHAT
 #   RELEASES rule NAME | FILE:FUNC FILE:FUNC | WORDS
 # what the kernel holds the daemon's answers to. `reply`: a condition of fs/fuse
 # whose two sides come to different ends, the Nth of its function, as it is
 # written, and, where a macro is in it, `which is` what that stands for; `holds
-# if`, what a function that asks such a thing returns; `if `X` | `CASE`: END |
-# else: END`, a `switch`. It is on a value that is made of what the daemon wrote
+# if`, what a function that asks such a thing returns, by the `return` that is
+# run where WHERE holds, whatever that is on (`more that it asked`: what no
+# WHERE says decides it too); `if `X` | `CASE`: END | else: END`, a `switch`.
+# It is on a value that is made of what the daemon wrote
 # (said.h): of the answer at hand; of one that came before, which fs/fuse keeps
 # in a struct of its own (`fc->no_open`, after an ENOSYS); of whether there is
 # what has the number that the daemon gave (a request, a backing file); or it is
@@ -744,7 +746,7 @@ releases 7.4
 7.4- fs/fuse/backing.c:fuse_backing_free refusals | by=- | else none
 7.4- fs/fuse/backing.c:fuse_backing_is_dax refusals | by=- | else returns 0 or 1 | else gives what fuse_ext_map_is_dax returns
 7.4- fs/fuse/backing.c:fuse_backing_is_dax reply#1 if `fb->type` | `FUSE_BACKING_EXTMAP`: goes on | `FUSE_BACKING_DAXDEV`: returns 1 | `FUSE_BACKING_PATH`, else: returns 0 | for=FUSE_CREATE, FUSE_TMPFILE, fuse_file_operations.open
-7.4- fs/fuse/backing.c:fuse_backing_is_dax reply#2 holds if `fuse_ext_map_is_dax(fb)` | for=FUSE_CREATE, FUSE_TMPFILE, fuse_file_operations.open
+7.4- fs/fuse/backing.c:fuse_backing_is_dax reply#2 holds if `fuse_ext_map_is_dax(fb)` where more that it asked | for=FUSE_CREATE, FUSE_TMPFILE, fuse_file_operations.open
 7.4- fs/fuse/backing.c:fuse_backing_lookup refusals | by=- | else gives what fuse_backing_get returns
 7.4- fs/fuse/backing.c:fuse_backing_new refusals | by=reply#1 | else returns -ENOMEM | else gives what __must_check_fn returns, what fuse_backing_open_file returns
 7.4- fs/fuse/backing.c:fuse_backing_new reply#1 if `fd_empty(f)` | then returns -EBADF | else goes on | for=fuse_dev_operations.unlocked_ioctl
@@ -796,8 +798,9 @@ releases 7.4
 7.2- fs/fuse/dev.c:fuse_args_to_req header uid as `args->uid`
 6.18-6.18.50,6.19-7.1.13 fs/fuse/dev.c:fuse_block_alloc reply#1 holds if `!fc->initialized || (for_background && fc->blocked) || (fc->io_uring && fc->connected && !fuse_uring_ready(fc))` | for=?, FUSE_ACCESS, FUSE_BMAP, FUSE_COPY_FILE_RANGE, FUSE_COPY_FILE_RANGE_64, FUSE_CREATE, FUSE_DESTROY, FUSE_FALLOCATE, FUSE_FLUSH, FUSE_FORGET, FUSE_FSYNC, FUSE_FSYNCDIR, FUSE_GETATTR, FUSE_GETLK, FUSE_GETXATTR, FUSE_INIT, FUSE_IOCTL, FUSE_LINK, FUSE_LISTXATTR, FUSE_LOOKUP, FUSE_LSEEK, FUSE_MKDIR, FUSE_MKNOD, FUSE_NOTIFY_REPLY, FUSE_OPEN, FUSE_OPENDIR, FUSE_POLL, FUSE_READ, FUSE_READDIR, FUSE_READDIRPLUS, FUSE_READLINK, FUSE_RELEASE, FUSE_RELEASEDIR, FUSE_REMOVEXATTR, FUSE_RENAME, FUSE_RENAME2, FUSE_RMDIR, FUSE_SETATTR, FUSE_SETLK, FUSE_SETLKW, FUSE_SETXATTR, FUSE_STATFS, FUSE_STATX, FUSE_SYMLINK, FUSE_SYNCFS, FUSE_TMPFILE, FUSE_UNLINK, FUSE_WRITE
 7.2-7.2.2 fs/fuse/dev.c:fuse_block_alloc reply#1 holds if `!fch->initialized || (for_background && fch->blocked) || (fch->io_uring && fch->connected && !fuse_uring_ready(fch))` | for=?, FUSE_ACCESS, FUSE_BMAP, FUSE_COPY_FILE_RANGE, FUSE_COPY_FILE_RANGE_64, FUSE_CREATE, FUSE_DESTROY, FUSE_FALLOCATE, FUSE_FLUSH, FUSE_FORGET, FUSE_FSYNC, FUSE_FSYNCDIR, FUSE_GETATTR, FUSE_GETLK, FUSE_GETXATTR, FUSE_INIT, FUSE_IOCTL, FUSE_LINK, FUSE_LISTXATTR, FUSE_LOOKUP, FUSE_LSEEK, FUSE_MKDIR, FUSE_MKNOD, FUSE_NOTIFY_REPLY, FUSE_OPEN, FUSE_OPENDIR, FUSE_POLL, FUSE_READ, FUSE_READDIR, FUSE_READDIRPLUS, FUSE_READLINK, FUSE_RELEASE, FUSE_RELEASEDIR, FUSE_REMOVEXATTR, FUSE_RENAME, FUSE_RENAME2, FUSE_RMDIR, FUSE_SETATTR, FUSE_SETLK, FUSE_SETLKW, FUSE_SETXATTR, FUSE_STATFS, FUSE_STATX, FUSE_SYMLINK, FUSE_SYNCFS, FUSE_TMPFILE, FUSE_UNLINK, FUSE_WRITE
-6.18.51-6.18.71 fs/fuse/dev.c:fuse_block_alloc reply#1 holds if `(for_background && fc->blocked) || (fc->io_uring && fc->connected && !fuse_uring_ready(fc))` | for=?, FUSE_ACCESS, FUSE_BMAP, FUSE_COPY_FILE_RANGE, FUSE_COPY_FILE_RANGE_64, FUSE_CREATE, FUSE_DESTROY, FUSE_FALLOCATE, FUSE_FLUSH, FUSE_FORGET, FUSE_FSYNC, FUSE_FSYNCDIR, FUSE_GETATTR, FUSE_GETLK, FUSE_GETXATTR, FUSE_INIT, FUSE_IOCTL, FUSE_LINK, FUSE_LISTXATTR, FUSE_LOOKUP, FUSE_LSEEK, FUSE_MKDIR, FUSE_MKNOD, FUSE_NOTIFY_REPLY, FUSE_OPEN, FUSE_OPENDIR, FUSE_POLL, FUSE_READ, FUSE_READDIR, FUSE_READDIRPLUS, FUSE_READLINK, FUSE_RELEASE, FUSE_RELEASEDIR, FUSE_REMOVEXATTR, FUSE_RENAME, FUSE_RENAME2, FUSE_RMDIR, FUSE_SETATTR, FUSE_SETLK, FUSE_SETLKW, FUSE_SETXATTR, FUSE_STATFS, FUSE_STATX, FUSE_SYMLINK, FUSE_SYNCFS, FUSE_TMPFILE, FUSE_UNLINK, FUSE_WRITE
-7.2.3- fs/fuse/dev.c:fuse_block_alloc reply#1 holds if `(for_background && fch->blocked) || (fch->io_uring && fch->connected && !fuse_uring_ready(fch))` | for=?, FUSE_ACCESS, FUSE_BMAP, FUSE_COPY_FILE_RANGE, FUSE_COPY_FILE_RANGE_64, FUSE_CREATE, FUSE_DESTROY, FUSE_FALLOCATE, FUSE_FLUSH, FUSE_FORGET, FUSE_FSYNC, FUSE_FSYNCDIR, FUSE_GETATTR, FUSE_GETLK, FUSE_GETXATTR, FUSE_INIT, FUSE_IOCTL, FUSE_LINK, FUSE_LISTXATTR, FUSE_LOOKUP, FUSE_LSEEK, FUSE_MKDIR, FUSE_MKNOD, FUSE_NOTIFY_REPLY, FUSE_OPEN, FUSE_OPENDIR, FUSE_POLL, FUSE_READ, FUSE_READDIR, FUSE_READDIRPLUS, FUSE_READLINK, FUSE_RELEASE, FUSE_RELEASEDIR, FUSE_REMOVEXATTR, FUSE_RENAME, FUSE_RENAME2, FUSE_RMDIR, FUSE_SETATTR, FUSE_SETLK, FUSE_SETLKW, FUSE_SETXATTR, FUSE_STATFS, FUSE_STATX, FUSE_SYMLINK, FUSE_SYNCFS, FUSE_TMPFILE, FUSE_UNLINK, FUSE_WRITE
+6.18.51-6.18.71 fs/fuse/dev.c:fuse_block_alloc reply#1 holds if `(for_background && fc->blocked) || (fc->io_uring && fc->connected && !fuse_uring_ready(fc))` where not `!fc->initialized` | for=?, FUSE_ACCESS, FUSE_BMAP, FUSE_COPY_FILE_RANGE, FUSE_COPY_FILE_RANGE_64, FUSE_CREATE, FUSE_DESTROY, FUSE_FALLOCATE, FUSE_FLUSH, FUSE_FORGET, FUSE_FSYNC, FUSE_FSYNCDIR, FUSE_GETATTR, FUSE_GETLK, FUSE_GETXATTR, FUSE_INIT, FUSE_IOCTL, FUSE_LINK, FUSE_LISTXATTR, FUSE_LOOKUP, FUSE_LSEEK, FUSE_MKDIR, FUSE_MKNOD, FUSE_NOTIFY_REPLY, FUSE_OPEN, FUSE_OPENDIR, FUSE_POLL, FUSE_READ, FUSE_READDIR, FUSE_READDIRPLUS, FUSE_READLINK, FUSE_RELEASE, FUSE_RELEASEDIR, FUSE_REMOVEXATTR, FUSE_RENAME, FUSE_RENAME2, FUSE_RMDIR, FUSE_SETATTR, FUSE_SETLK, FUSE_SETLKW, FUSE_SETXATTR, FUSE_STATFS, FUSE_STATX, FUSE_SYMLINK, FUSE_SYNCFS, FUSE_TMPFILE, FUSE_UNLINK, FUSE_WRITE
+7.2.3-7.2.5 fs/fuse/dev.c:fuse_block_alloc reply#1 holds if `(for_background && fch->blocked) || (fch->io_uring && fch->connected && !fuse_uring_ready(fch))` where not `!fch->initialized` | for=?, FUSE_ACCESS, FUSE_BMAP, FUSE_COPY_FILE_RANGE, FUSE_COPY_FILE_RANGE_64, FUSE_CREATE, FUSE_DESTROY, FUSE_FALLOCATE, FUSE_FLUSH, FUSE_FORGET, FUSE_FSYNC, FUSE_FSYNCDIR, FUSE_GETATTR, FUSE_GETLK, FUSE_GETXATTR, FUSE_INIT, FUSE_IOCTL, FUSE_LINK, FUSE_LISTXATTR, FUSE_LOOKUP, FUSE_LSEEK, FUSE_MKDIR, FUSE_MKNOD, FUSE_NOTIFY_REPLY, FUSE_OPEN, FUSE_OPENDIR, FUSE_POLL, FUSE_READ, FUSE_READDIR, FUSE_READDIRPLUS, FUSE_READLINK, FUSE_RELEASE, FUSE_RELEASEDIR, FUSE_REMOVEXATTR, FUSE_RENAME, FUSE_RENAME2, FUSE_RMDIR, FUSE_SETATTR, FUSE_SETLK, FUSE_SETLKW, FUSE_SETXATTR, FUSE_STATFS, FUSE_STATX, FUSE_SYMLINK, FUSE_SYNCFS, FUSE_TMPFILE, FUSE_UNLINK, FUSE_WRITE
+7.2.6- fs/fuse/dev.c:fuse_block_alloc reply#1 holds if `(for_background && fch->blocked) || (fch->io_uring && fch->connected && !fuse_uring_ready(fch))` where not `!smp_load_acquire(&fch->initialized)` | for=?, FUSE_ACCESS, FUSE_BMAP, FUSE_COPY_FILE_RANGE, FUSE_COPY_FILE_RANGE_64, FUSE_CREATE, FUSE_DESTROY, FUSE_FALLOCATE, FUSE_FLUSH, FUSE_FORGET, FUSE_FSYNC, FUSE_FSYNCDIR, FUSE_GETATTR, FUSE_GETLK, FUSE_GETXATTR, FUSE_INIT, FUSE_IOCTL, FUSE_LINK, FUSE_LISTXATTR, FUSE_LOOKUP, FUSE_LSEEK, FUSE_MKDIR, FUSE_MKNOD, FUSE_NOTIFY_REPLY, FUSE_OPEN, FUSE_OPENDIR, FUSE_POLL, FUSE_READ, FUSE_READDIR, FUSE_READDIRPLUS, FUSE_READLINK, FUSE_RELEASE, FUSE_RELEASEDIR, FUSE_REMOVEXATTR, FUSE_RENAME, FUSE_RENAME2, FUSE_RMDIR, FUSE_SETATTR, FUSE_SETLK, FUSE_SETLKW, FUSE_SETXATTR, FUSE_STATFS, FUSE_STATX, FUSE_SYMLINK, FUSE_SYNCFS, FUSE_TMPFILE, FUSE_UNLINK, FUSE_WRITE
 7.2- fs/fuse/dev.c:fuse_chan_abort before any | unless `fch->connected` | returns nothing
 7.2- fs/fuse/dev.c:fuse_chan_abort refusals | by=- | else stores -ECONNABORTED in fuse_out_header.error | else what fuse_args.end calls may refuse too
 7.2- fs/fuse/dev.c:fuse_chan_max_background_set refusals | by=- | else none
@@ -1006,7 +1009,7 @@ releases 7.4
 6.18.25-6.18.71,7.0.2- fs/fuse/dev.c:fuse_request_end before any | if `test_and_set_bit(FR_FINISHED, &req->flags)` | returns nothing
 6.18.25-6.18.71,7.0.2- fs/fuse/dev.c:fuse_request_end before any | unless `test_bit(FR_BACKGROUND, &req->flags)` | returns nothing
 6.18-6.18.38,6.19-7.1.3 fs/fuse/dev.c:fuse_request_end refusals | by=- | else what fuse_args.end calls may refuse too
-6.18-7.1.13 fs/fuse/dev.c:fuse_request_expired reply#1 holds if `time_is_before_jiffies(req->create_time + fc->timeout.req_timeout)` | for=FUSE_INIT
+6.18-7.1.13 fs/fuse/dev.c:fuse_request_expired reply#1 holds if `time_is_before_jiffies(req->create_time + fc->timeout.req_timeout)` where not `!req` | for=FUSE_INIT
 6.18- fs/fuse/dev.c:fuse_request_find refusals | by=- | else returns 0 | else gives `list_for_each_entry(req, &fpq->processing[hash], list)`
 6.18-7.1.13 fs/fuse/dev.c:fuse_request_queue_background before any | unless `likely(fc->connected)`, which is `__builtin_expect(!!(fc->connected), 1)` | returns 0
 7.2- fs/fuse/dev.c:fuse_request_queue_background before any | unless `likely(fch->connected)`, which is `__builtin_expect(!!(fch->connected), 1)` | returns 0
@@ -1040,8 +1043,8 @@ releases 7.4
 6.18.51-6.18.71,7.2- fs/fuse/dev_uring.c:copy_header_from_ring reply#1 if `copy_from_user(header, ring, header_size)` | then returns -EFAULT | else returns 0 | for=fuse_dev_operations.uring_cmd
 6.18.51-6.18.71,7.2- fs/fuse/dev_uring.c:copy_header_to_ring refusals | by=reply#1 | else returns 0 | else gives what ring_header_type_offset returns
 6.18.51-6.18.71,7.2- fs/fuse/dev_uring.c:copy_header_to_ring reply#1 if `copy_to_user(ring, header, header_size)` | then returns -EFAULT | else returns 0 | for=?, FUSE_INIT, FUSE_READ, FUSE_RELEASE, FUSE_RELEASEDIR, FUSE_WRITE, fuse_dev_operations.uring_cmd, fuse_io_uring_ops.send_req
-6.18-7.1.13 fs/fuse/dev_uring.c:ent_list_request_expired reply#1 holds if `time_is_before_jiffies(req->create_time + fc->timeout.req_timeout)` | for=FUSE_INIT
-7.2- fs/fuse/dev_uring.c:ent_list_request_expired reply#1 holds if `time_is_before_jiffies(req->create_time + fch->timeout.req_timeout)` | for=FUSE_INIT
+6.18-7.1.13 fs/fuse/dev_uring.c:ent_list_request_expired reply#1 holds if `time_is_before_jiffies(req->create_time + fc->timeout.req_timeout)` where not `!ent` | for=FUSE_INIT
+7.2- fs/fuse/dev_uring.c:ent_list_request_expired reply#1 holds if `time_is_before_jiffies(req->create_time + fch->timeout.req_timeout)` where not `!ent` | for=FUSE_INIT
 6.18-7.1.13,7.3- fs/fuse/dev_uring.c:fuse_ring_ent_set_commit refusals | by=reply#1 | else none
 6.18-7.1.13,7.3- fs/fuse/dev_uring.c:fuse_ring_ent_set_commit reply#1 if `WARN_ON_ONCE(ent->state != FRRS_USERSPACE)` | then returns -EIO | else returns 0 | for=fuse_dev_operations.uring_cmd
 6.18.25-6.18.71,7.0.2- fs/fuse/dev_uring.c:fuse_uring_abort_end_requests before any | unless `qid < ring->nr_queues` | returns nothing
@@ -1488,7 +1491,7 @@ releases 7.4
 7.4- fs/fuse/ext_map.c:fuse_ext_map_iomap_begin reply#6 if `check_add_overflow(addr, ext_len, &tmp)`, which is `__must_check_overflow(__builtin_add_overflow(addr, ext_len, &tmp))` | then returns -EIO | else returns 0 | for=fuse_ext_map_vm_ops.fault, fuse_ext_map_vm_ops.huge_fault, fuse_ext_map_vm_ops.page_mkwrite, fuse_ext_map_vm_ops.pfn_mkwrite, fuse_file_operations.read_iter, fuse_file_operations.write_iter
 7.4- fs/fuse/ext_map.c:fuse_ext_map_is_dax refusals | by=- | else returns 0 | else gives `fb->extents[0].backing->type == FUSE_BACKING_DAXDEV`
 7.4- fs/fuse/ext_map.c:fuse_ext_map_is_dax reply#1 if `WARN_ON(fb->type != FUSE_BACKING_EXTMAP || !fb->nr_extents)` | then returns 0 | else goes on | for=FUSE_CREATE, FUSE_TMPFILE, fuse_file_operations.open
-7.4- fs/fuse/ext_map.c:fuse_ext_map_is_dax reply#2 holds if `fb->extents[0].backing->type == FUSE_BACKING_DAXDEV` | for=FUSE_CREATE, FUSE_TMPFILE, fuse_file_operations.open
+7.4- fs/fuse/ext_map.c:fuse_ext_map_is_dax reply#2 holds if `fb->extents[0].backing->type == FUSE_BACKING_DAXDEV` where not `WARN_ON(fb->type != FUSE_BACKING_EXTMAP || !fb->nr_extents)` | for=FUSE_CREATE, FUSE_TMPFILE, fuse_file_operations.open
 7.4- fs/fuse/ext_map.c:fuse_ext_map_populate refusals | by=reply#1,reply#2,reply#3 | else returns -ENOMEM or 0 | else gives what fuse_add_extent returns, what fuse_backing_add_64 returns, what fuse_ext_map_finish returns
 7.4- fs/fuse/ext_map.c:fuse_ext_map_populate reply#1 if `!arg->backing_id` | then returns -EIO | else goes on | for=FUSE_NOTIFY_BACKING_MAP
 7.4- fs/fuse/ext_map.c:fuse_ext_map_populate reply#2 if `!arg->num_extents` | then returns -EIO | else goes on | for=FUSE_NOTIFY_BACKING_MAP
@@ -1499,7 +1502,7 @@ releases 7.4
 7.4- fs/fuse/ext_map.c:fuse_find_extent reply#1 if `idx >= fb->nr_extents` where `fb->ext_len` | then returns 0 | else goes on | for=fuse_ext_map_vm_ops.fault, fuse_ext_map_vm_ops.huge_fault, fuse_ext_map_vm_ops.page_mkwrite, fuse_ext_map_vm_ops.pfn_mkwrite, fuse_file_operations.read_iter, fuse_file_operations.write_iter
 7.4- fs/fuse/ext_map.c:fuse_iext_cmp refusals | by=reply#1 | else gives `x->start > y->start`
 7.4- fs/fuse/ext_map.c:fuse_iext_cmp reply#1 if `x->start < y->start` | then returns -1 | else goes on | for=FUSE_NOTIFY_BACKING_MAP
-7.4- fs/fuse/ext_map.c:fuse_iext_cmp reply#2 holds if `x->start > y->start` | for=FUSE_NOTIFY_BACKING_MAP
+7.4- fs/fuse/ext_map.c:fuse_iext_cmp reply#2 holds if `x->start > y->start` where not `x->start < y->start` | for=FUSE_NOTIFY_BACKING_MAP
 7.4- fs/fuse/ext_map.c:fuse_rw_clamp copy: not the daemon's memory, given to iov_iter_truncate
 6.18- fs/fuse/file.c:__fuse_copy_file_range before FUSE_COPY_FILE_RANGE,FUSE_COPY_FILE_RANGE_64 | if `err` | returns what file_modified returns
 6.18- fs/fuse/file.c:__fuse_copy_file_range before FUSE_COPY_FILE_RANGE,FUSE_COPY_FILE_RANGE_64 | if `err` | returns what fuse_writeback_range returns
@@ -2366,7 +2369,7 @@ releases 7.4
 7.2- fs/fuse/req_timeout.c:fuse_fpq_processing_expired refusals | by=- | else returns 0 or 1
 7.2- fs/fuse/req_timeout.c:fuse_fpq_processing_expired reply#1 if `fuse_request_expired(fch, &processing[i])` | then returns 1 | else returns 0 or 1 | for=FUSE_INIT
 7.2- fs/fuse/req_timeout.c:fuse_init_server_timeout refusals | by=- | else none
-7.2- fs/fuse/req_timeout.c:fuse_request_expired reply#1 holds if `time_is_before_jiffies(req->create_time + fch->timeout.req_timeout)` | for=FUSE_INIT
+7.2- fs/fuse/req_timeout.c:fuse_request_expired reply#1 holds if `time_is_before_jiffies(req->create_time + fch->timeout.req_timeout)` where not `!req` | for=FUSE_INIT
 6.18- fs/fuse/xattr.c:fuse_getxattr before FUSE_GETXATTR | if `fm->fc->no_getxattr` | returns -EOPNOTSUPP
 6.18- fs/fuse/xattr.c:fuse_getxattr refusals | by=reply#1,reply#2 | else returns 0 | else gives `min_t(size_t, outarg.size, XATTR_SIZE_MAX)`, what fuse_simple_request returns | else what fuse_args.end calls may refuse too
 6.18- fs/fuse/xattr.c:fuse_getxattr reply#1 if `fm->fc->no_getxattr` | then returns -EOPNOTSUPP | else goes on, and what fuse_args.end calls may refuse too | for=FUSE_GETXATTR

@@ -334,6 +334,29 @@ std::string WhereOf(const Stmt *absl_nonnull branch,
                         : absl::StrCat(" where ", absl::StrJoin(around, ", "));
 }
 
+// ` where `X`, not `Y``: when `end`, a `return` of `f` of whether `value`
+// holds, is run, whatever that is on, so that the row is not taken for all that
+// `f` returns; empty where it is the only one. What is asked there and that `f`
+// may come there by either side of, as the cases of a `switch`, is said to be.
+std::string WhereItReturns(const clang::ReturnStmt &end, const Expr &value,
+                           const FuseFunction &f, const Paths &paths) {
+  const ASTContext &context = f.decl->getASTContext();
+  absl::flat_hash_set<const Expr *> said;
+  absl::btree_set<std::string> around;
+  for (const Paths::Side &each : paths.Around(&end, &value, /*past=*/true)) {
+    said.insert(each.condition);
+    around.insert(absl::StrCat(each.holds ? "" : "not ",
+                               WrittenAs(*each.condition, context)));
+  }
+  std::string where = absl::StrJoin(around, ", ");
+  if (absl::c_any_of(paths.DecidingAll(&end), [&](const Expr *absl_nullable c) {
+        return !said.contains(c);
+      })) {
+    absl::StrAppend(&where, where.empty() ? "" : ", ", "more that it asked");
+  }
+  return where.empty() ? "" : absl::StrCat(" where ", where);
+}
+
 // What `s` of `f` asks where a condition on what the daemon wrote says that it
 // is asked, when a side of it refuses; none for anything else.
 std::optional<Condition> ConditionUnder(const Stmt *absl_nonnull s,
@@ -612,12 +635,15 @@ void AddRows(std::string_view kernel, const FuseFunction &f, Said &said,
   for (const Stmt *s : f.stmts) {
     if (const Expr *value = PredicateOf(s, f, said)) {
       AddValues(*value, f.decl->getASTContext(), values);
-      std::string text = WrittenAs(*value, f.decl->getASTContext());
+      const auto *end = llvm::cast<clang::ReturnStmt>(s);
+      std::string text =
+          absl::StrCat(WrittenAs(*value, f.decl->getASTContext()),
+                       WhereItReturns(*end, *value, f, paths));
       if (rows.insert(absl::StrCat(head, " reply#", ++rules, " holds if ", text,
                                    tail))
               .second) {
-        AddClaimsOfPredicate(f, rules, *llvm::cast<clang::ReturnStmt>(s),
-                             *value, said.program(), root, claims);
+        AddClaimsOfPredicate(f, rules, *end, *value, said.program(), root,
+                             claims);
       }
     }
     std::optional<Condition> condition = ConditionOn(s, f, said, paths);
