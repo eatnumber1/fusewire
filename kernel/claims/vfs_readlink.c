@@ -35,14 +35,24 @@ const char *any_link(void) { return NULL; }
 unsigned long any_length(void);
 unsigned long any_length(void) { return 0; }
 /* A file system's own functions. A call through a pointer calls one that is
- * there. An own readlink is noted: of it nothing is claimed.
+ * there.
  */
 #define get_link(entry, inode, done) \
   get_link ? ((void)ELSEWHERE, any_link()) : NULL
-#define readlink(entry, buffer, count) readlink ? own_readlink() : 0
-static __always_inline int own_readlink(void) {
-  copied.note = 1;
-  return ELSEWHERE;
+/* An own readlink sets what it answers, too. That is claimed of the links of
+ * /proc (proc_pid_readlink.c and proc_ns_readlink.c), and is owed by each
+ * other.
+ */
+#define readlink(entry, buffer, count) \
+  readlink ? own_readlink(buffer, count) : 0
+#define OF_OWN char __user *buffer, int count
+int own_readlink(OF_OWN);
+int own_readlink(OF_OWN) { return 0; }
+bool own_readlink_first(OF_OWN);
+bool own_readlink_first(OF_OWN) { return !copied.times & (count > 0); }
+bool own_readlink_then(OF_OWN, int returned);
+bool own_readlink_then(OF_OWN, int returned) {
+  return SETS_ITS_ANSWER(returned, (unsigned long)buffer, (unsigned long)count);
 }
 #undef strlen
 #define strlen(text) any_length()
@@ -55,17 +65,26 @@ static __always_inline int own_readlink(void) {
 #define OF_LINK struct dentry *dentry, char __user *buffer, int count
 bool has_room(OF_LINK);
 bool has_room(OF_LINK) {
-  return begins() & (count > 0) &
+  return !copied.times & (count > 0) &
          are_apart((unsigned long)dentry->d_inode, sizeof(struct inode),
                    &copied, sizeof(copied));
 }
 #define LINK vfs_readlink(dentry, buffer, count)
 OF_ANSWER(readlink_sets_what_it_answers, LINK, (OF_LINK),
-          (copied.note != 0) | SETS_ITS_ANSWER(answer, (unsigned long)buffer,
-                                               (unsigned long)count))
+          SETS_ITS_ANSWER(answer, (unsigned long)buffer, (unsigned long)count))
 /* Each a little wrong, to see that the prover finds it. */
 OF_ANSWER(readlink_sets_one_byte_less, LINK, (OF_LINK),
-          (copied.note != 0) | (answer <= 0) |
+          (answer <= 0) |
               IS_SET((unsigned long)buffer, (unsigned long)answer - 1))
-OF_ANSWER(readlink_answers_less_than_count, LINK, (OF_LINK),
-          (copied.note != 0) | (answer < count))
+OF_ANSWER(readlink_answers_less_than_count, LINK, (OF_LINK), answer < count)
+/* The same of readlink_copy alone, which other links use, too. */
+#define OF_COPY char __user *buffer, int count, const char *link, int length
+bool is_copied(OF_COPY);
+bool is_copied(OF_COPY) { return !copied.times & (count > 0); }
+#define COPY readlink_copy(buffer, count, link, length)
+OF_ANSWER(readlink_copy_sets_its_answer, COPY, (OF_COPY),
+          SETS_ITS_ANSWER(answer, (unsigned long)buffer, (unsigned long)count))
+OF_ANSWER(readlink_copy_sets_one_byte_less, COPY, (OF_COPY),
+          (answer <= 0) |
+              IS_SET((unsigned long)buffer, (unsigned long)answer - 1))
+OF_ANSWER(readlink_copy_has_a_byte_left, COPY, (OF_COPY), answer < count)

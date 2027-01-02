@@ -290,7 +290,24 @@ _READLINKAT = [
 
 _READLINK = [
     "requires {claim} has_room",
-] + _ASKS[1:] + gives_any("any_link") + gives_any("any_length")
+] + _ASKS[1:] + gives_any("any_link") + gives_any(
+    "any_length",
+) + gives_no_memory("own_readlink")
+
+_READLINK_COPY = [
+    "requires {claim} is_copied",
+    "trusted leaves leaves_then",
+    "changes_only leaves",
+]
+
+_READLINK_OF_A_FILE = [
+    "requires {claim} has_room",
+] + _ASKS[1:] + gives_any("any_memory")
+
+_READLINK_OF_NAMESPACE = [
+    "requires {claim} has_room",
+    "trusted elsewhere elsewhere_then",
+] + gives_any("any_memory") + gives_no_memory("copies_link")
 
 _GETXATTR = _ASKS + [
     "holds filename_getxattr tries_anew retry",
@@ -422,6 +439,15 @@ CLAIMS = {
     "label_sets_its_text_btrfs": ("btrfs_ioctl", _ASKS_FOR_TEXT),
     "makes_ready": ("fuse_file_put", _PREPARES),
     "passthrough_release_leaves_args": ("fuse_file_io_release", _LEAVES),
+    "readlink_copy_sets_its_answer": ("vfs_readlink", _READLINK_COPY),
+    "readlink_of_a_file_sets_its_answer": (
+        "proc_pid_readlink",
+        _READLINK_OF_A_FILE,
+    ),
+    "readlink_of_namespace_sets_answer": (
+        "proc_ns_readlink",
+        _READLINK_OF_NAMESPACE,
+    ),
     "readlink_sets_what_it_answers": ("vfs_readlink", _READLINK),
     "readlinkat_sets_what_it_answers": ("statx", _READLINKAT),
     "release_ends_each": ("fuse_dev_end_requests", _RELEASES),
@@ -806,6 +832,42 @@ WRONG = {
         _READLINK,
         _DIFFERS,
     ),
+    "readlink_copy_has_a_byte_left": (
+        "readlink_copy_has_a_byte_left",
+        "vfs_readlink",
+        _READLINK_COPY,
+        _DIFFERS,
+    ),
+    "readlink_copy_sets_one_byte_less": (
+        "readlink_copy_sets_one_byte_less",
+        "vfs_readlink",
+        _READLINK_COPY,
+        _DIFFERS,
+    ),
+    "readlink_of_a_file_has_a_byte_left": (
+        "readlink_of_a_file_has_a_byte_left",
+        "proc_pid_readlink",
+        _READLINK_OF_A_FILE,
+        _DIFFERS,
+    ),
+    "readlink_of_a_file_sets_one_less": (
+        "readlink_of_a_file_sets_one_less",
+        "proc_pid_readlink",
+        _READLINK_OF_A_FILE,
+        _DIFFERS,
+    ),
+    "readlink_of_namespace_has_byte_left": (
+        "readlink_of_namespace_has_byte_left",
+        "proc_ns_readlink",
+        _READLINK_OF_NAMESPACE,
+        _DIFFERS,
+    ),
+    "readlink_of_namespace_sets_one_less": (
+        "readlink_of_namespace_sets_one_less",
+        "proc_ns_readlink",
+        _READLINK_OF_NAMESPACE,
+        _DIFFERS,
+    ),
     "readlink_sets_one_byte_less": (
         "readlink_sets_one_byte_less",
         "vfs_readlink",
@@ -1078,6 +1140,12 @@ TODO = {
     "makes_ready_7.4": "makes_ready_7.4_todo.txt",
     "passthrough_release_leaves_args_7.4": (
         "passthrough_release_leaves_args_7.4_todo.txt"
+    ),
+    "readlink_of_a_file_sets_its_answer_7.4": (
+        "readlink_of_a_file_sets_its_answer_7.4_todo.txt"
+    ),
+    "readlink_of_namespace_sets_answer_7.4": (
+        "readlink_of_namespace_sets_answer_7.4_todo.txt"
     ),
     "xfs_atomic_write_copies_nothing_7.4": (
         "xfs_atomic_write_copies_nothing_7.4_todo.txt"

@@ -759,8 +759,15 @@ about its own calls rest on them.
 - **Only `super_set_uuid` stores how long the identity of a file system is.** It
   is proven to store at most 16. To do: who stores `s_uuid_len` (bedrock's
   `who_stores_test`).
-- **A link that has a `readlink` of its own**, as the magic links of `/proc`
-  have, is claimed nothing of.
+- **A link that has a `readlink` of its own** sets what it answers, as others
+  do. This is proven of the links of `/proc` to files and to namespaces. To do:
+  `afs_readlink`, AppArmor's `policy_readlink` and `bad_inode_readlink`, which
+  are all others. The last only gives `EIO`. That each link of `/proc` has one
+  of the two is for who stores `i_op` (bedrock's `who_stores_test`).
+- **`d_path` gives an error, or a text that ends where its buffer does**,
+  `ns_get_name` an error or how long the name is, and each `proc_get_link` 0 or
+  an error. To do: a claim about each, in `fs/d_path.c`, `fs/nsfs.c` and
+  `fs/proc`.
 - **`strnlen` gives at most the size that it is given.** To do: a claim about
   `lib/string.c`.
 - **What a handler calls writes nothing to the caller's memory**, but for
