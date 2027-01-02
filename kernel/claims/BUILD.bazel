@@ -242,6 +242,16 @@ _ASKS_FOR_TEXT = _ASKS + [
     "changes_only lengths",
 ]
 
+# ioctl(2) itself, for the two commands.
+_ASKS_THE_HANDLER = [
+    "requires {claim} is_one_of_the_two",
+    "trusted meanwhile meanwhile_then",
+    "trusted any_answer",
+    "changes_only any_answer",
+    "trusted any_word is_a_file",
+    "changes_only any_word",
+]
+
 # Each claim, of what function it is, and what else its proof has.
 CLAIMS = {
     "abort_ends_each_or_was_before": ("fuse_dev_end_requests", _ABORTS),
@@ -271,6 +281,12 @@ CLAIMS = {
     "granted_of_a_release": ("fuse_file_io_release", _GRANTED),
     "granted_of_references": ("fuse_file_put", _GRANTED),
     "io_release_leaves_args": ("fuse_file_io_release", _LEAVES),
+    "ioctl_of_btrfs_dir_file_operations": ("btrfs_dir_file_operations", []),
+    "ioctl_of_btrfs_file_operations": ("btrfs_file_operations", []),
+    "ioctl_of_ext4_dir_operations": ("ext4_dir_operations", []),
+    "ioctl_of_ext4_file_operations": ("ext4_file_operations", []),
+    "ioctl_of_xfs_dir_file_operations": ("xfs_file_operations", []),
+    "ioctl_of_xfs_file_operations": ("xfs_file_operations", []),
     "label_sets_13_xfs": ("xfs_file_ioctl", _ASKS),
     "label_sets_17_ext4": ("ext4_ioctl", _ASKS),
     "label_sets_at_most_255_btrfs": ("btrfs_ioctl", _ASKS_FOR_TEXT),
@@ -284,6 +300,7 @@ CLAIMS = {
     ),
     "taken_answer_has_ended_its_request": ("fuse_dev_do_write", _WRITES),
     "too_short": ("fuse_copy_out_args", _REFUSES),
+    "way_asks_the_handler_alone": ("ioctl", _ASKS_THE_HANDLER),
     "wrong_length": ("fuse_copy_out_args", _REFUSES),
 }
 
@@ -467,6 +484,78 @@ WRONG = {
         _PREPARES,
         _DIFFERS,
     ),
+    "no_ioctl_of_btrfs_dir_file_operations": (
+        "no_ioctl_of_btrfs_dir_file_operations",
+        "btrfs_dir_file_operations",
+        [],
+        _DIFFERS,
+    ),
+    "no_ioctl_of_btrfs_file_operations": (
+        "no_ioctl_of_btrfs_file_operations",
+        "btrfs_file_operations",
+        [],
+        _DIFFERS,
+    ),
+    "no_ioctl_of_ext4_dir_operations": (
+        "no_ioctl_of_ext4_dir_operations",
+        "ext4_dir_operations",
+        [],
+        _DIFFERS,
+    ),
+    "no_ioctl_of_ext4_file_operations": (
+        "no_ioctl_of_ext4_file_operations",
+        "ext4_file_operations",
+        [],
+        _DIFFERS,
+    ),
+    "no_ioctl_of_xfs_dir_file_operations": (
+        "no_ioctl_of_xfs_dir_file_operations",
+        "xfs_file_operations",
+        [],
+        _DIFFERS,
+    ),
+    "no_ioctl_of_xfs_file_operations": (
+        "no_ioctl_of_xfs_file_operations",
+        "xfs_file_operations",
+        [],
+        _DIFFERS,
+    ),
+    "open_is_ioctl_of_btrfs_dir_file_operations": (
+        "open_is_ioctl_of_btrfs_dir_file_operations",
+        "btrfs_dir_file_operations",
+        [],
+        _DIFFERS,
+    ),
+    "open_is_ioctl_of_btrfs_file_operations": (
+        "open_is_ioctl_of_btrfs_file_operations",
+        "btrfs_file_operations",
+        [],
+        _DIFFERS,
+    ),
+    "open_is_ioctl_of_ext4_dir_operations": (
+        "open_is_ioctl_of_ext4_dir_operations",
+        "ext4_dir_operations",
+        [],
+        _DIFFERS,
+    ),
+    "open_is_ioctl_of_ext4_file_operations": (
+        "open_is_ioctl_of_ext4_file_operations",
+        "ext4_file_operations",
+        [],
+        _DIFFERS,
+    ),
+    "open_is_ioctl_of_xfs_dir_file_operations": (
+        "open_is_ioctl_of_xfs_dir_file_operations",
+        "xfs_file_operations",
+        [],
+        _DIFFERS,
+    ),
+    "open_is_ioctl_of_xfs_file_operations": (
+        "open_is_ioctl_of_xfs_file_operations",
+        "xfs_file_operations",
+        [],
+        _DIFFERS,
+    ),
     "passthrough_release_leaves_cred": (
         "passthrough_release_leaves_cred",
         "fuse_file_io_release",
@@ -539,6 +628,24 @@ WRONG = {
         "fuse_copy_out_args",
         _REFUSES,
         _IS_CALLED,
+    ),
+    "way_always_asks": (
+        "way_always_asks",
+        "ioctl",
+        _ASKS_THE_HANDLER,
+        _DIFFERS,
+    ),
+    "way_asks_nobody": (
+        "way_asks_nobody",
+        "ioctl",
+        _ASKS_THE_HANDLER,
+        _DIFFERS,
+    ),
+    "way_gives_the_answer_as_it_is": (
+        "way_gives_the_answer_as_it_is",
+        "ioctl",
+        _ASKS_THE_HANDLER,
+        _DIFFERS,
     ),
     "wrong_length_but_eio": (
         "wrong_length_but_eio",

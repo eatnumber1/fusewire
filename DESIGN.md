@@ -729,9 +729,12 @@ and btrfs. bedrock's proofs about its own calls rest on them.
   commands alone, of which the releases have few. Open: can the cut be checked
   and not trusted, so that it is known that the `switch` of the whole handler
   goes to that code for that command? If not, a proof for each.
-- **A file of these file systems has the handler that is claimed of**, by the
-  table that its inode got and the file kept. To do: who stores `i_fop` and
-  `f_op` (bedrock's `who_stores_test`), and a claim about each table.
+- **A file has the table of its file system, and keeps it.** The six tables are
+  claimed to have the handler. To do: who stores `i_fop` and `f_op` (bedrock's
+  `who_stores_test`).
+- **`fdget` gives an open file or none**, and what `ioctl(2)` calls beside the
+  handler, as a security module, writes nothing to the caller's memory. To do:
+  a claim about each.
 - **`strnlen` gives at most the size that it is given.** To do: a claim about
   `lib/string.c`.
 - **What a handler calls writes nothing to the caller's memory**, but for
@@ -740,6 +743,9 @@ and btrfs. bedrock's proofs about its own calls rest on them.
 - **`copy_to_user` and `put_user` write only the bytes that they are asked
   for**, and say how many they did not. This stays assumed: it is assembly with
   tables of exceptions.
+- **The entry of a system call hands the registers over as the C has them**, and
+  a check of `lib/usercopy.c` that finds a fault does not return. These stay
+  assumed too.
 
 ## 12. The order of the work
 
