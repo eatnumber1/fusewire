@@ -1,0 +1,11 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment any_bit
+alignment ext4_file_getattr
+alignment ext4_file_getattr_copies_nothing
+changes_only any_memory
+memory ext4_file_getattr
+requires ext4_file_getattr_copies_nothing is_apart
+trusted any_memory
+trusted elsewhere
+trusted ext4_getattr

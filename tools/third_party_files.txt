@@ -5,10 +5,12 @@
 # shrink-only: no
 kernel/claims/btrfs_dir_file_operations.c | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_copy_out_args.c, of fs/btrfs
 kernel/claims/btrfs_file_operations.c | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_copy_out_args.c, of fs/btrfs
+kernel/claims/btrfs_getattr.c | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_copy_out_args.c, of fs/btrfs
 kernel/claims/btrfs_ioctl.c | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_copy_out_args.c, of fs/btrfs
 kernel/claims/caller_memory.h | GPL-2.0-only | test-only | ours: compiled as a part of a file of the kernel's, for the proofs of kernel/claims alone
 kernel/claims/ext4_dir_operations.c | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_copy_out_args.c, of fs/ext4
 kernel/claims/ext4_file_operations.c | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_copy_out_args.c, of fs/ext4
+kernel/claims/ext4_getattr.c | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_copy_out_args.c, of fs/ext4
 kernel/claims/ext4_ioctl.c | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_copy_out_args.c, of fs/ext4
 kernel/claims/fstatfs.c | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_copy_out_args.c, of fs
 kernel/claims/fuse_copy_out_args.c | GPL-2.0-only | test-only | ours: compiled as a file of the kernel's fs/fuse, which it includes, for the proofs of kernel/claims alone
@@ -23,3 +25,4 @@ kernel/claims/statx.c | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_c
 kernel/claims/vfs_readlink.c | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_copy_out_args.c, of fs
 kernel/claims/xfs_file_ioctl.c | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_copy_out_args.c, of fs/xfs
 kernel/claims/xfs_file_operations.c | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_copy_out_args.c, of fs/xfs
+kernel/claims/xfs_vn_getattr.c | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_copy_out_args.c, of fs/xfs

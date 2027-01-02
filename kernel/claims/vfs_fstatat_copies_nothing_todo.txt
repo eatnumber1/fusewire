@@ -1,0 +1,12 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment __getname_maybe_null
+alignment getname_flags
+alignment putname
+alignment vfs_fstatat_copies_nothing
+changes_only any_memory
+requires vfs_fstatat_copies_nothing is_apart
+trusted any_memory
+trusted elsewhere
+trusted vfs_fstat
+trusted vfs_statx
