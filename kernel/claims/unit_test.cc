@@ -23,6 +23,7 @@ Files Kernel() {
   return {
       {"/build/compile.log",
        "  clang -nostdinc -I/linux/include -I./include -Ifs/fuse -I/build/uapi "
+       "-I /linux/fs/fuse -I fs "
        "-include /linux/include/k.h -fmacro-prefix-map=/linux/= "
        "-DF='\"a/linux\"' "
        "-DG=/linuxes -c -o fs/fuse/dev.o /linux/fs/fuse/dev.c\n"},
@@ -43,8 +44,8 @@ TEST(ClaimUnitTest, IsTheSourceOfTheKernelWithTheClaimsBesideIt) {
   EXPECT_THAT(
       unit.arguments,
       ElementsAre("-nostdinc", "-It/linux/include", "-It/build/./include",
-                  "-It/build/fs/fuse", "-It/build/uapi", "-include",
-                  "t/linux/include/k.h",
+                  "-It/build/fs/fuse", "-It/build/uapi", "-It/linux/fs/fuse",
+                  "-It/build/fs", "-include", "t/linux/include/k.h",
                   "-fmacro-prefix-map=t/linux/=", "-DF=\"a/linux\"",
                   "-DG=/linuxes", "-Xclang", "-disable-llvm-passes",
                   "-fno-discard-value-names", "-fno-strict-aliasing", "-g0",

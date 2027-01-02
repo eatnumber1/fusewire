@@ -237,6 +237,11 @@ _ASKS = [
     "trusted elsewhere elsewhere_then",
 ]
 
+_ASKS_FOR_TEXT = _ASKS + [
+    "trusted lengths lengths_then",
+    "changes_only lengths",
+]
+
 # Each claim, of what function it is, and what else its proof has.
 CLAIMS = {
     "abort_ends_each_or_was_before": ("fuse_dev_end_requests", _ABORTS),
@@ -253,7 +258,9 @@ CLAIMS = {
     ),
     "finds_no_other": ("fuse_dev_do_write", _SEARCHES_FOR_ANY),
     "finds_one_that_is_there": ("fuse_dev_do_write", _SEARCHES_FOR_ONE),
+    "getversion_sets_an_int_btrfs": ("btrfs_ioctl", _ASKS_FOR_TEXT),
     "getversion_sets_an_int_ext4": ("ext4_ioctl", _ASKS),
+    "getversion_sets_an_int_xfs": ("xfs_file_ioctl", _ASKS),
     "goes_on_short_of_one": ("fuse_copy_out_args", _GOES_ON),
     "goes_on_short_of_two": ("fuse_copy_out_args", _GOES_ON),
     "goes_on_whole": ("fuse_copy_out_args", _GOES_ON),
@@ -264,7 +271,10 @@ CLAIMS = {
     "granted_of_a_release": ("fuse_file_io_release", _GRANTED),
     "granted_of_references": ("fuse_file_put", _GRANTED),
     "io_release_leaves_args": ("fuse_file_io_release", _LEAVES),
+    "label_sets_13_xfs": ("xfs_file_ioctl", _ASKS),
     "label_sets_17_ext4": ("ext4_ioctl", _ASKS),
+    "label_sets_at_most_255_btrfs": ("btrfs_ioctl", _ASKS_FOR_TEXT),
+    "label_sets_its_text_btrfs": ("btrfs_ioctl", _ASKS_FOR_TEXT),
     "makes_ready": ("fuse_file_put", _PREPARES),
     "passthrough_release_leaves_args": ("fuse_file_io_release", _LEAVES),
     "release_ends_each": ("fuse_dev_end_requests", _RELEASES),
@@ -344,15 +354,39 @@ WRONG = {
         _SEARCHES_FOR_ONE,
         _DIFFERS,
     ),
+    "getversion_never_sets_it_btrfs": (
+        "getversion_never_sets_it_btrfs",
+        "btrfs_ioctl",
+        _ASKS_FOR_TEXT,
+        _DIFFERS,
+    ),
     "getversion_never_sets_it_ext4": (
         "getversion_never_sets_it_ext4",
         "ext4_ioctl",
         _ASKS,
         _DIFFERS,
     ),
+    "getversion_never_sets_it_xfs": (
+        "getversion_never_sets_it_xfs",
+        "xfs_file_ioctl",
+        _ASKS,
+        _DIFFERS,
+    ),
+    "getversion_sets_a_long_btrfs": (
+        "getversion_sets_a_long_btrfs",
+        "btrfs_ioctl",
+        _ASKS_FOR_TEXT,
+        _DIFFERS,
+    ),
     "getversion_sets_a_long_ext4": (
         "getversion_sets_a_long_ext4",
         "ext4_ioctl",
+        _ASKS,
+        _DIFFERS,
+    ),
+    "getversion_sets_a_long_xfs": (
+        "getversion_sets_a_long_xfs",
+        "xfs_file_ioctl",
         _ASKS,
         _DIFFERS,
     ),
@@ -375,9 +409,27 @@ WRONG = {
         _LEAVES[1:],
         _DIFFERS,
     ),
+    "label_never_sets_it_btrfs": (
+        "label_never_sets_it_btrfs",
+        "btrfs_ioctl",
+        _ASKS_FOR_TEXT,
+        _DIFFERS,
+    ),
     "label_never_sets_it_ext4": (
         "label_never_sets_it_ext4",
         "ext4_ioctl",
+        _ASKS,
+        _DIFFERS,
+    ),
+    "label_never_sets_it_xfs": (
+        "label_never_sets_it_xfs",
+        "xfs_file_ioctl",
+        _ASKS,
+        _DIFFERS,
+    ),
+    "label_sets_12_xfs": (
+        "label_sets_12_xfs",
+        "xfs_file_ioctl",
         _ASKS,
         _DIFFERS,
     ),
@@ -385,6 +437,18 @@ WRONG = {
         "label_sets_16_ext4",
         "ext4_ioctl",
         _ASKS,
+        _DIFFERS,
+    ),
+    "label_sets_a_0_after_it_btrfs": (
+        "label_sets_a_0_after_it_btrfs",
+        "btrfs_ioctl",
+        _ASKS_FOR_TEXT,
+        _DIFFERS,
+    ),
+    "label_sets_at_most_254_btrfs": (
+        "label_sets_at_most_254_btrfs",
+        "btrfs_ioctl",
+        _ASKS_FOR_TEXT,
         _DIFFERS,
     ),
     # As if the next file in the list could be a part of this one's args.
