@@ -121,6 +121,7 @@ def _callers(release):
 
 # The sources of the security modules that //kernel/claims has claims about.
 MODULES = [
+    "security/apparmor/lsm.c",
     "security/commoncap.c",
     "security/security.c",
 ]

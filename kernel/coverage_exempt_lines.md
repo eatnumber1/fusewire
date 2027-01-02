@@ -9,6 +9,7 @@ for a whole file that no measured program links. Write a `|` in a cell as `\|`.
 
 | File | Text of the line | Reason |
 |---|---|---|
+| `kernel/claims/apparmor_hooks.c` | `(no coverage record)` | As fuse_copy_out_args.c |
 | `kernel/claims/bad_inode_readlink.c` | `(no coverage record)` | As fuse_copy_out_args.c |
 | `kernel/claims/btrfs_dir_file_operations.c` | `(no coverage record)` | As fuse_copy_out_args.c |
 | `kernel/claims/btrfs_file_operations.c` | `(no coverage record)` | As fuse_copy_out_args.c |
