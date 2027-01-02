@@ -53,7 +53,7 @@ class Keeper final : public RequestServer {
   int root = 0;
   Holds holds{root};
 
-  co::Co<absl::StatusOr<size_t>> Serve(RingSlot & /*slot*/) override {
+  co::Co<absl::StatusOr<size_t>> Serve(SlotRequest & /*slot*/) override {
     co_return absl::UnimplementedError("there is no ring here");
   }
   co::Co<absl::Status> Forget(

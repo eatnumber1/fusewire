@@ -81,7 +81,7 @@ class OwnFile {
   }
   // Answers such a request, as RequestServer::Serve does: writes the reply's
   // payload and returns its size. On any thread.
-  co::Co<absl::StatusOr<size_t>> Answer(RingSlot &slot);
+  co::Co<absl::StatusOr<size_t>> Answer(SlotRequest &slot);
 
  private:
   friend class OwnFileTestPeer;

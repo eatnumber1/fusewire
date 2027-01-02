@@ -90,8 +90,8 @@ class ForgetRecorder final : public RequestServer {
   // What it returns if it does not wait.
   absl::Status status;
 
-  bool ForgetsFirst(const RingSlot &) const override { return true; }
-  co::Co<absl::StatusOr<size_t>> Serve(RingSlot &) override {
+  bool ForgetsFirst(const SlotRequest &) const override { return true; }
+  co::Co<absl::StatusOr<size_t>> Serve(SlotRequest &) override {
     ++requests;
     co_return bedrock::ErrnoToStatus(ENOSYS, "there is no ring here");
   }

@@ -141,7 +141,7 @@ absl::Status OwnFile::Make(const std::string &directory) {
 
 bool OwnFile::known() const { return known_.load(); }
 
-co::Co<absl::StatusOr<size_t>> OwnFile::Answer(RingSlot &slot) {
+co::Co<absl::StatusOr<size_t>> OwnFile::Answer(SlotRequest &slot) {
   switch (slot.header().opcode) {
     case FUSE_LOOKUP:
       answered_ = true;
