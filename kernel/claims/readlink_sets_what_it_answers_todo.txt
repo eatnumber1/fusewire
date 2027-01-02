@@ -5,9 +5,10 @@ alignment copies
 alignment d_inode
 alignment readlink_sets_what_it_answers
 alignment vfs_readlink
-changes_only any_length
-changes_only any_link
-changes_only leaves
+assembly_of_files
+changes_nothing any_length
+changes_nothing any_link
+changes_nothing leaves
 memory __d_entry_type
 memory d_inode
 memory vfs_readlink

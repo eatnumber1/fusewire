@@ -10,9 +10,10 @@ alignment getxattr_sets_what_it_answers
 alignment kvfree
 alignment path_put
 alignment putname
-changes_only any_memory
-changes_only any_word
-changes_only leaves
+assembly_of_files
+changes_nothing any_memory
+changes_nothing any_word
+changes_nothing leaves
 memory file_getxattr
 requires getxattr_sets_what_it_answers begins
 trusted any_memory

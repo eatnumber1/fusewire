@@ -7,7 +7,8 @@ alignment getname_flags
 alignment path_put
 alignment putname
 alignment readlinkat_sets_what_it_answers
-changes_only any_memory
+assembly_of_files
+changes_nothing any_memory
 memory __d_entry_type
 memory do_readlinkat
 requires readlinkat_sets_what_it_answers begins

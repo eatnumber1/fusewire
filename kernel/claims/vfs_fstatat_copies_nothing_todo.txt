@@ -4,7 +4,8 @@ alignment __getname_maybe_null
 alignment getname_flags
 alignment putname
 alignment vfs_fstatat_copies_nothing
-changes_only any_memory
+assembly_of_files
+changes_nothing any_memory
 requires vfs_fstatat_copies_nothing is_apart
 trusted any_memory
 trusted elsewhere

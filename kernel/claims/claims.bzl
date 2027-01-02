@@ -67,7 +67,7 @@ def gives_no_memory(function):
 
 def gives_any(function):
     """That `function` may give anything, and changes nothing."""
-    return ["trusted " + function, "changes_only " + function]
+    return ["trusted " + function, "changes_nothing " + function]
 
 def copies_nothing(function):
     """What a proof takes for granted of `function`, which is given a kstat.

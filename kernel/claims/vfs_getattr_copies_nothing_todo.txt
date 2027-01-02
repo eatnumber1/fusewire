@@ -4,7 +4,8 @@ alignment any_error
 alignment bdev_statx
 alignment vfs_getattr_copies_nothing
 alignment vfs_getattr_nosec
-changes_only any_memory
+assembly_of_files
+changes_nothing any_memory
 memory vfs_getattr_nosec
 requires vfs_getattr_copies_nothing is_apart
 trusted any_memory

@@ -6,8 +6,9 @@ alignment file_inode
 alignment fput
 alignment getfsuuid_sets_its_struct
 alignment ioctl_getfsuuid
-changes_only any_word
-changes_only leaves
+assembly_of_files
+changes_nothing any_word
+changes_nothing leaves
 memory __do_sys_ioctl
 memory file_inode
 memory ioctl_getfsuuid

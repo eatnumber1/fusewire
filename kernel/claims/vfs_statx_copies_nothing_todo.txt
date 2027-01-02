@@ -5,7 +5,8 @@ alignment path_mounted
 alignment path_put
 alignment vfs_statx_copies_nothing
 alignment vfs_statx_path
-changes_only any_memory
+assembly_of_files
+changes_nothing any_memory
 memory path_mounted
 memory vfs_statx_path
 requires vfs_statx_copies_nothing is_apart

@@ -9,8 +9,8 @@ alignment goes_on
 alignment proc_pid
 alignment proc_pid_readlink
 alignment readlink_of_a_file_sets_its_answer
-changes_only any_memory
-changes_only leaves
+changes_nothing any_memory
+changes_nothing leaves
 memory d_inode
 memory proc_pid
 memory proc_pid_readlink

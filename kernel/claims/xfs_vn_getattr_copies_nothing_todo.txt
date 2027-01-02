@@ -10,7 +10,7 @@ alignment xfs_report_dioalign
 alignment xfs_stat_blksize
 alignment xfs_vn_getattr
 alignment xfs_vn_getattr_copies_nothing
-changes_only any_memory
+changes_nothing any_memory
 memory inode_get_atime_nsec
 memory inode_get_atime_sec
 memory xfs_has_allocsize

@@ -2,7 +2,8 @@
 # shrink-only: lines
 alignment fput
 alignment vfs_fstat_copies_nothing
-changes_only any_word
+assembly_of_files
+changes_nothing any_word
 requires vfs_fstat_copies_nothing is_apart
 trusted any_word
 trusted elsewhere

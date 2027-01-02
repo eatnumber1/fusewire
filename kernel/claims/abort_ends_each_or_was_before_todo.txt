@@ -6,8 +6,9 @@ alignment goes_on
 alignment moves
 alignment moves_all
 alignment others
-changes_only any_node
-changes_only steps
+assembly_of_files
+changes_nothing any_node
+changes_nothing steps
 memory fuse_chan_abort
 requires abort_ends_each_or_was_before is_aborted
 trusted any_node

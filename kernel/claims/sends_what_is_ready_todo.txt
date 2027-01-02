@@ -2,6 +2,7 @@
 # shrink-only: lines
 alignment fuse_file_put
 alignment fuse_release_end
+assembly_of_files
 memory fuse_file_put
 memory fuse_release_end
 outside iput
