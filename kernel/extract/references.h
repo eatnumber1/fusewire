@@ -31,13 +31,13 @@
 // A handle is taken to be in each request that is sent while this path leads to
 // memory that it was stored in; but not in one that nobody waits for, where
 // that is other memory with such a reference, or a variable whose address went
-// to no memory. Not derived yet (G22): that a handle is only stored in a field,
-// as where it is given to a function, computed with or copied with its struct
-// it is not followed. A path that comes to a call of what Clang knows not to
-// return has no end. Each path through each function that has to do with the
-// count is run on abstract values, with the functions it calls where what they
-// do with a reference is not a matter of their own, those outside fs/fuse that
-// call it back included.
+// to no memory. A handle that is used in another way than to store it in a
+// field is refused, as is a copy of a struct with one. Who is not known to wait
+// for the request that it is given is taken for one that does not. A path that
+// comes to a call of what Clang knows not to return has no end. Each path
+// through each function that has to do with the count is run on abstract
+// values, with the functions it calls where what they do with a reference is
+// not a matter of their own, those outside fs/fuse that call it back included.
 //
 // Taken for granted, of every kernel and no function of fs/fuse:
 //   memory is freed once and not used after. A reference that memory holds is

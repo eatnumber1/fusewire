@@ -142,6 +142,8 @@ class CountedCode {
 
   // What is written in no way that is followed, `FILE:FUNC: WHY`.
   absl::btree_set<std::string> Unfollowed() const;
+  // The same of a handle: it is only stored in a field.
+  absl::btree_set<std::string> HandlesUnfollowed() const;
 
  private:
   void AddUnit(const clang::ASTContext &unit, bool ours);

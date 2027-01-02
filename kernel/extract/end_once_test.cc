@@ -2522,6 +2522,12 @@ void ends_fixed(struct fuse_io_args *ia) {
                                 "  list_del_init(at);"),
             .where = "fs/fuse/file.c:takes",
             .reason = "sets end of arguments that others may have"},
+           // Another link of what was found does not lead to another list.
+           {.code = TakesByLink("a = container_of(&a->b.list, struct linked, "
+                                "b.list);\n"
+                                "  list_del_init(&a->b.list);"),
+            .where = "fs/fuse/file.c:takes",
+            .reason = "sets end of arguments that others may have"},
            // Who reads the list may still find them.
            {.code = TakesByLink("list_del_rcu(&a->a.list);"),
             .where = "fs/fuse/file.c:takes",

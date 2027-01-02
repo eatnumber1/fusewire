@@ -1005,6 +1005,7 @@ cc_library(
         ":path_runner_lib",
         ":program_lib",
         ":syntax_gate_lib",
+        ":waited_sends_lib",
         "//third_party/clang:analysis",
         "@absl//absl/algorithm:container",
         "@absl//absl/base:nullability",
@@ -1049,6 +1050,7 @@ cc_library(
         "@absl//absl/algorithm:container",
         "@absl//absl/base:nullability",
         "@absl//absl/container:btree",
+        "@absl//absl/container:flat_hash_set",
         "@absl//absl/strings",
     ],
 )
