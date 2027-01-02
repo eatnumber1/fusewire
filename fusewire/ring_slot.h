@@ -97,6 +97,18 @@ class RequestServer : public SlotServer {
   // served at once.
   virtual bool ForgetsFirst(const SlotRequest &slot) const;
 
+  // Whether the request in `slot` is to be served after each request that the
+  // kernel queued before it, on any CPU, for which no program waits: a
+  // FUSE_RELEASE, whose close(2) has returned. Of others this says nothing: a
+  // program that waits for one has sent nothing that relies on it. Asked on the
+  // request's thread before Serve, and only with wants_order. One that is
+  // cancelled meanwhile is served at once. Not of what the kernel holds back
+  // for max_background.
+  virtual bool AfterQueued(const SlotRequest &slot) const;
+  // Whether AfterQueued may say so. Then one thread has to have all queues
+  // (OneRingThreadHere), or RingServer::Start fails.
+  virtual bool wants_order() const { return false; }
+
   // What the server does beside its requests. Called once, on one of the
   // threads, when the kernel can send requests, unless the connection has ended
   // by then. It must not block the thread. It is cancelled when the connection

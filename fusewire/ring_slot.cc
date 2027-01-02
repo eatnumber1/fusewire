@@ -45,6 +45,8 @@ SlotOwner::~SlotOwner() = default;
 co::Co<absl::Status> RequestServer::Work() { co_return absl::OkStatus(); }
 bool RequestServer::ForgetsFirst(const SlotRequest &) const { return false; }
 
+bool RequestServer::AfterQueued(const SlotRequest &) const { return false; }
+
 SlotRequest::SlotRequest(uint16_t place)
     : buffers_(std::make_unique<fuse_uring_req_header>()), place_(place) {}
 

@@ -357,6 +357,78 @@ broken_model(
     violation = "Invariant StartsByArrival is violated",
 )
 
+# How a request waits for all that was queued before it.
+tlc_test(
+    name = "ring_wait_test",
+    size = "medium",
+    timeout = "moderate",
+    config = "ring_wait.cfg",
+    resources = "default",
+    spec = "ring_wait.tla",
+)
+
+# A queue that can have no slot more is given up, and the wait still ends.
+FULL = {
+    "MaxSlots = 5": "MaxSlots = 2",
+    "NoneFull WaitsForAll": "WaitsUnlessFull",
+}
+
+[
+    changed_model(
+        name = "ring_wait_%s_test" % case,
+        size = "medium",
+        timeout = "moderate",
+        change = change,
+        config = "ring_wait.cfg",
+        resources = "default",
+        spec = "ring_wait.tla",
+    )
+    for case, change in {
+        # The connection may end at any time.
+        "end": {
+            "Requests = {r1, r2, w}": "Requests = {r1, w}",
+            "MayEnd = FALSE": "MayEnd = TRUE",
+            "Stuck = {r1}": "Stuck = {}",
+        },
+        "full": FULL,
+        # Requests come before the last queue has all its first slots.
+        "start": {"LastQueue = {}": "LastQueue = {1}"},
+        # Two that wait do not wait for each other.
+        "two": {"Waiters = {w}": "Waiters = {w, r2}"},
+    }.items()
+]
+
+# Mistakes that this model has to find.
+[
+    broken_model(
+        name = "ring_wait_%s_test" % mistake.replace(" ", "_"),
+        size = "medium",
+        timeout = "moderate",
+        change = change | {'Mistake = "none"': 'Mistake = "%s"' % mistake},
+        config = "ring_wait.cfg",
+        resources = "small",
+        spec = "ring_wait.tla",
+        violation = violation,
+    )
+    for mistake, change, violation in [
+        ("a no-op each time", {}, TEMPORAL),
+        ("leave out a full queue", {}, "Invariant WaitsForAll is violated"),
+        ("never give up", FULL, TEMPORAL),
+        (
+            "no mark",
+            # Two whose replies are commits while the older one is still on its
+            # way: one fetches the waiter, and the other shows its queue.
+            {
+                "FirstSlots = 1": "FirstSlots = 2",
+                "PROPERTIES WaitEnds": "",
+                "Requests = {r1, r2, w}": "Requests = {r1, r2, r3, w}",
+            },
+            "Invariant WaitsForAll is violated",
+        ),
+        ("trust a new slot", {}, "Invariant WaitsForAll is violated"),
+    ]
+]
+
 MORE_PROGRAMS = {
     "Late = FALSE": "Late = TRUE",
     "Programs = {p1, p2}": "Programs = {p1, p2, p3}",

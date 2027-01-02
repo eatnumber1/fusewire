@@ -181,7 +181,9 @@ all queues, for a file system that is written for one thread. Its calls go to
 the shared pool. A thread that has queues for itself starts their requests in
 the order in which they came to its ring, whichever queue each came from
 ([formal/ring_order.tla](formal/ring_order.tla)). The threads that share a queue
-keep no order between them.
+keep no order between them. That is not the order in which the kernel queued
+them, which a server of one thread can have for the requests that need it
+(`RequestServer::AfterQueued`, [formal/ring_wait.tla](formal/ring_wait.tla)).
 
 A CPU may go offline and come back. The kernel then has its thread run on any
 CPU, and does not undo that. So a thread that wakes on another CPU than its own

@@ -852,6 +852,21 @@ instruction_counts_test(
     ],
 )
 
+# How a request waits for those that were queued before it.
+cc_library(
+    name = "queued_first",
+    srcs = ["queued_first.cc"],
+    hdrs = ["queued_first.h"],
+    deps = [
+        "@absl//absl/algorithm:container",
+        "@absl//absl/base:nullability",
+        "@absl//absl/functional:function_ref",
+        "@absl//absl/status",
+        "@ringwork//ringwork:co",
+        "@ringwork//ringwork:event",
+    ],
+)
+
 # What /dev/fuse says beside a ring.
 cc_library(
     name = "device_messages",
@@ -861,6 +876,7 @@ cc_library(
         ":fuse_device",
         ":fuse_wire",
         ":own_file",
+        ":queued_first",
         ":ring_slot",
         "@absl//absl/base:core_headers",
         "@absl//absl/base:nullability",
@@ -916,6 +932,7 @@ cc_test(
         ":device_messages",
         ":fuse_wire",
         ":linux_uapi_fuse",
+        ":queued_first",
         ":ring_slot",
         "//fusewire/testonly:refuse_writes",
         "//fusewire/testonly:serving_slot",
@@ -1159,6 +1176,7 @@ cc_library(
         ":own_file",
         ":own_requests",
         ":payload_pool",
+        ":queued_first",
         ":ring_slot",
         ":ring_threads",
         ":shared_list",
@@ -1167,6 +1185,7 @@ cc_library(
         "@absl//absl/base:core_headers",
         "@absl//absl/base:nullability",
         "@absl//absl/debugging:leak_check",
+        "@absl//absl/functional:any_invocable",
         "@absl//absl/functional:function_ref",
         "@absl//absl/log",
         "@absl//absl/status",
@@ -1180,6 +1199,7 @@ cc_library(
         "@bedrock//bedrock:syscalls",
         "@bedrock//bedrock:syscalls_process",
         "@bedrock//bedrock:thread",
+        "@liburing",
         "@ringwork//ringwork:co",
         "@ringwork//ringwork:inbox",
         "@ringwork//ringwork:io",

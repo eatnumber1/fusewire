@@ -369,17 +369,32 @@ void DeviceReader::Woken(int result) {
 // No coroutine, so that a request costs no other than the server's.
 [[clang::coro_wrapper]] co::Co<absl::StatusOr<size_t>> AfterForgets::Serve(
     SlotRequest &slot) {
+  if (queued_ != nullptr && server_.AfterQueued(slot)) {
+    return ServeAfterQueued(slot);
+  }
   if (server_.ForgetsFirst(slot)) return ServeAfter(slot);
   return server_.Serve(slot);
 }
 
 co::Co<absl::StatusOr<size_t>> AfterForgets::ServeAfter(SlotRequest &slot) {
+  std::optional<QueuedFirst::Coming> coming;
+  if (queued_ != nullptr) coming.emplace(*queued_);
   absl::Status served = co_await messages_.ServeThoseThere(thread_);
   // The server decides what a cancelled request still does: nobody sends again
   // the forget or the flush that it may be.
   if (!served.ok() && bedrock::StatusToErrno(served) != ECANCELED) {
     co_return served;
   }
+  coming.reset();
+  co_return co_await server_.Serve(slot);
+}
+
+co::Co<absl::StatusOr<size_t>> AfterForgets::ServeAfterQueued(
+    SlotRequest &slot) {
+  // It fails only if it is cancelled, and is served then too, as above.
+  (co_await queued_->Wait()).IgnoreError();
+  // The forgets from before it may have come since.
+  if (server_.ForgetsFirst(slot)) co_return co_await ServeAfter(slot);
   co_return co_await server_.Serve(slot);
 }
 

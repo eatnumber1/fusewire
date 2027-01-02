@@ -111,6 +111,7 @@ using ::testing::_;
 using ::testing::AnyOf;
 using ::testing::Each;
 using ::testing::ElementsAre;
+using ::testing::ElementsAreArray;
 using ::testing::Eq;
 using ::testing::Ge;
 using ::testing::HasSubstr;
@@ -156,6 +157,8 @@ constexpr std::string_view kBlockName = "block";
 constexpr std::string_view kCallLookup = "call";
 // Does the one and then the other.
 constexpr std::string_view kBlockThenCall = "call after block";
+// A lookup that is served after all that was queued before it.
+constexpr std::string_view kLastLookup = "last";
 // Lookups that block their threads, of which the first then makes a call.
 constexpr std::string_view kBlockInTurn = "turn";
 
@@ -217,6 +220,13 @@ class TestFiles final : public RequestServer {
   bool ForgetsFirst(const SlotRequest &) const override {
     return !holds_forgets_;
   }
+  bool AfterQueued(const SlotRequest &slot) const override {
+    return slot.header().opcode == FUSE_LOOKUP &&
+           std::string_view(slot.payload().data()) == kLastLookup;
+  }
+  bool wants_order() const override { return wants_to_order; }
+  // For the next connection.
+  bool wants_to_order = false;
   // Has each forget from then on wait, and no request wait for it.
   void HoldForgets() { holds_forgets_ = true; }
   void ReleaseForgets() {
@@ -321,8 +331,9 @@ class TestFiles final : public RequestServer {
     ++unblocked_;
   }
 
-  // Waits until `count` closes and reads of kPages have come. Gives them in
-  // that order, a close as the number of its open, from 1, and a read as 0.
+  // Waits until `count` closes and reads of kPages, and lookups of kLastLookup,
+  // have come. Gives them in that order, a close as the number of its open,
+  // from 1, and the others as 0.
   std::vector<uint64_t> WaitForClosesAndReads(size_t count)
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
     absl::MutexLock lock(mutex_);
@@ -473,6 +484,7 @@ class TestFiles final : public RequestServer {
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
     // The name ends in a NUL.
     std::string_view name = slot.payload().data();
+    if (name == kLastLookup) RecordOrder(0);
     if (name.starts_with(kStuckLookup)) {
       CountStuckLookup();
       absl::Status waited = co_await unstuck_.Wait();
@@ -1235,6 +1247,102 @@ TEST_F(OneThreadTest, RequestsOfTwoQueuesStartInTheOrderTheyCameIn) {
   files_.Unblock();
   EXPECT_THAT(files_.WaitForClosesAndReads(2), ElementsAre(1, 2));
   EXPECT_EQ(blocks.Errno(), ENOENT);
+}
+
+// Serves what AfterQueued names after all that came before it.
+class AfterQueuedTest : public OneThreadTest {
+ protected:
+  void SetUp() override {
+    ASSERT_NO_FATAL_FAILURE(OneThreadTest::SetUp());
+    ASSERT_NO_FATAL_FAILURE(EndConnection());
+    files_.wants_to_order = true;
+    auto choose = [](const dcfs::InitOffer &offer)
+        -> absl::StatusOr<dcfs::InitChoice> {
+      // Else the kernel holds the closes back, whatever slots there are.
+      return dcfs::InitChoice{.grants = dcfs::InitGrants(offer),
+                              .limits = {.max_background = 4 * kTogether}};
+    };
+    ASSERT_OK_AND_ASSIGN(std::vector<RingThread> plan, Plan());
+    cpu_ = plan.front().cpu;
+    OwnFileOutcome file;
+    ASSERT_OK_AND_ASSIGN(
+        connection_, Connection::Start(device_, mountpoint_, choose, plan,
+                                       files_, *pool_));
+    ASSERT_TRUE(file.WaitUntilMade());
+  }
+  // Blocks the ring's thread in a request of its own CPU.
+  void Block(StatProgram &blocks) {
+    ASSERT_THAT(blocks.Start(signal_, OnlyCpu(cpu_)), IsOk());
+    files_.WaitUntilBlocked(1);
+  }
+  // Has `last` make its request before the ring's thread goes on.
+  void SendBefore(StatProgram &last, Gate &gate) {
+    ASSERT_THAT(last.Start(signal_, OnlyCpu(cpu_)), IsOk());
+    ASSERT_THAT(gate.Open(OnlyCpu(cpu_)), IsOk());
+  }
+  int OtherCpu() const { return cpu_ == 0 ? 1 : 0; }
+
+  // The ring thread's.
+  int cpu_ = 0;
+};
+
+// More closes than their queue has slots, so the last ones come only as others
+// are answered, and the lookup before them. The one that blocks is in another
+// queue: the commit of its reply would fetch a close, which would come before
+// the first ones. (Closes are in no order among themselves.) No proof tried: crux-llvm runs no
+// coroutine and no kernel. formal/ring_wait.tla has the wait.
+TEST_F(AfterQueuedTest, ARequestWaitsForThoseThatHadNoSlot) {
+  constexpr uint64_t kCloses = kTogether + 8;
+  std::vector<bedrock::FileDescriptor> files;
+  std::vector<uint64_t> order;
+  for (uint64_t i = 1; i <= kCloses; ++i) {
+    ASSERT_OK_AND_ASSIGN(bedrock::FileDescriptor file, Open());
+    files.push_back(std::move(file));
+    order.push_back(i);
+  }
+  order.push_back(0);
+  StatProgram blocks(Path(kBlockName));
+  ASSERT_NO_FATAL_FAILURE(Block(blocks));
+  for (bedrock::FileDescriptor &file : files) {
+    ASSERT_THAT(CloseOn(OtherCpu(), std::move(file)), IsOk());
+  }
+  Gate gate(1);
+  StatProgram last(Path(kLastLookup), &gate);
+  ASSERT_NO_FATAL_FAILURE(SendBefore(last, gate));
+  files_.Unblock();
+  EXPECT_THAT(files_.WaitForClosesAndReads(kCloses + 1),
+              ElementsAreArray(order));
+  EXPECT_EQ(last.Errno(), ENOENT);
+  EXPECT_EQ(blocks.Errno(), ENOENT);
+}
+
+// The lookup waits for a slot, and the kernel sends it with the commit that
+// frees one, before the close that it sends by task work. No proof tried, as
+// above.
+TEST_F(AfterQueuedTest, ARequestWaitsForThoseThatItPassedInTheKernel) {
+  ASSERT_OK_AND_ASSIGN(bedrock::FileDescriptor file, Open());
+  // With the one that blocks they have every slot of the CPU.
+  std::vector<std::unique_ptr<StatProgram>> waiting;
+  for (int i = 1; i < kTogether; ++i) {
+    waiting.push_back(std::make_unique<StatProgram>(
+        Path(absl::StrCat(kStuckLookup, i))));
+    ASSERT_THAT(waiting.back()->Start(signal_, OnlyCpu(cpu_)), IsOk());
+  }
+  files_.WaitUntilStuckLookups(kTogether - 1);
+  StatProgram blocks(Path(kBlockName));
+  ASSERT_NO_FATAL_FAILURE(Block(blocks));
+  ASSERT_THAT(CloseOn(OtherCpu(), std::move(file)), IsOk());
+  Gate gate(1);
+  StatProgram last(Path(kLastLookup), &gate);
+  ASSERT_NO_FATAL_FAILURE(SendBefore(last, gate));
+  files_.Unblock();
+  EXPECT_THAT(files_.WaitForClosesAndReads(2), ElementsAre(1, 0));
+  EXPECT_EQ(last.Errno(), ENOENT);
+  EXPECT_EQ(blocks.Errno(), ENOENT);
+  files_.Unstick();
+  for (const std::unique_ptr<StatProgram> &each : waiting) {
+    EXPECT_EQ(each->Errno(), ENOENT);
+  }
 }
 
 // Where the kernel can, the read's data is in pages, and that is no reason to
