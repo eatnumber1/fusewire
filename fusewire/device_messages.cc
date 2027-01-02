@@ -368,12 +368,12 @@ void DeviceReader::Woken(int result) {
 
 // No coroutine, so that a request costs no other than the server's.
 [[clang::coro_wrapper]] co::Co<absl::StatusOr<size_t>> AfterForgets::Serve(
-    RingSlot &slot) {
+    SlotRequest &slot) {
   if (server_.ForgetsFirst(slot)) return ServeAfter(slot);
   return server_.Serve(slot);
 }
 
-co::Co<absl::StatusOr<size_t>> AfterForgets::ServeAfter(RingSlot &slot) {
+co::Co<absl::StatusOr<size_t>> AfterForgets::ServeAfter(SlotRequest &slot) {
   absl::Status served = co_await messages_.ServeThoseThere(thread_);
   // The server decides what a cancelled request still does: nobody sends again
   // the forget or the flush that it may be.

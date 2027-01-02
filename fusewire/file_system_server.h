@@ -80,7 +80,7 @@ class FileSystemServer final : public RequestServer {
   FileSystemServer &operator=(FileSystemServer &&) = delete;
 
   [[clang::coro_wrapper]] co::Co<absl::StatusOr<size_t>> Serve(
-      RingSlot &slot) override;
+      SlotRequest &slot) override;
   // The same for a request that is decoded already, with its answer in `reply`.
   // Both outlive the coroutine.
   [[clang::coro_wrapper]] co::Co<absl::StatusOr<size_t>> Answer(
@@ -105,7 +105,7 @@ class FileSystemServer final : public RequestServer {
     }
   }
   bool zero_copy() const override { return TakesTransfers<F>(); }
-  bool ForgetsFirst(const RingSlot &slot) const override {
+  bool ForgetsFirst(const SlotRequest &slot) const override {
     if constexpr (HasForgetsFirst<F>) {
       return file_system_.ForgetsFirst(
           dcfs::DecodeRingHeader(HeaderBytes(slot)));
@@ -152,7 +152,7 @@ class FileSystemServer final : public RequestServer {
    private:
     std::vector<NodeRef<Node>> nodes_;
   };
-  static auto HeaderBytes(const RingSlot &slot) {
+  static auto HeaderBytes(const SlotRequest &slot) {
     return std::bit_cast<std::array<char, sizeof(fuse_in_header)>>(
         slot.header());
   }
@@ -491,7 +491,8 @@ class FileSystemServer final : public RequestServer {
   co::Co<Size> RunWrite(const Header &header, dcfs::WriteRequest request,
                         std::span<char> out, auto... data);
   // The same for a read or a write whose data is in `pages`.
-  co::Co<Size> ServePages(RingSlot &slot, co::syscalls::RegisteredBuffer pages);
+  co::Co<Size> ServePages(SlotRequest &slot,
+                          co::syscalls::RegisteredBuffer pages);
   // The same for one that gives a directory's entries.
   template <auto kMethod, ListRequest Request>
   co::Co<Size> Run(const Header &header, const Request &request,
@@ -1101,7 +1102,7 @@ auto FileSystemServer<F>::RouteFrom(const Header &header,
 }
 
 template <FileSystem F>
-auto FileSystemServer<F>::ServePages(RingSlot &slot,
+auto FileSystemServer<F>::ServePages(SlotRequest &slot,
                                      co::syscalls::RegisteredBuffer pages)
     -> co::Co<Size> {
   absl::StatusOr<dcfs::DecodedRequest> decoded =
@@ -1126,7 +1127,7 @@ auto FileSystemServer<F>::ServePages(RingSlot &slot,
 }
 
 template <FileSystem F>
-auto FileSystemServer<F>::Serve(RingSlot &slot) -> co::Co<Size> {
+auto FileSystemServer<F>::Serve(SlotRequest &slot) -> co::Co<Size> {
   if constexpr (TakesTransfers<F>()) {
     if (std::optional<co::syscalls::RegisteredBuffer> pages = slot.pages();
         pages.has_value()) {

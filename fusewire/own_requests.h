@@ -54,7 +54,7 @@ class OwnRequests {
   bool IsOurs(const fuse_in_header &request)
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_);
   // Answers such a request, as RequestServer::Serve does.
-  static co::Co<absl::StatusOr<size_t>> Answer(RingSlot &slot);
+  static co::Co<absl::StatusOr<size_t>> Answer(SlotRequest &slot);
 
  private:
   // A thread that waits for one call, which a process of its own makes

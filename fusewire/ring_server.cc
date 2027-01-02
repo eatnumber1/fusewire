@@ -77,7 +77,7 @@ class OwnFirst final : public SlotServer {
 
   // No coroutine, so that a request costs no other than the server's.
   [[clang::coro_wrapper]] co::Co<absl::StatusOr<size_t>> Serve(
-      RingSlot &slot) override {
+      SlotRequest &slot) override {
     if (own_.IsOurs(slot.header())) return OwnRequests::Answer(slot);
     if (file_.IsOurs(slot.header(), slot.payload())) return file_.Answer(slot);
     return others_.Serve(slot);
@@ -141,7 +141,7 @@ struct OfThread {
   OwnFirst server;
   // The slots whose request has not started, but for those of `in_pages`.
   SharedList arrived;
-  // Those of them whose data is in pages (RingSlot::pages): the pages are in
+  // Those of them whose data is in pages (SlotRequest::pages): the pages are in
   // the table of this thread's ring. So it alone serves them, and answers them,
   // for the kernel looks for the pages in the ring that the reply comes from
   // (fs/fuse/dev_uring.c:zero_copy_unregister, Linux v7.3).

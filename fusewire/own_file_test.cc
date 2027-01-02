@@ -70,7 +70,7 @@ constexpr mode_t kPermissions = 0444;
 class AnswerServer final : public SlotServer {
  public:
   explicit AnswerServer(OwnFile &file) : file_(file) {}
-  co::Co<absl::StatusOr<size_t>> Serve(RingSlot &slot) override {
+  co::Co<absl::StatusOr<size_t>> Serve(SlotRequest &slot) override {
     co_return co_await file_.Answer(slot);
   }
 

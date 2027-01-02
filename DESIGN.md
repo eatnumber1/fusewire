@@ -198,7 +198,8 @@ none, the CPU has fewer threads, and the log says why.
 
 A `RingSlot` is memory for one request at a time, and its reply is written over
 the request. The reply and the wait for the next request are one command. Each
-request has a coroutine of its own, the file system's.
+request has a coroutine of its own, the file system's. It gets a `SlotRequest`,
+with which it can read the request and write the reply, but can't send it.
 
 The kernel writes a request into the slot's payload, or a message of `/dev/fuse`
 into its buffer, without pinning the page. A `fork` of any thread at that moment
