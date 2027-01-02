@@ -1,0 +1,6 @@
+# Of slots_kept.cc: AnswerNoOp answers a no-op, and leaves another request.
+# shrink-only: no
+true ANoOpIsAnsweredOrStillWaits
+requires ANoOpIsAnsweredOrStillWaits IsASlotThatWaits
+requires fusewire::RingSlot::TakeReply() "fusewire::Given::IsANoOpThatWaits() const"
+trusted fusewire::RingSlot::TakeReply() TakesTheNoOp

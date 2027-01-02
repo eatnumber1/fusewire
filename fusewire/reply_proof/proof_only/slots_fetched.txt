@@ -7,5 +7,6 @@ trusted ring_slot_is_held
 makes ring_slot ring_slot_is_held 0
 changes_only ring_slot_is_held
 requires fusewire::RingSlot::Fetch(co::Io&) "fusewire::Given::IsAnswered() const"
+requires fusewire::RingSlot::Fetch(co::Io&) "fusewire::Given::IsCountedAsFetched() const"
 trusted fusewire::RingSlot::Fetch(co::Io&)
 uses ring_slot fusewire::RingSlot::Fetch(co::Io&) 0

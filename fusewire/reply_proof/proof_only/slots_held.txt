@@ -1,0 +1,22 @@
+# Of slots_kept.cc: each slot that has come is held with its reply, or listed.
+# shrink-only: no
+true EachArrivedSlotIsHeldOrListedAgain
+requires EachArrivedSlotIsHeldOrListedAgain IsAPartOfAQueue
+right slot must
+trusted "absl::MutexLock::MutexLock(absl::Mutex&)" LocksThePart
+takes_none "absl::MutexLock::MutexLock(absl::Mutex&)" slot
+trusted "absl::MutexLock::~MutexLock()"
+takes_none "absl::MutexLock::~MutexLock()" slot
+trusted fusewire::SharedList::Take() GivesToThePart
+makes slot fusewire::SharedList::Take()
+# As slots_noop.txt proves.
+requires "fusewire::(anonymous namespace)::Served::AnswerNoOp()" "fusewire::Given::IsToBeAnswered() const"
+trusted "fusewire::(anonymous namespace)::Served::AnswerNoOp()" AnswersOfThePart
+takes_none "fusewire::(anonymous namespace)::Served::AnswerNoOp()" slot
+requires "fusewire::SharedList::Add(fusewire::SharedSlot&)" "fusewire::Given::IsListedRight(fusewire::SharedSlot const&) const"
+trusted "fusewire::SharedList::Add(fusewire::SharedSlot&)" AddsToThePart
+uses slot "fusewire::SharedList::Add(fusewire::SharedSlot&)" 1
+requires "fusewire::CpuShare::Hold(fusewire::SharedSlot&)" "fusewire::Given::IsANoOpWithItsReply(fusewire::SharedSlot const&) const"
+trusted "fusewire::CpuShare::Hold(fusewire::SharedSlot&)" HoldsOfThePart
+uses slot "fusewire::CpuShare::Hold(fusewire::SharedSlot&)" 1
+holds "fusewire::RingServer::Lane::HoldNoOps(fusewire::RingServer::Lane::Part&, unsigned long)" IsAPartOfAQueue while.cond

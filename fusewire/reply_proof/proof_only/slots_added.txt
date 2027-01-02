@@ -1,0 +1,22 @@
+# Of slots_kept.cc: a new slot is fetched, once.
+# shrink-only: no
+true ANewSlotIsFetchedOnce
+requires ANewSlotIsFetchedOnce IsALaneToAddTo
+right slot must
+# A number, which says only whether there is room.
+trusted "fusewire::PayloadPool::buffers() const"
+changes_only "fusewire::PayloadPool::buffers() const"
+trusted "operator new(unsigned long)" IsNewMemory
+changes_only "operator new(unsigned long)"
+trusted "fusewire::(anonymous namespace)::Served::Served(bedrock::FileDescriptor const&, unsigned short, unsigned long)" IsNewWithMemory
+makes slot "fusewire::(anonymous namespace)::Served::Served(bedrock::FileDescriptor const&, unsigned short, unsigned long)" 0
+trusted "fusewire::(anonymous namespace)::Served::Served(bedrock::FileDescriptor const&, unsigned short, fusewire::PayloadPool&, unsigned short)" IsNewWithPool
+makes slot "fusewire::(anonymous namespace)::Served::Served(bedrock::FileDescriptor const&, unsigned short, fusewire::PayloadPool&, unsigned short)" 0
+requires "fusewire::(anonymous namespace)::Served::Fetch(fusewire::(anonymous namespace)::OfThread&)" "fusewire::Given::HasItsReply() const"
+trusted "fusewire::(anonymous namespace)::Served::Fetch(fusewire::(anonymous namespace)::OfThread&)"
+uses slot "fusewire::(anonymous namespace)::Served::Fetch(fusewire::(anonymous namespace)::OfThread&)" 0
+trusted "absl::MutexLock::MutexLock(absl::Mutex&)"
+trusted "absl::MutexLock::~MutexLock()"
+trusted "std::vector<std::unique_ptr<fusewire::(anonymous namespace)::Served, std::default_delete<fusewire::(anonymous namespace)::Served>>, std::allocator<std::unique_ptr<fusewire::(anonymous namespace)::Served, std::default_delete<fusewire::(anonymous namespace)::Served>>>>::push_back(std::unique_ptr<fusewire::(anonymous namespace)::Served, std::default_delete<fusewire::(anonymous namespace)::Served>>&&)"
+trusted "fusewire::CpuShare::SetOpen(unsigned long, unsigned long)"
+trusted "std::unique_ptr<fusewire::(anonymous namespace)::Served, std::default_delete<fusewire::(anonymous namespace)::Served>>::~unique_ptr()"

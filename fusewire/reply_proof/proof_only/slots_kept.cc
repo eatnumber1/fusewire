@@ -13,6 +13,7 @@
 #include <cstdint>
 
 #include "absl/base/nullability.h"
+#include "absl/base/thread_annotations.h"
 #include "fusewire/ring_server.cc"  // NOLINT(bugprone-suspicious-include)
 #include "fusewire/ring_slot.h"
 #include "fusewire/shared_list.h"
@@ -22,6 +23,7 @@ namespace {
 
 using Lane = RingServer::Lane;
 using Part = Lane::Part;
+using Queue = RingServer::Queue;
 
 bool Waits(const SharedSlot &slot) {
   return static_cast<const Served &>(slot).slot_.unanswered_;
@@ -34,6 +36,10 @@ extern "C" {
 // The thread that a claim is of, and where its started requests are.
 extern const OfThread *absl_nonnull const the_thread;
 extern const SharedList *absl_nonnull const the_waiting;
+// The slot, and what the thread counts before.
+extern const Served *absl_nonnull const the_slot;
+extern const size_t the_fetching;
+extern const size_t the_started;
 
 // These have no body. Somebody has the slot, and is done with it.
 void slot_is_held(const SharedSlot *absl_nonnull slot);
@@ -67,6 +73,65 @@ bool AFetchGoesToTheKernelOnce(Served *absl_nonnull served,
                                OfThread *absl_nonnull by);
 bool ARequestThatComesIsListedOnce(Served *absl_nonnull served);
 bool ASlotThatEndedIsListedNowhere(Served *absl_nonnull served);
+bool TakesTheNoOp(const RingSlot *absl_nonnull slot, bool is_taken);
+bool IsASlotThatWaits(const Served *absl_nullable served);
+bool ANoOpIsAnsweredOrStillWaits(Served *absl_nonnull served);
+
+bool IsAPartOfAQueue(const Part *absl_nullable part);
+bool LocksThePart(const absl::MutexLock *absl_nonnull lock,
+                  const absl::Mutex *absl_nonnull mutex,
+                  const Part *absl_nullable part);
+bool GivesToThePart(const SharedList *absl_nonnull list,
+                    const SharedSlot *absl_nullable slot,
+                    const Part *absl_nullable part,
+                    const SharedList *absl_nonnull arrived);
+bool AddsToThePart(const SharedList *absl_nonnull list,
+                   const SharedSlot *absl_nonnull slot,
+                   const Part *absl_nullable part);
+bool HoldsOfThePart(const CpuShare *absl_nonnull share,
+                    const SharedSlot *absl_nonnull slot,
+                    const Part *absl_nullable part);
+bool AnswersOfThePart(const Served *absl_nonnull slot, bool is_answered,
+                      const Part *absl_nullable part);
+bool EachArrivedSlotIsHeldOrListedAgain(Part *absl_nonnull part, size_t most);
+
+bool GivesAClaimedOne(const CpuShare *absl_nonnull share, size_t t,
+                      const SharedList *absl_nonnull arrived,
+                      const SharedList *absl_nonnull answered,
+                      const SharedSlot *absl_nullable slot);
+bool StillWaitsInTheRing(const RingSlot *absl_nonnull slot, uint64_t unique);
+bool WaitsForItsServer(const Served *absl_nonnull slot,
+                       const OfThread *absl_nonnull by);
+bool IsATurn(const Lane *absl_nullable lane, const Part *absl_nullable part);
+bool IsThePartOf(const Lane *absl_nullable lane,
+                 const Part *absl_nullable part);
+bool IsInATurn(const Lane *absl_nullable lane, const Part *absl_nullable part,
+               const Queue *absl_nullable queue);
+bool EachClaimedSlotIsStartedAndKept(Lane *absl_nonnull lane,
+                                     Part *absl_nonnull part);
+
+bool IsAQueueOfThePart(const Queue *absl_nullable queue,
+                       const Part *absl_nullable part);
+bool IsNext(const Queue *absl_nonnull queue, const Part *absl_nonnull part,
+            const SharedSlot *absl_nullable slot);
+bool TheNextSlotWaits(Queue *absl_nonnull queue, Part *absl_nonnull part)
+    ABSL_EXCLUSIVE_LOCKS_REQUIRED(queue->mutex);
+
+bool IsALaneToAddTo(const Lane *absl_nullable lane,
+                    const Part *absl_nullable part,
+                    const bedrock::FileDescriptor *absl_nullable device);
+bool IsNewMemory(size_t size, const void *absl_nullable memory);
+bool IsNewWithMemory(const Served *absl_nonnull served,
+                     const bedrock::FileDescriptor *absl_nonnull device,
+                     uint16_t queue, size_t payload_size);
+bool IsNewWithPool(const Served *absl_nonnull served,
+                   const bedrock::FileDescriptor *absl_nonnull device,
+                   uint16_t queue, const PayloadPool *absl_nonnull pool,
+                   uint16_t place);
+bool ANewSlotIsFetchedOnce(Lane *absl_nonnull lane, Part *absl_nonnull part,
+                           const bedrock::FileDescriptor *absl_nonnull device,
+                           size_t payload_size);
+
 bool EachReplyOfAThreadIsSent(Part *absl_nonnull part);
 bool EachStartedRequestIsListedAgainOrAnswered(Lane *absl_nonnull lane);
 }
@@ -80,23 +145,45 @@ struct Given {
   // Of Served::Answer and Served::Fetch.
   bool IsToBeAnswered() const;
   bool HasItsReply() const;
-  // Of RingSlot::Fetch.
+  // Of what Arrivals::Fetched, Served::Fetch and Served::Answer call last:
+  // whose the slot is then, and what its thread counts.
+  bool IsCountedAsCome() const;
+  bool IsCountedAsEnded() const;
+  bool IsCountedAsFetched() const;
+  bool IsCountedAsAnswered() const;
+  bool IsCountedAsSent() const;
+  // Of CpuShare::Hold.
+  bool IsANoOpWithItsReply(const SharedSlot &noop) const;
+  // Of RingSlot::Fetch and RingSlot::Interrupt.
   bool IsAnswered() const;
+  bool WaitsForItsReply() const;
+  // Of RingSlot::TakeReply, where nobody has called Start.
+  bool IsANoOpThatWaits() const;
 };
 
 namespace {
 
-// Whether there may be a T at `place`, which is not where the names above are.
+// Whether `name` is below kNamesEnd. The names are no part of the program, so
+// they may be anywhere: here they are below all that it has.
+constexpr uintptr_t kNamesEnd = 4096;
+template <typename Name>
+bool IsLow(const Name &name) {
+  return std::bit_cast<uintptr_t>(&name) <= kNamesEnd - sizeof(name);
+}
+
+// Whether there may be a T at `place`, which is not where the names are.
 template <typename T>
 bool IsAnObject(const T *absl_nullable place) {
   auto at = std::bit_cast<uintptr_t>(place);
-  auto is_apart = [at](const void *absl_nonnull name) {
-    auto other = std::bit_cast<uintptr_t>(name);
-    return at + sizeof(T) <= other || other + sizeof(name) <= at;
-  };
-  return at != 0 && at % alignof(T) == 0 && at <= UINTPTR_MAX - sizeof(T) &&
-         is_apart(static_cast<const void *>(&the_thread)) &&
-         is_apart(static_cast<const void *>(&the_waiting));
+  return at >= kNamesEnd && at % alignof(T) == 0 &&
+         at <= UINTPTR_MAX - sizeof(T) && IsLow(the_thread) &&
+         IsLow(the_waiting);
+}
+
+// Whether `served` is the slot whose thread has the counts.
+bool IsTheSlot(const Served *absl_nullable served) {
+  return served == the_slot && IsLow(the_slot) && IsLow(the_fetching) &&
+         IsLow(the_started);
 }
 
 // Whether the_thread is an object that is apart from `other`, which is one.
@@ -108,10 +195,16 @@ bool IsApartFromTheThread(const T &other) {
          (at + sizeof(other) <= thread || thread + sizeof(OfThread) <= at);
 }
 
+bool IsOfTheThread(const Served &served) {
+  return served.of_.load(std::memory_order_relaxed) == the_thread;
+}
+bool IsNobodys(const Served &served) {
+  return served.of_.load(std::memory_order_relaxed) == nullptr;
+}
+
 // Whether `served` has the kernel's buffers, and is a slot of the_thread.
 bool IsWhole(const Served &served) {
-  return IsAnObject(served.slot_.buffers_.get()) &&
-         served.of_.load(std::memory_order_relaxed) == the_thread &&
+  return IsAnObject(served.slot_.buffers_.get()) && IsOfTheThread(served) &&
          IsApartFromTheThread(served);
 }
 
@@ -135,6 +228,30 @@ bool Given::IsAnswered() const {
   return !reinterpret_cast<const RingSlot *>(this)->unanswered_;
 }
 
+bool Given::IsCountedAsCome() const {
+  return the_thread->fetching == the_fetching - 1 && IsOfTheThread(*the_slot);
+}
+bool Given::IsCountedAsEnded() const {
+  return the_thread->fetching == the_fetching - 1 && IsNobodys(*the_slot);
+}
+bool Given::IsCountedAsFetched() const {
+  return the_thread->fetching == the_fetching + 1 && IsOfTheThread(*the_slot);
+}
+bool Given::IsCountedAsAnswered() const {
+  return the_thread->started == the_started - 1 && IsNobodys(*the_slot);
+}
+bool Given::IsCountedAsSent() const {
+  return the_thread->started == the_started - 1 && the_thread->sent;
+}
+bool Given::WaitsForItsReply() const { return !IsAnswered(); }
+bool Given::IsANoOpThatWaits() const {
+  const auto *slot = reinterpret_cast<const RingSlot *>(this);
+  return slot->unanswered_ && slot->header_.opcode == FUSE_NOTIFY_REPLY;
+}
+bool Given::IsANoOpWithItsReply(const SharedSlot &noop) const {
+  return !Waits(noop);
+}
+
 bool GivesWhatWasListed(const SharedList *absl_nonnull list,
                         const SharedSlot *absl_nullable slot) {
   return slot == nullptr || (IsAnObject(static_cast<const Served *>(slot)) &&
@@ -153,7 +270,8 @@ bool GivesAStartedOne(const SharedList *absl_nonnull list,
 // request waits no more. It changes no other slot, and not whose this is.
 bool TakesTheReply(const RingSlot *absl_nonnull /*slot*/, bool is_taken,
                    const Served *absl_nonnull served) {
-  return Waits(*served) != is_taken && IsWhole(*served);
+  return Waits(*served) != is_taken && IsWhole(*served) &&
+         the_thread->started == the_started;
 }
 
 // Of Served::Answer, as slots_answered.txt proves.
@@ -165,7 +283,8 @@ bool StillWaits(const Served *absl_nonnull slot, bool is_answered) {
 }
 
 bool IsServedByTheThread(const Served *absl_nullable served) {
-  return IsAnObject(served) && Waits(*served) && IsWhole(*served);
+  return IsAnObject(served) && Waits(*served) && IsWhole(*served) &&
+         IsTheSlot(served);
 }
 bool AnAnsweredSlotIsListedOrFetched(Served *absl_nonnull served) {
   slot_is_held(served);
@@ -177,6 +296,7 @@ bool AnAnsweredSlotIsListedOrFetched(Served *absl_nonnull served) {
 bool IsAnAnsweredSlot(const Served *absl_nullable served,
                       const OfThread *absl_nullable by) {
   return IsAnObject(served) && by == the_thread && !Waits(*served) &&
+         IsTheSlot(served) && the_thread->fetching == the_fetching &&
          IsApartFromTheThread(*served) && IsAnObject(&the_thread->io);
 }
 bool AFetchGoesToTheKernelOnce(Served *absl_nonnull served,
@@ -188,9 +308,9 @@ bool AFetchGoesToTheKernelOnce(Served *absl_nonnull served,
 
 // As slot_fetched.txt proves of it, the request waits if there is one.
 bool IsASlotWithARequest(const Served *absl_nullable served) {
-  return IsAnObject(served) && Waits(*served) && IsWhole(*served) &&
-         IsApartFromTheThread(*served->slot_.buffers_) &&
-         &served->arrivals_.served_ == served;
+  return IsAnObject(served) && Waits(*served) && IsOfTheThread(*served) &&
+         IsTheSlot(served) && the_thread->fetching == the_fetching &&
+         IsApartFromTheThread(*served) && &served->arrivals_.served_ == served;
 }
 bool ARequestThatComesIsListedOnce(Served *absl_nonnull served) {
   slot_is_held(served);
@@ -200,7 +320,9 @@ bool ARequestThatComesIsListedOnce(Served *absl_nonnull served) {
 }
 
 bool IsASlotThatEnded(const Served *absl_nullable served) {
-  return IsAnObject(served) && !Waits(*served) && IsWhole(*served) &&
+  return IsAnObject(served) && !Waits(*served) && IsOfTheThread(*served) &&
+         IsTheSlot(served) && the_thread->fetching == the_fetching &&
+         IsApartFromTheThread(*served) &&
          &served->arrivals_.served_ == served && IsAnObject(&the_thread->ends);
 }
 bool IsAnEnd(const absl::Status *absl_nonnull place) { return !place->ok(); }
@@ -215,6 +337,137 @@ bool ASlotThatEndedIsListedNowhere(Served *absl_nonnull served) {
   slot_is_held(served);
   served->arrivals_.Fetched(served->slot_, end.status);
   slot_is_kept(served);
+  return true;
+}
+
+// As slot_replies.txt proves of TakeReply for a no-op that waits.
+bool TakesTheNoOp(const RingSlot *absl_nonnull slot, bool is_taken) {
+  return is_taken && !slot->unanswered_;
+}
+bool IsASlotThatWaits(const Served *absl_nullable served) {
+  return IsAnObject(served) && Waits(*served);
+}
+bool ANoOpIsAnsweredOrStillWaits(Served *absl_nonnull served) {
+  bool is_no_op = served->slot_.header_.opcode == FUSE_NOTIFY_REPLY;
+  bool is_answered = served->AnswerNoOp();
+  return is_answered == is_no_op && Waits(*served) != is_answered;
+}
+
+// Nothing changes `queue` of a part, which is a reference, so this is so after
+// each of the calls below too.
+bool IsAPartOfAQueue(const Part *absl_nullable part) {
+  return IsAnObject(part) && &part->mine == the_thread &&
+         IsAnObject(&part->queue);
+}
+bool LocksThePart(const absl::MutexLock *absl_nonnull /*lock*/,
+                  const absl::Mutex *absl_nonnull /*mutex*/,
+                  const Part *absl_nullable part) {
+  return IsAPartOfAQueue(part);
+}
+// `arrived` is the variable of HoldNoOps, with all that had come.
+bool GivesToThePart(const SharedList *absl_nonnull list,
+                    const SharedSlot *absl_nullable slot,
+                    const Part *absl_nullable part,
+                    const SharedList *absl_nonnull arrived) {
+  return GivesAStartedOne(list, slot, arrived) && IsAPartOfAQueue(part);
+}
+bool AddsToThePart(const SharedList *absl_nonnull /*list*/,
+                   const SharedSlot *absl_nonnull /*slot*/,
+                   const Part *absl_nullable part) {
+  return IsAPartOfAQueue(part);
+}
+bool HoldsOfThePart(const CpuShare *absl_nonnull /*share*/,
+                    const SharedSlot *absl_nonnull /*slot*/,
+                    const Part *absl_nullable part) {
+  return IsAPartOfAQueue(part);
+}
+// As slots_noop.txt proves.
+bool AnswersOfThePart(const Served *absl_nonnull slot, bool is_answered,
+                      const Part *absl_nullable part) {
+  return Waits(*slot) != is_answered && IsAPartOfAQueue(part);
+}
+bool EachArrivedSlotIsHeldOrListedAgain(Part *absl_nonnull part, size_t most) {
+  Lane::HoldNoOps(*part, most);
+  return true;
+}
+
+// That the CPU's lists have no others is owed with the SharedLists.
+bool GivesAClaimedOne(const CpuShare *absl_nonnull /*share*/, size_t /*t*/,
+                      const SharedList *absl_nonnull /*arrived*/,
+                      const SharedList *absl_nonnull /*answered*/,
+                      const SharedSlot *absl_nullable slot) {
+  return slot == nullptr ||
+         (IsAnObject(static_cast<const Served *>(slot)) && Waits(*slot));
+}
+bool IsAQueueOfThePart(const Queue *absl_nullable queue,
+                       const Part *absl_nullable part) {
+  return IsAnObject(queue) && IsAnObject(part) && &part->mine == the_thread;
+}
+// As slots_next.txt proves.
+bool IsNext(const Queue *absl_nonnull /*queue*/,
+            const Part *absl_nonnull /*part*/,
+            const SharedSlot *absl_nullable slot) {
+  return slot == nullptr ||
+         (IsAnObject(static_cast<const Served *>(slot)) && Waits(*slot));
+}
+bool TheNextSlotWaits(Queue *absl_nonnull queue, Part *absl_nonnull part) {
+  const SharedSlot *slot = Lane::NextOf(*queue, *part);
+  if (slot != nullptr) slot_is_kept(slot);
+  return slot == nullptr || Waits(*slot);
+}
+
+// That a slot waits still after Interrupt and Start is owed: the two call the
+// server, and TakeReply alone ends the wait.
+bool StillWaitsInTheRing(const RingSlot *absl_nonnull slot,
+                         uint64_t /*unique*/) {
+  return slot->unanswered_;
+}
+bool WaitsForItsServer(const Served *absl_nonnull slot,
+                       const OfThread *absl_nonnull /*by*/) {
+  return Waits(*slot);
+}
+bool IsThePartOf(const Lane *absl_nullable lane,
+                 const Part *absl_nullable part) {
+  return IsALane(lane) && IsAnObject(part) && &part->mine == the_thread;
+}
+// `queue` is the variable of TakeTurn.
+bool IsInATurn(const Lane *absl_nullable lane, const Part *absl_nullable part,
+               const Queue *absl_nullable queue) {
+  return IsThePartOf(lane, part) && IsAnObject(queue);
+}
+bool IsATurn(const Lane *absl_nullable lane, const Part *absl_nullable part) {
+  return IsThePartOf(lane, part) && IsAnObject(&part->queue);
+}
+bool EachClaimedSlotIsStartedAndKept(Lane *absl_nonnull lane,
+                                     Part *absl_nonnull part) {
+  lane->TakeTurn(*part);
+  return true;
+}
+
+bool IsALaneToAddTo(const Lane *absl_nullable lane,
+                    const Part *absl_nullable part,
+                    const bedrock::FileDescriptor *absl_nullable device) {
+  return IsATurn(lane, part) && IsAnObject(device);
+}
+bool IsNewMemory(size_t size, const void *absl_nullable memory) {
+  return size != sizeof(Served) ||
+         IsAnObject(static_cast<const Served *>(memory));
+}
+bool IsNewWithMemory(const Served *absl_nonnull served,
+                     const bedrock::FileDescriptor *absl_nonnull /*device*/,
+                     uint16_t /*queue*/, size_t /*payload_size*/) {
+  return !Waits(*served);
+}
+bool IsNewWithPool(const Served *absl_nonnull served,
+                   const bedrock::FileDescriptor *absl_nonnull /*device*/,
+                   uint16_t /*queue*/, const PayloadPool *absl_nonnull /*pool*/,
+                   uint16_t /*place*/) {
+  return !Waits(*served);
+}
+bool ANewSlotIsFetchedOnce(Lane *absl_nonnull lane, Part *absl_nonnull part,
+                           const bedrock::FileDescriptor *absl_nonnull device,
+                           size_t payload_size) {
+  lane->AddSlot(*part, *device, payload_size);
   return true;
 }
 

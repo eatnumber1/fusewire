@@ -12,9 +12,11 @@ changes_only slot_is_kept
 trusted fusewire::RingSlot::TakeReply() TakesTheReply
 takes_none fusewire::RingSlot::TakeReply() slot
 requires "fusewire::SharedList::Add(fusewire::SharedSlot&)" "fusewire::Given::IsListedRight(fusewire::SharedSlot const&) const"
+requires "fusewire::SharedList::Add(fusewire::SharedSlot&)" "fusewire::Given::IsCountedAsAnswered() const"
 trusted "fusewire::SharedList::Add(fusewire::SharedSlot&)"
 uses slot "fusewire::SharedList::Add(fusewire::SharedSlot&)" 1
 # As it has a claim of its own.
 requires "fusewire::(anonymous namespace)::Served::Fetch(fusewire::(anonymous namespace)::OfThread&)" "fusewire::Given::HasItsReply() const"
+requires "fusewire::(anonymous namespace)::Served::Fetch(fusewire::(anonymous namespace)::OfThread&)" "fusewire::Given::IsCountedAsSent() const"
 trusted "fusewire::(anonymous namespace)::Served::Fetch(fusewire::(anonymous namespace)::OfThread&)"
 uses slot "fusewire::(anonymous namespace)::Served::Fetch(fusewire::(anonymous namespace)::OfThread&)" 0

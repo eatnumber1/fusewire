@@ -38,6 +38,10 @@ struct RingSlotPeer {
   static bool IsServed(const RingSlot &slot) {
     return slot.serving_.has_value();
   }
+  // Where the coroutine of a request is, if it is served.
+  static const void *absl_nonnull Service(const RingSlot &slot) {
+    return &slot.serving_;
+  }
   static bool HasPool(const RingSlot &slot) { return slot.pool_ != nullptr; }
   static uint16_t Place(const RingSlot &slot) { return slot.place_; }
   static std::span<const char> Payload(const RingSlot &slot) {
@@ -82,6 +86,10 @@ using ServerResult = std::optional<absl::StatusOr<size_t>>;
 extern "C" {
 // This has no body. A request is in the slot and waits.
 void request_waits(const RingSlot *absl_nonnull slot);
+// Nor have these. The server is to be asked for the request in the slot, and
+// the coroutine at `service` is to be cancelled.
+void service_is_due(const RingSlot *absl_nonnull slot);
+void cancel_is_due(const void *absl_nonnull service);
 // These do nothing. They are checked to be called only where the request
 // `unique`, which the kernel finds again by `commit`, has just come, still
 // waits, or has the reply of `error` and `size`.
@@ -114,6 +122,19 @@ bool IsTheClaimed(const RingSlot *absl_nullable claimed, uint64_t of_commit,
                   uint32_t of_serving,
                   const fuse_uring_req_header *absl_nullable at,
                   int server_error);
+bool WaitsForItsStart(const RingSlot *absl_nullable claimed,
+                      const co::Io *absl_nullable ring,
+                      const fusewire::SlotServer *absl_nullable with,
+                      uint32_t of_interrupt);
+bool IsServed(const void *absl_nonnull service, const co::Io *absl_nonnull io,
+              const fusewire::SlotServer *absl_nonnull server,
+              const RingSlot *absl_nonnull slot,
+              const RingSlot *absl_nonnull claimed, uint32_t of_interrupt);
+bool StaysInTheSlot(const void *absl_nonnull request,
+                    const RingSlot *absl_nonnull claimed);
+bool IsToBeInterrupted(const RingSlot *absl_nullable claimed,
+                       uint64_t of_unique, uint32_t of_interrupt,
+                       uint32_t of_serving);
 bool IsPositive(int error_number);
 bool IsAnError(const uintptr_t *absl_nonnull returned, int error,
                const char *absl_nullable what, size_t size);
@@ -126,6 +147,13 @@ bool AReplyIsTakenOnceAndIsOfItsRequest(
     uint32_t of_opcode, uint32_t of_interrupt, uint32_t of_serving,
     const fuse_uring_req_header *absl_nonnull at, uint32_t server_ended,
     uint32_t server_ok, size_t server_size, int server_error);
+bool AStartedRequestIsServedOnce(RingSlot *absl_nonnull claimed,
+                                 co::Io *absl_nonnull ring,
+                                 fusewire::SlotServer *absl_nonnull with,
+                                 uint32_t of_interrupt);
+bool AnInterruptIsOfItsRequestAlone(RingSlot *absl_nonnull claimed,
+                                    uint64_t unique, uint64_t of_unique,
+                                    uint32_t of_interrupt, uint32_t of_serving);
 bool AFetchedRequestWaitsInItsSlot(RingSlot *absl_nonnull claimed, int result);
 bool TheNextCommandCommitsTheSlotsRequest(RingSlot *absl_nonnull slot,
                                           uint64_t commit);
@@ -294,6 +322,71 @@ bool AReplyIsTakenOnceAndIsOfItsRequest(
   }
   const bool is_answered = is_no_op || (of_serving != 0 && server_ended != 0);
   return is_taken == (waits && is_answered);
+}
+
+bool WaitsForItsStart(const RingSlot *absl_nullable claimed,
+                      const co::Io *absl_nullable ring,
+                      const fusewire::SlotServer *absl_nullable with,
+                      uint32_t of_interrupt) {
+  return claimed != nullptr && IsAtAMultiple(claimed, alignof(RingSlot)) &&
+         std::bit_cast<uintptr_t>(claimed) <= UINTPTR_MAX - sizeof(*claimed) &&
+         Peer::Waits(*claimed) && !Peer::IsServed(*claimed) &&
+         Peer::IsInterrupted(*claimed) == (of_interrupt != 0) &&
+         ring != nullptr && IsAtAMultiple(ring, alignof(co::Io)) &&
+         with != nullptr && IsAtAMultiple(with, alignof(fusewire::SlotServer));
+}
+
+// Owed: the server's coroutine, which these make, run and cancel, leaves what
+// the slot keeps of its request alone. ring_slot.h forbids it TakeReply, Start
+// and Interrupt, and nothing proves that it obeys.
+bool IsServed(const void *absl_nonnull /*service*/,
+              const co::Io *absl_nonnull /*io*/,
+              const fusewire::SlotServer *absl_nonnull /*server*/,
+              const RingSlot *absl_nonnull /*slot*/,
+              const RingSlot *absl_nonnull claimed, uint32_t of_interrupt) {
+  return Peer::Waits(*claimed) &&
+         Peer::IsInterrupted(*claimed) == (of_interrupt != 0);
+}
+bool StaysInTheSlot(const void *absl_nonnull /*request*/,
+                    const RingSlot *absl_nonnull claimed) {
+  return Peer::Waits(*claimed);
+}
+
+bool AStartedRequestIsServedOnce(RingSlot *absl_nonnull claimed,
+                                 co::Io *absl_nonnull ring,
+                                 fusewire::SlotServer *absl_nonnull with,
+                                 uint32_t of_interrupt) {
+  // TakeReply answers fusewire's own by itself.
+  if (Peer::Opcode(*claimed) != FUSE_NOTIFY_REPLY) {
+    service_is_due(claimed);
+    if (of_interrupt != 0) cancel_is_due(Peer::Service(*claimed));
+  }
+  claimed->Start(*ring, *with);
+  return Peer::Waits(*claimed);
+}
+
+bool IsToBeInterrupted(const RingSlot *absl_nullable claimed,
+                       uint64_t of_unique, uint32_t of_interrupt,
+                       uint32_t of_serving) {
+  return claimed != nullptr && IsAtAMultiple(claimed, alignof(RingSlot)) &&
+         std::bit_cast<uintptr_t>(claimed) <= UINTPTR_MAX - sizeof(*claimed) &&
+         Peer::Unique(*claimed) == of_unique &&
+         Peer::IsInterrupted(*claimed) == (of_interrupt != 0) &&
+         Peer::IsServed(*claimed) == (of_serving != 0);
+}
+bool AnInterruptIsOfItsRequestAlone(RingSlot *absl_nonnull claimed,
+                                    uint64_t unique, uint64_t of_unique,
+                                    uint32_t of_interrupt,
+                                    uint32_t of_serving) {
+  const bool waits = Peer::Waits(*claimed);
+  const bool is_its = waits && unique == of_unique;
+  const bool is_cancelled = is_its && of_serving != 0;
+  if (is_cancelled) cancel_is_due(Peer::Service(*claimed));
+  claimed->Interrupt(unique);
+  // What a slot keeps after the coroutine was asked to end is owed, as above.
+  return Peer::Waits(*claimed) == waits &&
+         (is_cancelled ||
+          Peer::IsInterrupted(*claimed) == (is_its || of_interrupt != 0));
 }
 
 bool IsPositive(int error_number) { return error_number > 0; }

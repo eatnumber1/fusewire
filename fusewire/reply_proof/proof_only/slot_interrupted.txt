@@ -1,0 +1,10 @@
+# Of slot_answered.cc: an interrupt cancels the request of its number alone.
+# shrink-only: no
+true AnInterruptIsOfItsRequestAlone
+requires AnInterruptIsOfItsRequestAlone IsToBeInterrupted
+right cancel must
+trusted cancel_is_due
+makes cancel cancel_is_due 0
+changes_only cancel_is_due
+trusted "co::Request<absl::StatusOr<unsigned long>>::Cancel()" StaysInTheSlot
+uses cancel "co::Request<absl::StatusOr<unsigned long>>::Cancel()" 0

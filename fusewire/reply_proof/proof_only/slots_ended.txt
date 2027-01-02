@@ -12,5 +12,6 @@ changes_only slot_is_held
 trusted slot_is_kept
 uses slot slot_is_kept 0
 changes_only slot_is_kept
+requires "fusewire::(anonymous namespace)::SlotEnds::Add(absl::Status const&)" "fusewire::Given::IsCountedAsEnded() const"
 trusted "fusewire::(anonymous namespace)::SlotEnds::Add(absl::Status const&)"
 takes_none "fusewire::(anonymous namespace)::SlotEnds::Add(absl::Status const&)" slot

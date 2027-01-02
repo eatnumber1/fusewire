@@ -1,0 +1,12 @@
+# Of slots_kept.cc: the next slot of a turn has a request that waits.
+# shrink-only: no
+true TheNextSlotWaits
+requires TheNextSlotWaits IsAQueueOfThePart
+right slot must
+trusted slot_is_kept
+uses slot slot_is_kept 0
+changes_only slot_is_kept
+trusted fusewire::SharedList::Take() GivesWhatWasListed
+makes slot fusewire::SharedList::Take()
+trusted "fusewire::CpuShare::Claim(unsigned long, fusewire::SharedList&, fusewire::SharedList&)" GivesAClaimedOne
+makes slot "fusewire::CpuShare::Claim(unsigned long, fusewire::SharedList&, fusewire::SharedList&)"

@@ -7,5 +7,11 @@ trusted slot_is_held
 makes slot slot_is_held 0
 changes_only slot_is_held
 requires "fusewire::SharedList::Add(fusewire::SharedSlot&)" "fusewire::Given::IsListedRight(fusewire::SharedSlot const&) const"
+requires "fusewire::SharedList::Add(fusewire::SharedSlot&)" "fusewire::Given::IsCountedAsCome() const"
 trusted "fusewire::SharedList::Add(fusewire::SharedSlot&)"
 uses slot "fusewire::SharedList::Add(fusewire::SharedSlot&)" 1
+# Either answer is good: both lists are of slots that wait.
+trusted "fusewire::RingSlot::pages() const"
+changes_only "fusewire::RingSlot::pages() const" 0
+keeps_none "fusewire::RingSlot::pages() const"
+takes_none "fusewire::RingSlot::pages() const" slot
