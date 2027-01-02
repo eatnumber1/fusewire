@@ -17,6 +17,7 @@ for a whole file that no measured program links. Write a `|` in a cell as `\|`.
 | `kernel/claims/btrfs_getxattr.c` | `(no coverage record)` | As fuse_copy_out_args.c |
 | `kernel/claims/btrfs_ioctl.c` | `(no coverage record)` | As fuse_copy_out_args.c |
 | `kernel/claims/btrfs_read_extent_buffer.c` | `(no coverage record)` | As fuse_copy_out_args.c |
+| `kernel/claims/btrfs_statfs.c` | `(no coverage record)` | As fuse_copy_out_args.c |
 | `kernel/claims/cap_inode_getsecurity.c` | `(no coverage record)` | As fuse_copy_out_args.c |
 | `kernel/claims/compile_main.cc` | `ASSIGN_OR_RETURN(bedrock::ProgramRun run` | It returns where fork(2) fails, which no test can have. A clang that is missing or fails is tested |
 | `kernel/claims/do_get_acl.c` | `(no coverage record)` | As fuse_copy_out_args.c |
@@ -24,6 +25,7 @@ for a whole file that no measured program links. Write a `|` in a cell as `\|`.
 | `kernel/claims/ext4_file_operations.c` | `(no coverage record)` | As fuse_copy_out_args.c |
 | `kernel/claims/ext4_getattr.c` | `(no coverage record)` | As fuse_copy_out_args.c |
 | `kernel/claims/ext4_ioctl.c` | `(no coverage record)` | As fuse_copy_out_args.c |
+| `kernel/claims/ext4_statfs.c` | `(no coverage record)` | As fuse_copy_out_args.c |
 | `kernel/claims/ext4_xattr_get.c` | `(no coverage record)` | As fuse_copy_out_args.c |
 | `kernel/claims/ext4_xattr_hurd_get.c` | `(no coverage record)` | As fuse_copy_out_args.c |
 | `kernel/claims/ext4_xattr_security_get.c` | `(no coverage record)` | As fuse_copy_out_args.c |
@@ -48,4 +50,5 @@ for a whole file that no measured program links. Write a `|` in a cell as `\|`.
 | `kernel/claims/vfs_readlink.c` | `(no coverage record)` | As fuse_copy_out_args.c |
 | `kernel/claims/xfs_file_ioctl.c` | `(no coverage record)` | As fuse_copy_out_args.c |
 | `kernel/claims/xfs_file_operations.c` | `(no coverage record)` | As fuse_copy_out_args.c |
+| `kernel/claims/xfs_fs_statfs.c` | `(no coverage record)` | As fuse_copy_out_args.c |
 | `kernel/claims/xfs_vn_getattr.c` | `(no coverage record)` | As fuse_copy_out_args.c |

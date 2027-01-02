@@ -1,0 +1,5 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment begins
+assembly_of_files
+requires granted_of_a_whole_number btrfs_calc_avail_data_space_first
