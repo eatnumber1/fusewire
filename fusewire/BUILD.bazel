@@ -2,6 +2,7 @@
 # The FUSE layer: it takes the kernel's requests, decodes each with code checked
 # against the kernel's source, hands it to a filesystem and encodes the answer.
 load("@bedrock//bedrock/testonly:instruction_counts_test.bzl", "instruction_counts_test")
+load("@bedrock//bedrock/testonly:shared_memory_test.bzl", "shared_memory_test")
 load("@bedrock//bedrock/testonly:work_count_test.bzl", "work_count_test")
 load("@bedrock//tools:style_checks.bzl", "style_findings_here")
 load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
@@ -779,6 +780,38 @@ cc_test(
         "@ringwork//ringwork:event",
         "@ringwork//ringwork:status_macros",
         "@ringwork//ringwork:turns",
+    ],
+)
+
+# What two requests share in fusewire itself.
+shared_memory_test(
+    name = "shared_memory_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["shared_memory_test.cc"],
+    list = "shared_memory.txt",
+    deps = [
+        ":file_system",
+        ":file_system_server",
+        ":fuse_wire",
+        ":linux_uapi_fuse",
+        ":node_ref",
+        ":ring_slot",
+        "//fusewire/testonly:fake_queue",
+        "//fusewire/testonly:serving_slot",
+        "@absl//absl/base:nullability",
+        "@absl//absl/functional:any_invocable",
+        "@absl//absl/log:check",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@bedrock//bedrock:cpu_set",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock:syscalls_process",
+        "@bedrock//bedrock/testonly:assert_ok_and_assign",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+        "@ringwork//ringwork:co",
     ],
 )
 

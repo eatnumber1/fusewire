@@ -206,6 +206,14 @@ system call of fusewire's own there: the ring makes one for all that it has.
 [The same test of the example](examples/loopback/instruction_counts_test.cc)
 holds which system calls the loopback makes for a request.
 
+[`shared_memory_test`](fusewire/shared_memory_test.cc) holds what two requests
+share in fusewire, when two CPUs answer them at once, to
+[a list](fusewire/shared_memory.txt) that only shrinks ([how it
+works](https://github.com/eatnumber1/bedrock#memory-that-two-requests-share)).
+Two requests for different files share nothing. Two for one file share the lock
+of its part of the node table, the count of who uses the node, and what a LOOKUP
+writes of it. The file system there shares nothing itself.
+
 `bazel coverage //fusewire/... //kernel/...` measures what the tests and the
 guests run of `fusewire/` and `kernel/`. CI fails if that falls below the
 `coverage_floor.txt` of either, if no test measures a file there, or if a change
