@@ -1,4 +1,8 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# bedrock makes this file from groundrules/shared/redundant_tests.yml and from the
+# arguments of shared_files() in BUILD.bazel. Change it there, and then run
+# `bazel run //:shared_update -- "$PWD"`.
+#
 # The check `//:redundant_tests`: whether each new unit test catches a mistake of
 # its own (bedrock's redundant_tests). Mergify's queue asks for it beside
 # `//:presubmit` (.mergify.yml).

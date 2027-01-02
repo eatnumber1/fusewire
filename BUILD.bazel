@@ -1,10 +1,47 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+load("@bedrock//groundrules:shared_files.bzl", "coverage_floor", "shared_files")
 load("@bedrock//tools/banned_symbols:banned_symbols_test.bzl", "NO_TIMERS", "banned_symbols_in_libraries_test")
 
 # For the notices of a release that links fusewire.
 exports_files(["LICENSE"])
 
-# What the checks of the shared rules let pass (.bazelrc).
+# The files that bedrock makes, and the test that the copies are current
+# (README.md, "The rules").
+shared_files(
+    name = "shared",
+    agents = "//docs/rules:agents",
+    coverage = [
+        coverage_floor(
+            directory = "fusewire",
+            namespaces = ["fusewire"],
+            prefixes = ["fusewire/"],
+        ),
+        coverage_floor(
+            directory = "kernel",
+            namespaces = ["dcfs"],
+            prefixes = ["kernel/"],
+        ),
+    ],
+    coverage_tests = [
+        "//fusewire/...",
+        "//kernel/...",
+    ],
+    cron = "0 10 * * *",
+    no_sanitizers = {
+        "tsan": "not of everything, as it cannot see that the kernel sends " +
+                "a release only after the reply before it (DESIGN.md)",
+    },
+    # The library's tests with the thread sanitizer, and the extractor's, which
+    # link Clang (.bazelrc).
+    steps = {
+        "tests tsan": "bazel test --keep_going --config=tsan //fusewire/...",
+        "tests sanitize_extract": "bazel test --keep_going " +
+                                  "--config=sanitize_extract " +
+                                  "//kernel/extract:all",
+    },
+)
+
+# What the checks of the shared rules let pass (bedrock.bazelrc).
 exports_files(["source_checks.txt"])
 
 # For //docs/rules:agents.

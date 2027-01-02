@@ -1,5 +1,9 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-# Mergify's merge queue, as in dircachefs (README.md, "Submitting a change"). A
+# bedrock makes this file from groundrules/shared/mergify.yml and from the
+# arguments of shared_files() in BUILD.bazel. Change it there, and then run
+# `bazel run //:shared_update -- "$PWD"`.
+#
+# Mergify's merge queue (README.md, "Submitting a change"). A
 # pull request enters it when somebody with write access asks for it through
 # Mergify's API, or comments `@mergifyio queue`, and is submitted once the checks
 # `//:presubmit` (buildbuddy.yaml) and `//:redundant_tests`
@@ -43,9 +47,8 @@ queue_rules:
       - check-success = //:presubmit
       - check-success = //:redundant_tests
     # What has to pass where the queue tested the pull request, before it is
-    # submitted. It equals queue_conditions, so a pull request that is already on
-    # top of main is submitted at once. With two different lists it would be
-    # tested a second time.
+    # submitted. It equals queue_conditions: two different lists are a two-step
+    # CI, which Mergify's Open Source plan does not have.
     merge_conditions:
       - base = main
       - -draft

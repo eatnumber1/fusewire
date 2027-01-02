@@ -186,10 +186,12 @@ and an include `"fusewire/fuse_wire.h"`.
 `bazel test //...` runs every test. Those that need root or a certain kernel,
 `//fusewire/guest` and `//kernel/facts`, run in guests that the build makes, so
 the machine needs neither. `--config=sanitize` adds the address and
-undefined-behaviour sanitizers. That configuration leaves out the proofs,
-tests that link Clang and the benchmark, which runs libfuse. Presubmit also
-runs `bazel test --config=sanitize_extract //kernel/extract:all` for the
-extractor tests that link Clang.
+undefined-behaviour sanitizers, `--config=msan` the memory sanitizer and
+`--config=tsan` the thread sanitizer, which reports races that are none outside
+`//fusewire/...` ([DESIGN.md](DESIGN.md)). They leave out the proofs, the tests
+that link Clang and the benchmark, which runs libfuse. Presubmit also runs
+`bazel test --config=sanitize_extract //kernel/extract:all` for the extractor
+tests that link Clang.
 
 Without BuildBuddy the first run compiles Clang, which takes long. To leave out
 what needs it, add
@@ -263,11 +265,16 @@ and what is fusewire's own in `docs/rules/_agents.md`. To take newer rules, move
 the pin of bedrock in `MODULE.bazel`. After either change:
 
 ```sh
-bazel build //docs/rules:agents
-install -m 644 bazel-bin/docs/rules/agents.md AGENTS.md
+bazel mod deps --lockfile_mode=update
+bazel run //:shared_update -- "$PWD"
 ```
 
-`//docs/rules:agents_current_test` fails until that is done.
+It also brings the files that are the same in every project that uses bedrock:
+`bedrock.bazelrc`, `buildbuddy.bazelrc`, `buildbuddy.yaml`, `.mergify.yml`,
+`.github/workflows/`, `.clang-format`, `.bazelversion` and `REPO.bazel`. Do not
+edit them: what differs here is in `.bazelrc` and in `shared_files()` of
+`BUILD.bazel`. `//docs/rules:agents_current_test` and `//:shared_test` fail
+until that is done.
 
 [Programs](https://github.com/eatnumber1/bedrock/blob/main/groundrules/README.md#the-checks-of-the-files)
 check some of the rules. Each build runs them on its C and C++, and CI runs them
