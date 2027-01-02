@@ -479,6 +479,11 @@ _ASKS_NOTHING = [
     "trusted elsewhere elsewhere_then",
 ]
 
+# A check of AppArmor, which asks each profile of a label.
+_ASKS_PROFILES = [
+    "trusted elsewhere elsewhere_then",
+] + gives_no_memory("audits")
+
 _FILLS = [
     "requires {claim} is_apart",
     "trusted elsewhere elsewhere_then",
@@ -567,6 +572,29 @@ COPIES_NOTHING = {
         _ASKS_NOTHING + gives_any("any_memory"),
     )
     for hook in APPARMOR_HOOKS
+} | {
+    "aa_capable": (
+        "aa_capable",
+        [
+            "requires {claim} is_a_capability",
+            "holds aa_capable profiles_gave for.cond",
+            "trusted elsewhere elsewhere_then",
+        ] + gives_any("any_memory") + gives_no_memory("audit_caps"),
+    ),
+    "aa_may_ptrace": (
+        "aa_may_ptrace",
+        [
+            "requires {claim} begins",
+            "holds aa_may_ptrace tracer_gave for.cond",
+            "holds aa_may_ptrace tracee_gave for.cond8",
+        ] + _ASKS_PROFILES,
+    ),
+    "audits_caps": (
+        "aa_capable",
+        [
+            "requires {claim} is_told_of_an_error",
+        ] + _ASKS_PROFILES + gives_any("any_memory"),
+    ),
 }
 
 # Each hands on what ext4_xattr_get answers.

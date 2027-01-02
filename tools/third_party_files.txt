@@ -3,7 +3,10 @@
 # role | provenance.
 # An inventory, checked against the tree.
 # shrink-only: no
+kernel/claims/aa_capable.c | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_copy_out_args.c, of security/apparmor
+kernel/claims/aa_may_ptrace.c | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_copy_out_args.c, of security/apparmor
 kernel/claims/apparmor_hooks.c | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_copy_out_args.c, of security/apparmor
+kernel/claims/apparmor_profiles.h | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_copy_out_args.c, of security/apparmor
 kernel/claims/bad_inode_readlink.c | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_copy_out_args.c, of fs
 kernel/claims/btrfs_dir_file_operations.c | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_copy_out_args.c, of fs/btrfs
 kernel/claims/btrfs_file_operations.c | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_copy_out_args.c, of fs/btrfs

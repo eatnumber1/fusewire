@@ -1,0 +1,13 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment aa_may_ptrace
+alignment aa_may_ptrace_copies_nothing
+alignment any_error
+alignment profile_ptrace_perm
+alignment profile_tracee_perm
+alignment profile_tracer_perm
+memory aa_may_ptrace
+memory profile_ptrace_perm
+requires aa_may_ptrace_copies_nothing begins
+trusted audits
+trusted elsewhere
