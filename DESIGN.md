@@ -742,8 +742,12 @@ bedrock's proofs about its own calls rest on them.
   and not trusted, so that it is known that the `switch` of the whole handler
   goes to that code for that command? If not, a proof for each.
 - **A file has the table of its file system, and keeps it.** The six tables are
-  claimed to have the handler. To do: who stores `i_fop` and `f_op` (bedrock's
-  `who_stores_test`).
+  claimed to have the handler. Of ext4 and the files of `fs` that make an inode
+  and open a file, `//kernel/stores` shows which functions store `i_fop` by its
+  type, nine, and `f_op`, three. To do: that no store through an address of
+  another kind reaches them, as one made of a number, by a step that varies or
+  from bytes, which its `BUILD.bazel` names; what each of the nine and the three
+  stores; and the same of XFS and btrfs.
 - **`fdget` gives an open file or none**, and what `ioctl(2)` calls beside the
   handler, as a security module, writes nothing to the caller's memory. To do:
   a claim about each.
