@@ -149,16 +149,45 @@ bool IsAddress(const Stmt &s) {
   return unary != nullptr && unary->getOpcode() == clang::UO_AddrOf;
 }
 
-// Whether `s` may give one of `vars` another value: then what is at it is
-// another struct.
-bool MayMove(const Stmt &s, const absl::flat_hash_set<const VarDecl *> &vars) {
-  auto is_one = [&](const Expr *absl_nonnull e) {
-    return vars.contains(NamedVariable(e));
-  };
-  return absl::c_any_of(TargetsIn(s), is_one) ||
-         (IsAddress(s) &&
-          is_one(llvm::cast<clang::UnaryOperator>(s).getSubExpr()));
-}
+// Where a struct is.
+class Way {
+ public:
+  explicit Way(const Expr &to) {
+    absl::c_copy(VariablesIn(to), std::inserter(vars_, vars_.end()));
+    Statements parts;
+    parts.TraverseStmt(const_cast<Expr *>(&to));
+    goes_on_ = absl::c_any_of(parts.all, [](const Stmt *absl_nonnull s) {
+      const auto *cast = llvm::dyn_cast<clang::ImplicitCastExpr>(s);
+      if (cast == nullptr || cast->getCastKind() != clang::CK_LValueToRValue) {
+        return false;
+      }
+      const VarDecl *var = NamedVariable(cast->getSubExpr());
+      return var == nullptr || !var->hasLocalStorage();
+    });
+  }
+
+  // Whether `s` may change it, so that it leads to another struct: a store in
+  // a variable of it, or whoever is given the address of that; and where it
+  // goes through a field or what every function has, any function, and any
+  // store but one in a variable.
+  bool MayChange(const Stmt &s) const {
+    return (goes_on_ && llvm::isa<clang::CallExpr>(s)) ||
+           absl::c_any_of(TargetsIn(s),
+                          [&](const Expr *absl_nonnull to) {
+                            const VarDecl *var = NamedVariable(to);
+                            return var == nullptr ? goes_on_
+                                                  : vars_.contains(var);
+                          }) ||
+           (IsAddress(s) &&
+            vars_.contains(NamedVariable(
+                llvm::cast<clang::UnaryOperator>(s).getSubExpr())));
+  }
+
+ private:
+  absl::flat_hash_set<const VarDecl *> vars_;
+  // Whether a pointer on it is in no variable of the function.
+  bool goes_on_ = false;
+};
 
 // What is stored, and what may change it before that.
 class Source {
@@ -408,11 +437,10 @@ std::vector<Paths::Side> AskedBefore(const FuseFunction &f, const Whole &whole,
 std::vector<GivenTo> GivenAfter(const FuseFunction &f, const Whole &whole) {
   Ways ways(f);
   const Ways::At &stored = ways.Of(*whole.by);
-  std::vector<const VarDecl *> named = VariablesIn(*whole.to);
-  absl::flat_hash_set<const VarDecl *> vars(named.begin(), named.end());
+  Way way(*whole.to);
   auto may_move_before = [&](const Ways::At &call) {
     return absl::c_any_of(f.stmts, [&](const Stmt *absl_nonnull s) {
-      return ways.IsRun(*s) && MayMove(*s, vars) &&
+      return ways.IsRun(*s) && way.MayChange(*s) &&
              Ways::MayCome(stored, ways.Of(*s)) &&
              Ways::MayCome(ways.Of(*s), call);
     });

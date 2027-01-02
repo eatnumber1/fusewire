@@ -2049,7 +2049,18 @@ TEST(RepliesTest, AStructThatIsStoredIsAStoreInEachOfItsFields) {
             absl::StrCat(kStored, ", then asks may be given it")},
            {"to->h = oh; memchr(&to, 0, 8); asks(&to->h);",
             absl::StrCat(kStored, ", then asks may be given it")},
-           {"to++; to->h = oh; asks(&to->h); to++;",
+           {"to++; to->h = oh; to->size = 1; raw(); asks(&to->h); to++;",
+            absl::StrCat(kStored, ", then asks is given it")},
+           {"extern struct { struct ring *at; } *in; in->at->h = oh;"
+            " in->at = to; asks(&in->at->h);",
+            absl::StrCat(kStored, ", then asks may be given it")},
+           {"struct { struct ring *at; } in = {to}; in.at->h = oh; raw();"
+            " asks(&in.at->h);",
+            absl::StrCat(kStored, ", then asks may be given it")},
+           {"kept->h = oh; raw(); asks(&kept->h);",
+            absl::StrCat(kStored, ", then asks may be given it")},
+           {"extern struct { struct ring *at; } *in; in->at->h = oh; err = 1;"
+            " asks(&in->at->h);",
             absl::StrCat(kStored, ", then asks is given it")},
            {"if (oh.len) to->h = oh; else err = asks(&to->h);",
             std::string(kStored)},
@@ -2079,11 +2090,11 @@ TEST(RepliesTest, AStructThatIsStoredIsAStoreInEachOfItsFields) {
             "none"},
        }) {
     absl::StatusOr<std::string> row = RefusalsIn(
-        "int",
-        absl::StrCat("extern struct ring *to; struct fuse_out_header oh = {0};"
-                     " extern struct time time; extern char buffer[8];"
-                     " if (o->nodeid) return -5; ",
-                     body, " return 0;"));
+        "int", absl::StrCat("extern struct ring *kept; struct ring *to = kept;"
+                            " struct fuse_out_header oh = {0};"
+                            " extern struct time time; extern char buffer[8];"
+                            " if (o->nodeid) return -5; ",
+                            body, " return 0;"));
     EXPECT_THAT(row, IsOkAndHolds(EndsWith(absl::StrCat("| else ", says))))
         << body;
   }

@@ -230,6 +230,9 @@ TEST(UnseenFormsTest, AFormThatNoPassSeesIsRefused) {
            {"unsigned *at = &file->f_mode; *at = 1;", "&file->f_mode",
             address("file.f_mode")},
            {"LATER(&fc->minor);", "LATER(&fc->minor)", minor},
+           {"\n#undef smp_load_acquire\n#define smp_load_acquire LATER\n"
+            "smp_load_acquire(&fc->minor);",
+            "smp_load_acquire(&fc->minor)", minor},
            {"unsigned *at = &fc->minor, *to = at; *to = 1;", "&fc->minor",
             minor},
            {"changes(&fc->minor);", "&fc->minor", minor},

@@ -405,7 +405,6 @@ class Forms {
                  std::vector<const Expr *> &left) const;
   bool IsStoreSeen(const Expr *absl_nonnull address) const;
   std::vector<const Expr *> UsesAfter(const Expr *absl_nonnull address) const;
-  bool IsOfHeader(clang::SourceLocation at) const;
 
   const FuseProgram &fuse_;
   const absl::btree_set<std::string> &given_;
@@ -463,8 +462,8 @@ bool Forms::IsStart(const InitListExpr &list,
 }
 
 // Whether a macro that is not of fs/fuse has what is at `at` in its own text.
-bool Forms::IsOfHeader(clang::SourceLocation at) const {
-  const clang::SourceManager &files = context_.getSourceManager();
+bool IsOfHeader(clang::SourceLocation at, const clang::ASTContext &context) {
+  const clang::SourceManager &files = context.getSourceManager();
   return at.isMacroID() &&
          !absl::StrContains(
              files.getPresumedLoc(files.getSpellingLoc(at)).getFilename(),
@@ -480,10 +479,12 @@ bool IsOutput(const Expr *absl_nonnull lvalue, const clang::AsmStmt &assembly) {
       });
 }
 
-// Whether `s` is of smp_load_acquire itself. That of arm64 is assembly that is
+// Whether `s` is of smp_load_acquire itself, and not of one that fs/fuse wrote.
+// That of arm64 is assembly that is
 // given what it loads as it is in memory.
 bool IsOfLoad(const Stmt &s, const clang::ASTContext &context) {
-  return MacroThatHas(s, context) == "smp_load_acquire";
+  return IsOfHeader(s.getBeginLoc(), context) &&
+         MacroThatHas(s, context) == "smp_load_acquire";
 }
 
 // Whether `by`, what has `lvalue` in it, only loads what is there. Assembly
@@ -774,7 +775,7 @@ void Forms::CheckCall(const CallExpr &call) {
   const MemberExpr *m = MemberOf(by);
   const clang::VarDecl *in = m == nullptr ? nullptr : VariableAround(m);
   // A tracepoint runs who is hooked to it.
-  if (!IsOfHeader(call.getCallee()->getExprLoc()) &&
+  if (!IsOfHeader(call.getCallee()->getExprLoc(), context_) &&
       (m == nullptr || (in != nullptr && in->hasLocalStorage()))) {
     Refuse(call,
            "is a call by a pointer that is in no field, or in a variable");
