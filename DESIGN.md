@@ -755,6 +755,18 @@ bedrock's proofs about its own calls rest on them.
   file, as `fdget_raw`, `bdev_statx`, `filename_lookup` and what listens to a
   tracepoint; the `getattr` of an encrypted link of ext4; and the file systems
   that are left.
+- **A kernel whose block layer encrypts is not covered** in ext4's `getattr`, up
+  to Linux 7.2. With `CONFIG_FS_ENCRYPTION_INLINE_CRYPT`, to answer for
+  `STATX_DIOALIGN` it may set up the key of an encrypted file
+  (`fscrypt_dio_supported`), which reads an attribute and looks for a key. Our
+  guests' kernels are built without it. Linux 7.3 no longer asks. To do: the
+  claim about `ext4_getattr` on 6.18 in that configuration.
+- **A program of 32 bits is not covered.** With `CONFIG_COMPAT`, which our
+  guests' kernels are built without, its `ioctl`, `fstat`, `fstatat` and
+  `fstatfs` come in by functions of their own (`COMPAT_SYSCALL_DEFINE`), ask the
+  `compat_ioctl` of a file and not its `unlocked_ioctl`, and write smaller
+  structs. To do, if a user of bedrock's calls has 32 bits: a claim about each
+  of these, and about the `compat_ioctl` of ext4, XFS and btrfs.
 - **A hook of a security module gives 0 or any error**, and writes nothing to
   the caller's memory. No claim says which error. To do: a claim about each hook
   of AppArmor and SELinux on the way of these calls, as `inode_getattr` and
