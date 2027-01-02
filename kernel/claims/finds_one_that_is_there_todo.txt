@@ -2,7 +2,8 @@
 # shrink-only: lines
 alignment finds_one_that_is_there
 alignment fuse_request_find
-changes_only steps
+assembly_of_files
+changes_nothing steps
 memory finds_one_that_is_there
 memory fuse_request_find
 range goes_on

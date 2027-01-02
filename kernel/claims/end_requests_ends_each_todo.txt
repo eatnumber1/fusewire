@@ -5,7 +5,8 @@ alignment ends
 alignment fuse_dev_end_requests
 alignment others
 alignment removes
-changes_only any_node
+assembly_of_files
+changes_nothing any_node
 memory fuse_dev_end_requests
 requires end_requests_ends_each has_it_in_the_list
 trusted any_node

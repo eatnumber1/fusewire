@@ -2,6 +2,7 @@
 # shrink-only: lines
 alignment __list_del
 alignment fuse_prepare_release
+assembly_of_files
 memory __list_del
 memory __list_del_entry
 memory asks_for_none

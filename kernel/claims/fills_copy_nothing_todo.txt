@@ -13,6 +13,7 @@ alignment inode_get_mtime_nsec
 alignment inode_get_mtime_sec
 alignment inode_query_iversion
 alignment is_mgtime
+assembly_of_files
 memory arch_atomic_read
 memory fill_mg_cmtime
 memory generic_fill_statx_atomic_writes

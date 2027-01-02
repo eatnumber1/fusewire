@@ -2,7 +2,8 @@
 # shrink-only: lines
 alignment copies
 alignment fstatfs_sets_its_struct
-changes_only leaves
+assembly_of_files
+changes_nothing leaves
 requires fstatfs_sets_its_struct begins
 trusted fd_statfs
 trusted leaves

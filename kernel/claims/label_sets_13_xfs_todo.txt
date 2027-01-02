@@ -5,7 +5,7 @@ alignment file_inode
 alignment label_sets_13_xfs
 alignment xfs_file_ioctl
 alignment xfs_ioc_getlabel
-changes_only leaves
+changes_nothing leaves
 memory file_inode
 memory xfs_file_ioctl
 requires label_sets_13_xfs begins

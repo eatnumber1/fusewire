@@ -5,8 +5,8 @@ alignment btrfs_ioctl_get_fslabel
 alignment copies
 alignment file_inode
 alignment label_sets_at_most_255_btrfs
-changes_only leaves
-changes_only lengths
+changes_nothing leaves
+changes_nothing lengths
 memory btrfs_ioctl
 memory btrfs_ioctl_get_fslabel
 memory file_inode

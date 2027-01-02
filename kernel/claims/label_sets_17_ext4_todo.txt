@@ -8,7 +8,7 @@ alignment file_inode
 alignment file_mnt_idmap
 alignment label_sets_17_ext4
 alignment mnt_idmap
-changes_only leaves
+changes_nothing leaves
 memory EXT4_SB
 memory __ext4_ioctl
 memory file_inode

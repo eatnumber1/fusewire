@@ -169,16 +169,16 @@ _WRITES = [
     "requires {claim} begins",
     "trusted copies copies_then",
     "requires copies copies_first",
-    "changes_only copies",
+    "changes_nothing copies",
     "trusted elsewhere elsewhere_then",
     "trusted finds finds_then",
-    "changes_only finds",
+    "changes_nothing finds",
 ]
 
 # A search for a request: at each turn, and where one is in the list.
 _SEARCHES = [
     "trusted steps steps_then",
-    "changes_only steps",
+    "changes_nothing steps",
     "holds fuse_request_find searches for.cond",
 ]
 
@@ -192,16 +192,16 @@ _SEARCHES_FOR_ANY = _SEARCHES + ["requires {claim} asks_for_it"]
 _COMMITS = [
     "requires {claim} begins",
     "trusted any_number",
-    "changes_only any_number",
+    "changes_nothing any_number",
     "trusted elsewhere elsewhere_then",
     "trusted finds finds_then",
-    "changes_only finds",
+    "changes_nothing finds",
 ]
 
 # The requests of a list are ended, and what puts them there.
 _LISTS = [
     "trusted any_node any_node_then",
-    "changes_only any_node",
+    "changes_nothing any_node",
     "trusted elsewhere elsewhere_then",
 ]
 
@@ -226,7 +226,7 @@ _RELEASES = _ENDED + [
 _ABORTS = _ENDED + [
     "requires {claim} is_aborted",
     "trusted steps steps_then",
-    "changes_only steps",
+    "changes_nothing steps",
     "holds fuse_chan_abort goes_through_a_table for.cond54 for.cond56",
     "holds fuse_chan_abort has_all_to_end while.cond",
     "holds fuse_chan_abort has_all_to_end for.cond86 for.cond88",
@@ -240,13 +240,13 @@ _ABORTS = _ENDED + [
 _ASKS = [
     "requires {claim} begins",
     "trusted leaves leaves_then",
-    "changes_only leaves",
+    "changes_nothing leaves",
     "trusted elsewhere elsewhere_then",
 ]
 
 _ASKS_FOR_TEXT = _ASKS + [
     "trusted lengths lengths_then",
-    "changes_only lengths",
+    "changes_nothing lengths",
 ]
 
 # ioctl(2) itself, for the two commands.
@@ -254,18 +254,18 @@ _ASKS_THE_HANDLER = [
     "requires {claim} is_one_of_the_two",
     "trusted meanwhile meanwhile_then",
     "trusted any_answer",
-    "changes_only any_answer",
+    "changes_nothing any_answer",
     "trusted any_word is_a_file",
-    "changes_only any_word",
+    "changes_nothing any_word",
 ]
 
 _ASKS_FOR_THE_UUID = [
     "requires {claim} asks_for_the_uuid",
     "trusted leaves leaves_then",
-    "changes_only leaves",
+    "changes_nothing leaves",
     "trusted meanwhile meanwhile_then",
     "trusted any_word is_a_file",
-    "changes_only any_word",
+    "changes_nothing any_word",
 ]
 
 _FSTATAT = _ASKS + gives_no_memory("vfs_fstatat")
@@ -275,7 +275,7 @@ _FSTAT = _FSTATAT + gives_no_memory("vfs_fstat")
 _FSTATFS = [
     "requires {claim} begins",
     "trusted leaves leaves_then",
-    "changes_only leaves",
+    "changes_nothing leaves",
 ] + gives_no_memory("fd_statfs")
 
 _STATX = _ASKS + gives_any("any_memory") + gives_no_memory(
@@ -297,7 +297,7 @@ _READLINK = [
 _READLINK_COPY = [
     "requires {claim} is_copied",
     "trusted leaves leaves_then",
-    "changes_only leaves",
+    "changes_nothing leaves",
 ]
 
 _READLINK_OF_A_FILE = [

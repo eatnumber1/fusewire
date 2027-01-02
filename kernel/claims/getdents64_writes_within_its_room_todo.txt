@@ -9,7 +9,8 @@ alignment fput
 alignment getdents64_writes_within_its_room
 alignment iterate_dir
 alignment iterates
-changes_only any_number
+assembly_of_files
+changes_nothing any_number
 memory iterate_dir
 requires getdents64_writes_within_its_room is_given
 trusted any_number

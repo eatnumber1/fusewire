@@ -8,8 +8,8 @@ alignment fuse_uring_commit_fetch
 alignment fuse_uring_out_header_has_err
 alignment fuse_uring_req_end
 alignment looks_for
-changes_only any_number
-changes_only finds
+changes_nothing any_number
+changes_nothing finds
 memory fuse_ring_ent_set_commit
 memory fuse_uring_commit
 memory fuse_uring_commit_fetch

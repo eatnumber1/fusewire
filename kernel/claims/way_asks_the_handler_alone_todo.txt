@@ -7,8 +7,9 @@ alignment fput
 alignment handles
 alignment vfs_ioctl
 alignment way_asks_the_handler_alone
-changes_only any_answer
-changes_only any_word
+assembly_of_files
+changes_nothing any_answer
+changes_nothing any_word
 memory __do_sys_ioctl
 memory do_vfs_ioctl
 memory file_inode

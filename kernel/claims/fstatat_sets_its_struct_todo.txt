@@ -3,7 +3,8 @@
 alignment copies
 alignment cp_new_stat
 alignment fstatat_sets_its_struct
-changes_only leaves
+assembly_of_files
+changes_nothing leaves
 requires fstatat_sets_its_struct begins
 trusted elsewhere
 trusted leaves

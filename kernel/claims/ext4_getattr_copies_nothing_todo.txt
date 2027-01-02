@@ -10,7 +10,7 @@ alignment ext4_inode_journal_mode
 alignment fscrypt_needs_contents_encryption
 alignment queue_dma_alignment
 alignment queue_logical_block_size
-changes_only any_memory
+changes_nothing any_memory
 memory EXT4_SB
 memory bdev_get_queue
 memory ext4_dio_alignment

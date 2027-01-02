@@ -2,6 +2,7 @@
 # shrink-only: lines
 alignment copies
 alignment readlink_copy_sets_its_answer
-changes_only leaves
+assembly_of_files
+changes_nothing leaves
 requires readlink_copy_sets_its_answer is_copied
 trusted leaves

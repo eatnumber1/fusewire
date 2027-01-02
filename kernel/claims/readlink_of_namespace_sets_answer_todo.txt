@@ -6,7 +6,7 @@ alignment gives_length
 alignment proc_ns_readlink
 alignment proc_pid
 alignment readlink_of_namespace_sets_answer
-changes_only any_memory
+changes_nothing any_memory
 memory d_inode
 memory proc_ns_readlink
 memory proc_pid

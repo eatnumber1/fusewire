@@ -3,7 +3,7 @@
 alignment any_bit
 alignment ext4_file_getattr
 alignment ext4_file_getattr_copies_nothing
-changes_only any_memory
+changes_nothing any_memory
 memory ext4_file_getattr
 requires ext4_file_getattr_copies_nothing is_apart
 trusted any_memory

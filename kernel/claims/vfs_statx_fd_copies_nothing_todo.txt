@@ -4,7 +4,8 @@ alignment fput
 alignment path_mounted
 alignment vfs_statx_fd_copies_nothing
 alignment vfs_statx_path
-changes_only any_word
+assembly_of_files
+changes_nothing any_word
 memory path_mounted
 memory vfs_statx_path
 requires vfs_statx_fd_copies_nothing is_apart
