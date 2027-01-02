@@ -281,6 +281,16 @@ _STATX = _ASKS + gives_any("any_memory") + gives_no_memory(
     "vfs_statx",
 ) + gives_no_memory("vfs_statx_fd")
 
+_READLINKAT = [
+    "requires {claim} begins",
+    "trusted elsewhere elsewhere_then",
+    "holds do_readlinkat tries_anew retry",
+] + gives_any("any_memory") + gives_no_memory("vfs_readlink")
+
+_READLINK = [
+    "requires {claim} has_room",
+] + _ASKS[1:] + gives_any("any_link") + gives_any("any_length")
+
 # Each claim, of what function it is, and what else its proof has.
 CLAIMS = {
     "abort_ends_each_or_was_before": ("fuse_dev_end_requests", _ABORTS),
@@ -326,6 +336,8 @@ CLAIMS = {
     "label_sets_its_text_btrfs": ("btrfs_ioctl", _ASKS_FOR_TEXT),
     "makes_ready": ("fuse_file_put", _PREPARES),
     "passthrough_release_leaves_args": ("fuse_file_io_release", _LEAVES),
+    "readlink_sets_what_it_answers": ("vfs_readlink", _READLINK),
+    "readlinkat_sets_what_it_answers": ("statx", _READLINKAT),
     "release_ends_each": ("fuse_dev_end_requests", _RELEASES),
     "sends_what_is_ready": (
         "fuse_file_put",
@@ -649,6 +661,30 @@ WRONG = {
         "fuse_file_io_release",
         _LEAVES[1:],
         _IS_KEPT,
+    ),
+    "readlink_answers_less_than_count": (
+        "readlink_answers_less_than_count",
+        "vfs_readlink",
+        _READLINK,
+        _DIFFERS,
+    ),
+    "readlink_sets_one_byte_less": (
+        "readlink_sets_one_byte_less",
+        "vfs_readlink",
+        _READLINK,
+        _DIFFERS,
+    ),
+    "readlinkat_answers_less_than_count": (
+        "readlinkat_answers_less_than_count",
+        "statx",
+        _READLINKAT,
+        _DIFFERS,
+    ),
+    "readlinkat_sets_one_byte_less": (
+        "readlinkat_sets_one_byte_less",
+        "statx",
+        _READLINKAT,
+        _DIFFERS,
     ),
     "refused_answer_has_ended_its_request": (
         "refused_answer_has_ended_its_request",

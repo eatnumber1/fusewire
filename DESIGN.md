@@ -721,8 +721,9 @@ functions of the kernel. Each is a claim to write.
 
 The claims about what a system call writes to its caller's memory take these for
 granted. They are of `FS_IOC_GETVERSION` and `FS_IOC_GETFSLABEL` on ext4, XFS
-and btrfs, and of `FS_IOC_GETFSUUID`, `statx`, `fstat`, `fstatat` and `fstatfs`
-on any file system. bedrock's proofs about its own calls rest on them.
+and btrfs, and of `FS_IOC_GETFSUUID`, `statx`, `fstat`, `fstatat`, `fstatfs` and
+`readlinkat` on any file system. bedrock's proofs about its own calls rest on
+them.
 
 - **Each release between 6.18 and 7.4.** Those two are proven. Between them the
   handler of ext4 has 43 other programs and that of btrfs 58, as each has all
@@ -748,6 +749,8 @@ on any file system. bedrock's proofs about its own calls rest on them.
   none of them, so a proof about those says nothing of a user's kernel.
 - **The identity of a file system has at most 16 bytes.** To do: that
   `super_set_uuid` alone stores `s_uuid_len`, and a claim about it.
+- **A link that has a `readlink` of its own**, as the magic links of `/proc`
+  have, is claimed nothing of.
 - **`strnlen` gives at most the size that it is given.** To do: a claim about
   `lib/string.c`.
 - **What a handler calls writes nothing to the caller's memory**, but for

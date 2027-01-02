@@ -109,6 +109,12 @@ static __always_inline int any_error(void) {
 #define SETS(answer, at, count)            \
   ((((answer) == 0) & IS_SET(at, count)) | \
    (IS_ERROR(answer) & WRITES_WITHIN(answer, at, count)))
+/* The answer is at most `count`, and as many bytes at `at` were set. */
+#define SETS_ITS_ANSWER(answer, at, count)                   \
+  ((((answer) >= 0) & ((unsigned long)(answer) <= (count)) & \
+    (IS_SET(at, (unsigned long)(answer)) |                   \
+     (((answer) == 0) & !copied.times))) |                   \
+   (IS_ERROR(answer) & WRITES_WITHIN(answer, at, count)))
 /* A claim `name` about the `answer` of a call. */
 #define OF_ANSWER(name, call, parameters, holds) \
   bool name parameters;                          \

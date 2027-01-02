@@ -25,5 +25,6 @@ for a whole file that no measured program links. Write a `|` in a cell as `\|`.
 | `kernel/claims/fuse_uring_commit_fetch.c` | `(no coverage record)` | As fuse_copy_out_args.c |
 | `kernel/claims/ioctl.c` | `(no coverage record)` | As fuse_copy_out_args.c |
 | `kernel/claims/statx.c` | `(no coverage record)` | As fuse_copy_out_args.c |
+| `kernel/claims/vfs_readlink.c` | `(no coverage record)` | As fuse_copy_out_args.c |
 | `kernel/claims/xfs_file_ioctl.c` | `(no coverage record)` | As fuse_copy_out_args.c |
 | `kernel/claims/xfs_file_operations.c` | `(no coverage record)` | As fuse_copy_out_args.c |
