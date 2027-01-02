@@ -27,6 +27,10 @@ namespace dcfs {
 
 // What is called when a request ends.
 inline constexpr std::string_view kEndField = "fuse_args.end";
+// What a server knows a file by that it opened.
+inline constexpr std::string_view kHandle = "fuse_file.fh";
+// The function that sends a request and waits for it (waited_sends.h).
+inline constexpr std::string_view kSendsAndWaits = "fuse_simple_request";
 
 // The refcount_t functions that are followed.
 bool IsCountCall(std::string_view name);

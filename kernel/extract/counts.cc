@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #include "kernel/extract/counts.h"
 
+#include <iterator>
 #include <span>
 #include <string>
 #include <string_view>
@@ -16,9 +17,11 @@
 #include "clang/AST/Decl.h"
 #include "clang/AST/Expr.h"
 #include "clang/AST/Stmt.h"
+#include "kernel/extract/counted_code.h"
 #include "kernel/extract/program.h"
 #include "kernel/extract/references.h"
 #include "kernel/extract/table.h"
+#include "kernel/extract/waited_sends.h"
 #include "llvm/Support/Casting.h"
 
 namespace dcfs {
@@ -81,6 +84,8 @@ std::vector<std::string> Counted(std::string_view kernel,
       continue;
     }
     References shown = FollowReferences(count, units, callers, root);
+    // That no request has the handle of such an object after that rests on it.
+    absl::c_copy(NotWaitedFor(program), std::back_inserter(shown.refused));
     std::string name =
         absl::StrCat(OwnerOf(count), ".", count->getName().str());
     if (!shown.refused.empty()) {
