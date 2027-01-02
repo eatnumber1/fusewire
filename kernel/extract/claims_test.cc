@@ -256,11 +256,12 @@ TEST(ClaimsTest, WhatIsBeforeTheConditionIsSaidByTheEntry) {
 // tried.
 TEST(ClaimsTest, NothingIsSaidBehindALabel) {
   for (std::string_view label : {"skip: ;", "if (n > 2) { skip: n + 1; }"}) {
-    EXPECT_THAT(
-        ClaimsOfBody(absl::StrCat("if (n) goto skip; if (n > 1) return 3; ",
-                                  label,
-                                  " if (o->nodeid) return -5; return raw();")),
-        IsOkAndHolds(Each(EndsWith(" | before it, a goto may come to skip"))))
+    EXPECT_THAT(ClaimsOfBody(absl::StrCat(
+                    "if (n) goto skip; if (n > 1) return 3; ", label,
+                    " if (o->nodeid) return -5; return raw();")),
+                IsOkAndHolds(AllOf(
+                    Not(IsEmpty()),
+                    Each(EndsWith(" | before it, a goto may come to skip")))))
         << label;
   }
 }
