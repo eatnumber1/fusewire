@@ -4,7 +4,7 @@
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("@bedrock//tools:run_program.bzl", "run_program")
 
-def claimed_source(name, bundle, source, claims):
+def claimed_source(name, bundle, source, claims, headers = []):
     """A source of a kernel with claims about it, `NAME.ll`, as LLVM's text.
 
     Args:
@@ -13,6 +13,7 @@ def claimed_source(name, bundle, source, claims):
       source: its source, such as `fs/fuse/dev.c`.
       claims: a file of C that includes the source and is compiled beside it, as
         the kernel's own build compiles that (unit.h).
+      headers: files that the claims include by their names.
     """
     run_program(
         name = name,
@@ -20,7 +21,7 @@ def claimed_source(name, bundle, source, claims):
         srcs = [
             bundle,
             claims,
-        ],
+        ] + headers,
         outs = [name + ".ll"],
         arguments = [
             "$(execpath %s)" % bundle,
@@ -28,7 +29,7 @@ def claimed_source(name, bundle, source, claims):
             "$(execpath %s)" % claims,
             "$(execpath @llvm_release//:bin/clang)",
             "$(execpath :%s.ll)" % name,
-        ],
+        ] + ["$(execpath %s)" % header for header in headers],
         program = "//kernel/claims:compile",
         tools = [
             "@llvm_release//:bin/clang",

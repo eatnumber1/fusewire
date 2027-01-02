@@ -32,12 +32,14 @@ Files Kernel() {
 TEST(ClaimUnitTest, IsTheSourceOfTheKernelWithTheClaimsBesideIt) {
   ASSERT_OK_AND_ASSIGN(
       ClaimUnit unit,
-      ClaimUnitOf(Kernel(), "fs/fuse/dev.c", "#include \"dev.c\"\n", "t"));
+      ClaimUnitOf(Kernel(), "fs/fuse/dev.c", "#include \"dev.c\"\n",
+                  {{"shared.h", "int g;\n"}}, "t"));
   EXPECT_THAT(
       unit.files,
       ElementsAre(Pair("t/build/compile.log", HasSubstr("-nostdinc")),
                   Pair("t/linux/fs/fuse/claims.c", "#include \"dev.c\"\n"),
-                  Pair("t/linux/fs/fuse/dev.c", "int f;\n")));
+                  Pair("t/linux/fs/fuse/dev.c", "int f;\n"),
+                  Pair("t/linux/fs/fuse/shared.h", "int g;\n")));
   EXPECT_THAT(
       unit.arguments,
       ElementsAre("-nostdinc", "-It/linux/include", "-It/build/./include",
@@ -50,18 +52,21 @@ TEST(ClaimUnitTest, IsTheSourceOfTheKernelWithTheClaimsBesideIt) {
 }
 
 TEST(ClaimUnitTest, AKernelThatDoesNotBuildTheSourceIsAnError) {
-  EXPECT_THAT(ClaimUnitOf(Kernel(), "fs/fuse/inode.c", "", "t"),
+  EXPECT_THAT(ClaimUnitOf(Kernel(), "fs/fuse/inode.c", "", {}, "t"),
               StatusIs(absl::StatusCode::kNotFound, HasSubstr("inode.c")));
-  EXPECT_THAT(ClaimUnitOf({}, "fs/fuse/dev.c", "", "t"),
+  EXPECT_THAT(ClaimUnitOf({}, "fs/fuse/dev.c", "", {}, "t"),
               StatusIs(absl::StatusCode::kNotFound, HasSubstr("compile.log")));
 }
 
 TEST(ClaimUnitTest, TheClaimsDoNotReplaceAFileOfTheKernel) {
   Files kernel = Kernel();
   kernel["/linux/fs/fuse/claims.c"] = "";
-  EXPECT_THAT(ClaimUnitOf(kernel, "fs/fuse/dev.c", "", "t"),
+  EXPECT_THAT(ClaimUnitOf(kernel, "fs/fuse/dev.c", "", {}, "t"),
               StatusIs(absl::StatusCode::kAlreadyExists,
                        HasSubstr("t/linux/fs/fuse/claims.c")));
+  EXPECT_THAT(ClaimUnitOf(Kernel(), "fs/fuse/dev.c", "", {{"dev.c", ""}}, "t"),
+              StatusIs(absl::StatusCode::kAlreadyExists,
+                       HasSubstr("t/linux/fs/fuse/dev.c")));
 }
 
 }  // namespace
