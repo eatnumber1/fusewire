@@ -305,23 +305,23 @@ _READLINKAT = [
 ] + gives_any("any_memory") + gives_no_memory("vfs_readlink")
 
 _READLINK = [
-    "requires {claim} has_room",
+    "requires {claim} has_an_inode",
 ] + _ASKS[1:] + gives_any("any_link") + gives_any(
     "any_length",
 ) + gives_no_memory("own_readlink")
 
 _READLINK_COPY = [
-    "requires {claim} is_copied",
+    "requires {claim} nothing_is_copied",
     "trusted leaves leaves_then",
     "changes_nothing leaves",
 ]
 
 _READLINK_OF_A_FILE = [
-    "requires {claim} has_room",
+    "requires {claim} nothing_is_copied",
 ] + _ASKS[1:] + gives_any("any_memory")
 
 _READLINK_OF_NAMESPACE = [
-    "requires {claim} has_room",
+    "requires {claim} nothing_is_copied",
     "trusted elsewhere elsewhere_then",
 ] + gives_any("any_memory") + gives_no_memory("copies_link")
 

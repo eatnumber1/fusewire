@@ -4,7 +4,8 @@
  * two macros take the place of the kernel's. Owed by arch/x86 and
  * lib/usercopy.c: copy_to_user writes the first bytes of `size` at `to`, all
  * but as many as it returns, and no others; and put_user writes the bytes of
- * the type that `to` points to, or returns EFAULT.
+ * the type that `to` points to, or returns EFAULT. And check_copy_size refuses
+ * more than INT_MAX bytes, as a count below 0 is.
  */
 #ifndef CLAIMS_CALLER_MEMORY_H
 #define CLAIMS_CALLER_MEMORY_H
@@ -53,6 +54,7 @@ bool elsewhere_then(unsigned int times, unsigned long to, unsigned long size,
  */
 static __always_inline unsigned long copies(const void __user *to,
                                             unsigned long size) {
+  if (size > INT_MAX) return size;
   copied.times++;
   copied.to = (unsigned long)to;
   copied.size = size;
@@ -87,6 +89,9 @@ static __always_inline int are_apart(unsigned long start, unsigned long size,
 /* Nothing was copied yet. */
 bool begins(void);
 bool begins(void) { return !copied.times & !copied.note; }
+/* The same for claims that have no note of their own. */
+bool nothing_is_copied(void);
+bool nothing_is_copied(void) { return !copied.times; }
 
 #define IS_ERROR(answer) (((answer) < 0) & ((answer) >= -MAX_ERRNO))
 /* 0 or an error, as what is called answers that only may refuse. */

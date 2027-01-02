@@ -11,7 +11,7 @@ changes_nothing any_memory
 memory d_inode
 memory proc_ns_readlink
 memory proc_pid
-requires readlink_of_namespace_sets_answer has_room
+requires readlink_of_namespace_sets_answer nothing_is_copied
 trusted any_memory
 trusted copies_link
 trusted elsewhere
