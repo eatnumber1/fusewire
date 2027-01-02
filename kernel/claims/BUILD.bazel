@@ -106,6 +106,7 @@ SOURCES = {
     "fuse_copy_out_args": "fs/fuse/dev.c",
     "fuse_dev_do_read": "fs/fuse/dev.c",
     "fuse_dev_do_write": "fs/fuse/dev.c",
+    "fuse_dev_end_requests": "fs/fuse/dev.c",
     "fuse_file_io_release": "fs/fuse/iomode.c",
     "fuse_file_put": "fs/fuse/file.c",
     "fuse_request_assign_unique": "fs/fuse/dev.c",
@@ -226,6 +227,44 @@ _COMMITS = [
     "changes_only finds",
 ]
 
+# The requests of a list are ended, and what puts them there.
+_LISTS = [
+    "trusted any_node any_node_then",
+    "changes_only any_node",
+    "trusted elsewhere elsewhere_then",
+]
+
+_ENDS = _LISTS + [
+    "requires {claim} has_it_in_the_list",
+    "holds fuse_dev_end_requests ends_one_by_one while.cond",
+]
+
+# What end_requests_ends_each shows.
+_ENDED = _LISTS + [
+    "requires fuse_dev_end_requests has_it_in_the_list",
+    "trusted fuse_dev_end_requests end_requests_then",
+]
+
+_RELEASES = _ENDED + [
+    "requires {claim} is_released",
+    "holds fuse_dev_release goes_through_its_table for.cond",
+]
+
+# The loops of the abort have one name up to Linux 7.1 and another from 7.2. A
+# proof that comes to a loop of which nothing is said fails.
+_ABORTS = _ENDED + [
+    "requires {claim} is_aborted",
+    "trusted steps steps_then",
+    "changes_only steps",
+    "holds fuse_chan_abort goes_through_a_table for.cond54 for.cond56",
+    "holds fuse_chan_abort has_all_to_end while.cond",
+    "holds fuse_chan_abort has_all_to_end for.cond86 for.cond88",
+    "holds fuse_chan_abort walks_the_devices for.cond",
+    "holds fuse_chan_abort walks_what_is_copied for.cond30 for.cond32",
+    "holds fuse_chan_abort walks_requests for.cond30 for.cond32",
+    "holds fuse_chan_abort walks_requests for.cond86 for.cond88",
+]
+
 # A search for a request: at each turn, and where one is in the list.
 _SEARCHES = [
     "trusted steps steps_then",
@@ -281,6 +320,7 @@ _NUMBERS_ALONE = _NUMBERS + ["trusted elsewhere has_numbers"]
 
 # Each claim, of what function it is, and what else its proof has.
 CLAIMS = {
+    "abort_ends_each_or_was_before": ("fuse_dev_end_requests", _ABORTS),
     "answer_ends_no_other": ("fuse_dev_do_write", _WRITES),
     "answer_ends_what_it_finds": ("fuse_dev_do_write", _WRITES),
     "answer_to_none_has_ended_it_or_finds_none": ("fuse_dev_do_write", _WRITES),
@@ -302,6 +342,10 @@ CLAIMS = {
     "copy_to_pipe": (
         "fuse_copy_one",
         _COPIES["copy_to_pipe"],
+    ),
+    "end_requests_ends_each": (
+        "fuse_dev_end_requests",
+        _ENDS,
     ),
     "finds_no_other": ("fuse_dev_do_write", _SEARCHES_FOR_ANY),
     "finds_one_that_is_there": ("fuse_dev_do_write", _SEARCHES_FOR_ONE),
@@ -359,6 +403,7 @@ CLAIMS = {
         "fuse_dev_do_read",
         _READS + _KEPT_WITHOUT_RESEND,
     ),
+    "release_ends_each": ("fuse_dev_end_requests", _RELEASES),
     "request_gets_a_unique": ("fuse_request_assign_unique", _NUMBERS_ALONE),
     "request_gets_a_unique_locked": (
         "fuse_request_assign_unique",
@@ -390,6 +435,18 @@ _IS_GIVEN = "gives_id is not called as the specification says"
 # A wrong proof: its claim, of what function that is, what else the proof has,
 # and what the solver then has a case of.
 WRONG = {
+    "abort_ends_each": (
+        "abort_ends_each",
+        "fuse_dev_end_requests",
+        _ABORTS,
+        _DIFFERS,
+    ),
+    "abort_leaves_each": (
+        "abort_leaves_each",
+        "fuse_dev_end_requests",
+        _ABORTS,
+        _DIFFERS,
+    ),
     "answer_to_none_finds_none": (
         "answer_to_none_finds_none",
         "fuse_dev_do_write",
@@ -482,6 +539,18 @@ WRONG = {
         "copy_to_pipe_without_error",
         "fuse_copy_one",
         _COPIES["copy_to_pipe"],
+        _DIFFERS,
+    ),
+    "end_requests_ends_each_twice": (
+        "end_requests_ends_each_twice",
+        "fuse_dev_end_requests",
+        _ENDS,
+        _DIFFERS,
+    ),
+    "end_requests_leaves_each": (
+        "end_requests_leaves_each",
+        "fuse_dev_end_requests",
+        _ENDS,
         _DIFFERS,
     ),
     "finds_always_one": (
@@ -597,6 +666,18 @@ WRONG = {
         "refused_commit_has_ended_none",
         "fuse_uring_commit_fetch",
         _COMMITS,
+        _DIFFERS,
+    ),
+    "release_ends_each_twice": (
+        "release_ends_each_twice",
+        "fuse_dev_end_requests",
+        _RELEASES,
+        _DIFFERS,
+    ),
+    "release_leaves_each": (
+        "release_leaves_each",
+        "fuse_dev_end_requests",
+        _RELEASES,
         _DIFFERS,
     ),
     "request_after_any_number": (
@@ -793,6 +874,14 @@ PROVEN = {
         "7.2",
         "7.3",
         "7.3.8",
+        "7.4",
+    ],
+    "fuse_dev_end_requests": [
+        "6.18",
+        "6.19",
+        "7.1",
+        "7.2",
+        "7.3",
         "7.4",
     ],
     "fuse_file_io_release": [

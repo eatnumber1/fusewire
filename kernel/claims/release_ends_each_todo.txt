@@ -1,0 +1,12 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment fuse_dev_release
+alignment moves_all
+alignment others
+alignment release_ends_each
+changes_only any_node
+memory fuse_dev_release
+requires release_ends_each is_released
+trusted any_node
+trusted elsewhere
+trusted fuse_dev_end_requests
