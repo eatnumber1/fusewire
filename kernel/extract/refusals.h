@@ -15,10 +15,12 @@
 #include "absl/container/btree_map.h"
 #include "absl/container/btree_set.h"
 #include "absl/container/flat_hash_set.h"
+#include "clang/AST/ASTContext.h"
 #include "clang/AST/Expr.h"
 #include "clang/AST/Stmt.h"
 #include "kernel/extract/outcomes.h"
 #include "kernel/extract/program.h"
+#include "kernel/extract/written.h"
 
 namespace dcfs {
 
@@ -27,6 +29,9 @@ struct RefusingSide {
   const clang::Stmt *absl_nonnull branch;
   // Which of those of its block, as NextOf has them: 0 is where it holds.
   unsigned edge;
+  // Whether it is that one alone: where the condition has parts, with && or ||,
+  // another of which leads to the same place too, that one is not it.
+  bool alone;
 };
 
 // What the paths of a function may refuse by.
@@ -37,6 +42,8 @@ struct Refusals {
   // What else it returns that may be an error: `what G returns`, or the
   // expression as it is written.
   absl::btree_set<std::string> gives = {};
+  // How the source writes each -1 of `returns`: `-EPERM`, or `-1`.
+  absl::btree_set<std::string> ones = {};
   // What it stores that may be an error, by the field, or as it is written:
   // what `gives` and `returns` have.
   absl::btree_map<std::string, absl::btree_set<std::string>> stores = {};
@@ -49,6 +56,10 @@ struct Refusals {
 // not said has a line of its own in row_gaps.txt.
 Refusals RefusalsBut(const FuseFunction &f, const Paths &paths,
                      std::span<const RefusingSide> but);
+
+// ` | else returns A or B | else gives C`, and what `refusals` has more; empty
+// for none.
+std::string ElseText(const Refusals &refusals, const ErrorNames &errors);
 
 // A side of a condition where a path that might have come to one of some steps
 // no more can, and what the function returns then.
@@ -63,7 +74,13 @@ struct GivenUp {
   absl::btree_set<int64_t> returns = {};
   // What else: `what G returns`, or the expression as it is written.
   absl::btree_set<std::string> gives = {};
+  // How the source writes each -1 of `returns`: `-EPERM`, or `-1`.
+  absl::btree_set<std::string> ones = {};
 };
+
+// ` | if `X` | returns A or B`; of an asm goto nobody says which way it is.
+std::string SideText(const GivenUp &side, const clang::ASTContext &context,
+                     const ErrorNames &errors);
 
 // Each such side of `f`, whose Paths are `paths`, that a path may take before
 // it came to any of `steps`. A path that ends and came to none took one of
@@ -71,6 +88,21 @@ struct GivenUp {
 std::vector<GivenUp> GivenUpBefore(
     const FuseFunction &f, const Paths &paths,
     const absl::flat_hash_set<const clang::Stmt *> &steps);
+
+// What a function returns an error by, whatever it asks.
+struct Errors {
+  // The sides of its conditions where each path returns one, while a path by
+  // another side of the same need not; and each as RefusalsBut takes it.
+  std::vector<GivenUp> sides = {};
+  std::vector<RefusingSide> but = {};
+  // Whether a path may return one at all.
+  bool may = false;
+};
+
+// Those of `f`, whose Paths are `paths`. An error is a number below 0, or a
+// value that the path asked whether it is one, or is not 0, and it was. That a
+// pointer is not 0 does not make it one.
+Errors ErrorSidesOf(const FuseFunction &f, const Paths &paths);
 
 }  // namespace dcfs
 

@@ -586,7 +586,7 @@ std::vector<RefusingSide> RefusingSidesOf(const Stmt &s, const Paths &paths) {
   if (const auto *choice = llvm::dyn_cast<clang::SwitchStmt>(&s)) {
     for (const Paths::Way &way : paths.AfterEach(*choice)) {
       if (way.outcome.Refuses()) {
-        sides.push_back({.branch = &s, .edge = way.edge});
+        sides.push_back({.branch = &s, .edge = way.edge, .alone = false});
       }
     }
     return sides;
@@ -594,7 +594,7 @@ std::vector<RefusingSide> RefusingSidesOf(const Stmt &s, const Paths &paths) {
   for (unsigned edge : {0U, 1U}) {
     // A condition has a row only where a path goes either side.
     if (paths.After(s, edge == 0).value_or(Outcome{}).Refuses()) {
-      sides.push_back({.branch = &s, .edge = edge});
+      sides.push_back({.branch = &s, .edge = edge, .alone = false});
     }
   }
   return sides;
@@ -619,25 +619,8 @@ std::string RefusalsRow(std::string_view head, const FuseFunction &f,
   std::string row = absl::StrCat(
       head,
       " refusals | by=", by.rules.empty() ? "-" : absl::StrJoin(by.rules, ","));
-  size_t by_rules = row.size();
-  if (!found.returns.empty()) {
-    auto add_number = [&](std::string *absl_nonnull out, int64_t n) {
-      absl::StrAppend(out, paths.errors().TextOf(n));
-    };
-    absl::StrAppend(&row, " | else returns ",
-                    absl::StrJoin(found.returns, " or ", add_number));
-  }
-  if (!found.gives.empty()) {
-    absl::StrAppend(&row, " | else gives ", absl::StrJoin(found.gives, ", "));
-  }
-  for (const auto &[field, what] : found.stores) {
-    absl::StrAppend(&row, " | else stores ", absl::StrJoin(what, " or "),
-                    " in ", field);
-  }
-  for (const Mark &mark : found.does) {
-    absl::StrAppend(&row, " | else ", mark.Text(/*may=*/true));
-  }
-  return row.size() == by_rules ? absl::StrCat(row, kNone) : row;
+  std::string others = ElseText(found, paths.errors());
+  return absl::StrCat(row, others.empty() ? kNone : others);
 }
 
 // How a `refusals` row goes on where the function asks more of the daemon's
