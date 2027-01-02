@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # The analysis of //kernel/extract run over each release of Linux that fusewire
 # supports, and the check that its table is what they give.
+load("@bedrock//third_party/linux:linux.bzl", "linux_config")
+load("@bedrock//third_party/linux:releases.bzl", "linux_release")
 load("@bedrock//tools:style_checks.bzl", "style_findings_here")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_test")
-load(":rows.bzl", "RELEASES", "kernel_bundle", "kernel_rows")
+load(":rows.bzl", "MODULES", "RELEASES", "kernel_bundle", "kernel_rows")
 
 # The rows of each of RELEASES, from the tree of its x86-64
 # .config. The action fails if `make olddefconfig` changes that .config. `make
@@ -16,6 +18,36 @@ load(":rows.bzl", "RELEASES", "kernel_bundle", "kernel_rows")
         visibility = ["//kernel:__subpackages__"],
     )
     for release in RELEASES
+]
+
+# A kernel with every security module, which those of our guests lack, for the
+# claims about the modules (//kernel/claims). Each release costs a .config and a
+# tree of its own, so they are of the first and the last alone.
+_WITH_MODULES = [
+    "6.18",
+    "7.4",
+]
+
+[
+    linux_config(
+        name = "modules_%s_config" % release,
+        base = "tinyconfig",
+        fragments = ["modules.config"],
+        release_patch = linux_release(release).patch,
+        tarball = linux_release(release).tarball,
+    )
+    for release in _WITH_MODULES
+]
+
+[
+    kernel_bundle(
+        name = "modules_" + release,
+        config = ":modules_%s_config" % release,
+        release = release,
+        sources = MODULES,
+        visibility = ["//kernel/claims:__pkg__"],
+    )
+    for release in _WITH_MODULES
 ]
 
 [

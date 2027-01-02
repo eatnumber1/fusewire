@@ -9,6 +9,7 @@ SOURCES = {
     "btrfs_file_operations": "fs/btrfs/file.c",
     "btrfs_getattr": "fs/btrfs/inode.c",
     "btrfs_ioctl": "fs/btrfs/ioctl.c",
+    "cap_inode_getsecurity": "security/commoncap.c",
     "do_get_acl": "fs/posix_acl.c",
     "ext4_dir_operations": "fs/ext4/dir.c",
     "ext4_file_operations": "fs/ext4/file.c",
@@ -40,6 +41,10 @@ HEADERS = {
     "bad_inode_readlink": ["caller_memory.h"],
     "btrfs_getattr": ["caller_memory.h"],
     "btrfs_ioctl": ["caller_memory.h"],
+    "cap_inode_getsecurity": [
+        "caller_memory.h",
+        "xattr_value.h",
+    ],
     "do_get_acl": [
         "caller_memory.h",
         "xattr_value.h",
@@ -73,6 +78,7 @@ AT_THE_ENDS = [
     "btrfs_file_operations",
     "btrfs_getattr",
     "btrfs_ioctl",
+    "cap_inode_getsecurity",
     "do_get_acl",
     "ext4_dir_operations",
     "ext4_file_operations",

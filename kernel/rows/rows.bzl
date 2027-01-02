@@ -121,13 +121,24 @@ def _callers(release):
     since = [int(part) for part in release.split(".")[:2]]
     return _CALLERS + (["fs/iomap/bio.c"] if since >= [6, 19] else [])
 
-def kernel_bundle(name, release, arch = "x86_64", visibility = None):
+# The sources of the security modules that //kernel/claims has claims about.
+MODULES = ["security/commoncap.c"]
+
+def kernel_bundle(
+        name,
+        release,
+        arch = "x86_64",
+        config = None,
+        sources = None,
+        visibility = None):
     """What the analysis reads of a kernel (//kernel/extract:gather.h).
 
     Args:
       name: the target; the bundle is `NAME.bundle`.
       release: one of the RELEASES of @bedrock//third_party/linux:releases.bzl.
       arch: the architecture it is configured and compiled for.
+      config: its .config, if that is not the release's.
+      sources: what it has, if that is not what the analysis reads.
       visibility: of the target.
     """
     source = linux_release(release, arch)
@@ -141,13 +152,13 @@ def kernel_bundle(name, release, arch = "x86_64", visibility = None):
             "{src}",
             "{work}/build",
             "{work}/compile.log",
-        ] + WANTED,
-        compile_files = ["fs/fuse/"] + [
+        ] + (WANTED if sources == None else []),
+        compile_files = ([] if sources else ["fs/fuse/"]) + [
             c.removesuffix(".c") + ".o"
-            for c in _callers(release) + _BODIES + _OUTSIDE +
-                     (_CLAIMED if arch == "x86_64" else [])
+            for c in sources or _callers(release) + _BODIES + _OUTSIDE +
+                                (_CLAIMED if arch == "x86_64" else [])
         ],
-        config = source.config,
+        config = config or source.config,
         release_patch = source.patch,
         tarball = source.tarball,
         tools = ["//kernel/extract:bundle"],
