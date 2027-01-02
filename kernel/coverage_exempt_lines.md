@@ -13,7 +13,9 @@ for a whole file that no measured program links. Write a `|` in a cell as `\|`.
 | `kernel/claims/btrfs_dir_file_operations.c` | `(no coverage record)` | As fuse_copy_out_args.c |
 | `kernel/claims/btrfs_file_operations.c` | `(no coverage record)` | As fuse_copy_out_args.c |
 | `kernel/claims/btrfs_getattr.c` | `(no coverage record)` | As fuse_copy_out_args.c |
+| `kernel/claims/btrfs_getxattr.c` | `(no coverage record)` | As fuse_copy_out_args.c |
 | `kernel/claims/btrfs_ioctl.c` | `(no coverage record)` | As fuse_copy_out_args.c |
+| `kernel/claims/btrfs_read_extent_buffer.c` | `(no coverage record)` | As fuse_copy_out_args.c |
 | `kernel/claims/cap_inode_getsecurity.c` | `(no coverage record)` | As fuse_copy_out_args.c |
 | `kernel/claims/compile_main.cc` | `ASSIGN_OR_RETURN(bedrock::ProgramRun run` | It returns where fork(2) fails, which no test can have. A clang that is missing or fails is tested |
 | `kernel/claims/do_get_acl.c` | `(no coverage record)` | As fuse_copy_out_args.c |
