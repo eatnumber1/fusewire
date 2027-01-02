@@ -1,0 +1,16 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment begins
+alignment btrfs_free_path
+alignment btrfs_getxattr
+changes_nothing any_memory
+changes_nothing reads_name
+frees_none any_memory
+frees_none elsewhere
+frees_none reads_name
+memory btrfs_getxattr
+requires btrfs_getxattr_gives_a_value btrfs_getxattr_first
+trusted any_memory
+trusted elsewhere
+trusted fills
+trusted reads_name
