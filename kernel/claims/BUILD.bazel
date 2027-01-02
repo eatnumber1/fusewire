@@ -330,6 +330,7 @@ CLAIMS = {
     "granted_of_a_file_without_an_inode": ("fuse_file_put", _GRANTED),
     "granted_of_a_release": ("fuse_file_io_release", _GRANTED),
     "granted_of_references": ("fuse_file_put", _GRANTED),
+    "identity_has_at_most_16_bytes": ("ioctl", []),
     "io_release_leaves_args": ("fuse_file_io_release", _LEAVES),
     "ioctl_of_btrfs_dir_file_operations": ("btrfs_dir_file_operations", []),
     "ioctl_of_btrfs_file_operations": ("btrfs_file_operations", []),
@@ -524,6 +525,18 @@ WRONG = {
         "goes_on_but_too_short",
         "fuse_copy_out_args",
         _GOES_ON,
+        _DIFFERS,
+    ),
+    "identity_has_at_most_15_bytes": (
+        "identity_has_at_most_15_bytes",
+        "ioctl",
+        [],
+        _DIFFERS,
+    ),
+    "identity_is_as_long_as_was_said": (
+        "identity_is_as_long_as_was_said",
+        "ioctl",
+        [],
         _DIFFERS,
     ),
     "io_release_leaves_mode": (
@@ -914,6 +927,9 @@ PROVEN = {
 
 # Where a release has other functions on the way than the rest.
 TODO = {
+    "identity_has_at_most_16_bytes_7.4": (
+        "identity_has_at_most_16_bytes_7.4_todo.txt"
+    ),
     "makes_ready_7.4": "makes_ready_7.4_todo.txt",
     "passthrough_release_leaves_args_7.4": (
         "passthrough_release_leaves_args_7.4_todo.txt"

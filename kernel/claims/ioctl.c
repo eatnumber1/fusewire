@@ -92,7 +92,7 @@ void fput(struct file *file) { (void)MEANWHILE; }
 #define unlocked_ioctl(file, command, arg) \
   unlocked_ioctl == handles ? handles(file, command, arg) : (long)MEANWHILE
 
-/* Owed by super_set_uuid: an identity is no longer than 16 bytes, so its copy
+/* An identity is no longer than 16 bytes (the claim below), so its copy
  * stays in the struct that is given to the caller.
  */
 #undef memcpy
@@ -144,3 +144,16 @@ OF_CALL(getfsuuid_sets_its_struct, SETS(answer, arg, 17))
 /* Each a little wrong, to see that the prover finds it. */
 OF_CALL(getfsuuid_sets_one_byte_less, SETS(answer, arg, 16))
 OF_CALL(getfsuuid_never_sets_it, answer != 0)
+
+/* What super_set_uuid stores, whatever it is given. */
+#define OF_IDENTITY struct super_block *sb, const u8 *identity, unsigned int len
+#define OF_SET(name, holds)            \
+  bool name(OF_IDENTITY);              \
+  bool name(OF_IDENTITY) {             \
+    super_set_uuid(sb, identity, len); \
+    return holds;                      \
+  }
+OF_SET(identity_has_at_most_16_bytes, sb->s_uuid_len <= 16)
+/* Each a little wrong, to see that the prover finds it. */
+OF_SET(identity_has_at_most_15_bytes, sb->s_uuid_len <= 15)
+OF_SET(identity_is_as_long_as_was_said, sb->s_uuid_len == len)

@@ -754,9 +754,9 @@ about its own calls rest on them.
 - **A file system gives no more of an attribute than there is room for**, and
   neither does `do_get_acl`. To do: a claim about each handler of ext4, XFS and
   btrfs, on 6.18 and 7.4, and about `fs/posix_acl.c`; then the others.
-- **The identity of a file system has at most 16 bytes.** To do: that
-  `super_set_uuid` alone stores `s_uuid_len`, and a claim about it with what
-  ext4, XFS and btrfs give it.
+- **Only `super_set_uuid` stores how long the identity of a file system is.** It
+  is proven to store at most 16. To do: who stores `s_uuid_len` (bedrock's
+  `who_stores_test`).
 - **A link that has a `readlink` of its own**, as the magic links of `/proc`
   have, is claimed nothing of.
 - **`strnlen` gives at most the size that it is given.** To do: a claim about
