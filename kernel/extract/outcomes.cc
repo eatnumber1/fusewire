@@ -23,6 +23,7 @@
 #include "absl/strings/str_split.h"
 #include "absl/types/optional_ref.h"
 #include "clang/AST/ASTContext.h"
+#include "clang/AST/Attr.h"
 #include "clang/AST/Decl.h"
 #include "clang/AST/Expr.h"
 #include "clang/AST/OperationKinds.h"
@@ -32,6 +33,7 @@
 #include "kernel/extract/program.h"
 #include "kernel/extract/written.h"
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/iterator_range.h"
 #include "llvm/Support/Casting.h"
 
 namespace dcfs {
@@ -283,12 +285,53 @@ std::optional<bool> SideTo(const clang::CFGBlock &decides,
   return holds != ComesTo(decides, 1, to) ? std::optional(holds) : std::nullopt;
 }
 
+// Whether `block` calls a function that the compiler fails at when the call is
+// left in what it makes, as BUILD_BUG_ON does in min() and clamp()
+// (include/linux/compiler_types.h). A kernel in which such a call is left does
+// not build, so no kernel comes there.
+bool FailsTheBuild(const clang::CFGBlock &block) {
+  return absl::c_any_of(block, [](const clang::CFGElement &element) {
+    const clang::FunctionDecl *callee =
+        CalleeOf(element.castAs<clang::CFGStmt>().getStmt());
+    const auto *attribute =
+        callee == nullptr ? nullptr : callee->getAttr<clang::ErrorAttr>();
+    return attribute != nullptr && attribute->isError();
+  });
+}
+
+// Makes each edge to `block` one that no path goes, as Clang does with that of
+// an `if (0)`.
+void CutOff(clang::CFGBlock &block) {
+  using Adjacent = clang::CFGBlock::AdjacentBlock;
+  for (Adjacent &before :
+       llvm::make_range(block.pred_begin(), block.pred_end())) {
+    clang::CFGBlock *from = before.getReachableBlock();
+    if (from == nullptr) {
+      continue;
+    }
+    for (Adjacent &next :
+         llvm::make_range(from->succ_begin(), from->succ_end())) {
+      if (next.getReachableBlock() == &block) {
+        next = Adjacent(&block, /*IsReachable=*/false);
+      }
+    }
+    before = Adjacent(from, /*IsReachable=*/false);
+  }
+}
+
 }  // namespace
 
 std::unique_ptr<clang::CFG> absl_nonnull CfgOf(const clang::FunctionDecl &f) {
   clang::CFG::BuildOptions build;
   build.setAllAlwaysAdd();
-  return clang::CFG::buildCFG(&f, f.getBody(), &f.getASTContext(), build);
+  std::unique_ptr<clang::CFG> cfg =
+      clang::CFG::buildCFG(&f, f.getBody(), &f.getASTContext(), build);
+  for (clang::CFGBlock *block : *cfg) {
+    if (FailsTheBuild(*block)) {
+      CutOff(*block);
+    }
+  }
+  return cfg;
 }
 
 const clang::CFGBlock *absl_nullable NextOf(const clang::CFGBlock &block,
