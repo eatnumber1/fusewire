@@ -1657,6 +1657,19 @@ WRONG = {
         "_leaves_a_byte",
     ]
 } | {
+    function + "_clears_one_more": (
+        function + "_clears_one_more",
+        VALUES[function][0],
+        ["requires {claim} %s_first" % function] + VALUES[function][1],
+        _DIFFERS,
+    )
+    for function in [
+        "btrfs_handlers",
+        "do_get_acl",
+        "ext4_xattr_get",
+        "xfs_xattr_get",
+    ]
+} | {
     function + "_with_any_size": (
         function + "_gives_a_value",
         program,

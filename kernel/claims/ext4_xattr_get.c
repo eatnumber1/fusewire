@@ -20,6 +20,8 @@
 #include "ext4.h"
 /* clang-format on */
 
+/* None of this copies anything to the caller. */
+#define NOTES_ARE_ANY
 #include "caller_memory.h"
 #include "xattr_value.h"
 
@@ -124,7 +126,8 @@ COPIES_NOTHING(check_xattrs, (OF_CHECK),
   struct inode *inode, struct ext4_xattr_entry **pentry, void *end, \
       int name_index, const char *name, int sorted
 GIVES_ONLY(xattr_find_entry, (OF_SEARCH), (OF_SEARCH, int returned),
-           bedrock_is_object(pentry, sizeof(*pentry)))
+           IS_NO_NOTE(pentry, sizeof(*pentry)) &&
+               bedrock_is_object(pentry, sizeof(*pentry)))
 COPIES_NOTHING(xattr_find_entry, (OF_SEARCH),
                (inode, pentry, end, name_index, name, sorted))
 #define OF_HASHES                                                       \
@@ -192,3 +195,5 @@ COPIES_NOTHING(ext4_xattr_inode_read, (OF_READ), (ea_inode, buf, size))
 OF_EXT4_GET(ext4_xattr_ibody_get)
 OF_EXT4_GET(ext4_xattr_block_get)
 OF_EXT4_GET(ext4_xattr_get)
+CLEARS_ONE_MORE(ext4_xattr_get, buffer, buffer_size, (OF_EXT4),
+                (inode, name_index, name, buffer, buffer_size))

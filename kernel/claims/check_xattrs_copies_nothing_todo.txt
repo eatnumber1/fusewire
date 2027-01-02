@@ -1,8 +1,8 @@
 # What is left to prove (bedrock/equivalence/README.md of bedrock).
 # shrink-only: lines
 alignment EXT4_SB
+alignment begins
 alignment check_xattrs
-alignment check_xattrs_copies_nothing
 alignment ext4_has_feature_ea_inode
 alignment ext4_has_feature_metadata_csum
 alignment ext4_valid_inum

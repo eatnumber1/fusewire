@@ -26,6 +26,8 @@
 #include <linux/posix_acl_xattr.h>
 /* clang-format on */
 
+/* None of this copies anything to the caller. */
+#define NOTES_ARE_ANY
 #include "caller_memory.h"
 #include "xattr_value.h"
 #include "xfs_value.h"
@@ -52,3 +54,5 @@ bool xfs_xattr_get_first(OF_XFS) {
 }
 OF_VALUE(xfs_xattr_get, AS_INT(count), (OF_XFS),
          (handler, unused, inode, name, room, count))
+CLEARS_ONE_MORE(xfs_xattr_get, room, AS_INT(count), (OF_XFS),
+                (handler, unused, inode, name, room, count))

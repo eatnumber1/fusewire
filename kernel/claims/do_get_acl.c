@@ -20,6 +20,8 @@
 #include <linux/user_namespace.h>
 #include <linux/xattr.h>
 
+/* None of this copies anything to the caller. */
+#define NOTES_ARE_ANY
 #include "caller_memory.h"
 #include "xattr_value.h"
 
@@ -80,3 +82,5 @@ bool is_at_entry(const struct posix_acl *acl, void *buffer, size_t size,
       void *value, size_t room
 GIVES_VALUE(do_get_acl, value, room, (OF_LIST), (OF_LIST, ssize_t returned))
 OF_VALUE(do_get_acl, room, (OF_LIST), (map, entry, acl_name, value, room))
+CLEARS_ONE_MORE(do_get_acl, value, room, (OF_LIST),
+                (map, entry, acl_name, value, room))
