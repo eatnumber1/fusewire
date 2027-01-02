@@ -251,6 +251,20 @@ TEST(ClaimsTest, WhatIsBeforeTheConditionIsSaidByTheEntry) {
   }
 }
 
+// Who comes to a label by a `goto` is asked by no condition between the two.
+// No proof: what the writer makes of C has no model to prove against. None
+// tried.
+TEST(ClaimsTest, NothingIsSaidBehindALabel) {
+  for (std::string_view label : {"skip: ;", "if (n > 2) { skip: n + 1; }"}) {
+    EXPECT_THAT(
+        ClaimsOfBody(absl::StrCat("if (n) goto skip; if (n > 1) return 3; ",
+                                  label,
+                                  " if (o->nodeid) return -5; return raw();")),
+        IsOkAndHolds(Each(EndsWith(" | before it, a goto may come to skip"))))
+        << label;
+  }
+}
+
 // What the daemon wrote, and the inode that it names, is a variable of the
 // claims' own. What a proof takes for granted for it is said.
 TEST(ClaimsTest, WhatACopyBringsAndALookupFindsHasAStandIn) {

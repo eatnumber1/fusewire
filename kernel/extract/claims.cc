@@ -609,8 +609,15 @@ absl::StatusOr<std::vector<AtEntry::Step>> AtEntry::PassOne(const Stmt &s) {
   return parts;
 }
 
-// Goes past `s`, which a path runs before it comes to where it goes.
+// Goes past `s`, which a path runs before it comes to where it goes. One that
+// comes to a label by a `goto` left nothing of what the premises say.
 absl::Status AtEntry::Pass(const Stmt &s) {
+  for (const Stmt *part : PartsOf(s)) {
+    if (const auto *label = llvm::dyn_cast<clang::LabelStmt>(part)) {
+      return FailedPreconditionErrorBuilder()
+             << "before it, a goto may come to " << label->getName();
+    }
+  }
   std::vector<Step> left = {{.s = &s, .under = ""}};  // the next one last
   while (!left.empty()) {
     Step step = std::move(left.back());
