@@ -118,6 +118,7 @@ out:
 
 constexpr std::string_view kFuse = R"(
 int fuse_create_open(struct file *file) {
+  if ((file->f_mode) & FMODE_WRITE) ask();
   file->f_mode |= 1048576;
   file->f_mode &= ~4u;
   return finish_open(file, 0);
@@ -207,6 +208,12 @@ TEST(OpenedFiles, IsRefusedWhereItIsNotSo) {
   constexpr std::string_view kOther =
       "finish_open: it may return 0 for a file without the bit, or fail for "
       "one";
+  constexpr std::string_view kUses =
+      "finish_open: it uses the mode of a file in a way that is not followed";
+  constexpr std::string_view kReleases =
+      "  if (file->f_op->release) file->f_op->release(file->f_inode, file);\n";
+  constexpr std::string_view kGives =
+      "__fput: it gives release to what is not followed";
   constexpr std::string_view kMode =
       "finish_open: it changes the mode of a file in a way that is not "
       "followed";
@@ -239,9 +246,23 @@ TEST(OpenedFiles, IsRefusedWhereItIsNotSo) {
            "finish_open asks for no one bit of f_mode"},
           {"__builtin_expect(!(file->f_mode & FMODE_OPENED), 0)", "ask()",
            "__fput: it may call release for a file without the bit"},
-          {"  if (file->f_op->release) "
-           "file->f_op->release(file->f_inode, file);\n",
-           "", "__fput: it calls no release"},
+          {kReleases, "", "__fput: it calls no release"},
+          {kReleases,
+           "  int (*by)(struct inode *, struct file *) = file->f_op->release;\n"
+           "  if (by) by(file->f_inode, file);\n",
+           "__fput: it calls a pointer that it does not load from a field "
+           "there"},
+          {kReleases,
+           "  extern void later(void *); later(file->f_op->release);\n", kGives},
+          {kReleases,
+           "  extern void *later; later = file->f_op->release;\n", kGives},
+          {"  unsigned mode = file->f_mode;\n",
+           "  unsigned *at = &file->f_mode, mode = *at;\n",
+           "__fput: it uses the mode of a file in a way that is not followed"},
+          {"  if (f->f_mode & 4) f->f_mode &= ~4u;\n",
+           "  unsigned *at = &f->f_mode; *at &= ~FMODE_OPENED;\n", kUses},
+          {"  if (f->f_mode & 4) f->f_mode &= ~4u;\n", "  f->f_mode++;\n",
+           kUses},
           {"  if (f->f_mode & 4) f->f_mode &= ~4u;\n", "  spare.f_mode = 4;\n",
            "finish_open: it gives a file a mode that is not followed"},
           {"  f->f_flags &= ~1u;\n",
@@ -267,7 +288,8 @@ TEST(OpenedFiles, IsRefusedWhereItIsNotSo) {
 TEST(OpenedFiles, FuseDoesNotOpenOneItself) {
   for (std::string_view changes :
        {"file->f_mode |= FMODE_OPENED;", "file->f_mode &= ~FMODE_OPENED;",
-        "file->f_mode = 0;", "file->f_mode |= ask();", "file->f_mode ^= 1;"}) {
+        "file->f_mode = 0;", "file->f_mode |= ask();", "file->f_mode ^= 1;",
+        "file->f_mode++;", "unsigned *at = &file->f_mode; *at = 0;"}) {
     EXPECT_THAT(
         Read(kVfs, absl::StrCat(kFuse, "void more(struct file *file) { ",
                                 changes, " }"))
