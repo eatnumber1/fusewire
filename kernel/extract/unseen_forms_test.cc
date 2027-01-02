@@ -7,6 +7,7 @@
 
 #include <array>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -50,8 +51,12 @@ struct iovec { void *base; size_t len; };
 void *memset(void *p, int c, size_t n), *memcpy(void *to, const void *from, size_t n);
 void prints(const char *how, ...), looks(const unsigned *at), changes(unsigned *at), takes(int n);
 void set_bit(long nr, unsigned long *at), counts(unsigned long at);
+_Bool test_bit(long nr, const unsigned long *at);
+_Bool test_and_set_bit(long nr, unsigned long *at);
 #define smp_load_acquire(p) ({ typeof(p) __p = (p); typeof(*p) __v; \
   asm("ldar %0, %1" : "=r"(__v) : "Q"(*__p)); __v; })
+#define smp_store_release(p, v) ({ typeof(p) __p = (p); looks(__p); \
+  asm("stlr %1, %0" : "=Q"(*__p) : "r"(v)); })
 #define xchg(p, v) ({ typeof(p) __ai_ptr = (p); __ai_ptr; })
 #define READ_ONCE(x) (sizeof(x), *(const volatile typeof(x) *)&(x))
 #define WRITE_ONCE(x, v) (*(volatile typeof(x) *)&(x) = (v))
@@ -68,7 +73,14 @@ struct fuse_conn { unsigned minor, no_access; refcount_t count; struct inode *ro
                    const struct fuse_iqueue_ops *ops; struct { unsigned most; } limits;
                    struct iovec vec; int users[2]; unsigned long state;
                    unsigned congestion_threshold; };
+struct fuse_req { unsigned long flags; };
+struct fuse_dev { struct fuse_conn *fc; };
+struct fuse_hooks { void (*all[2])(int); };
 struct fuse_copy_state { _Bool write, skip_folio_copy; struct fuse_conn *fc; };
+void sneaks(const unsigned *at) { *(unsigned *)at = 1; }
+void hands_on(const unsigned *at) { looks(at); }
+void keeps(const unsigned *at) { const unsigned *to = at; }
+void asks(const unsigned *at) { takes(!at); }
 #define LATER(p) ({ typeof(p) at = (p); *at; })
 # 1 "/src/fs/fuse/dir.c"
 )";
@@ -94,7 +106,12 @@ TEST(UnseenFormsTest, AFormThatNoPassSeesIsRefused) {
   };
   std::string stored =
       "is a call of what a function stored in fuse_iqueue_ops.send";
+  auto unread = [](std::string_view field) {
+    return absl::StrCat("is fuse_conn.", field,
+                        ", and is neither loaded nor stored by its name");
+  };
   std::string minor = address("fuse_conn.minor");
+  std::string threshold = address("fuse_conn.congestion_threshold");
   std::string fills = "fills a struct at once";
   std::string copies = "copies a struct at once";
   std::string bytes = "copies or fills a struct by its bytes";
@@ -124,7 +141,46 @@ TEST(UnseenFormsTest, AFormThatNoPassSeesIsRefused) {
            {"struct { void (*send)(int); } ops = {0}, *p = &ops;"
             "p->send = takes; p->send(1);",
             "p->send(1)", "is a call of what a function stored in .send"},
+           {"struct { struct fuse_iqueue_ops ops; } o = {takes}, *p = &o;"
+            "p->ops.send(1);",
+            "p->ops.send(1)", stored},
+           {"extern struct fuse_hooks *hooks; hooks->all[1] = takes;"
+            "hooks->all[1](1);",
+            "hooks->all[1](1)", call},
            {"unsigned *at = &fc->minor; *at = 1;", "&fc->minor", minor},
+           {"int *at = &fc->users[1]; *at = 1;", "&fc->users[1]",
+            address("fuse_conn.users")},
+           {R"(asm("" : "=m"(fc->minor));)", "fc->minor", unread("minor")},
+           {R"(asm("" : "+m"((fc->users[1])));)", "fc->users[1]",
+            unread("users")},
+           {"set_bit(1, &fc->state);", "&fc->state",
+            address("fuse_conn.state")},
+           {"test_and_set_bit(1, &fc->state);", "&fc->state",
+            address("fuse_conn.state")},
+           {"takes(__extension__ fc->minor);", "fc->minor", unread("minor")},
+           {"sneaks(&fc->minor);", "&fc->minor", minor},
+           {"hands_on(&fc->minor);", "&fc->minor", minor},
+           {"keeps(&fc->minor);", "&fc->minor", minor},
+           {"asks(&fc->minor);", "&fc->minor", minor},
+           {"unsigned *at = &fc->congestion_threshold; changes(at);",
+            "&fc->congestion_threshold", threshold},
+           {"unsigned none, *at = &fc->congestion_threshold; at = &none;"
+            "*at = 1;",
+            "&fc->congestion_threshold", threshold},
+           {"static unsigned *at; at = &fc->congestion_threshold; *at = 1;",
+            "&fc->congestion_threshold", threshold},
+           {"(&fc->congestion_threshold)[0] = 1;", "&fc->congestion_threshold",
+            threshold},
+           {"unsigned *at = &*&fc->congestion_threshold; at++; *at = 1;",
+            "&fc->congestion_threshold", threshold},
+           {"unsigned *at = &fc->congestion_threshold, *to = at; *to = 1;",
+            "&fc->congestion_threshold", threshold},
+           {"unsigned *at = &fc->congestion_threshold;"
+            "set_bit(1, (unsigned long *)at);",
+            "&fc->congestion_threshold", threshold},
+           {"struct { int n; } one, *at = (void *)&fc->congestion_threshold;"
+            "at->n = 1;",
+            "&fc->congestion_threshold", threshold},
            {"unsigned *at = (void *)&(fc->limits.most); *at = 1;",
             "&(fc->limits.most)", address("fuse_conn.most")},
            {"struct inode **at = &fc->root; *at = 0;", "&fc->root",
@@ -189,9 +245,12 @@ TEST(UnseenFormsTest, WhatAPassSeesIsNone) {
 struct fuse_iqueue_ops table = {.send = takes};
 void fuse_fill_super(struct file *file) { void **at = &file->private_data; *at = 0; }
 struct inode first = {.number = 1};
-unsigned reads(const unsigned *at) { return *at; }
+unsigned reads(const unsigned *at) {
+  typeof(*at) first = *at;
+  return first + at[sizeof(*at)];
+}
 int sees(struct fuse_conn *fc, struct fuse_args *args, struct iovec *vec,
-         struct fuse_copy_state *state) {
+         struct fuse_copy_state *state, struct fuse_req *req) {
   struct fuse_args none = {.opcode = 1};
   struct fuse_forget_in in = {.nlookup = 9};
   struct fuse_conn zero = {0}, same = {.limits = {0}};
@@ -210,8 +269,24 @@ int sees(struct fuse_conn *fc, struct fuse_args *args, struct iovec *vec,
   memcpy(vec, &fc->vec, sizeof(*vec));
   fc->vec = *vec;
   asm volatile("" : : "m"(*&fc->minor));
-  set_bit(1, &fc->state);
+  union { unsigned got; } unnamed;
+  asm("" : "=r"(unnamed.got));
+  set_bit(1, &req->flags);
+  test_bit(1, &fc->state);
   WRITE_ONCE(fc->congestion_threshold, 1);
+  smp_store_release(&fc->congestion_threshold, 1);
+  unsigned *low = &fc->congestion_threshold, *same_low = low;
+  typeof(*low) least = 1;
+  *&*low += least;
+  (*low)++;
+  looks((void *)fc->users);
+  *low = READ_ONCE(*same_low);
+  fc->minor = fc->no_access++;
+  fc->users[1] += 2;
+  (void)fc->minor;
+  extern struct fuse_dev *dev;
+  struct fuse_conn **where = &dev->fc;
+  *where = fc;
   HOOKED(fc);
   return reads(&fc->minor) + READ_ONCE(fc->minor) + *&fc->minor + in.nlookup +
          smp_load_acquire(&fc->minor) + (&fc->minor == at) + none.opcode +
@@ -236,11 +311,11 @@ TEST(UnseenFormsTest, AVariableOfAFileIsAskedToo) {
                         HasSubstr("fills a struct at once"))));
 }
 
-// The fields of FieldsStoredUnseen that `source`, of a pass, names in a
-// literal.
-std::vector<std::string_view> NamedUnseen(std::string_view source) {
+// Those of `fields` that `source`, of a pass, names in a literal.
+std::vector<std::string_view> NamedOf(std::span<const std::string_view> fields,
+                                      std::string_view source) {
   std::vector<std::string_view> named;
-  for (std::string_view each : FieldsStoredUnseen()) {
+  for (std::string_view each : fields) {
     std::string_view field = each.substr(0, each.find(' '));
     if (absl::StrContains(source, absl::StrCat("\"", field, "\"")) ||
         absl::StrContains(source, absl::StrCat("\"", field, " "))) {
@@ -248,6 +323,9 @@ std::vector<std::string_view> NamedUnseen(std::string_view source) {
     }
   }
   return named;
+}
+std::vector<std::string_view> NamedUnseen(std::string_view source) {
+  return NamedOf(FieldsStoredUnseen(), source);
 }
 
 // A pass that asks who stores a field is told of no store that has no name, so
@@ -277,6 +355,9 @@ TEST(UnseenFormsTest, NoPassNamesAFieldThatIsStoredUnseen) {
                 Each(of_files ? StartsWith("file.private_data in ")
                               : StartsWith("none may be named")))
         << path;
+    if (!absl::StrContains(*source, "BitOpOf(")) {
+      EXPECT_THAT(NamedOf(FieldsOfBits(), *source), IsEmpty()) << path;
+    }
   }
 }
 
