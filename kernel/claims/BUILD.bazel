@@ -356,6 +356,14 @@ _VFS_GETXATTR = [
     "holds xattr_resolve_name begins for.cond",
 ] + _KEEPS_ROOM + gives_no_memory("handler_get")
 
+_DO_GET_ACL = [
+    "trusted elsewhere elsewhere_then",
+    "requires __get_acl begins",
+    "trusted __get_acl has_list",
+    "frees_none __get_acl",
+    "holds vfs_posix_acl_to_xattr is_at_entry for.cond",
+] + _KEEPS_ROOM + gives_and_keeps("any_id")
+
 _ASKS_NOTHING = [
     "requires {claim} begins",
     "trusted elsewhere elsewhere_then",
@@ -395,6 +403,7 @@ COPIES_NOTHING = {
 # asked with a size and no room. Its caller is proven to ask it only with room
 # or for no bytes, but for the getxattr of a name (_GETXATTR).
 VALUES = {
+    "do_get_acl": ("do_get_acl", _DO_GET_ACL, "the results differ"),
     "vfs_getxattr": (
         "getxattr",
         _VFS_GETXATTR,
@@ -1191,7 +1200,7 @@ WRONG = {
     )
     for function, (program, lines, _) in VALUES.items()
     for wrong in [
-        "_always_fails",
+        "_hides_its_length",
         "_leaves_a_byte",
     ]
 } | {
