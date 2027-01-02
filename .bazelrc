@@ -110,7 +110,7 @@ build:release --features=thin_lto
 build:release --features=omit_frame_pointer
 
 # The lint's: the old code is in dcfs, and the new in fusewire.
-build --@bedrock//tools/style_matchers:namespaces=dcfs,fusewire,examples,hello,loopback
+build --@bedrock//tools/style_matchers:namespaces=dcfs,fusewire,examples,hello,loopback,parallel_bench
 
 # The checks of the shared rules, on each target that is built (README.md, "The
 # rules"), and what they let pass.
