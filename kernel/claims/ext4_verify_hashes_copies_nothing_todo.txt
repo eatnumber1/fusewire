@@ -1,11 +1,11 @@
 # What is left to prove (bedrock/equivalence/README.md of bedrock).
 # shrink-only: lines
 alignment EXT4_SB
+alignment begins
 alignment ext4_xattr_hash_entry
 alignment ext4_xattr_hash_entry_signed
 alignment ext4_xattr_inode_hash
 alignment ext4_xattr_inode_verify_hashes
-alignment ext4_xattr_inode_verify_hashes_copies_nothing
 alignment inode_get_atime_sec
 frees_none elsewhere
 memory EXT4_SB
