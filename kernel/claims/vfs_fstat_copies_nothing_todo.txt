@@ -1,5 +1,6 @@
 # What is left to prove (bedrock/equivalence/README.md of bedrock).
 # shrink-only: lines
+alignment fdget_raw
 alignment fput
 alignment vfs_fstat_copies_nothing
 assembly_of_files

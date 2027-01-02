@@ -29,20 +29,6 @@ bool leaves_then(unsigned long size, unsigned long returned);
 bool leaves_then(unsigned long size, unsigned long returned) {
   return returned <= size;
 }
-static __always_inline unsigned long copies(const void __user *to,
-                                            unsigned long size) {
-  copied.times++;
-  copied.to = (unsigned long)to;
-  copied.size = size;
-  copied.left = leaves(size);
-  return copied.left;
-}
-#undef copy_to_user
-#define copy_to_user(to, from, size) copies(to, size)
-#undef put_user
-#define put_user(value, to) \
-  ((void)(value), copies(to, sizeof(*(to))) ? -EFAULT : 0)
-
 /* What else is called, and what other threads do meanwhile, may change any
  * memory but the notes of a claim, which the kernel does not know.
  */
@@ -61,6 +47,23 @@ bool elsewhere_then(unsigned int times, unsigned long to, unsigned long size,
 }
 #define ELSEWHERE \
   elsewhere(copied.times, copied.to, copied.size, copied.left, copied.note)
+/* A page of the caller's that is not there is waited for, so other threads may
+ * have their turn.
+ */
+static __always_inline unsigned long copies(const void __user *to,
+                                            unsigned long size) {
+  copied.times++;
+  copied.to = (unsigned long)to;
+  copied.size = size;
+  copied.left = leaves(size);
+  (void)ELSEWHERE;
+  return copied.left;
+}
+#undef copy_to_user
+#define copy_to_user(to, from, size) copies(to, size)
+#undef put_user
+#define put_user(value, to) \
+  ((void)(value), copies(to, sizeof(*(to))) ? -EFAULT : 0)
 /* What is read from the caller may be any number. */
 #undef get_user
 #define get_user(value, from) \
@@ -132,6 +135,19 @@ static __always_inline int any_error(void) {
     long answer = call;                          \
                                                  \
     return holds;                                \
+  }
+/* A claim that `call` leaves each byte as it was that is none of the notes. It
+ * is wrong of each stand-in for what may sleep, as other threads run then. The
+ * prover has to find that, or the stand-in says too much.
+ */
+#define LEAVES_A_BYTE(name, call, is_a_note)                             \
+  bool name(const char *place);                                          \
+  bool name(const char *place) {                                         \
+    char before = *place;                                                \
+                                                                         \
+    (void)(call);                                                        \
+    return (is_a_note) | (*place == before) |                            \
+           !are_apart((unsigned long)place, 1, &copied, sizeof(copied)); \
   }
 /* That a function copies nothing, and gives 0 or an error. The two claims after
  * that are a little wrong, to see that the prover finds it. Where a claim reads

@@ -50,13 +50,15 @@ static __always_inline void has_to_be(bool holds) {
   if (!holds) at.is_outside = 1;
 }
 /* A write of `size` bytes, of which some may fail. Owed by arch/x86: it writes
- * no others, and none of the kernel's memory.
+ * no others, and none of the kernel's memory. Other threads may have their turn
+ * while a page that is not there is waited for.
  */
 static __always_inline int fails(const void __user *to, unsigned long size) {
   unsigned long first = (unsigned long)to - at.buffer;
 
   has_to_be((first <= at.count) & (size <= at.count - first));
   at.end = first + size;
+  (void)ELSEWHERE;
   return any_number() != 0;
 }
 /* A record begins, with a name of `name` bytes, which is its 20th and on. */
@@ -115,7 +117,10 @@ enum { reclen = 0 };
 struct file opened;
 #undef fd_file
 #define fd_file(f) (&opened)
-struct fd fdget_pos(unsigned int fd) { return (struct fd){any_number()}; }
+struct fd fdget_pos(unsigned int fd) {
+  (void)ELSEWHERE;
+  return (struct fd){any_number()};
+}
 void __f_unlock_pos(struct file *file) { (void)ELSEWHERE; }
 void fput(struct file *file) { (void)ELSEWHERE; }
 
@@ -206,3 +211,18 @@ OF_ANSWER(getdents64_answers_less_than_count,
               ((answer >= 0) & ((unsigned long)answer < room)))
 OF_ANSWER(getdents64_writes_within_its_answer,
           IS_ERROR(answer) | (at.end <= (unsigned long)answer))
+/* A claim that `call` leaves each byte as it was that is none of the notes. It
+ * is wrong of each stand-in for what may sleep, as other threads run then. The
+ * prover has to find that, or the stand-in says too much.
+ */
+#define LEAVES_A_BYTE(name, call)                                     \
+  bool name(const char *place);                                       \
+  bool name(const char *place) {                                      \
+    char before = *place;                                             \
+                                                                      \
+    (void)(call);                                                     \
+    return ((unsigned long)place - (unsigned long)&at < sizeof(at)) | \
+           (*place == before);                                        \
+  }
+LEAVES_A_BYTE(fdget_pos_leaves_a_byte, fdget_pos(0))
+LEAVES_A_BYTE(write_leaves_a_byte, fails(NULL, 1))

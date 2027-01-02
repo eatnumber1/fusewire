@@ -3,6 +3,7 @@
 alignment any_error
 alignment copies
 alignment do_getxattr
+alignment fdget
 alignment file_getxattr
 alignment fput
 alignment getname_flags

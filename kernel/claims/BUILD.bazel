@@ -532,6 +532,12 @@ WRONG = {
         _COMMITS,
         _DIFFERS,
     ),
+    "copy_leaves_a_byte": (
+        "copy_leaves_a_byte",
+        "statx",
+        _ASKS[1:],
+        _DIFFERS,
+    ),
     "end_requests_ends_each_twice": (
         "end_requests_ends_each_twice",
         "fuse_dev_end_requests",
@@ -542,6 +548,30 @@ WRONG = {
         "end_requests_leaves_each",
         "fuse_dev_end_requests",
         _ENDS,
+        _DIFFERS,
+    ),
+    "fdget_leaves_a_byte": (
+        "fdget_leaves_a_byte",
+        "getxattr",
+        ["trusted elsewhere elsewhere_then"] + gives_any("any_word"),
+        _DIFFERS,
+    ),
+    "fdget_of_ioctl_leaves_a_byte": (
+        "fdget_of_ioctl_leaves_a_byte",
+        "ioctl",
+        _ASKS_FOR_THE_UUID[3:],
+        _DIFFERS,
+    ),
+    "fdget_pos_leaves_a_byte": (
+        "fdget_pos_leaves_a_byte",
+        "getdents64",
+        ["trusted meanwhile meanwhile_then"] + gives_any("any_number"),
+        _DIFFERS,
+    ),
+    "fdget_raw_leaves_a_byte": (
+        "fdget_raw_leaves_a_byte",
+        "statx",
+        ["trusted elsewhere elsewhere_then"] + gives_any("any_word"),
         _DIFFERS,
     ),
     "finds_always_one": (
@@ -682,6 +712,12 @@ WRONG = {
         _GOES_ON,
         _DIFFERS,
     ),
+    "handler_leaves_a_byte": (
+        "handler_leaves_a_byte",
+        "ioctl",
+        _ASKS_THE_HANDLER[1:4],
+        _DIFFERS,
+    ),
     "identity_has_at_most_15_bytes": (
         "identity_has_at_most_15_bytes",
         "ioctl",
@@ -705,6 +741,12 @@ WRONG = {
         "io_release_leaves_args",
         "fuse_file_io_release",
         _LEAVES[1:],
+        _DIFFERS,
+    ),
+    "kmalloc_leaves_a_byte": (
+        "kmalloc_leaves_a_byte",
+        "proc_pid_readlink",
+        ["trusted elsewhere elsewhere_then"] + gives_any("any_memory"),
         _DIFFERS,
     ),
     "label_never_sets_it_btrfs": (
@@ -998,6 +1040,12 @@ WRONG = {
         "way_gives_the_answer_as_it_is",
         "ioctl",
         _ASKS_THE_HANDLER,
+        _DIFFERS,
+    ),
+    "write_leaves_a_byte": (
+        "write_leaves_a_byte",
+        "getdents64",
+        ["trusted meanwhile meanwhile_then"] + gives_any("any_number"),
         _DIFFERS,
     ),
     "wrong_length_but_eio": (

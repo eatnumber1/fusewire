@@ -2,6 +2,7 @@
 # shrink-only: lines
 alignment __do_sys_ioctl
 alignment copies
+alignment fdget
 alignment file_inode
 alignment fput
 alignment getfsuuid_sets_its_struct

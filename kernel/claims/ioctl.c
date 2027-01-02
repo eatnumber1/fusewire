@@ -33,15 +33,7 @@ struct asked {
 } asked;
 long any_answer(void);
 long any_answer(void) { return 0; }
-static noinline long handles(struct file *file, unsigned int command,
-                             unsigned long arg) {
-  asked.times++;
-  asked.file = file;
-  asked.command = command;
-  asked.arg = arg;
-  asked.answer = any_answer();
-  return asked.answer;
-}
+static long handles(struct file *file, unsigned int command, unsigned long arg);
 static const struct file_operations the_table = {.unlocked_ioctl = handles};
 /* What is called before and after the handler may change any memory but what
  * the claims know. Owed by fs/file.c: fdget gives an open file, with any of its
@@ -64,6 +56,16 @@ bool meanwhile_then(OF_MEANWHILE, int returned) {
 #define MEANWHILE                                                           \
   meanwhile(copied.times, copied.to, copied.size, copied.left, asked.times, \
             asked.file, asked.command, asked.arg, asked.answer)
+static noinline long handles(struct file *file, unsigned int command,
+                             unsigned long arg) {
+  asked.times++;
+  asked.file = file;
+  asked.command = command;
+  asked.arg = arg;
+  asked.answer = any_answer();
+  (void)MEANWHILE;
+  return asked.answer;
+}
 unsigned long any_word(void);
 unsigned long any_word(void) { return 0; }
 /* An open file is none of the notes of this claim. */
@@ -76,7 +78,10 @@ bool is_a_file(unsigned long returned) {
          are_apart(file, sizeof(struct file), &copied, sizeof(copied)) &
          are_apart(file, sizeof(struct file), &asked, sizeof(asked));
 }
-struct fd fdget(unsigned int fd) { return (struct fd){any_word()}; }
+struct fd fdget(unsigned int fd) {
+  (void)MEANWHILE;
+  return (struct fd){any_word()};
+}
 void fput(struct file *file) { (void)MEANWHILE; }
 #undef security_file_ioctl
 #define security_file_ioctl(opened, command, arg) \
@@ -157,3 +162,7 @@ OF_SET(identity_has_at_most_16_bytes, sb->s_uuid_len <= 16)
 /* Each a little wrong, to see that the prover finds it. */
 OF_SET(identity_has_at_most_15_bytes, sb->s_uuid_len <= 15)
 OF_SET(identity_is_as_long_as_was_said, sb->s_uuid_len == len)
+/* These are wrong. */
+#define IS_ASKED !are_apart((unsigned long)place, 1, &asked, sizeof(asked))
+LEAVES_A_BYTE(fdget_of_ioctl_leaves_a_byte, fdget(0), IS_ASKED)
+LEAVES_A_BYTE(handler_leaves_a_byte, handles(NULL, 0, 0), IS_ASKED)
