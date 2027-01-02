@@ -1,0 +1,20 @@
+# What is taken for granted (@bedrock//bedrock/equivalence:README.md).
+# shrink-only: lines
+changes_only cancel_is_due
+makes cancel_is_due cancel
+memory fusewire::(anonymous namespace)::RingSlotPeer::IsInterrupted(fusewire::RingSlot const&)
+memory fusewire::(anonymous namespace)::RingSlotPeer::Service(fusewire::RingSlot const&)
+memory fusewire::(anonymous namespace)::RingSlotPeer::Waits(fusewire::RingSlot const&)
+memory fusewire::RingSlot::Interrupt(unsigned long)
+memory std::__optional_storage_base<fusewire::RingSlot::Serving, false>::has_value() const
+range fusewire::(anonymous namespace)::RingSlotPeer::IsInterrupted(fusewire::RingSlot const&)
+range fusewire::(anonymous namespace)::RingSlotPeer::Waits(fusewire::RingSlot const&)
+range std::__optional_storage_base<fusewire::RingSlot::Serving, false>::has_value() const
+requires AnInterruptIsOfItsRequestAlone IsToBeInterrupted
+trusted cancel_is_due
+trusted co::Request<absl::StatusOr<unsigned long>>::Cancel()
+unset_or_null AnInterruptIsOfItsRequestAlone
+unset_or_null fusewire::RingSlot::Interrupt(unsigned long)
+unset_or_null std::__optional_storage_base<fusewire::RingSlot::Serving, false>::__get() &
+unset_or_null std::__optional_storage_base<fusewire::RingSlot::Serving, false>::operator->()
+uses co::Request<absl::StatusOr<unsigned long>>::Cancel() cancel

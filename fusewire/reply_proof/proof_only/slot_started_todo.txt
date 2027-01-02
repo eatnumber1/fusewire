@@ -1,0 +1,41 @@
+# What is taken for granted (@bedrock//bedrock/equivalence:README.md).
+# shrink-only: lines
+changes_only cancel_is_due
+changes_only service_is_due
+makes cancel_is_due cancel
+makes fusewire::RingSlot::Serving::Serving(co::Io&, fusewire::SlotServer&, fusewire::RingSlot&) turn
+makes service_is_due service
+memory fusewire::(anonymous namespace)::RingSlotPeer::Opcode(fusewire::RingSlot const&)
+memory fusewire::(anonymous namespace)::RingSlotPeer::Service(fusewire::RingSlot const&)
+memory fusewire::(anonymous namespace)::RingSlotPeer::Waits(fusewire::RingSlot const&)
+memory fusewire::RingSlot::Start(co::Io&, fusewire::SlotServer&)
+memory std::__optional_destruct_base<fusewire::RingSlot::Serving, false>::reset()
+memory std::__optional_storage_base<fusewire::RingSlot::Serving, false>::__construct<co::Io&, fusewire::SlotServer&, fusewire::RingSlot&>(co::Io&, fusewire::SlotServer&, fusewire::RingSlot&)
+needs co::Request<absl::StatusOr<unsigned long>>::Cancel() turn
+range fusewire::(anonymous namespace)::RingSlotPeer::Waits(fusewire::RingSlot const&)
+range fusewire::RingSlot::Start(co::Io&, fusewire::SlotServer&)
+range std::__optional_destruct_base<fusewire::RingSlot::Serving, false>::reset()
+requires AStartedRequestIsServedOnce WaitsForItsStart
+takes_none cancel_is_due service
+takes_none cancel_is_due turn
+takes_none co::Request<absl::StatusOr<unsigned long>>::Cancel() service
+takes_none co::Request<absl::StatusOr<unsigned long>>::Start() cancel
+takes_none co::Request<absl::StatusOr<unsigned long>>::Start() service
+takes_none fusewire::RingSlot::Serving::Serving(co::Io&, fusewire::SlotServer&, fusewire::RingSlot&) cancel
+takes_none service_is_due cancel
+takes_none service_is_due turn
+trusted cancel_is_due
+trusted co::Request<absl::StatusOr<unsigned long>>::Cancel()
+trusted co::Request<absl::StatusOr<unsigned long>>::Start()
+trusted fusewire::RingSlot::Serving::Serving(co::Io&, fusewire::SlotServer&, fusewire::RingSlot&)
+trusted service_is_due
+unset_or_null AStartedRequestIsServedOnce
+unset_or_null fusewire::RingSlot::Start(co::Io&, fusewire::SlotServer&)
+unset_or_null std::__construct_at<fusewire::RingSlot::Serving, co::Io&, fusewire::SlotServer&, fusewire::RingSlot&, fusewire::RingSlot::Serving*>(fusewire::RingSlot::Serving*, co::Io&, fusewire::SlotServer&, fusewire::RingSlot&)
+unset_or_null std::__optional_storage_base<fusewire::RingSlot::Serving, false>::__construct<co::Io&, fusewire::SlotServer&, fusewire::RingSlot&>(co::Io&, fusewire::SlotServer&, fusewire::RingSlot&)
+unset_or_null std::__optional_storage_base<fusewire::RingSlot::Serving, false>::__get() &
+unset_or_null std::__optional_storage_base<fusewire::RingSlot::Serving, false>::operator->()
+unset_or_null std::optional<fusewire::RingSlot::Serving>::emplace<co::Io&, fusewire::SlotServer&, fusewire::RingSlot&, 0>(co::Io&, fusewire::SlotServer&, fusewire::RingSlot&)
+uses co::Request<absl::StatusOr<unsigned long>>::Cancel() cancel
+uses co::Request<absl::StatusOr<unsigned long>>::Start() turn
+uses fusewire::RingSlot::Serving::Serving(co::Io&, fusewire::SlotServer&, fusewire::RingSlot&) service

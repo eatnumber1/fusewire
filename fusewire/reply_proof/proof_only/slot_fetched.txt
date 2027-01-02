@@ -1,0 +1,26 @@
+# Of slot_answered.cc: a request that is fetched waits in its slot.
+# shrink-only: no
+true AFetchedRequestWaitsInItsSlot
+requires AFetchedRequestWaitsInItsSlot IsFree
+right reply must
+trusted request_waits
+makes reply request_waits 0
+changes_only request_waits
+requires HasCome HasANewRequest
+trusted HasCome
+uses reply HasCome 0
+trusted "absl::Status::Unref(unsigned long)"
+takes_none "absl::Status::Unref(unsigned long)" reply
+# What it frees is an error's text, which nobody here reads.
+changes_only "absl::Status::Unref(unsigned long)"
+requires bedrock::ErrnoToStatus(...) IsPositive
+trusted bedrock::ErrnoToStatus(...) IsAnError
+takes_none bedrock::ErrnoToStatus(...) reply
+changes_only bedrock::ErrnoToStatus(...) 0
+# It views the pool, whose memory nobody here reads.
+trusted "fusewire::PayloadPool::At(unsigned long)"
+takes_none "fusewire::PayloadPool::At(unsigned long)" reply
+changes_only "fusewire::PayloadPool::At(unsigned long)"
+trusted strlen
+takes_none strlen reply
+changes_only strlen

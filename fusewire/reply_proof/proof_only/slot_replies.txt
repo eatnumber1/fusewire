@@ -1,0 +1,27 @@
+# Of slot_answered.cc: a slot's request gets one reply, which is its own.
+# shrink-only: no
+true AReplyIsTakenOnceAndIsOfItsRequest
+requires AReplyIsTakenOnceAndIsOfItsRequest IsTheClaimed
+right reply must
+trusted request_waits
+makes reply request_waits 0
+changes_only request_waits
+requires StillWaits HasTheRequest
+trusted StillWaits
+uses reply StillWaits 0
+requires ReplyIsMade HasItsReply
+trusted ReplyIsMade
+uses reply ReplyIsMade 0
+# The coroutine of the server has ended, and its frame is no part of the slot.
+trusted "co::Request<absl::StatusOr<unsigned long>>::result()" IsTheServersResult
+takes_none "co::Request<absl::StatusOr<unsigned long>>::result()" reply
+changes_only "co::Request<absl::StatusOr<unsigned long>>::result()"
+trusted "co::Request<absl::StatusOr<unsigned long>>::~Request()" LeavesTheSlot
+takes_none "co::Request<absl::StatusOr<unsigned long>>::~Request()" reply
+trusted "absl::Status::Unref(unsigned long)"
+takes_none "absl::Status::Unref(unsigned long)" reply
+# What it frees is an error's text, which nobody here reads.
+changes_only "absl::Status::Unref(unsigned long)"
+trusted bedrock::StatusToErrno(...) IsTheServersErrno
+takes_none bedrock::StatusToErrno(...) reply
+changes_only bedrock::StatusToErrno(...)

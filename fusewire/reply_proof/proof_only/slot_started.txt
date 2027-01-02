@@ -1,0 +1,30 @@
+# Of slot_answered.cc: a server gets a slot's request once, and its coroutine
+# is started once, cancelled if the request was interrupted.
+# shrink-only: no
+true AStartedRequestIsServedOnce
+requires AStartedRequestIsServedOnce WaitsForItsStart
+right service must
+right turn must
+right cancel must
+trusted service_is_due
+makes service service_is_due 0
+changes_only service_is_due
+takes_none service_is_due turn
+takes_none service_is_due cancel
+trusted cancel_is_due
+makes cancel cancel_is_due 0
+changes_only cancel_is_due
+takes_none cancel_is_due turn
+takes_none cancel_is_due service
+trusted "fusewire::RingSlot::Serving::Serving(co::Io&, fusewire::SlotServer&, fusewire::RingSlot&)" IsServed
+uses service "fusewire::RingSlot::Serving::Serving(co::Io&, fusewire::SlotServer&, fusewire::RingSlot&)" 3
+makes turn "fusewire::RingSlot::Serving::Serving(co::Io&, fusewire::SlotServer&, fusewire::RingSlot&)" 0
+takes_none "fusewire::RingSlot::Serving::Serving(co::Io&, fusewire::SlotServer&, fusewire::RingSlot&)" cancel
+trusted "co::Request<absl::StatusOr<unsigned long>>::Cancel()" StaysInTheSlot
+takes_none "co::Request<absl::StatusOr<unsigned long>>::Cancel()" service
+needs turn "co::Request<absl::StatusOr<unsigned long>>::Cancel()" 0
+uses cancel "co::Request<absl::StatusOr<unsigned long>>::Cancel()" 0
+trusted "co::Request<absl::StatusOr<unsigned long>>::Start()" StaysInTheSlot
+takes_none "co::Request<absl::StatusOr<unsigned long>>::Start()" service
+uses turn "co::Request<absl::StatusOr<unsigned long>>::Start()" 0
+takes_none "co::Request<absl::StatusOr<unsigned long>>::Start()" cancel
