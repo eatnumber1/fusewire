@@ -580,8 +580,13 @@ say rests on review, on guest tests of single cases and on the lock annotations
 that Clang checks.
 
 CI runs everything with the address and undefined-behaviour sanitizers too,
-except the proofs and what needs Clang's libraries. It has no run with the
-thread sanitizer.
+except the proofs and what needs Clang's libraries, and once more with the
+memory sanitizer. The thread sanitizer runs on the tests of `fusewire/` alone.
+Tried on everything on 2027-01-02, it reported races in the loopback's guest
+tests: one thread answers a readdir and another closes the directory for the
+releasedir. The kernel sends that only after the answer, but the sanitizer does
+not see an order that goes through the kernel. The ring server would have to
+tell it, at each reply and each request.
 
 ## 10. The projects around it
 

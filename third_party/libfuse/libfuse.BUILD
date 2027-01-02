@@ -133,6 +133,9 @@ cc_binary(
     # sanitizers cannot be linked statically.
     features = select({
         "@bedrock//tools/build_settings:asan_build": [],
+        "@bedrock//tools/build_settings:msan_build": [],
+        "@bedrock//tools/build_settings:tsan_build": [],
+        "@bedrock//tools/build_settings:ubsan_build": [],
         "//conditions:default": ["fully_static_link"],
     }),
     visibility = ["//visibility:public"],

@@ -1,3 +1,4 @@
 /bazel-*
 *.sw[po]
 /user.bazelrc
+/bb-out/
