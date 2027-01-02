@@ -751,8 +751,8 @@
 - 6.18 fs/fuse/dir.c:__fuse_release_nowrite refusals | by=- | else what fuse_args.end calls may refuse too
 - 6.18 fs/fuse/dir.c:fuse_access before FUSE_ACCESS | if `BUG_ON(mask & MAY_NOT_BLOCK)` | returns nothing
 - 6.18 fs/fuse/dir.c:fuse_create_open before FUSE_CREATE,FUSE_RELEASE,FUSE_RELEASEDIR,FUSE_TMPFILE | if `BUG_ON((mode & S_IFMT) != S_IFREG)` | returns nothing
-+ 6.18 fs/fuse/ioctl.c:fuse_copy_ioctl_iovec refusals | by=reply#2,reply#3 | else gives what fuse_copy_ioctl_iovec_old returns
-- 6.18 fs/fuse/ioctl.c:fuse_copy_ioctl_iovec refusals | by=reply#2,reply#3,reply#4 | else gives what fuse_copy_ioctl_iovec_old returns
++ 6.18 fs/fuse/ioctl.c:fuse_copy_ioctl_iovec refusals | by=reply#2,reply#3 | else returns 0 | else gives what fuse_copy_ioctl_iovec_old returns
+- 6.18 fs/fuse/ioctl.c:fuse_copy_ioctl_iovec refusals | by=reply#2,reply#3,reply#4 | else returns 0 | else gives what fuse_copy_ioctl_iovec_old returns
 - 6.18 fs/fuse/ioctl.c:fuse_copy_ioctl_iovec reply#4 if `is_compat && (ptr_to_compat(dst[i].iov_base) != fiov[i].base || (compat_size_t) dst[i].iov_len != fiov[i].len)` where `i < count`, not `fc->minor < 16` | then returns -EIO | else returns -EIO or 0 | for=FUSE_IOCTL
 - 6.18 fs/fuse/ioctl.c:fuse_copy_ioctl_iovec_old asks `i < count`
 + 6.18 fs/fuse/ioctl.c:fuse_copy_ioctl_iovec_old refusals | by=reply#1 | else none
@@ -2357,8 +2357,8 @@
 - 7.4 fs/fuse/dir.c:__fuse_release_nowrite refusals | by=- | else what fuse_args.end calls may refuse too
 - 7.4 fs/fuse/dir.c:fuse_access before FUSE_ACCESS | if `BUG_ON(mask & MAY_NOT_BLOCK)` | returns nothing
 - 7.4 fs/fuse/dir.c:fuse_create_open before FUSE_CREATE,FUSE_RELEASE,FUSE_RELEASEDIR,FUSE_TMPFILE | if `BUG_ON((mode & S_IFMT) != S_IFREG)` | returns nothing
-+ 7.4 fs/fuse/ioctl.c:fuse_copy_ioctl_iovec refusals | by=reply#2,reply#3 | else gives what fuse_copy_ioctl_iovec_old returns
-- 7.4 fs/fuse/ioctl.c:fuse_copy_ioctl_iovec refusals | by=reply#2,reply#3,reply#4 | else gives what fuse_copy_ioctl_iovec_old returns
++ 7.4 fs/fuse/ioctl.c:fuse_copy_ioctl_iovec refusals | by=reply#2,reply#3 | else returns 0 | else gives what fuse_copy_ioctl_iovec_old returns
+- 7.4 fs/fuse/ioctl.c:fuse_copy_ioctl_iovec refusals | by=reply#2,reply#3,reply#4 | else returns 0 | else gives what fuse_copy_ioctl_iovec_old returns
 - 7.4 fs/fuse/ioctl.c:fuse_copy_ioctl_iovec reply#4 if `is_compat && (ptr_to_compat(dst[i].iov_base) != fiov[i].base || (compat_size_t) dst[i].iov_len != fiov[i].len)` where `i < count`, not `fc->minor < 16` | then returns -EIO | else returns -EIO or 0 | for=FUSE_IOCTL
 - 7.4 fs/fuse/ioctl.c:fuse_copy_ioctl_iovec_old asks `i < count`
 + 7.4 fs/fuse/ioctl.c:fuse_copy_ioctl_iovec_old refusals | by=reply#1 | else none
