@@ -185,28 +185,6 @@ class Calls {
   absl::flat_hash_map<const FuseFunction *, Called> callers_;
 };
 
-// ` | if `X` | returns A or B`.
-std::string SideText(const GivenUp &side, const ASTContext &context,
-                     const ErrorNames &errors) {
-  std::string when = absl::StrCat(
-      side.holds ? " | if " : " | unless ",
-      side.asks == nullptr ? "an asm goto" : WrittenAs(*side.asks, context));
-  if (side.is_switch) {
-    absl::StrAppend(&when, " is ",
-                    side.of == nullptr
-                        ? "no case"
-                        : WrittenAs(*side.of->getLHS(), context));
-  }
-  std::vector<std::string> values;
-  for (int64_t n : side.returns) {
-    values.push_back(errors.TextOf(n));
-  }
-  values.insert(values.end(), side.gives.begin(), side.gives.end());
-  return absl::StrCat(
-      when, " | returns ",
-      values.empty() ? "nothing" : absl::StrJoin(values, " or "));
-}
-
 class BeforeSend {
  public:
   BeforeSend(std::string_view kernel, const FuseProgram &program,
