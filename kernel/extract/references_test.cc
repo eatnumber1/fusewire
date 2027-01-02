@@ -747,6 +747,138 @@ TEST(ReferencesTest, WhoTakesMemoryFromAListHasItsReference) {
   });
 }
 
+// Who is given memory with a reference may keep it, also where the reference
+// was only just stored, or a variable leads to the memory.
+// No proof: what the analysis makes of C has no model to prove against. None
+// tried.
+TEST(ReferencesTest, WhoIsNotReadGetsNoMemoryWithAReference) {
+  constexpr std::string_view kMade =
+      "void looks(void *at), logs(struct fuse_args *args);"
+      "struct box { void *in; };"
+      "void more(struct fuse_file *ff) {"
+      "  struct fuse_io_args *ia = kzalloc_noprof(sizeof(*ia), 0);"
+      "  if (!ia) return;"
+      "  ia->args.end = fuse_read_end;"
+      "  ia->ff = fuse_file_get(ff);";
+  for (const auto &[gives, to] :
+       std::vector<std::pair<std::string_view, std::string_view>>{
+           {"  logs(&ia->args);}", "logs"},
+           {"  struct box box = {ia}; looks(&box);}", "looks"}}) {
+    std::string why = absl::StrCat("it gives memory with a reference to ", to,
+                                   ", whose source is not here");
+    ExpectRefused(Additions{{absl::StrCat(kMade, gives), why}});
+  }
+  // A variable that the reference is given by is none.
+  ExpectShown(absl::StrCat(
+      kMade,
+      "  int n = 0; looks(&n);"
+      "  if (fuse_simple_background(0, &ia->args)) fuse_read_end(&ia->args, 0);"
+      "}"));
+}
+
+// A request with a handle is given only to who is known to wait for it, or has
+// a reference of its own.
+// No proof: what the analysis makes of C has no model to prove against. None
+// tried.
+TEST(ReferencesTest, WhoMayNotWaitGetsNoHandleWithoutAReference) {
+  constexpr std::string_view kAlone =
+      "it sends a request with a handle and does not wait, and its memory has "
+      "no reference to the object";
+  constexpr std::string_view kSenders =
+      "struct fuse_req { struct fuse_args *args; }; struct in { int fh; };"
+      "void fuse_send_one(struct fuse_req *req);"
+      "struct fuse_req *fuse_get_req(struct fuse_args *args);"
+      "extern int (*by_pointer)(struct fuse_args *args);"
+      "int unread(struct fuse_args *args);"
+      "int replies(struct fuse_args *args) {"
+      "  fuse_send_one(fuse_get_req(args)); return 0;"
+      "}"
+      "int waits(struct fuse_args *args) { return fuse_simple_request(args); }"
+      "void more(struct inode *inode) {"
+      "  struct fuse_args args = {};"
+      "  struct fuse_file *ff = fuse_write_file_get(inode);"
+      "  if (!ff) return;";
+  constexpr std::string_view kPut = "  fuse_file_put(ff);";
+  for (std::string_view sends : {"by_pointer", "unread", "replies"}) {
+    std::string send = absl::StrCat("  ", sends, "(&args);");
+    ExpectShown(absl::StrCat(kSenders, send, kPut, "}"));
+    ExpectRefused(Additions{
+        {absl::StrCat(kSenders, "  args.nodeid = ff->fh;", send, kPut, "}"),
+         kAlone},
+        {absl::StrCat(kSenders, "  struct in in = {.fh = ff->fh};",
+                      "  args.in = &in;", send, kPut, "}"),
+         kAlone},
+        {absl::StrCat(kSenders, "  args.nodeid = ff->fh;", kPut, send, "}"),
+         kAlone}});
+  }
+  ExpectShown(absl::StrCat(kSenders, "  args.nodeid = ff->fh; waits(&args);",
+                           kPut, "}"));
+  // As fuse_simple_request itself does.
+  ExpectShown(absl::StrCat(
+      "int known(struct fuse_args *args);", kSenders,
+      "  args.nodeid = ff->fh; known(&args);", kPut,
+      "}"
+      "void fuse_send_one(struct fuse_req *req) { ask(); }"
+      "void __fuse_request_send(struct fuse_req *req) { fuse_send_one(req); }"
+      "int known(struct fuse_args *args) {"
+      "  __fuse_request_send((struct fuse_req *)0); return 0;"
+      "}"));
+  // A request that is not followed may be any.
+  constexpr std::string_view kAny = "  fuse_send_one((struct fuse_req *)0);";
+  ExpectShown(
+      absl::StrCat(kSenders, "  args.nodeid = ff->fh;", kAny, kPut, "}"));
+  ExpectRefused(Additions{
+      {absl::StrCat(kSenders, "  args.nodeid = ff->fh;", kPut, kAny, "}"),
+       "it sends a request after the object whose handle it read was "
+       "dropped"}});
+  // What ends a request may send another, and is given one that is over.
+  constexpr std::string_view kEnds =
+      "void over(struct fuse_args *args, int e);";
+  std::string ends = absl::StrCat(
+      kEnds, kSenders, "  args.nodeid = ff->fh; waits(&args); over(&args, 0);",
+      kPut,
+      "}"
+      "void over(struct fuse_args *args, int e) {"
+      "  fuse_send_one((struct fuse_req *)0);"
+      "}");
+  ExpectShown(absl::StrCat(
+      ends, "void sets(struct fuse_args *args) { args->end = over; }"));
+  ExpectRefused(Additions{
+      {absl::StrCat(ends,
+                    "void sets(struct fuse_args *args) { args->in = over; }"),
+       kAlone}});
+}
+
+// No proof: what the analysis makes of C has no model to prove against. None
+// tried.
+TEST(ReferencesTest, AHandleIsOnlyStoredInAField) {
+  constexpr std::string_view kUsed =
+      "`ff->fh` is a handle that is used in another way than to store it in a "
+      "field";
+  constexpr std::string_view kCopied = "copies a struct with a handle in it";
+  constexpr std::string_view kAsks =
+      "struct in { int fh; }; void looks(int fh);"
+      "void more(struct fuse_file *ff) {"
+      "  struct fuse_args args = {};";
+  for (const auto &[uses, why] :
+       std::vector<std::pair<std::string_view, std::string_view>>{
+           {"  looks(ff->fh);", kUsed},
+           {"  args.nodeid = ff->fh + 1;", kUsed},
+           {"  args.nodeid |= ff->fh;", kUsed},
+           {"  int fh = ff->fh; args.nodeid = fh;", kUsed},
+           {"  int *at = &ff->fh; args.nodeid = *at;", kUsed},
+           {"  struct fuse_file copy = *ff; args.nodeid = copy.fh;", kCopied},
+           {"  struct in in = {.fh = ff->fh}, copy = in; args.in = &copy;",
+            kCopied}}) {
+    ExpectRefused(Additions{
+        {absl::StrCat(kAsks, uses, "  fuse_simple_request(&args);}"), why}});
+  }
+  ExpectShown(absl::StrCat(kAsks,
+                           "  struct in in = {}, copy = in;"
+                           "  in.fh = ff->fh; args.in = &in;"
+                           "  fuse_simple_request(&args);}"));
+}
+
 // Where others have the memory of a request, they said what ends it; but not
 // where this path then says something else.
 // No proof: what the analysis makes of C has no model to prove against. None

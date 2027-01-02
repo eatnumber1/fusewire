@@ -153,6 +153,17 @@ TEST(WaitedSendsTest, WhoWaitsDoesSoToTheEnd) {
   // As before Linux 7.1.
   EXPECT_THAT(NotWaited(With("      fuse_abort_conn();\n      return;\n", "")),
               IsEmpty());
+  // Another list of the request is none to send it from.
+  EXPECT_THAT(
+      NotWaited(With(
+          "int fuse_simple_request(struct fuse_args *args) {\n",
+          "void list_add_tail(struct list_head *entry, struct list_head *to);\n"
+          "static void notes(struct fuse_req *req, struct list_head *to) {\n"
+          "  list_add_tail(&req->intr, to);\n"
+          "}\n"
+          "int fuse_simple_request(struct fuse_args *args) {\n"
+          "  if (ask()) notes(fuse_get_req(args), 0);\n")),
+      IsEmpty());
   // As before abort_on_kill was there.
   EXPECT_THAT(NotWaited(absl::StrReplaceAll(
                   kDev, {{" _Bool abort_on_kill : 1;", ""},
@@ -181,6 +192,14 @@ TEST(WaitedSendsTest, WhoGoesOnBeforeTheRequestEndedIsRefused) {
           {"    list_del(&req->list);\n", "    list_del(&req->intr);\n",
            kEarly},
           {"  if (test_bit(FR_PENDING, &req->flags)) {\n", "  if (ask()) {\n",
+           kEarly},
+          // Somebody may have read it meanwhile.
+          {"    list_del(&req->list);\n",
+           "    unlock(held); lock(held); list_del(&req->list);\n", kEarly},
+          {"    list_del(&req->list);\n",
+           "    asm volatile(\"\"); list_del(&req->list);\n", kEarly},
+          {"    list_del(&req->list);\n",
+           "    prepare_to_wait_event(held, held, 1); list_del(&req->list);\n",
            kEarly},
           {"  if (test_bit(FR_PENDING, &req->flags)) {\n",
            "  if (test_bit(FR_SENT, &req->flags)) {\n", kEarly},
@@ -233,6 +252,15 @@ TEST(WaitedSendsTest, WhoGoesOnBeforeTheRequestEndedIsRefused) {
            "static void beside(struct fuse_req *req) { fuse_send_one(req); }\n"
            "int fuse_simple_request(struct fuse_args *args) {\n"
            "  if (ask()) { beside(fuse_get_req(args)); return 0; }\n",
+           kBeside},
+          {"int fuse_simple_request(struct fuse_args *args) {\n",
+           "void list_add_tail(struct list_head *entry, struct list_head "
+           "*to);\n"
+           "static void later(struct fuse_req *req, struct list_head *to) {\n"
+           "  list_add_tail(&req->list, to);\n"
+           "}\n"
+           "int fuse_simple_request(struct fuse_args *args) {\n"
+           "  if (ask()) { later(fuse_get_req(args), 0); return 0; }\n",
            kBeside},
           {"  request_wait_answer(req);\n  asm",
            "  request_wait_answer(0);\n  asm", kEarly},

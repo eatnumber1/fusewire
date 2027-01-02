@@ -604,6 +604,54 @@ std::string_view CountedCode::WhyNot(
                            : "";
 }
 
+namespace {
+
+// The handle that `e` is, as it is read or stored; null for none.
+const clang::MemberExpr *absl_nullable HandleIn(const Expr *absl_nonnull e) {
+  const clang::MemberExpr *member = MemberOf(e);
+  return member != nullptr && NameOfField(FieldOf(member)) == kHandle ? member
+                                                                      : nullptr;
+}
+
+// Adds to `stored` the handles that `s` stores in a field, or what is stored in
+// one.
+void AddStored(const Stmt *absl_nonnull s,
+               absl::flat_hash_set<const Stmt *> &stored) {
+  const auto *assign = llvm::dyn_cast<clang::BinaryOperator>(s);
+  if (assign != nullptr && assign->getOpcode() == clang::BO_Assign &&
+      MemberOf(assign->getLHS()) != nullptr) {
+    stored.insert(HandleIn(assign->getLHS()));
+    stored.insert(HandleIn(assign->getRHS()));
+  }
+  if (const auto *list = llvm::dyn_cast<clang::InitListExpr>(s)) {
+    for (const Expr *one : list->inits()) {
+      stored.insert(HandleIn(one));
+    }
+  }
+}
+
+}  // namespace
+
+absl::btree_set<std::string> CountedCode::HandlesUnfollowed() const {
+  absl::btree_set<std::string> found;
+  for (const FunctionDecl *f : functions_) {
+    absl::flat_hash_set<const Stmt *> stored;
+    for (const Stmt *s : StatementsOf(f)) {
+      AddStored(s, stored);
+    }
+    for (const Stmt *s : StatementsOf(f)) {
+      const auto *e = llvm::dyn_cast<clang::MemberExpr>(s);
+      if (e != nullptr && HandleIn(e) != nullptr && !stored.contains(e)) {
+        found.insert(absl::StrCat(WhereOf(f), ": `",
+                                  SourceText(*e, f->getASTContext()),
+                                  "` is a handle that is used in another way "
+                                  "than to store it in a field"));
+      }
+    }
+  }
+  return found;
+}
+
 absl::btree_set<std::string> CountedCode::Unfollowed() const {
   absl::btree_set<std::string> found;
   for (const FunctionDecl *f : functions_) {

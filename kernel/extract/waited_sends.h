@@ -12,9 +12,18 @@
 #include <string>
 
 #include "absl/container/btree_set.h"
+#include "absl/container/flat_hash_set.h"
+#include "clang/AST/Decl.h"
 #include "kernel/extract/program.h"
 
 namespace dcfs {
+
+// The functions of `fuse` that are given a request, or the arguments of one,
+// and lead to who sends one, but for those that wait for it: one that sends it
+// in the background too is among them, as is fuse_send_one. What a request's
+// `end` is set to is not: the request that it is given is over.
+absl::flat_hash_set<const clang::FunctionDecl *> SendsUnwaited(
+    const FuseProgram &fuse);
 
 // Why that is not so in `fuse`, `FILE:FUNC: WHY`; empty where it is, or where
 // no function reads a handle.

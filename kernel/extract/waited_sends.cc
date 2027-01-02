@@ -13,6 +13,7 @@
 #include "absl/algorithm/container.h"
 #include "absl/base/nullability.h"
 #include "absl/container/btree_set.h"
+#include "absl/container/flat_hash_set.h"
 #include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
 #include "clang/AST/Decl.h"
@@ -131,8 +132,16 @@ class WaitRunner : private PathRunner {
              const Expr *absl_nonnull lvalue) override;
   Outcomes Call(State s, const CallExpr *absl_nonnull e) override;
   static Outcomes TestBit(State s, std::string_view flag);
-  void Assembly(State &s, const std::vector<Val> &given) override {
+  // What is not followed may let a lock go, and then the request may be taken
+  // from its list by who reads it.
+  static void Other(State &s, const std::vector<Val> &given) {
     s.Give(given);
+    if (Known(s) == kPending) {
+      Know(s, "");
+    }
+  }
+  void Assembly(State &s, const std::vector<Val> &given) override {
+    Other(s, given);
   }
   void Cleanup(State & /*s*/, const clang::VarDecl & /*var*/) override {}
 
@@ -208,11 +217,11 @@ WaitRunner::Outcomes WaitRunner::Call(State s, const CallExpr *absl_nonnull e) {
     returned =
         Val::Int(ConstantOf(e->getArg(0), Context()).has_value() ? 1 : 0);
   } else if (name == "prepare_to_wait_event") {
-    s.Give(given);
+    Other(s, given);
     out.push_back({.state = s, .returned = Val::Int(kSignal)});
     returned = Val::Int(0);
   } else {
-    s.Give(given);
+    Other(s, given);
     returned = s.New();
   }
   out.push_back({.state = std::move(s), .returned = returned});
@@ -258,6 +267,19 @@ bool IsGivenRequest(const FuseFunction &f) {
                         });
 }
 
+// Whether `f`, which is given a request, puts it in a list, as one that is sent
+// later.
+bool QueuesIt(const FuseFunction &f) {
+  return absl::c_any_of(f.stmts, [](const clang::Stmt *absl_nonnull s) {
+    const FunctionDecl *callee = CalleeOf(s);
+    const Expr *entry =
+        callee != nullptr && absl::StartsWith(NameOf(callee), "list_add")
+            ? AddressedBy(llvm::cast<CallExpr>(s)->getArg(0))
+            : nullptr;
+    return entry != nullptr && NameOfLvalue(entry) == "fuse_req.list";
+  });
+}
+
 // Why `f` may send a request that it is given and go on; empty where it waits.
 std::vector<std::string> SentBeside(const FuseProgram &fuse,
                                     const FuseFunction &f) {
@@ -266,7 +288,8 @@ std::vector<std::string> SentBeside(const FuseProgram &fuse,
   for (const FuseFunction *led : fuse.LedToBy(f)) {
     if (NameOf(led->decl) == kWaits) {
       waits = true;
-    } else if (Calls(*led, kSends) && IsGivenRequest(*led)) {
+    } else if (IsGivenRequest(*led) &&
+               (Calls(*led, kSends) || QueuesIt(*led))) {
       refused.push_back(
           absl::StrCat(led->where,
                        ": it sends a request that fuse_simple_request is "
@@ -280,7 +303,49 @@ std::vector<std::string> SentBeside(const FuseProgram &fuse,
   return refused;
 }
 
+// The functions of `fuse` that a request's `end` is set to. One is given a
+// request that is over, and may send others, as a RELEASE. That it does not
+// send the same again is what the `end` rows say.
+absl::flat_hash_set<const FunctionDecl *> SetAsEnd(const FuseProgram &fuse) {
+  absl::flat_hash_set<const FunctionDecl *> found;
+  for (const auto &f : fuse.functions()) {
+    for (const clang::Stmt *s : f->stmts) {
+      const auto *store = llvm::dyn_cast<clang::BinaryOperator>(s);
+      const auto *to = store != nullptr && store->isAssignmentOp() &&
+                               NameOfLvalue(store->getLHS()) == kEndField
+                           ? llvm::dyn_cast<clang::DeclRefExpr>(
+                                 store->getRHS()->IgnoreParenImpCasts())
+                           : nullptr;
+      const FuseFunction *end =
+          to == nullptr
+              ? nullptr
+              : fuse.Ours(llvm::dyn_cast<FunctionDecl>(to->getDecl()));
+      if (end != nullptr) {
+        found.insert(end->decl);
+      }
+    }
+  }
+  return found;
+}
+
 }  // namespace
+
+absl::flat_hash_set<const FunctionDecl *> SendsUnwaited(
+    const FuseProgram &fuse) {
+  absl::flat_hash_set<const FunctionDecl *> ends = SetAsEnd(fuse);
+  absl::flat_hash_set<const FunctionDecl *> found;
+  for (const auto &f : fuse.functions()) {
+    bool sends = absl::c_any_of(
+        fuse.LedToBy(*f), [](const FuseFunction *absl_nonnull led) {
+          return NameOf(led->decl) == kSends || Calls(*led, kSends);
+        });
+    if (sends && IsGivenRequest(*f) && !ends.contains(f->decl) &&
+        !SentBeside(fuse, *f).empty()) {
+      found.insert(f->decl);
+    }
+  }
+  return found;
+}
 
 absl::btree_set<std::string> NotWaitedFor(const FuseProgram &fuse) {
   absl::btree_set<std::string> refused;

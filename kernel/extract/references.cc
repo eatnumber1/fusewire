@@ -36,6 +36,7 @@
 #include "kernel/extract/path_state.h"
 #include "kernel/extract/program.h"
 #include "kernel/extract/syntax_gate.h"
+#include "kernel/extract/waited_sends.h"
 #include "llvm/Support/Casting.h"
 
 namespace dcfs {
@@ -204,7 +205,8 @@ class Follower : private PathRunner {
       : PathRunner(max_steps, /*counts=*/false),
         prog_(prog),
         code_(std::move(code)),
-        opened_(opened) {}
+        opened_(opened),
+        unwaited_(SendsUnwaited(prog)) {}
   References Follow();
 
  private:
@@ -248,8 +250,11 @@ class Follower : private PathRunner {
   void KeepLoaded(const State &s, PathCell cell, std::string_view field,
                   Base &loaded);
   void StoreHandle(State &s, int memory, const Val &v);
-  void CheckSent(const State &s, const FunctionDecl *absl_nullable callee,
+  void CheckSent(const State &s, const CallExpr &call,
                  const std::vector<Val> &arguments);
+  void CheckUnwaited(const State &s, const CallExpr &call,
+                     const FunctionDecl *absl_nullable callee,
+                     const std::vector<Val> &arguments);
   void CheckSentAlone(const State &s, int request,
                       const absl::btree_set<int> &handles);
   void LoadSent(State &s, PathCell cell,
@@ -325,6 +330,8 @@ class Follower : private PathRunner {
   const FuseProgram &prog_;
   CountedCode code_;
   int64_t opened_;
+  // Who is given a request and sends it, and does not wait for it.
+  absl::flat_hash_set<const FunctionDecl *> unwaited_;
   absl::btree_set<std::string> demanded_;  // the holders that were found
   absl::flat_hash_map<const FunctionDecl *, std::unique_ptr<Status>> statuses_;
   absl::flat_hash_set<const FunctionDecl *> escaped_;
@@ -438,16 +445,25 @@ void Follower::KeepLoaded(const State &s, PathCell cell, std::string_view field,
   loaded.of_kiocb = loaded.of_kiocb || field == "kiocb.ki_filp";
 }
 
-// Where `callee` is given a request to send: each handle that may be in it is
-// of an object that is kept until the request ended, as who sends it waits for
-// it.
-void Follower::CheckSent(const State &s,
-                         const FunctionDecl *absl_nullable callee,
+// Whether `e` is a request, or the arguments of one.
+bool IsRequest(const Expr *absl_nonnull e) {
+  clang::QualType type = e->IgnoreParenImpCasts()->getType();
+  return IsRecord(type, "fuse_args") || IsRecord(type, "fuse_req");
+}
+
+// Where `call` gives a request to who may send it: each handle that may be in
+// it is of an object that is kept until the request ended, as who sends it
+// waits for it, or is asked for more by CheckUnwaited.
+void Follower::CheckSent(const State &s, const CallExpr &call,
                          const std::vector<Val> &arguments) {
-  if (callee == nullptr ||
-      absl::c_all_of(RequestsIn(*callee, arguments), [&](const Val &v) {
-        return v.kind == Kind::kPointer && s.bases.at(v.base).sent_by >= 0;
-      })) {
+  bool gives = false;
+  for (unsigned i = 0; i < arguments.size(); ++i) {
+    const Val &v = arguments[i];
+    gives =
+        gives || (IsRequest(call.getArg(i)) &&
+                  (v.kind != Kind::kPointer || s.bases.at(v.base).sent_by < 0));
+  }
+  if (!gives) {
     return;
   }
   for (int object : HandlesIn(s)) {
@@ -456,6 +472,27 @@ void Follower::CheckSent(const State &s,
           "it sends a request after the object whose handle it read was "
           "dropped");
     }
+  }
+}
+
+// The same where `callee`, null when it is not known, does not wait for the
+// request, or is one whose source is not here and that may keep it.
+void Follower::CheckUnwaited(const State &s, const CallExpr &call,
+                             const FunctionDecl *absl_nullable callee,
+                             const std::vector<Val> &arguments) {
+  const FunctionDecl *body = code_.Defined(callee);
+  for (unsigned i = 0; i < arguments.size(); ++i) {
+    const Val &v = arguments[i];
+    if (v.kind != Kind::kPointer || !IsRequest(call.getArg(i)) ||
+        s.bases.at(v.base).sent_by >= 0 ||
+        !(body == nullptr ? code_.MayKeep(callee, i)
+                          : unwaited_.contains(body))) {
+      continue;
+    }
+    State sent = s;
+    Settle(sent);
+    SendAway(sent, v);
+    CheckSentAlone(sent, v.base, HandlesFor(sent, v.base));
   }
 }
 
@@ -490,6 +527,11 @@ void Follower::LoadSent(State &s, PathCell cell,
 
 void Follower::LoadRecord(const State &s, const Val &address,
                           const Expr *absl_nonnull lvalue) {
+  if (MayHold(lvalue->getType(), "fuse_file") ||
+      (address.base >= 0 && !s.bases.at(address.base).handles.empty())) {
+    Refuse(absl::StrCat("`", SourceText(*lvalue, Context()),
+                        "` copies a struct with a handle in it"));
+  }
   if (Carries(s, address)) {
     Refuse(absl::StrCat("`", SourceText(*lvalue, Context()),
                         "` copies a struct with a reference in it"));
@@ -1127,6 +1169,18 @@ std::vector<Val> KeptBy(const CountedCode &code,
   return kept;
 }
 
+// Whether who is given `arguments` gets memory with a reference: also one that
+// this path stored there, and by a variable that leads to it.
+bool GivesHolder(State s, const std::vector<Val> &arguments) {
+  return absl::c_any_of(s.Give(arguments), [&](int base) {
+    return s.bases.at(base).holds ||
+           (!s.IsLocal(base) &&
+            absl::c_any_of(s.stored, [&](const PathDebt &d) {
+              return d.cell.first == base;
+            }));
+  });
+}
+
 // Whether one of `arguments` leads to a variable that a handle is in.
 bool LeadToHandle(const State &s, const std::vector<Val> &arguments) {
   return absl::c_any_of(arguments, [&](const Val &v) {
@@ -1159,6 +1213,7 @@ Follower::Outcomes Follower::Call(State s, const CallExpr *absl_nonnull e) {
       return *std::move(known);
     }
   }
+  CheckUnwaited(s, *e, callee, arguments);
   const FunctionDecl *body = code_.Defined(callee);
   std::vector<Val> kept = KeptBy(code_, callee, arguments);
   bool carries =
@@ -1168,8 +1223,7 @@ Follower::Outcomes Follower::Call(State s, const CallExpr *absl_nonnull e) {
       return v.kind == Kind::kPointer && v.base == d.cell.first;
     });
   });
-  bool holds =
-      absl::c_any_of(arguments, [&](const Val &v) { return IsHolding(s, v); });
+  bool holds = GivesHolder(s, arguments);
   if (body != nullptr && (carries || frees || holds || IsHeld(body) ||
                           LeavesSome(s, body, kept))) {
     return Run(body, arguments, std::move(s));
@@ -1182,7 +1236,7 @@ Follower::Outcomes Follower::Call(State s, const CallExpr *absl_nonnull e) {
     Refuse(absl::StrCat("it gives memory with a reference to ",
                         NameOrNot(callee), ", whose source is not here"));
   }
-  CheckSent(s, callee, arguments);
+  CheckSent(s, *e, arguments);
   Val returned = CallOther(s, arguments, kept);
   if (code_.IsRelevant(body)) {
     MayHold(s, arguments);
@@ -1395,6 +1449,7 @@ References Follower::Follow() {
   for (bool more = refused_.empty(); more;) {
     code_.SetHolders(demanded_);
     refused_ = code_.Unfollowed();
+    refused_.merge(code_.HandlesUnfollowed());
     statuses_.clear();
     escaped_.clear();
     ends_.clear();
