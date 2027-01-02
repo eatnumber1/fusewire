@@ -1,0 +1,17 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment any_error
+alignment d_inode
+alignment get_pid_task
+alignment gives_length
+alignment proc_ns_readlink
+alignment proc_pid
+alignment readlink_of_namespace_sets_answer
+changes_only any_memory
+memory d_inode
+memory proc_ns_readlink
+memory proc_pid
+requires readlink_of_namespace_sets_answer has_room
+trusted any_memory
+trusted copies_link
+trusted elsewhere

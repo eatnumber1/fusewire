@@ -1,0 +1,7 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment copies
+alignment readlink_copy_sets_its_answer
+changes_only leaves
+requires readlink_copy_sets_its_answer is_copied
+trusted leaves

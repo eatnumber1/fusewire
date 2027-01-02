@@ -3,7 +3,6 @@
 alignment __d_entry_type
 alignment copies
 alignment d_inode
-alignment own_readlink
 alignment readlink_sets_what_it_answers
 alignment vfs_readlink
 changes_only any_length
@@ -17,3 +16,4 @@ trusted any_length
 trusted any_link
 trusted elsewhere
 trusted leaves
+trusted own_readlink
