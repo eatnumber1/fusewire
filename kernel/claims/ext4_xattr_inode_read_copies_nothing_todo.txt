@@ -2,11 +2,13 @@
 # shrink-only: lines
 alignment ext4_xattr_inode_read
 alignment ext4_xattr_inode_read_copies_nothing
+alignment reads_inode
 changes_nothing any_memory
 frees_none any_memory
 frees_none elsewhere
 frees_none reads_blocks
 memory ext4_xattr_inode_read
+memory reads_inode
 requires ext4_xattr_inode_read_copies_nothing ext4_xattr_inode_read_first
 trusted any_memory
 trusted elsewhere
