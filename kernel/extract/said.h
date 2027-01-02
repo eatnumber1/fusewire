@@ -23,6 +23,7 @@
 #include "clang/AST/Type.h"
 #include "kernel/extract/outcomes.h"
 #include "kernel/extract/program.h"
+#include "kernel/extract/stores.h"
 #include "kernel/extract/written.h"
 
 namespace dcfs {
@@ -33,14 +34,6 @@ namespace dcfs {
 absl::StatusOr<absl::flat_hash_set<std::string>> SaidRecords(
     std::string_view kernel, std::span<clang::ASTContext *const> units,
     const FuseProgram &program);
-
-// What a store changes: a field of whatever object, or a local; neither for
-// what is not read.
-struct Place {
-  const clang::FieldDecl *absl_nullable field = nullptr;
-  const clang::VarDecl *absl_nullable var = nullptr;
-  bool through = false;  // what the local points to, or an element of it
-};
 
 // Which values of fs/fuse are made of what the daemon wrote: a field of a
 // record it writes, wherever that is; the locals, the parameters and the

@@ -29,6 +29,7 @@
 #include "kernel/extract/kinds.h"
 #include "kernel/extract/outcomes.h"
 #include "kernel/extract/program.h"
+#include "kernel/extract/stores.h"
 #include "kernel/extract/written.h"
 #include "llvm/Support/Casting.h"
 
@@ -138,164 +139,6 @@ std::string CopiedInUnsaid(const FuseProgram &program,
   return "";
 }
 
-// The expression that the value of `e` is, past parentheses, casts, a statement
-// in an expression, as READ_ONCE is, a comma, whose value is its right side,
-// and an address that is read at once.
-const Expr *absl_nonnull Bare(const Expr *absl_nonnull e) {
-  for (;;) {
-    e = e->IgnoreParenCasts();
-    const auto *unary = llvm::dyn_cast<clang::UnaryOperator>(e);
-    const auto *comma = llvm::dyn_cast<clang::BinaryOperator>(e);
-    if (const auto *block = llvm::dyn_cast<clang::StmtExpr>(e)) {
-      const auto *last =
-          llvm::dyn_cast_or_null<Expr>(block->getSubStmt()->body_back());
-      if (last == nullptr) {
-        return e;
-      }
-      e = last;
-    } else if (comma != nullptr && comma->getOpcode() == clang::BO_Comma) {
-      // C11 6.5.17p2: the value of a comma is the value of its right side.
-      e = comma->getRHS();
-    } else if (unary != nullptr && unary->getOpcode() == clang::UO_Deref) {
-      const auto *address = llvm::dyn_cast<clang::UnaryOperator>(
-          unary->getSubExpr()->IgnoreParenCasts());
-      if (address == nullptr || address->getOpcode() != clang::UO_AddrOf) {
-        return e;
-      }
-      e = address->getSubExpr();
-    } else {
-      return e;
-    }
-  }
-}
-
-// What `at` is an element of, or is made of by `*`, `&` or a sum with a
-// pointer; null for anything else. `through` is set when a pointer leads to
-// `at`.
-const Expr *absl_nullable Inside(const Expr *absl_nonnull at, bool &through) {
-  if (const auto *element = llvm::dyn_cast<clang::ArraySubscriptExpr>(at)) {
-    through = true;
-    return element->getBase();
-  }
-  const auto *unary = llvm::dyn_cast<clang::UnaryOperator>(at);
-  if (unary != nullptr && (unary->getOpcode() == clang::UO_Deref ||
-                           unary->getOpcode() == clang::UO_AddrOf ||
-                           unary->isIncrementDecrementOp())) {
-    through |= unary->getOpcode() == clang::UO_Deref;
-    return unary->getSubExpr();
-  }
-  const auto *sum = llvm::dyn_cast<clang::BinaryOperator>(at);
-  if (sum != nullptr && sum->isAdditiveOp() &&
-      sum->getType()->isPointerType()) {
-    return sum->getLHS()->getType()->isPointerType() ? sum->getLHS()
-                                                     : sum->getRHS();
-  }
-  return nullptr;
-}
-
-// X, where `var` is made with `&X`; null for anything else.
-const Expr *absl_nullable MadeWithAddressOf(const VarDecl &var) {
-  const auto *address = llvm::dyn_cast_or_null<clang::UnaryOperator>(
-      var.hasInit() ? var.getInit()->IgnoreParenCasts() : nullptr);
-  return address != nullptr && address->getOpcode() == clang::UO_AddrOf
-             ? address->getSubExpr()
-             : nullptr;
-}
-
-// Where a store to `target` goes: past the elements of an array, and past what
-// a local that was made with an address points to, as in cmpxchg.
-Place PlaceOf(const Expr *absl_nonnull target) {
-  Place place;
-  const Expr *at = target;
-  while (at != nullptr) {
-    const Expr *bare = Bare(at);
-    if (const auto *member = llvm::dyn_cast<clang::MemberExpr>(bare)) {
-      place.field = FieldOf(member);
-      return place;
-    }
-    const VarDecl *var = NamedVariable(bare);
-    if (var == nullptr) {
-      at = Inside(bare, place.through);
-      continue;
-    }
-    at = place.through ? MadeWithAddressOf(*var) : nullptr;
-    if (at == nullptr) {
-      place.var = var;
-    }
-  }
-  return place;
-}
-
-const clang::FieldDecl *absl_nullable FieldAt(const Expr *absl_nonnull target) {
-  return PlaceOf(target).field;
-}
-
-// What `s` stores in, when it stores in one place.
-Place StoredAt(const Stmt *absl_nonnull s) {
-  const auto *assign = llvm::dyn_cast<clang::BinaryOperator>(s);
-  const auto *unary = llvm::dyn_cast<clang::UnaryOperator>(s);
-  if (assign != nullptr && assign->isAssignmentOp()) {
-    return PlaceOf(assign->getLHS());
-  }
-  return unary != nullptr && unary->isIncrementDecrementOp()
-             ? PlaceOf(unary->getSubExpr())
-             : Place();
-}
-
-// A field, and what a list in braces that makes a struct gives it.
-struct Initial {
-  const clang::FieldDecl *absl_nonnull field;
-  const Expr *absl_nonnull value;
-};
-std::vector<Initial> InitialsOf(const Stmt *absl_nonnull s) {
-  const auto *list = llvm::dyn_cast<clang::InitListExpr>(s);
-  const clang::InitListExpr *whole = list == nullptr || list->isSemanticForm()
-                                         ? list
-                                         : list->getSemanticForm();
-  const clang::RecordDecl *record =
-      whole == nullptr ? nullptr : whole->getType()->getAsRecordDecl();
-  if (record == nullptr) {
-    return {};
-  }
-  std::vector<const clang::FieldDecl *> fields;
-  if (const clang::FieldDecl *one = whole->getInitializedFieldInUnion()) {
-    fields.push_back(one);
-  } else {
-    absl::c_copy_if(record->fields(), std::back_inserter(fields),
-                    [](const clang::FieldDecl *absl_nonnull field) {
-                      return !field->isUnnamedBitField();
-                    });
-  }
-  std::vector<Initial> all;
-  all.reserve(whole->getNumInits());
-  for (unsigned i = 0; i < whole->getNumInits(); ++i) {
-    all.push_back({.field = fields[i], .value = whole->getInit(i)});
-  }
-  return all;
-}
-
-// The fields that `s` itself stores in.
-std::vector<const clang::FieldDecl *> StoredBy(const Stmt *absl_nonnull s) {
-  std::vector<const clang::FieldDecl *> fields;
-  auto add = [&](const Expr *absl_nonnull target) {
-    if (const clang::FieldDecl *field = FieldAt(target)) {
-      fields.push_back(field);
-    }
-  };
-  const auto *assign = llvm::dyn_cast<clang::BinaryOperator>(s);
-  const auto *unary = llvm::dyn_cast<clang::UnaryOperator>(s);
-  if (assign != nullptr && assign->isAssignmentOp()) {
-    add(assign->getLHS());
-  } else if (unary != nullptr && unary->isIncrementDecrementOp()) {
-    add(unary->getSubExpr());
-  } else if (const auto *assembly = llvm::dyn_cast<clang::GCCAsmStmt>(s)) {
-    for (const Expr *output : assembly->outputs()) {
-      add(output);
-    }
-  }
-  return fields;
-}
-
 std::string NameOfField(const clang::FieldDecl *absl_nonnull field) {
   return absl::StrCat(OwnerOf(field), ".", std::string_view(field->getName()));
 }
@@ -324,67 +167,10 @@ bool IsTheError(const clang::FieldDecl *absl_nonnull field) {
 // Whether `e` is the error of a header that a function has just read, and gives
 // to another: that is the code of a notification.
 bool IsNotifyCode(const Expr *absl_nonnull e) {
-  const auto *member = llvm::dyn_cast<clang::MemberExpr>(Bare(e));
+  const auto *member = llvm::dyn_cast<clang::MemberExpr>(SeenThrough(e));
   return member != nullptr && !member->isArrow() &&
          IsTheError(FieldOf(member)) &&
          NamedVariable(member->getBase()) != nullptr;
-}
-
-// The field that `s` is an exchange of: xchg, cmpxchg and their like declare a
-// pointer to it (include/linux/atomic/atomic-instrumented.h), and then do what
-// each architecture does, by assembly or by a function; null for none.
-const clang::FieldDecl *absl_nullable ExchangedBy(const Stmt *absl_nonnull s,
-                                                  const ASTContext &context) {
-  const auto *declared = llvm::dyn_cast<clang::DeclStmt>(s);
-  const auto *pointer =
-      declared == nullptr || !declared->isSingleDecl()
-          ? nullptr
-          : llvm::dyn_cast<VarDecl>(declared->getSingleDecl());
-  if (pointer == nullptr || pointer->getName() != "__ai_ptr" ||
-      !pointer->hasInit() ||
-      !absl::StrContains(MacroAround(*s, context), "xchg")) {
-    return nullptr;
-  }
-  const auto *address = llvm::dyn_cast<clang::UnaryOperator>(
-      pointer->getInit()->IgnoreParenCasts());
-  return address == nullptr || address->getOpcode() != clang::UO_AddrOf
-             ? nullptr
-             : FieldAt(address->getSubExpr());
-}
-
-// The fields whose addresses `s`, a call, gives a function that is not of
-// fs/fuse, and that may store there, as set_bit does.
-std::vector<const clang::FieldDecl *> HandedOut(const Stmt *absl_nonnull s,
-                                                const FuseProgram &program) {
-  std::vector<const clang::FieldDecl *> fields;
-  const auto *call = llvm::dyn_cast<clang::CallExpr>(s);
-  if (CalleeOf(s) == nullptr || program.Ours(CalleeOf(s)) != nullptr) {
-    return fields;
-  }
-  for (const Expr *argument : call->arguments()) {
-    const auto *address = llvm::dyn_cast<clang::UnaryOperator>(Bare(argument));
-    if (address == nullptr || address->getOpcode() != clang::UO_AddrOf ||
-        argument->getType()->getPointeeType().isConstQualified()) {
-      continue;
-    }
-    if (const clang::FieldDecl *field = FieldAt(address->getSubExpr())) {
-      fields.push_back(field);
-    }
-  }
-  return fields;
-}
-
-// The fields that `s` may change: that it stores in, exchanges, or has another
-// function change.
-std::vector<const clang::FieldDecl *> ChangedBy(const Stmt *absl_nonnull s,
-                                                const FuseFunction &f,
-                                                const FuseProgram &program) {
-  std::vector<const clang::FieldDecl *> fields = StoredBy(s);
-  if (const clang::FieldDecl *field = ExchangedBy(s, f.decl->getASTContext())) {
-    fields.push_back(field);
-  }
-  absl::c_move(HandedOut(s, program), std::back_inserter(fields));
-  return fields;
 }
 
 // What a store looks like that is not followed (unfollowed_stores.txt).
@@ -598,7 +384,7 @@ bool Said::UnderAll(const Stmt *absl_nonnull s, const FuseFunction &f) {
 // wrote, or that is kept.
 bool Said::IsFound(const Expr *absl_nonnull pointer,
                    const FuseFunction &f) const {
-  const Expr *bare = Bare(pointer);
+  const Expr *bare = SeenThrough(pointer);
   if (const auto *member = llvm::dyn_cast<clang::MemberExpr>(bare)) {
     return kept_.contains(NameOfField(FieldOf(member)));
   }
@@ -855,7 +641,7 @@ void Said::AddParts(const Stmt *absl_nonnull s,
       member != nullptr && member->isArrow()) {
     // What a pointer that is kept points to is not kept for that.
     const auto *base =
-        llvm::dyn_cast<clang::MemberExpr>(Bare(member->getBase()));
+        llvm::dyn_cast<clang::MemberExpr>(SeenThrough(member->getBase()));
     if (base != nullptr && !MayCarry(base->getType())) {
       return;
     }
@@ -910,7 +696,7 @@ std::optional<bool> Said::IsGiven(const clang::CallExpr &call,
     return results_.contains(ours);
   }
   if (NameOf(callee) == "PTR_ERR" &&
-      fails_.contains(program_.Ours(CalleeOf(Bare(call.getArg(0)))))) {
+      fails_.contains(program_.Ours(CalleeOf(SeenThrough(call.getArg(0)))))) {
     return true;
   }
   // How long what the daemon writes to /dev/fuse is.
@@ -1020,7 +806,7 @@ bool Said::Give(const VarDecl *absl_nullable to,
     return false;
   }
   const Expr *given = value;
-  if (GivesAFile(CalleeOf(Bare(given))) && IsFound(given, f)) {
+  if (GivesAFile(CalleeOf(SeenThrough(given))) && IsFound(given, f)) {
     return variables_.insert(to).second;
   }
   return MayCarry(to->getType()) && Look(given, f, /*for_flow=*/true) &&
@@ -1031,13 +817,14 @@ bool Said::Give(const VarDecl *absl_nullable to,
 // is said.
 bool Said::GivesError(const Expr *absl_nonnull value,
                       const FuseFunction &f) const {
-  const clang::FunctionDecl *callee = CalleeOf(Bare(value));
+  const clang::FunctionDecl *callee = CalleeOf(SeenThrough(value));
   if (callee == nullptr) {
     return false;
   }
-  const Expr *error = NameOf(callee) == "ERR_PTR"
-                          ? llvm::cast<clang::CallExpr>(Bare(value))->getArg(0)
-                          : nullptr;
+  const Expr *error =
+      NameOf(callee) == "ERR_PTR"
+          ? llvm::cast<clang::CallExpr>(SeenThrough(value))->getArg(0)
+          : nullptr;
   return fails_.contains(program_.Ours(callee)) ||
          (error != nullptr && Look(error, f, /*for_flow=*/true));
 }
