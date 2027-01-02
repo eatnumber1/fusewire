@@ -134,6 +134,55 @@ property_mutants_test(
     spec = "proof_only/init_answered.txt",
 )
 
+# A message's id stays what the kernel gave it.
+cc_library(
+    name = "id_kept",
+    srcs = ["proof_only/id_kept.cc"],
+    deps = [
+        "//fusewire:fuse_wire",
+        "//fusewire:linux_uapi_fuse",
+        "@absl//absl/base:nullability",
+        "@absl//absl/status:statusor",
+    ],
+)
+
+program_text(
+    name = "id_kept_text",
+    dep = ":id_kept",
+)
+
+property_test(
+    name = "id_decoded_test",
+    program = ":id_kept_text.ll",
+    spec = "proof_only/id_decoded.txt",
+    todo = "proof_only/id_decoded_todo.txt",
+)
+
+property_test(
+    name = "id_moved_test",
+    program = ":id_kept_text.ll",
+    spec = "proof_only/id_moved.txt",
+    todo = "proof_only/id_moved_todo.txt",
+)
+
+property_mutants_test(
+    name = "decoded_header_mutants_test",
+    function = "_ZN4dcfs12_GLOBAL__N_115ToRequestHeaderERK14fuse_in_header",
+    program = ":id_kept_text.ll",
+    spec = "proof_only/id_decoded.txt",
+)
+
+property_mutants_test(
+    name = "decoded_move_mutants_test",
+    function = "_ZN4dcfs14DecodedRequestC2EOS0_",
+    not_found = [
+        # A byte more of the header, over which the move of the body writes.
+        "entry 8: 40 is one more",
+    ],
+    program = ":id_kept_text.ll",
+    spec = "proof_only/id_moved.txt",
+)
+
 # Every C++ source of this package, for //fusewire:no_resend_test.
 filegroup(
     name = "all_cxx_sources",
