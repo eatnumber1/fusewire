@@ -50,6 +50,90 @@ property_mutants_test(
     spec = "proof_only/refused.txt",
 )
 
+# Nor does the INIT.
+cc_library(
+    name = "init_answered",
+    srcs = ["proof_only/init_answered.cc"],
+    deps = [
+        "//fusewire:fuse_wire",
+        "//fusewire:init_answer",
+        "//fusewire:init_choice",
+        "//fusewire:linux_uapi_fuse",
+        "@absl//absl/base:nullability",
+        "@absl//absl/status:status_builder",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock:unforked_memory",
+    ],
+)
+
+program_text(
+    name = "init_answered_text",
+    dep = ":init_answered",
+)
+
+property_test(
+    name = "init_answered_test",
+    program = ":init_answered_text.ll",
+    spec = "proof_only/init_answered.txt",
+    todo = "proof_only/init_answered_todo.txt",
+)
+
+property_mutants_test(
+    name = "answer_init_mutants_test",
+    function = "_ZN8fusewire10AnswerInitERKN7bedrock14FileDescriptorEN4absl12lts_2026081711FunctionRefIFNS5_8StatusOrIN4dcfs10InitChoiceEEERKNS8_9InitOfferEEEE",
+    not_found = [
+        # What clang writes for a debugger, and a number of its own that says
+        # where a clean-up goes on: nothing reads it on these ways, or 2 goes
+        # the same way as 1.
+        "entry 43: the store is left out",
+        "if.then 13: 1 is one more",
+        "if.then 13: the store is left out",
+        "if.then8 13: 1 is one more",
+        "if.then8 13: the store is left out",
+        "if.then25 13: 1 is one more",
+        "if.then25 13: the store is left out",
+        "if.else 18: 1 is one more",
+        "if.else 18: the store is left out",
+        "if.then49 13: 1 is one more",
+        "if.then49 13: the store is left out",
+        "if.then61 10: 1 is one more",
+        "if.then61 10: the store is left out",
+        "if.else87 5: 1 is one more",
+        "cleanup.cont 7: 1 is one more",
+        "cleanup.cont 7: the store is left out",
+        # Which way is the likely one.
+        "entry 54: 0 is one more",
+        "if.end 9: 0 is one more",
+        "if.end13 33: 0 is one more",
+        "if.end30 10: 1 is one more",
+        "if.end43 7: 0 is one more",
+        # The line that an error names.
+        "if.then 4: the store is left out",
+        "if.then8 4: the store is left out",
+        "if.then25 4: the store is left out",
+        "if.else 3: the store is left out",
+        "if.then49 4: the store is left out",
+        "if.then61 2: the store is left out",
+        "if.end66 43: the store is left out",
+        # What is granted, and whether the ring has to be. Of that
+        # init_answer_test.cc says more.
+        "if.end54 4: 1073741824 is one more",
+        "if.end54 6: 262144 is one more",
+        "if.end54 8: 2199023255552 is one more",
+        "if.end54 9: the branch goes the other way",
+        # The size of the whole buffer, of which the decoder gets what was read.
+        "if.end13 13: the store is left out",
+        # What is returned: init_answer_test.cc,
+        # GrantsTheRingWithWhatTheFileSystemChose, fails for it.
+        "cleanup.cont 3: the store is left out",
+        # A byte more of what has 16, which nothing reads.
+        "cleanup.cont 4: 9 is one more",
+    ],
+    program = ":init_answered_text.ll",
+    spec = "proof_only/init_answered.txt",
+)
+
 # Every C++ source of this package, for //fusewire:no_resend_test.
 filegroup(
     name = "all_cxx_sources",
