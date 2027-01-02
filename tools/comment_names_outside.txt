@@ -3,6 +3,7 @@
 # comment uses. The list grows with the names that comments cite.
 # shrink-only: no
 AddressSanitizer	LLVM compiler-rt, asan
+AppArmor	Linux, security/apparmor
 BuiltinLaunder	Clang, clang/lib/Sema/SemaChecking.cpp
 CallerSyscallFactsTest	dircachefs, test/qemu/guest/kernel_facts_caller_syscall_test.cc
 CapEff	Linux, fs/proc/array.c

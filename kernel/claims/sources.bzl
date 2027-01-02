@@ -4,6 +4,7 @@
 # Each function with claims, `FUNCTION.c`, and the source of the kernel that it
 # is in. //tools:licenses says of each file of claims that it is GPL-2.0-only.
 SOURCES = {
+    "apparmor_hooks": "security/apparmor/lsm.c",
     "bad_inode_readlink": "fs/bad_inode.c",
     "btrfs_dir_file_operations": "fs/btrfs/inode.c",
     "btrfs_file_operations": "fs/btrfs/file.c",
@@ -44,6 +45,7 @@ SOURCES = {
 
 # What the claims of each of these functions include by its name.
 HEADERS = {
+    "apparmor_hooks": ["caller_memory.h"],
     "bad_inode_readlink": ["caller_memory.h"],
     "btrfs_getattr": ["caller_memory.h"],
     "btrfs_ioctl": ["caller_memory.h"],
@@ -104,6 +106,7 @@ HEADERS = {
 # The functions whose claims are compiled and proven for the first and the last
 # release alone. Each release between is owed (DESIGN.md, section 11).
 AT_THE_ENDS = [
+    "apparmor_hooks",
     "bad_inode_readlink",
     "btrfs_dir_file_operations",
     "btrfs_file_operations",
