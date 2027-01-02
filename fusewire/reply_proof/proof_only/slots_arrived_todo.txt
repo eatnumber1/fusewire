@@ -5,14 +5,17 @@ changes_only fusewire::RingSlot::pages() const
 changes_only slot_is_held
 keeps_none fusewire::RingSlot::pages() const
 makes slot_is_held slot
-memory ARequestThatComesIsListedOnce
+memory ACopiedRequestIsListedOnce
+memory ARequestInPagesIsListedOnce
 memory fusewire::(anonymous namespace)::Served::Arrivals::Fetched(fusewire::RingSlot&, absl::Status const&)
 memory std::__cxx_atomic_load<fusewire::(anonymous namespace)::OfThread*>(std::__cxx_atomic_base_impl<fusewire::(anonymous namespace)::OfThread*> const*, std::memory_order)
-requires ARequestThatComesIsListedOnce IsASlotWithARequest
+requires ACopiedRequestIsListedOnce HasACopiedRequest
+requires ARequestInPagesIsListedOnce HasARequestInPages
 takes_none fusewire::RingSlot::pages() const slot
 trusted fusewire::RingSlot::pages() const
 trusted fusewire::SharedList::Add(fusewire::SharedSlot&)
 trusted slot_is_held
-unset_or_null ARequestThatComesIsListedOnce
+unset_or_null ACopiedRequestIsListedOnce
+unset_or_null ARequestInPagesIsListedOnce
 unset_or_null fusewire::(anonymous namespace)::Served::Arrivals::Fetched(fusewire::RingSlot&, absl::Status const&)
 uses fusewire::SharedList::Add(fusewire::SharedSlot&) slot

@@ -1,9 +1,13 @@
 # What is taken for granted (@bedrock//bedrock/equivalence:README.md).
 # shrink-only: lines
+alignment ANewSlotIsFetchedOnce
+changes_only absl::MutexLock::MutexLock(absl::Mutex&)
+changes_only absl::MutexLock::~MutexLock()
 changes_only fusewire::PayloadPool::buffers() const
 changes_only operator new(unsigned long)
 makes fusewire::(anonymous namespace)::Served::Served(bedrock::FileDescriptor const&, unsigned short, fusewire::PayloadPool&, unsigned short) slot
 makes fusewire::(anonymous namespace)::Served::Served(bedrock::FileDescriptor const&, unsigned short, unsigned long) slot
+memory ANewSlotIsFetchedOnce
 memory fusewire::RingServer::Lane::AddSlot(fusewire::RingServer::Lane::Part&, bedrock::FileDescriptor const&, unsigned long)
 memory fusewire::RingServer::Lane::TakePlace(fusewire::RingServer::Queue&)
 memory std::__optional_storage_base<fusewire::PayloadPool, false>::has_value() const

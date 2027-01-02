@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // What id_decoded.txt and id_moved.txt prove of a message's id, `unique`: that
 // the decoder gives it as it is, and that a move of what it gives keeps it.
-// init_answered.txt takes both for granted.
+// init_answered.txt takes both for granted. The decoder gives the rest of the
+// header as it is too.
 #include <linux/fuse.h>
 
 #include <bit>
@@ -47,8 +48,14 @@ bool TheDecoderGivesTheIdAsItIs(std::span<const char> message,
                                 dcfs::SessionState state, uint64_t unique) {
   absl::StatusOr<dcfs::DecodedRequest> decoded =
       dcfs::DecodeDeviceMessage(message, state);
-  return !decoded.ok() || (message.size() >= sizeof(fuse_in_header) &&
-                           decoded->header.unique == unique);
+  if (!decoded.ok()) return true;
+  if (message.size() < sizeof(fuse_in_header)) return false;
+  const auto *in = static_cast<const fuse_in_header *>(
+      static_cast<const void *>(message.data()));
+  const dcfs::RequestHeader &out = decoded->header;
+  return out.unique == unique && out.opcode == in->opcode &&
+         out.nodeid == in->nodeid && out.uid == in->uid && out.gid == in->gid &&
+         out.pid == in->pid;
 }
 
 // source: absl's status.h, where OK is the number 1.

@@ -6,17 +6,20 @@ right slot must
 trusted absl::Mutex::lock()
 takes_none absl::Mutex::lock() slot
 # What another thread changes then, this reads only after the next lock().
-trusted absl::Mutex::unlock()
+trusted absl::Mutex::unlock() LetsGo
 changes_only absl::Mutex::unlock()
 takes_none absl::Mutex::unlock() slot
-trusted "fusewire::CpuShare::Run(unsigned long)"
+trusted "fusewire::CpuShare::Run(unsigned long)" SaysWhatIsLeft
+requires "fusewire::DeviceReader::ReadNext()" "fusewire::Given::IsLeftToRead() const"
+trusted "fusewire::DeviceReader::ReadNext()"
 # As slots_next.txt proves.
-trusted "fusewire::RingServer::Lane::NextOf(fusewire::RingServer::Queue&, fusewire::RingServer::Lane::Part&)" IsNext
+trusted "fusewire::RingServer::Lane::NextOf(fusewire::RingServer::Queue&, fusewire::RingServer::Lane::Part&)" IsNextToStart
 makes slot "fusewire::RingServer::Lane::NextOf(fusewire::RingServer::Queue&, fusewire::RingServer::Lane::Part&)"
 requires "fusewire::RingSlot::Interrupt(unsigned long)" "fusewire::Given::WaitsForItsReply() const"
 trusted "fusewire::RingSlot::Interrupt(unsigned long)" StillWaitsInTheRing
 takes_none "fusewire::RingSlot::Interrupt(unsigned long)" slot
 requires "fusewire::(anonymous namespace)::Served::Start(fusewire::(anonymous namespace)::OfThread&)" "fusewire::Given::IsToBeAnswered() const"
+requires "fusewire::(anonymous namespace)::Served::Start(fusewire::(anonymous namespace)::OfThread&)" "fusewire::Given::IsInterruptedIfDue() const"
 trusted "fusewire::(anonymous namespace)::Served::Start(fusewire::(anonymous namespace)::OfThread&)" WaitsForItsServer
 takes_none "fusewire::(anonymous namespace)::Served::Start(fusewire::(anonymous namespace)::OfThread&)" slot
 # As slots_answered.txt proves.
@@ -29,8 +32,9 @@ uses slot "fusewire::SharedList::Add(fusewire::SharedSlot&)" 1
 trusted "fusewire::CpuShare::End(unsigned long, fusewire::SharedList&, unsigned long, unsigned long)" GivesAnEnd
 takes_none "fusewire::CpuShare::End(unsigned long, fusewire::SharedList&, unsigned long, unsigned long)" slot
 # As slots_sent.txt proves.
-trusted "fusewire::RingServer::Lane::SendReplies(fusewire::RingServer::Lane::Part&)"
+requires "fusewire::RingServer::Lane::SendReplies(fusewire::RingServer::Lane::Part&)" HasTakenSent
+trusted "fusewire::RingServer::Lane::SendReplies(fusewire::RingServer::Lane::Part&)" HasSent
 takes_none "fusewire::RingServer::Lane::SendReplies(fusewire::RingServer::Lane::Part&)" slot
-trusted fusewire::RingServer::Lane::Wake()
+trusted fusewire::RingServer::Lane::Wake() IsWoken
 takes_none fusewire::RingServer::Lane::Wake() slot
 holds "fusewire::RingServer::Lane::TakeTurn(fusewire::RingServer::Lane::Part&)" IsInATurn while.cond

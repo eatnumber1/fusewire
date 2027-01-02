@@ -418,6 +418,10 @@ property_mutants_test(
 property_mutants_test(
     name = "decoded_move_mutants_test",
     function = "_ZN4dcfs14DecodedRequestC2EOS0_",
+    not_found = [
+        # A byte more of the header, over which the move of the body writes.
+        "entry 8: 40 is one more",
+    ],
     program = ":id_kept_text.ll",
     spec = "proof_only/id_moved.txt",
 )
@@ -439,6 +443,16 @@ property_mutants_test(
 property_mutants_test(
     name = "slots_answer_mutants_test",
     function = "_ZN8fusewire12_GLOBAL__N_16Served6AnswerEv",
+    not_found = [
+        # As in slots_noop_mutants_test.
+        "if.end 2: 0 is one more",
+        "if.end6 1: 0 is one more",
+        # A number of clang's own that says where a clean-up goes on, as above.
+        "if.then5 6: 1 is one more",
+        "if.then5 6: the store is left out",
+        "if.end6 6: 1 is one more",
+        "if.end6 6: the store is left out",
+    ],
     program = ":slots_kept_text.ll",
     spec = "proof_only/slots_answered.txt",
 )
@@ -446,6 +460,10 @@ property_mutants_test(
 property_mutants_test(
     name = "slots_noop_mutants_test",
     function = "_ZN8fusewire12_GLOBAL__N_16Served10AnswerNoOpEv",
+    not_found = [
+        # The order of an atomic (Served::of_), which a proof of one thread can't see.
+        "if.end 1: 0 is one more",
+    ],
     program = ":slots_kept_text.ll",
     spec = "proof_only/slots_noop.txt",
 )
@@ -453,6 +471,10 @@ property_mutants_test(
 property_mutants_test(
     name = "slots_fetch_mutants_test",
     function = "_ZN8fusewire12_GLOBAL__N_16Served5FetchERNS0_8OfThreadE",
+    not_found = [
+        # As in slots_noop_mutants_test.
+        "entry 7: 0 is one more",
+    ],
     program = ":slots_kept_text.ll",
     spec = "proof_only/slots_fetched.txt",
 )
@@ -460,6 +482,13 @@ property_mutants_test(
 property_mutants_test(
     name = "slots_arrive_mutants_test",
     function = "_ZN8fusewire12_GLOBAL__N_16Served8Arrivals7FetchedERNS_8RingSlotERKN4absl12lts_202608176StatusE",
+    not_found = [
+        # A parameter that has no name and is not read.
+        "entry 7: the store is left out",
+        # As in slots_noop_mutants_test.
+        "entry 14: 0 is one more",
+        "if.else 3: 0 is one more",
+    ],
     program = ":slots_kept_text.ll",
     spec = "proof_only/slots_arrived.txt",
 )
@@ -474,6 +503,13 @@ property_mutants_test(
 property_mutants_test(
     name = "slots_answer_ended_mutants_test",
     function = "_ZN8fusewire10RingServer4Lane11AnswerEndedEv",
+    not_found = [
+        # What SharedList's constructor writes again.
+        "entry 10: 0 is one more",
+        "entry 10: 0 is one more",
+        # The last of a list from which slots are only taken: nobody reads it.
+        "entry 18: the store is left out",
+    ],
     program = ":slots_kept_text.ll",
     spec = "proof_only/slots_waited.txt",
 )
@@ -481,6 +517,15 @@ property_mutants_test(
 property_mutants_test(
     name = "slots_end_mutants_test",
     function = "_ZN8fusewire12_GLOBAL__N_16Served8Arrivals7FetchedERNS_8RingSlotERKN4absl12lts_202608176StatusE",
+    not_found = [
+        # As in slots_arrive_mutants_test.
+        "entry 7: the store is left out",
+        "entry 14: 0 is one more",
+        "if.else 3: 0 is one more",
+        # Of a request that has come: slots_arrive_mutants_test finds both.
+        "if.then 9: the store is left out",
+        "if.then 12: the branch goes the other way",
+    ],
     program = ":slots_kept_text.ll",
     spec = "proof_only/slots_ended.txt",
 )
@@ -488,6 +533,16 @@ property_mutants_test(
 property_mutants_test(
     name = "slots_hold_mutants_test",
     function = "_ZN8fusewire10RingServer4Lane9HoldNoOpsERNS1_4PartEm",
+    not_found = [
+        # What SharedList's constructor writes again.
+        "entry 27: 0 is one more",
+        "entry 27: 0 is one more",
+        # The last of a list from which slots are only taken: nobody reads it.
+        "entry 35: the store is left out",
+        # A number of clang's own that says where a clean-up goes on, as above.
+        "while.end 1: 1 is one more",
+        "while.end 1: the store is left out",
+    ],
     program = ":slots_kept_text.ll",
     spec = "proof_only/slots_held.txt",
 )
@@ -495,6 +550,12 @@ property_mutants_test(
 property_mutants_test(
     name = "slots_next_of_mutants_test",
     function = "_ZN8fusewire10RingServer4Lane6NextOfERNS0_5QueueERNS1_4PartE",
+    not_found = [
+        # A number of clang's own that says where a clean-up goes on, as above.
+        "if.then 2: 1 is one more",
+        "cleanup.cont 11: 1 is one more",
+        "cleanup.cont 11: the store is left out",
+    ],
     program = ":slots_kept_text.ll",
     spec = "proof_only/slots_next.txt",
 )
@@ -502,6 +563,15 @@ property_mutants_test(
 property_mutants_test(
     name = "slots_add_mutants_test",
     function = "_ZN8fusewire10RingServer4Lane7AddSlotERNS1_4PartERKN7bedrock14FileDescriptorEm",
+    not_found = [
+        # A byte more of what has 16, which nothing reads.
+        "entry 26: 9 is one more",
+        # A number of clang's own that says where a clean-up goes on, as above.
+        "if.then 1: 1 is one more",
+        "if.then 1: the store is left out",
+        "cond.end 23: 1 is one more",
+        "cond.end 23: the store is left out",
+    ],
     program = ":slots_kept_text.ll",
     spec = "proof_only/slots_added.txt",
 )
@@ -509,6 +579,17 @@ property_mutants_test(
 property_mutants_test(
     name = "slots_turn_mutants_test",
     function = "_ZN8fusewire10RingServer4Lane8TakeTurnERNS1_4PartE",
+    not_found = [
+        # A byte more of what has 16, which nothing reads.
+        "while.body 11: 9 is one more",
+        "if.then8 6: 9 is one more",
+        # What an Ended says of `send`, which a turn does not ask.
+        "while.end 26: 0 is one more",
+        "while.end 26: the store is left out",
+        # A number of clang's own that says where a clean-up goes on, as above.
+        "if.end48 2: 1 is one more",
+        "if.end48 2: the store is left out",
+    ],
     program = ":slots_kept_text.ll",
     spec = "proof_only/slots_started.txt",
 )

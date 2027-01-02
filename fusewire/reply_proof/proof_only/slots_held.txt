@@ -19,4 +19,4 @@ uses slot "fusewire::SharedList::Add(fusewire::SharedSlot&)" 1
 requires "fusewire::CpuShare::Hold(fusewire::SharedSlot&)" "fusewire::Given::IsANoOpWithItsReply(fusewire::SharedSlot const&) const"
 trusted "fusewire::CpuShare::Hold(fusewire::SharedSlot&)" HoldsOfThePart
 uses slot "fusewire::CpuShare::Hold(fusewire::SharedSlot&)" 1
-holds "fusewire::RingServer::Lane::HoldNoOps(fusewire::RingServer::Lane::Part&, unsigned long)" IsAPartOfAQueue while.cond
+holds "fusewire::RingServer::Lane::HoldNoOps(fusewire::RingServer::Lane::Part&, unsigned long)" HoldsNoMore while.cond

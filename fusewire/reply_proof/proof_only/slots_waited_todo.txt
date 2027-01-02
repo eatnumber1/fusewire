@@ -4,7 +4,7 @@ makes fusewire::SharedList::Take() slot
 memory fusewire::RingServer::Lane::AnswerEnded()
 memory std::__exchange<fusewire::SharedList, fusewire::SharedList>(fusewire::SharedList&, fusewire::SharedList&&)
 passes fusewire::(anonymous namespace)::Served::Answer() slot
-requires EachStartedRequestIsListedAgainOrAnswered IsALane
+requires EachStartedRequestIsListedAgainOrAnswered IsALaneBefore
 trusted fusewire::(anonymous namespace)::Served::Answer()
 trusted fusewire::SharedList::Add(fusewire::SharedSlot&)
 trusted fusewire::SharedList::Take()
