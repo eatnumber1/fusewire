@@ -172,11 +172,24 @@ _SEARCHES_FOR_ONE = _SEARCHES + [
 
 _SEARCHES_FOR_ANY = _SEARCHES + ["requires {claim} asks_for_it"]
 
+_COMMITS = [
+    "requires {claim} begins",
+    "trusted any_number",
+    "changes_only any_number",
+    "trusted elsewhere elsewhere_then",
+    "trusted finds finds_then",
+    "changes_only finds",
+]
+
 # Each claim, of what function it is, and what else its proof has.
 CLAIMS = {
     "answer_ends_no_other": ("fuse_dev_do_write", _WRITES),
     "answer_ends_what_it_finds": ("fuse_dev_do_write", _WRITES),
     "answer_to_none_ended_it_or_finds_none": ("fuse_dev_do_write", _WRITES),
+    "commit_tells_if_its_request_has_ended": (
+        "fuse_uring_commit_fetch",
+        _COMMITS,
+    ),
     "finds_no_other": ("fuse_dev_do_write", _SEARCHES_FOR_ANY),
     "finds_one_that_is_there": ("fuse_dev_do_write", _SEARCHES_FOR_ONE),
     "goes_on_short_of_one": ("fuse_copy_out_args", _GOES_ON),
@@ -223,6 +236,12 @@ WRONG = {
         "answer_to_none_has_ended_it",
         "fuse_dev_do_write",
         _WRITES,
+        _DIFFERS,
+    ),
+    "commit_has_ended_its_request": (
+        "commit_has_ended_its_request",
+        "fuse_uring_commit_fetch",
+        _COMMITS,
         _DIFFERS,
     ),
     "finds_always_one": (
@@ -294,6 +313,12 @@ WRONG = {
         "refused_answer_has_not_ended_its_request",
         "fuse_dev_do_write",
         _WRITES,
+        _DIFFERS,
+    ),
+    "refused_commit_has_ended_none": (
+        "refused_commit_has_ended_none",
+        "fuse_uring_commit_fetch",
+        _COMMITS,
         _DIFFERS,
     ),
     # As if the last reference could be dropped before fuse_prepare_release.
@@ -413,6 +438,20 @@ PROVEN = {
         "6.19",
         "7.1",
         "7.2",
+        "7.3",
+        "7.4",
+    ],
+    "fuse_uring_commit_fetch": [
+        "6.18",
+        "6.18.39",
+        "6.18.51",
+        "6.18.67",
+        "6.19",
+        "7.0",
+        "7.1",
+        "7.1.4",
+        "7.2",
+        "7.2.4",
         "7.3",
         "7.4",
     ],
