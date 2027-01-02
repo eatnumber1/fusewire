@@ -268,6 +268,10 @@ constexpr std::string_view kReleased = R"(
     __asm__ volatile("stlr %1, %0" : "=m"(*__p) \
         : "r"(*(unsigned *)__u.__c) : "memory"); \
     break; \
+  case 8: \
+    __asm__ volatile("stlr %1, %0" : "=m"(*__p) \
+        : "r"(*(unsigned long *)__u.__c) : "memory"); \
+    break; \
   } \
 } while (0)
 static void set_pages()";
@@ -277,6 +281,28 @@ TEST(InitFlagsTest, AStoreByAssembly) {
       Code(), {{"static void set_pages(", kReleased},
                {"  store_release(&", "  smp_store_release(&"}});
   EXPECT_EQ(RowsOf(code), RowsOf(Code()));
+}
+
+// dev_uring.c's `smp_store_release(&fch->ring, ring)`: it says that there is a
+// ring, as x86-64 stores it and as arm64 does.
+TEST(InitFlagsTest, APointerThatIsReleasedHasARowOnEachArchitecture) {
+  for (std::string_view release :
+       {std::string_view(
+            "#define smp_store_release(p, v) do { *(volatile typeof(*p) *)(p) ="
+            " (v); } while (0)\nstatic void set_pages("),
+        kReleased}) {
+    std::string code = absl::StrReplaceAll(
+        Code(), {{"static void set_pages(", release},
+                 {"    fc->ring = alloc(16);\n",
+                  "    if (arg->depth & 8) {\n"
+                  "      void *ring = alloc(16);\n"
+                  "      smp_store_release(&fc->ring, ring);\n"
+                  "    }\n"}});
+    EXPECT_THAT(RowsOf(code),
+                Contains(HasSubstr("fuse_conn.ring=alloc(16) | if "
+                                   "fuse_init_out.depth & 8")))
+        << release;
+  }
 }
 
 TEST(InitFlagsTest, ALoopThatCounts) {
