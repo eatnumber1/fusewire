@@ -11,7 +11,7 @@
 # shrink-only: no
 * | G12 | what a row says of x86-64 holds for another configuration than the one that is read
 * | G23 | a later kernel that does otherwise in what the kind takes for granted, or stores in an array by the address of its first element, in a struct by one of another type, which a `void *` in a function of fs/fuse is too, or outside fs/fuse through a pointer to a const, is noticed
-* | G23 | what is copied at once says no less for the kind than its fields would, in fuse_dev_do_write, fuse_uring_commit, fuse_uring_copy_to_ring, get_create_ext, fuse_writepage_need_send, fuse_folios_need_send, fuse_pages_realloc and fuse_add_dirent_to_cache
+* | G23 | what is copied at once says no less for the kind than its fields would, in fuse_uring_copy_to_ring, get_create_ext, fuse_writepage_need_send, fuse_folios_need_send, fuse_pages_realloc and fuse_add_dirent_to_cache
 awaits | G6 | an INTERRUPT comes only for a request that is not answered yet
 before | G5 | what code outside fs/fuse answers, and never calls fs/fuse for
 before | G15 | what the program gets, which is not what a function returns
@@ -34,9 +34,9 @@ end | G1 | on a 32-bit build, a request ends at most once
 end | G7 | a request given up is not read
 end | G25 | the memory of kzalloc is new and all 0
 enosys | G16 | a bit of the connection that no function sets is 0
+fails | G4 | an error that a function stores with a struct that is in a whole struct or is none of fs/fuse, or in a pointer or a `long long` of a whole struct, or that it has another function copy in, but by `from_user` in that one itself; and what a function asked of a whole struct that it stores, where no `where` says it, as in a `switch`
 fails | G5 | what code outside fs/fuse refuses, where it is not what it returns
 fails | G15 | what the program gets, which is not what a function returns
-fails | G85 | the error that the server sent, which fuse_dev_do_write and fuse_uring_commit store in the request with its whole struct fuse_out_header
 fails | G30 | an error that is no number below 0, as a null pointer, a false or a VM_FAULT_SIGBUS, or that a function returns as a number without a sign or through what it is given; and that a submount never has SB_MANDLOCK
 field | G9 | the field does not change while the server reads it
 field | G24 | which request has the struct, where several have one
@@ -62,10 +62,9 @@ outside | G21 | a function that `is not read`, or what a row of it or of `locks`
 read | G7 | a request given up is not read, and none is read twice
 read | G9 | the request does not change while it is copied
 read | G10 | a read by splice gives the whole request
-refusals | G4 | an error that a function stores in an unsigned field or one that is a `long long`, from a value that is unsigned, as a pointer that it was given, with its whole struct or by an operator as `|=`, or that it hands on as it was given it
+refusals | G4 | an error that a function stores in an unsigned field or one that is a `long long`, from a value that is unsigned, as a pointer that it was given, with a struct that is in a whole struct or is none of fs/fuse, or by an operator as `|=`, or that it hands on as it was given it, or that it has another function copy in, but by `from_user` in that one itself; who is given a whole struct that hands it on, or changes the error first
 refusals | G5 | what code outside fs/fuse refuses, where it is not what it returns
 refusals | G15 | what the program gets, which is not what a function returns
-refusals | G85 | the error that the server sent, which fuse_dev_do_write and fuse_uring_commit store in the request with its whole struct fuse_out_header
 refusals | G49 | a function with `at least these` refuses by nothing else
 release | G7 | a request that is taken from its list, as a signal ended the wait for it, is not read: nor is it asked that who takes it holds the lock of that list
 release | G8 | the VFS is done with a file once: that it then calls release once is derived

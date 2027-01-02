@@ -47,6 +47,12 @@ struct Refusals {
   // What it stores that may be an error, by the field, or as it is written:
   // what `gives` and `returns` have.
   absl::btree_map<std::string, absl::btree_set<std::string>> stores = {};
+  // What it stores so with a whole struct, a text for each field: `error` of
+  // `oh` in fuse_out_header.error, what each path asked of it before, and who
+  // is given it after that.
+  absl::btree_set<std::string> wholes = {};
+  // The conditions that `wholes` has.
+  std::vector<const clang::Expr *> asked = {};
   // What it may do to refuse but return.
   Marks does = {};
 };
