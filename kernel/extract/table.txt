@@ -422,12 +422,14 @@
 # (references.h): each drop is of one that was taken for it, and the one that
 # the object was made with is dropped only once a request was made of it. And the
 # count comes to its end: no path ends with a reference that it dropped nowhere
-# and left with nobody. But memory that is given to a function that is not
-# followed is somebody else's from then on, and that who has it drops the
-# reference in it is not derived: not where a send fails, not of the `end` of a
-# request, and not where the memory is taken from a list. `held in` are the
-# fields that have a reference for the memory they are in, which is freed only
-# once that is dropped. The rows
+# and left with nobody. Memory with a reference goes only to who drops it: to
+# the `end` of a request that could be sent, or back to who sent it, or to who
+# takes it from a list by list_del or list_del_init. Not derived: that somebody
+# takes it from there; that who takes it in another way drops the reference;
+# that a request that could be sent ends at last; and that a function that is
+# given the memory while no reference is in it does not change what ends the
+# request. `held in` are the fields that have a reference for the memory they
+# are in, which is freed only once that is dropped. The rows
 # of such an object unfilled are here still, with `opcode=`; each ends in ` |
 # unsent=NAME`, and is an error where that is not derived. Taken for granted, of
 # every kernel: memory is freed once and not used after; the VFS calls `release`

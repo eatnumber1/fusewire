@@ -144,9 +144,10 @@ std::string TextOf(const PathBase &b) {
   PathCell from = b.from.value_or(PathCell{-1, 0});
   return absl::StrCat(
       absl::Hex(reinterpret_cast<uintptr_t>(b.var)), ",",
+      absl::Hex(reinterpret_cast<uintptr_t>(b.end)), ",",
       BitsOf({b.nonzero, b.zeroed, b.allocated, b.counted, b.filled, b.empty,
               b.ended, b.dropped, b.in_file, b.own, b.was_read, b.given,
-              b.may_hold, b.holds, b.opened.has_value(),
+              b.may_hold, b.holds, b.lent, b.other_end, b.opened.has_value(),
               b.opened.value_or(false)}),
       ",", b.at.value_or(-1), ",", b.first, ",", b.taken, ",", b.sent_by, ",",
       from.first, ",", from.second, ",", b.field, ",",

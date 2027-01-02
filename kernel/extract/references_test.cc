@@ -70,7 +70,7 @@ struct fuse_release_args { struct fuse_args args; int flags; };
 struct fuse_file { int id; struct fuse_release_args *args; refcount_t count; };
 struct fuse_io_args { struct fuse_args args; struct fuse_file *ff; };
 void send(struct fuse_args *args);
-int send_background(struct fuse_args *args);
+int fuse_simple_background(int gfp, struct fuse_args *args);
 int ask(void);
 void schedule(void);
 struct wpc;
@@ -163,7 +163,7 @@ void fuse_read(struct file *file) {
   if (!ia) return;
   ia->ff = fuse_file_get(ff);
   ia->args.end = fuse_read_end;
-  int err = send_background(&ia->args);
+  int err = fuse_simple_background(0, &ia->args);
   if (err) fuse_read_end(&ia->args, err);
 }
 static struct fuse_file *fuse_write_file_get(struct inode *inode) {
@@ -183,7 +183,7 @@ static int fuse_range(struct wpc *wpc) {
   ia->ff = data->ff;
   fuse_file_get(ia->ff);
   ia->args.end = fuse_read_end;
-  send_background(&ia->args);
+  if (fuse_simple_background(0, &ia->args)) fuse_read_end(&ia->args, 0);
   return 0;
 }
 static int fuse_submit(struct wpc *wpc, int error) {
@@ -506,6 +506,344 @@ TEST(ReferencesTest, EachReferenceComesToItsEnd) {
       "}");
 }
 
+// Nobody has the memory of a request that could not be sent but who sent it.
+// No proof: what the analysis makes of C has no model to prove against. None
+// tried.
+TEST(ReferencesTest, WhatCouldNotBeSentIsTheSendersAgain) {
+  constexpr std::string_view kLeft = "may end with a reference that nobody has";
+  constexpr std::string_view kFreed =
+      "it frees fuse_io_args.ff, which may hold a reference";
+  constexpr std::string_view kEnds =
+      "  if (err) fuse_read_end(&ia->args, err);\n";
+  ExpectRefused(Changes{
+      {kEnds, "  if (err) return;\n", kLeft},
+      {kEnds, "  if (!err) fuse_read_end(&ia->args, err);\n", kLeft},
+      {kEnds, "  if (err) kfree(ia);\n", kFreed},
+      {"  if (fuse_simple_background(0, &ia->args)) fuse_read_end(&ia->args, "
+       "0);\n",
+       "  fuse_simple_background(0, &ia->args);\n", kLeft},
+  });
+  // The memory is one that the function was given, and it gets the reference
+  // here or had one.
+  constexpr std::string_view kSend =
+      "void more(struct fuse_io_args *ia, struct fuse_file *ff) {"
+      "  ia->ff = fuse_file_get(ff);"
+      "  ia->args.end = fuse_read_end;"
+      "  int err = fuse_simple_background(0, &ia->args);";
+  constexpr std::string_view kHad =
+      "void more(struct fuse_io_args *ia) {"
+      "  int err = fuse_simple_background(0, &ia->args);"
+      "  if (ask()) fuse_read_end(&ia->args, 0);";
+  ExpectRefused(Additions{
+      {absl::StrCat(kSend, "}"), kLeft},
+      {absl::StrCat(kHad, "}"), kLeft},
+      {absl::StrCat(kSend, "  if (err) fuse_simple_background(0, &ia->args);}"),
+       kLeft},
+  });
+  ExpectShown(
+      absl::StrCat(kSend, "  if (err) fuse_read_end(&ia->args, err);}"));
+  ExpectShown(absl::StrCat(kSend,
+                           "  if (err) err = fuse_simple_background(1, "
+                           "&ia->args);"
+                           "  if (err) fuse_read_end(&ia->args, err);}"));
+  // Who calls it may see to that, and one that has no reference need not.
+  ExpectShown(
+      "static int try(struct fuse_io_args *ia) {"
+      "  if (ia->ff) refcount_read(&ia->ff->count);"
+      "  return fuse_simple_background(0, &ia->args);"
+      "}"
+      "void more(struct fuse_io_args *ia) {"
+      "  int err = try(ia);"
+      "  if (err) fuse_read_end(&ia->args, err);"
+      "}");
+  ExpectShown(
+      "void more(struct fuse_file *ff) {"
+      "  fuse_file_get(ff);"
+      "  struct fuse_io_args *ia = kzalloc_noprof(sizeof(*ia), 0);"
+      "  if (ia) fuse_simple_background(0, &ia->args);"
+      "  fuse_file_put(ff);"
+      "}");
+}
+
+// What ends a request has its memory, and so the reference in it.
+// No proof: what the analysis makes of C has no model to prove against. None
+// tried.
+TEST(ReferencesTest, WhatEndsARequestDropsTheReferenceInIt) {
+  constexpr std::string_view kLeft =
+      "other_end: it may end with a reference that nobody has";
+  constexpr std::string_view kUnsaid = "has not said what ends its request";
+  constexpr std::string_view kMade =
+      "void more(struct fuse_file *ff) {"
+      "  struct fuse_io_args *ia = kzalloc_noprof(sizeof(*ia), 0);"
+      "  if (!ia) return;"
+      "  ia->ff = fuse_file_get(ff);";
+  constexpr std::string_view kOther = "  ia->args.end = other_end;";
+  constexpr std::string_view kSent =
+      "  int err = fuse_simple_background(0, &ia->args);"
+      "  if (err) fuse_read_end(&ia->args, err);"
+      "}";
+  constexpr std::string_view kNothing =
+      "static void other_end(struct fuse_args *args, int err) { ask(); }";
+  ExpectRefused(Changes{
+      {"  ia->args.end = fuse_read_end;\n  int err", "  int err", kUnsaid}});
+  ExpectRefused(Additions{
+      {absl::StrCat(kNothing, kMade, kOther, kSent), kLeft},
+      {absl::StrCat("static void other_end(struct fuse_args *args, int err) {"
+                    "  if (!err) fuse_read_end(args, err);"
+                    "}",
+                    kMade, kOther, kSent),
+       kLeft},
+      {absl::StrCat("static void other_end(struct fuse_args *args, int err) {"
+                    "  struct fuse_io_args *ia = (void *)((char *)args -"
+                    "      __builtin_offsetof(struct fuse_io_args, args));"
+                    "  kfree(ia);"
+                    "}",
+                    kMade, kOther, kSent),
+       "other_end: it frees fuse_io_args.ff, which may hold a reference"},
+      {absl::StrCat("int fuse_io_args(void);"
+                    "static void other_end(struct fuse_args *args, int err) {"
+                    "  kfree(args);"
+                    "}",
+                    kMade, kOther, kSent),
+       "it frees memory that may hold a reference as a part of it"},
+      // It is beside what has the reference, in a struct with both.
+      {absl::StrCat("struct part { struct fuse_release_args ra; };"
+                    "struct whole { struct part in; struct fuse_io_args ia; };"
+                    "static void other_end(struct fuse_args *args, int err) {"
+                    "  struct part *in = (void *)((char *)args -"
+                    "      __builtin_offsetof(struct whole, ia.args));"
+                    "  kfree(in);"
+                    "}",
+                    kMade, kOther, kSent),
+       "it frees memory that may hold a reference as a part of it"},
+      {absl::StrCat("static void other_end(struct fuse_args *args, int err) {"
+                    "  void *whole = args;"
+                    "  kfree(whole);"
+                    "}",
+                    kMade, kOther, kSent),
+       "it frees memory that may hold a reference as a part of it"},
+      {absl::StrCat("static void other_end(struct fuse_args *args, int err) {"
+                    "  unsigned long at = (unsigned long)args;"
+                    "  kfree((void *)at);"
+                    "}",
+                    kMade, kOther, kSent),
+       "it frees memory that may hold a reference as a part of it"},
+      // One that sends again, for another to end.
+      {absl::StrCat(kNothing,
+                    "static void first_end(struct fuse_args *args, int err) {"
+                    "  args->end = other_end;"
+                    "  err = fuse_simple_background(0, args);"
+                    "  if (err) fuse_read_end(args, err);"
+                    "}",
+                    kMade, "  ia->args.end = first_end;", kSent),
+       kLeft},
+      {absl::StrCat(kNothing, kMade, kOther, "  ia->args.end = fuse_read_end;",
+                    kSent),
+       "it says twice what ends a request"},
+      {absl::StrCat(kMade, "  ia->args.end = (void *)0;", kSent), kUnsaid},
+      // The memory is another's, and so is not its to free.
+      {absl::StrCat(kNothing,
+                    "void more(struct fuse_io_args *ia, struct fuse_file *ff) {"
+                    "  ia->ff = fuse_file_get(ff);",
+                    kOther, kSent),
+       kLeft},
+      {absl::StrCat("void more(struct fuse_io_args *ia, struct fuse_file *ff) {"
+                    "  ia->ff = fuse_file_get(ff);",
+                    kSent),
+       kUnsaid},
+  });
+  ExpectShown(absl::StrCat(kMade,
+                           "  ia->args.end = fuse_read_end;"
+                           "  ia->args.end = fuse_read_end;",
+                           kSent));
+  // That of a release has none, whether it could be sent or not.
+  EXPECT_THAT(
+      Follow(
+          With(With(kFile, "static void fuse_file_put(",
+                    "static void release_end(struct fuse_args *args, int e) {"
+                    "  struct fuse_release_args *ra = (void *)((char *)args -"
+                    "      __builtin_offsetof(struct fuse_release_args, args));"
+                    "  kfree(ra);"
+                    "}"
+                    "static void fuse_file_put("),
+               "if (args) send(args);",
+               "if (args) { args->end = release_end;"
+               "  if (fuse_simple_background(0, args)) release_end(args, 1);"
+               "}"))
+          .refused,
+      IsEmpty());
+  // Until Linux 7.1 it is given the mount before the request.
+  std::vector<std::pair<std::string_view, std::string_view>> mount = {
+      {"(*end)(", "(*end)(int, "},
+      {"fuse_read_end(struct", "fuse_read_end(int fm, struct"},
+      {"fuse_read_end(&", "fuse_read_end(0, &"}};
+  EXPECT_THAT(Follow(absl::StrReplaceAll(kFile, mount), kIomap,
+                     absl::StrReplaceAll(kTypes, mount))
+                  .refused,
+              IsEmpty());
+}
+
+// No proof: what the analysis makes of C has no model to prove against. None
+// tried.
+TEST(ReferencesTest, WhoTakesMemoryFromAListHasItsReference) {
+  constexpr std::string_view kLeft = "may end with a reference that nobody has";
+  constexpr std::string_view kList =
+      "struct list_head { struct list_head *next, *prev; };"
+      "struct queued { struct fuse_io_args ia; struct list_head entry; };"
+      "void list_del(struct list_head *entry);"
+      "void list_del_init(struct list_head *entry);";
+  constexpr std::string_view kTake = "void more(struct queued *one) {";
+  for (std::string_view takes :
+       {"  list_del(&one->entry);", "  list_del_init(&one->entry);"}) {
+    ExpectShown(absl::StrCat(kList, kTake, takes,
+                             "  fuse_read_end(&one->ia.args, 0);}"));
+    ExpectRefused(Additions{
+        {absl::StrCat(kList, kTake, takes,
+                      "  if (ask()) fuse_read_end(&one->ia.args, 0);}"),
+         kLeft},
+        {absl::StrCat(kList, kTake, takes,
+                      "  if (ask()) fuse_simple_background(0, &one->ia.args);"
+                      "  else fuse_read_end(&one->ia.args, 0);}"),
+         kLeft},
+        // The entry is in a struct of its own.
+        {absl::StrCat(kList,
+                      "struct far { struct queued one; };"
+                      "void more(struct far *far, struct fuse_file *ff) {"
+                      "  fuse_file_put(fuse_file_get(ff));",
+                      With(takes, "one->", "far->one."), "}"),
+         kLeft},
+    });
+  }
+  // One with no reference.
+  ExpectShown(absl::StrCat(
+      kList,
+      "struct plain { int n; struct list_head entry; };"
+      "void more(struct plain *one, struct fuse_file *ff) {"
+      "  fuse_file_get(ff); list_del(&one->entry); fuse_file_put(ff);"
+      "}"));
+  // What the entry is in is not said, is a part of more, or is not followed.
+  constexpr std::string_view kUnknown =
+      "it takes from a list what may have a reference, and is not followed";
+  constexpr std::string_view kDrops = "  fuse_file_put(fuse_file_get(ff));}";
+  ExpectRefused(Additions{
+      {absl::StrCat(kList,
+                    "void more(struct list_head *at, struct fuse_file *ff) {"
+                    "  list_del(at);",
+                    kDrops),
+       kUnknown},
+      {absl::StrCat(kList,
+                    "struct part { int n; struct list_head entry; };"
+                    "struct whole { struct fuse_io_args ia; struct part in; };"
+                    "void more(struct part *one, struct fuse_file *ff) {"
+                    "  list_del(&one->entry);",
+                    kDrops),
+       kUnknown},
+      {absl::StrCat(kList,
+                    "void more(struct fuse_file *ff) {"
+                    "  list_del(&((struct queued *)0)->entry);",
+                    kDrops),
+       kUnknown},
+  });
+}
+
+// Where others have the memory of a request, they said what ends it; but not
+// where this path then says something else.
+// No proof: what the analysis makes of C has no model to prove against. None
+// tried.
+TEST(ReferencesTest, WhatEndsARequestIsKnownWhereItIsSaidAgain) {
+  constexpr std::string_view kUnsaid = "has not said what ends its request";
+  constexpr std::string_view kSend =
+      "  err = fuse_simple_background(0, args);"
+      "  if (err) fuse_read_end(args, err);"
+      "}";
+  constexpr std::string_view kQueued =
+      "struct list_head { struct list_head *next, *prev; };"
+      "struct queued { struct fuse_io_args ia; struct list_head entry; };"
+      "void list_del(struct list_head *entry);"
+      "extern void (*others)(struct fuse_args *, int);"
+      "void more(struct queued *one) {"
+      "  struct fuse_args *args = &one->ia.args; int err;";
+  constexpr std::string_view kTake = "  list_del(&one->entry);";
+  constexpr std::string_view kAgain =
+      "extern void (*others)(struct fuse_args *, int);"
+      "static void first_end(struct fuse_args *args, int err) {";
+  constexpr std::string_view kFirst =
+      "void more(struct fuse_file *ff) {"
+      "  struct fuse_io_args *ia = kzalloc_noprof(sizeof(*ia), 0);"
+      "  if (!ia) return;"
+      "  ia->ff = fuse_file_get(ff);"
+      "  ia->args.end = first_end;"
+      "  int err = fuse_simple_background(0, &ia->args);"
+      "  if (err) fuse_read_end(&ia->args, err);"
+      "}";
+  ExpectShown(absl::StrCat(kAgain, kSend, kFirst));
+  ExpectShown(absl::StrCat(kQueued, kTake, kSend));
+  for (std::string_view says :
+       {"  args->end = others;", "  args->end = (void *)0;",
+        "  *args = (struct fuse_args){.end = others};"}) {
+    ExpectRefused(Additions{
+        {absl::StrCat(kAgain, says, kSend, kFirst), kUnsaid},
+        {absl::StrCat(kQueued, kTake, says, kSend), kUnsaid},
+        {absl::StrCat(kQueued, says, kTake, kSend), kUnsaid},
+    });
+    ExpectShown(absl::StrCat(kQueued, kTake, says,
+                             "  args->end = fuse_read_end;", kSend));
+  }
+  // It is not seen of which it is said, or that it is.
+  ExpectRefused(Additions{
+      {absl::StrCat(kQueued, kTake, "  args[ask()].end = fuse_read_end;",
+                    kSend),
+       kUnsaid},
+      {"void more(struct fuse_io_args *ia, struct fuse_file *ff) {"
+       "  void (**at)(struct fuse_args *, int) = &ia->args.end;"
+       "  fuse_file_put(fuse_file_get(ff));"
+       "}",
+       "is the address of a field that is followed by its name"},
+  });
+}
+
+// Memory with a reference is followed into whatever function it is given to.
+// No proof: what the analysis makes of C has no model to prove against. None
+// tried.
+TEST(ReferencesTest, WhoIsGivenMemoryWithAReferenceIsFollowed) {
+  constexpr std::string_view kMade =
+      "void more(struct fuse_file *ff) {"
+      "  struct fuse_io_args *ia = kzalloc_noprof(sizeof(*ia), 0);"
+      "  if (!ia) return;"
+      "  ia->ff = fuse_file_get(ff);"
+      "  schedule();";
+  constexpr std::string_view kEnds = "  fuse_read_end(&ia->args, 0);}";
+  constexpr std::string_view kFills =
+      "static void fill(struct fuse_args *args) { args->nodeid = 1; }";
+  ExpectShown(absl::StrCat(kFills, kMade, "  fill(&ia->args);", kEnds));
+  // What had its reference dropped is freed by another function.
+  ExpectShown(
+      "static void drop(struct fuse_io_args *ia) { kfree(ia); }"
+      "void more(struct fuse_io_args *ia) {"
+      "  if (ia->ff) fuse_file_put(ia->ff);"
+      "  drop(ia);"
+      "}");
+  ExpectRefused(Additions{
+      {absl::StrCat(kFills, kMade, "  fill(&ia->args);}"),
+       "may end with a reference that nobody has"},
+      {absl::StrCat("static void drop(struct fuse_io_args *ia) { kfree(ia); }",
+                    kMade, "  drop(ia);}"),
+       "it frees fuse_io_args.ff, which may hold a reference"},
+      {absl::StrCat(kMade, "  send(&ia->args);}"),
+       "it gives memory with a reference to send, whose source is not here"},
+      {absl::StrCat("extern void (*call)(struct fuse_io_args *);", kMade,
+                    "  call(ia);}"),
+       "it gives memory with a reference to a function that is not known"},
+      {absl::StrCat(kMade, "  fuse_simple_background(0, (void *)0); }"),
+       "it sends a request that is not followed"},
+      {absl::StrCat("void keep(struct fill *data);", kMade,
+                    "  struct fill data = {.ia = ia}; keep(&data);}"),
+       "whose source is not here"},
+      {absl::StrCat(kMade, R"(  asm volatile("" : : "r"(ia));})"),
+       "gives a reference to assembly"},
+  });
+}
+
 // From Linux 7.4 on fs/fuse asks whether the VFS has the file before it drops
 // the reference of one that finish_open failed for.
 TEST(ReferencesTest, AFileThatIsOpenedIsReleasedByTheVfs) {
@@ -721,6 +1059,10 @@ TEST(ReferencesTest, AFieldThatHoldsAReferenceIsFollowedByItsName) {
        "stores in fuse_io_args.ff of memory that is not followed"},
       {"struct fuse_file **more(struct fuse_io_args *ia) { return &ia->ff; }",
        "is the address of a field that is followed by its name"},
+      {"void more(struct fuse_file *ff) {"
+       "  struct fuse_release_args **at = &ff->args;"
+       "}",
+       "is the address of a field that is followed by its name"},
       {"void more(void) { struct fuse_io_args ia; send(&ia.args); }",
        "has a field that holds a reference, and no value"},
       {"void more(void) {"
@@ -900,6 +1242,7 @@ TEST(ReferencesTest, WhereMemoryGoesItsReferencesGo) {
       "void more(struct list *list, struct fuse_file *ff) {"
       "  struct fuse_io_args *ia = kzalloc_noprof(sizeof(*ia), 0);"
       "  if (!ia) return;"
+      "  ia->args.end = fuse_read_end;"
       "  ia->ff = ff;";
   ExpectShown(absl::StrCat(kList, "fuse_file_get(ff); list->ia = ia; }"));
   ExpectRefused(Additions{

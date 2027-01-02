@@ -125,6 +125,33 @@ TEST(CountsTest, WhatIsSentWhateverTheCountIsIsNotRuledOut) {
   }
 }
 
+// No proof: it is a comparison of lines of text. None tried.
+TEST(CountsTest, WhatAFailedSendDoesIsAskedOfItsRow) {
+  constexpr std::string_view kCounted =
+      "k counted fs/fuse/file.c:fuse_file_put | count=fuse_file.count";
+  constexpr std::string_view kSend =
+      "k end fs/fuse/dev.c:fuse_simple_background";
+  constexpr std::string_view kNever = " | at most once; never when it fails";
+  EXPECT_THAT(
+      SendsNotShown("k", std::vector<std::string>{std::string(kCounted),
+                                                  absl::StrCat(kSend, kNever)}),
+      ElementsAre());
+  EXPECT_THAT(SendsNotShown("k", {}), ElementsAre());
+  for (const std::string &other :
+       {absl::StrCat(kSend,
+                     " | at most once; may run when it returns an error"),
+        absl::StrCat("k end fs/fuse/dev.c:fuse_chan_send_bg", kNever),
+        absl::StrCat("j end fs/fuse/dev.c:fuse_simple_background", kNever)}) {
+    EXPECT_THAT(
+        SendsNotShown("k",
+                      std::vector<std::string>{std::string(kCounted), other}),
+        ElementsAre("k fs/fuse/file.c:fuse_file_put not derived: the "
+                    "references it counts: that fuse_simple_background never "
+                    "runs `end` where it fails is not derived"))
+        << other;
+  }
+}
+
 TEST(CountsTest, WithNothingUnfilledThereIsNothingToFollow) {
   EXPECT_THAT(CountedIn(kPut, {}), ElementsAre());
 }
