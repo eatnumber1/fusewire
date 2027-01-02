@@ -406,7 +406,7 @@ LineKind KindOfLine(std::string_view line,
         " awaits fs/",
         " interrupts fs/", " value ", " lookup fs/", " forget fs/", " open fs/",
         " release fs/", " enosys ", " init ", " locks fs/", " field ",
-        " stores ", " outside "}) {
+        " stores ", " outside ", " config "}) {
     if (absl::StrContains(line, known)) {
       return LineKind::kOther;
     }
