@@ -1,0 +1,16 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment __ext4_ioctl
+alignment copies
+alignment file_inode
+alignment file_mnt_idmap
+alignment getversion_sets_an_int_ext4
+alignment mnt_idmap
+changes_only leaves
+memory __ext4_ioctl
+memory file_inode
+memory file_mnt_idmap
+memory mnt_idmap
+requires getversion_sets_an_int_ext4 begins
+trusted elsewhere
+trusted leaves

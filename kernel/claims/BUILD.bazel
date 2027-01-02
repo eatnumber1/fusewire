@@ -1,11 +1,14 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-# Proofs about the kernel's own fs/fuse, for any input: what the rows of
+# Proofs about the kernel's own code, for any input: what the rows of
 # //kernel/extract:table.txt say of fuse_copy_out_args, what those take for
 # granted of fuse_file_put, and which request has ended when a daemon's answer
 # is taken or refused.
 #
-# The claims are files of the kernel's (fuse_*.c, GPL-2.0-only). Only these
-# proofs read them, and their text is in no program.
+# And what an ioctl writes to its caller's memory, in the file systems that
+# have one of their own.
+#
+# The claims are files of the kernel's (FUNCTION.c and caller_memory.h,
+# GPL-2.0-only). Only these proofs read them, and their text is in no program.
 load("@bedrock//bedrock/equivalence:equivalence.bzl", "property_canary_test", "property_test")
 load("@bedrock//bedrock/proof:rests_on.bzl", "rests_on", "stand_in")
 load("@bedrock//tools:run_program.bzl", "run_program")
@@ -13,7 +16,7 @@ load("@bedrock//tools:style_checks.bzl", "style_findings_here")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
 load("//kernel/rows:rows.bzl", "RELEASES")
 load(":claims.bzl", "claimed_source", "row_spec")
-load(":sources.bzl", "SOURCES")
+load(":sources.bzl", "AT_THE_ENDS", "HEADERS", "SOURCES")
 
 package(default_testonly = True)
 
@@ -100,15 +103,21 @@ cc_test(
     ],
 )
 
+_FIRST_AND_LAST = [
+    "6.18",
+    "7.4",
+]
+
 [
     claimed_source(
         name = "%s_%s" % (function, release),
         bundle = "//kernel/rows:tree_%s.bundle" % release,
         claims = function + ".c",
+        headers = HEADERS.get(function, []),
         source = source,
     )
     for function, source in SOURCES.items()
-    for release in RELEASES
+    for release in (_FIRST_AND_LAST if function in AT_THE_ENDS else RELEASES)
 ]
 
 # What holds when fuse_len_args begins a turn of its loop.
@@ -220,6 +229,14 @@ _ABORTS = _ENDED + [
     "holds fuse_chan_abort walks_requests for.cond86 for.cond88",
 ]
 
+# A command of ioctl, which writes to its caller's memory.
+_ASKS = [
+    "requires {claim} begins",
+    "trusted leaves leaves_then",
+    "changes_only leaves",
+    "trusted elsewhere elsewhere_then",
+]
+
 # Each claim, of what function it is, and what else its proof has.
 CLAIMS = {
     "abort_ends_each_or_was_before": ("fuse_dev_end_requests", _ABORTS),
@@ -236,6 +253,7 @@ CLAIMS = {
     ),
     "finds_no_other": ("fuse_dev_do_write", _SEARCHES_FOR_ANY),
     "finds_one_that_is_there": ("fuse_dev_do_write", _SEARCHES_FOR_ONE),
+    "getversion_sets_an_int_ext4": ("ext4_ioctl", _ASKS),
     "goes_on_short_of_one": ("fuse_copy_out_args", _GOES_ON),
     "goes_on_short_of_two": ("fuse_copy_out_args", _GOES_ON),
     "goes_on_whole": ("fuse_copy_out_args", _GOES_ON),
@@ -246,6 +264,7 @@ CLAIMS = {
     "granted_of_a_release": ("fuse_file_io_release", _GRANTED),
     "granted_of_references": ("fuse_file_put", _GRANTED),
     "io_release_leaves_args": ("fuse_file_io_release", _LEAVES),
+    "label_sets_17_ext4": ("ext4_ioctl", _ASKS),
     "makes_ready": ("fuse_file_put", _PREPARES),
     "passthrough_release_leaves_args": ("fuse_file_io_release", _LEAVES),
     "release_ends_each": ("fuse_dev_end_requests", _RELEASES),
@@ -325,6 +344,18 @@ WRONG = {
         _SEARCHES_FOR_ONE,
         _DIFFERS,
     ),
+    "getversion_never_sets_it_ext4": (
+        "getversion_never_sets_it_ext4",
+        "ext4_ioctl",
+        _ASKS,
+        _DIFFERS,
+    ),
+    "getversion_sets_a_long_ext4": (
+        "getversion_sets_a_long_ext4",
+        "ext4_ioctl",
+        _ASKS,
+        _DIFFERS,
+    ),
     "goes_on_but_too_short": (
         "goes_on_but_too_short",
         "fuse_copy_out_args",
@@ -342,6 +373,18 @@ WRONG = {
         "io_release_leaves_args",
         "fuse_file_io_release",
         _LEAVES[1:],
+        _DIFFERS,
+    ),
+    "label_never_sets_it_ext4": (
+        "label_never_sets_it_ext4",
+        "ext4_ioctl",
+        _ASKS,
+        _DIFFERS,
+    ),
+    "label_sets_16_ext4": (
+        "label_sets_16_ext4",
+        "ext4_ioctl",
+        _ASKS,
         _DIFFERS,
     ),
     # As if the next file in the list could be a part of this one's args.
@@ -544,6 +587,9 @@ PROVEN = {
         "7.3",
         "7.4",
     ],
+} | {
+    function: _FIRST_AND_LAST
+    for function in AT_THE_ENDS
 }
 
 # Where a release has other functions on the way than the rest.
@@ -605,6 +651,7 @@ TODO = {
     )
     for function in SOURCES
     for release in RELEASES
+    if function not in AT_THE_ENDS
 ]
 
 [
@@ -641,6 +688,7 @@ TODO = {
         ],
     )
     for function in SOURCES
+    if function not in AT_THE_ENDS
 ]
 
 cc_test(
