@@ -1005,6 +1005,13 @@ void InitTable::AddField(const FuseFunction &f, const std::string &name) {
   }
 }
 
+// Whether `s` is the store of an smp_store_release, which one architecture does
+// by assembly and another by an assignment: what it stores is for others to see
+// from then on, also where it is a pointer, as fuse_chan.ring.
+bool IsRelease(const Stmt &s, const clang::ASTContext &context) {
+  return MacroAround(s, context) == "smp_store_release";
+}
+
 // The fields that `f` stores in and the connection keeps.
 Names FieldsOf(const FuseFunction &f) {
   Names fields;
@@ -1015,6 +1022,7 @@ Names FieldsOf(const FuseFunction &f) {
       // The kernel's own objects are no matter of the answer.
       if (IsKept(name) &&
           (!lvalue->getType()->isPointerType() || assign == nullptr ||
+           IsRelease(*s, f.decl->getASTContext()) ||
            AddressedBy(assign->getRHS()) != nullptr)) {
         fields.insert(std::move(name));
       }
