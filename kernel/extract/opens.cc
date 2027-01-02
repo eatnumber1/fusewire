@@ -59,8 +59,10 @@ using Kind = PathValue::Kind;
 
 // A struct fuse_file:
 constexpr std::string_view kOpenFile = "no error, an open file";
-// The struct file that is released:
+// The struct file that is released, or that the open file was put in:
 constexpr std::string_view kFile = "a file";
+// The one that is to be opened, before that:
+constexpr std::string_view kGivenFile = "the file that is opened";
 
 // ---- What a path did ----
 
@@ -164,16 +166,28 @@ class OpenRunner : public ReplyRunner {
     return SaidOf(s, file) == kOpenFile &&
            SaidOf(s, HeldIn(s, file, open_file_, "fh")) == kFh;
   }
+  // Whether `file` is the one that the VFS gave to be opened, or released.
+  static bool IsOpened(const State &s, const Val &file) {
+    std::string_view said = SaidOf(s, file);
+    return file.n == 0 && (said == kGivenFile || said == kFile);
+  }
   Outcomes FinishOpen(State s, const std::vector<Val> &given);
   // One reference to the open file `file` is dropped.
   void Drop(State &s, const Val &file);
 
   const clang::RecordDecl *absl_nullable open_file_;  // struct fuse_file
+  bool has_file_ = false;  // it is given a struct file
 };
 
 Val OpenRunner::Argument(State &s, const clang::ParmVarDecl &parameter) {
-  if (reply() || !IsRecord(parameter.getType(), "file")) {
+  if (!IsRecord(parameter.getType(), "file")) {
     return ReplyRunner::Argument(s, parameter);
+  }
+  if (std::exchange(has_file_, true)) {
+    Refuse("it is given two files, and nothing says which of them is opened");
+  }
+  if (reply()) {
+    return s.New({.field = std::string(kGivenFile)});
   }
   auto put = [&](const Val &at, const clang::RecordDecl *absl_nullable record,
                  std::string_view name, const Val &v) {
@@ -203,7 +217,7 @@ std::string_view KindWith(std::string_view name) {
 }
 
 bool OpenRunner::Stored(State &s, const Val &address, const Val &v,
-                        const Expr *absl_nonnull /*lvalue*/,
+                        const Expr *absl_nonnull lvalue,
                         std::string_view name) {
   PathBase &b = s.bases.at(address.base);
   if (b.allocated && b.field.empty() && absl::StartsWith(name, "fuse_file.")) {
@@ -219,6 +233,9 @@ bool OpenRunner::Stored(State &s, const Val &address, const Val &v,
     }
   }
   if (name == "file.private_data" && HasHandle(s, v)) {
+    if (!IsOpened(s, StructAt(address, lvalue))) {
+      Refuse("it puts an open file in another file than the one it opens");
+    }
     Note(s, kInFile);
     b.field = kFile;
   }
@@ -252,6 +269,9 @@ void OpenRunner::Drop(State &s, const Val &file) {
 
 OpenRunner::Outcomes OpenRunner::FinishOpen(State s,
                                             const std::vector<Val> &given) {
+  if (!IsOpened(s, given[0])) {
+    Refuse("it opens another file than the one that it is given");
+  }
   GiveOthers(s, given);
   PathLog log = LogOf(s);
   bool in_file = log.erase(std::string(kInFile)) != 0;

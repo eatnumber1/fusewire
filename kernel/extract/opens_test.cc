@@ -411,6 +411,36 @@ TEST(OpensTest, AFileWithNoOpenFileIsRefused) {
       ElementsAre(HasSubstr("no `fh` is where a file has it")));
 }
 
+// The file that the VFS releases is the one that it gave to be opened.
+// No proof: what the analysis makes of C has no model to prove against. None
+// tried.
+TEST(OpensTest, AnotherFileThanTheOneThatIsOpenedIsRefused) {
+  for (const auto &[code, from, to, why] : std::vector<
+           std::tuple<std::string_view, std::string, std::string, std::string>>{
+           {kOpen, "fuse_dir_open(struct inode *inode, struct file *file) {",
+            "fuse_dir_open(struct inode *inode, struct file *other,"
+            " struct file *file) {",
+            "it is given two files, and nothing says which of them is opened"},
+           {kOpen, "fuse_dir_release(struct inode *inode, struct file *file) {",
+            "fuse_dir_release(struct file *other, struct file *file) {",
+            "it is given two files, and nothing says which of them is opened"},
+           {kOpen, "return fuse_do_open((struct fuse_conn *)inode, file, 1);",
+            "return fuse_do_open((struct fuse_conn *)inode,"
+            " (struct file *)(long)ask(), 1);",
+            "it puts an open file in another file than the one it opens"},
+           {kOpen, "return fuse_do_open((struct fuse_conn *)inode, file, 1);",
+            "return fuse_do_open((struct fuse_conn *)inode, file + 1, 1);",
+            "it puts an open file in another file than the one it opens"},
+           {kCreate, "finish_open(file,", "finish_open((struct file *)0,",
+            "it opens another file than the one that it is given"}}) {
+    EXPECT_THAT(RowsWith(code, from, to),
+                Contains(AllOf(HasSubstr(" not derived: which open files it "
+                                         "releases: "),
+                               HasSubstr(why))))
+        << to;
+  }
+}
+
 // One that nothing asks for is no row.
 TEST(OpensTest, NoOpenIsNoRow) {
   EXPECT_THAT(RowsOfText(TextOf("")), IsEmpty());

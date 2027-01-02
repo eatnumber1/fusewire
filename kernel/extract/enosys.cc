@@ -26,6 +26,7 @@
 #include "clang/AST/Expr.h"
 #include "clang/AST/OperationKinds.h"
 #include "clang/AST/Stmt.h"
+#include "clang/Basic/Specifiers.h"
 #include "clang/Lex/Lexer.h"
 #include "kernel/extract/askers.h"
 #include "kernel/extract/opcodes.h"
@@ -134,57 +135,24 @@ bool IsEnosys(const Stmt *absl_nonnull s, const clang::ASTContext &context) {
                                              context.getLangOpts()) == "ENOSYS";
 }
 
-// Adds what `value`, which is returned or stored, is, where that is a number.
-void AddNumbers(const Expr *absl_nullable value,
-                const clang::ASTContext &context,
-                absl::flat_hash_set<const Stmt *> &numbers) {
-  std::vector<const Expr *> values = {value};
-  while (!values.empty()) {
-    const Expr *one = values.back();
-    values.pop_back();
-    if (one == nullptr) {
-      continue;
-    }
-    one = one->IgnoreParenCasts();
-    if (const auto *comma = llvm::dyn_cast<BinaryOperator>(one);
-        comma != nullptr && comma->getOpcode() == clang::BO_Comma) {
-      values.push_back(comma->getRHS());
-    } else if (const auto *either =
-                   llvm::dyn_cast<clang::ConditionalOperator>(one)) {
-      values.push_back(either->getTrueExpr());
-      values.push_back(either->getFalseExpr());
-    } else if (ConstantOf(one, context).has_value()) {
-      Statements parts;
-      parts.TraverseStmt(one);
-      numbers.insert(parts.all.begin(), parts.all.end());
-    }
-  }
+// Whether nobody calls `f`, which is static and not named in its unit: those of
+// a trace event are, where a kernel has none.
+bool IsNotCalled(const FuseFunction &f) {
+  return f.decl->getStorageClass() == clang::SC_Static &&
+         !f.decl->isReferenced();
 }
 
-// Where `f` names ENOSYS, but as what it returns or stores, or in one of the
-// comparisons `asks`; null for nowhere.
+// Where `f` names ENOSYS, but as what one of the comparisons `asks` asks for;
+// null for nowhere. What is returned or stored could be compared with.
 const Stmt *absl_nullable StrayEnosys(
     const FuseFunction &f, std::span<const BinaryOperator *const> asks) {
-  const clang::ASTContext &context = f.decl->getASTContext();
-  absl::flat_hash_set<const Stmt *> known;
+  Statements known;
   for (const BinaryOperator *one : asks) {
-    AddNumbers(one->getRHS(), context, known);
-  }
-  for (const Stmt *s : f.stmts) {
-    if (const auto *returns = llvm::dyn_cast<clang::ReturnStmt>(s)) {
-      AddNumbers(returns->getRetValue(), context, known);
-    } else if (const BinaryOperator *store = AssignmentOf(s)) {
-      AddNumbers(store->getRHS(), context, known);
-    } else if (const auto *declares = llvm::dyn_cast<clang::DeclStmt>(s)) {
-      for (const clang::Decl *d : declares->decls()) {
-        if (const auto *var = llvm::dyn_cast<clang::VarDecl>(d)) {
-          AddNumbers(var->getInit(), context, known);
-        }
-      }
-    }
+    known.TraverseStmt(one->getRHS());
   }
   auto stray = absl::c_find_if(f.stmts, [&](const Stmt *absl_nonnull s) {
-    return IsEnosys(s, context) && !known.contains(s);
+    return IsEnosys(s, f.decl->getASTContext()) &&
+           !absl::c_linear_search(known.all, s);
   });
   return stray == f.stmts.end() ? nullptr : *stray;
 }
@@ -841,7 +809,7 @@ std::vector<std::string> EnosysTable::Rows() const {
   Names asked;
   for (const auto &f : program_.functions()) {
     std::vector<const BinaryOperator *> asks = AsksOf(*f, errors_);
-    if (StrayEnosys(*f, asks) != nullptr) {
+    if (!IsNotCalled(*f) && StrayEnosys(*f, asks) != nullptr) {
       rows.push_back(Refusal(kernel_, *f, "it names ENOSYS in another way"));
     } else if (!asks.empty()) {
       std::vector<std::string> more = RowsOf(*f, asks, asked);

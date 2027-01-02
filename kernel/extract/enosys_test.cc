@@ -32,6 +32,7 @@ namespace {
 using ::testing::AllOf;
 using ::testing::Contains;
 using ::testing::ElementsAre;
+using ::testing::ElementsAreArray;
 using ::testing::HasSubstr;
 using ::testing::Not;
 
@@ -293,6 +294,20 @@ TEST(EnosysTest, AnotherRequestIsSentInstead) {
                   "FUSE_COPY | later sends FUSE_COPY"));
 }
 
+// No proof: what the analysis makes of C has no model to prove against. None
+// tried.
+TEST(EnosysTest, WhoIsNotCalledMayNameIt) {
+  std::string none = "static inline int none(void) { return -ENOSYS; }";
+  EXPECT_THAT(RowsOf(absl::StrCat(kAccess, none)),
+              ElementsAreArray(RowsOf(kAccess)));
+  for (std::string_view asks :
+       {"int asks(void) { return none(); }", "int (*asks)(void) = none;"}) {
+    EXPECT_THAT(RowsOf(absl::StrCat(kAccess, none, asks)),
+                Contains(HasSubstr("it names ENOSYS in another way")))
+        << asks;
+  }
+}
+
 TEST(EnosysTest, WhatIsReturnedMayBeAnything) {
   EXPECT_THAT(RowsWith(kAccess, "err = 0;", "err = ask();"),
               ElementsAre(HasSubstr("| then goes on | later returns 0")));
@@ -388,6 +403,12 @@ TEST(EnosysTest, WhatIsNotKnownIsRefused) {
            {kAccess, "err == -ENOSYS", "-ENOSYS == err",
             "it names ENOSYS in another way"},
            {kAccess, "err == -ENOSYS", "-err == ENOSYS",
+            "it names ENOSYS in another way"},
+           {kAccess, "if (err == -ENOSYS) {",
+            "int target = -ENOSYS; if (err == target) {",
+            "it names ENOSYS in another way"},
+           {kAccess, "if (err == -ENOSYS) {",
+            "if (mask) return -ENOSYS; if (err == -ENOSYS) {",
             "it names ENOSYS in another way"},
            {kAccess, "err = fuse_simple_request(&args);",
             "err = fuse_simple_request(&args); look(&err);",
