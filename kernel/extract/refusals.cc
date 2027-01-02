@@ -32,6 +32,7 @@
 #include "kernel/extract/outcomes.h"
 #include "kernel/extract/path_body.h"
 #include "kernel/extract/program.h"
+#include "kernel/extract/whole_stores.h"
 #include "kernel/extract/written.h"
 #include "llvm/ADT/APSInt.h"
 #include "llvm/Support/Casting.h"
@@ -331,6 +332,63 @@ class Walk {
       }
     }
     return found;
+  }
+
+  // Whether a field that is a `type` has an error once it has `one`: any number
+  // below 0, or a pointer that a function gave. A `long long` is a position, a
+  // size or a time. That one without a sign is stored with one is not asked
+  // (row_gaps.txt, G4).
+  static bool MayBeAnError(const Source &one, clang::QualType type) {
+    if (one.number.has_value()) {
+      return *one.number < 0;
+    }
+    if (type->isPointerType()) {
+      return !one.no_error && absl::StartsWith(one.text, kWhat);
+    }
+    return !one.no_error && !one.never_below_0 && type->isSignedIntegerType() &&
+           !type->isSpecificBuiltinType(clang::BuiltinType::LongLong);
+  }
+
+  // What the paths store at once, as WholeOf has it.
+  std::vector<Whole> Wholes() const {
+    std::vector<Whole> wholes;
+    for (const auto &[block, known] : in_) {
+      for (const clang::CFGElement &element : *block) {
+        if (std::optional<Whole> one = WholeOf(
+                *element.castAs<clang::CFGStmt>().getStmt(), context_)) {
+          wholes.push_back(*std::move(one));
+        }
+      }
+    }
+    return wholes;
+  }
+
+  // The functions of fs/fuse that may be given what `from` returns, and may
+  // store that in `field`.
+  absl::btree_set<std::string> WhoStores(std::string_view from,
+                                         const clang::FieldDecl &field) const {
+    std::string what = absl::StrCat(kWhat, from, " returns");
+    absl::btree_set<std::string> by;
+    for (const auto &[block, known] : in_) {
+      Known at = known;
+      for (const clang::CFGElement &element : *block) {
+        const Stmt *s = element.castAs<clang::CFGStmt>().getStmt();
+        Step(*s, at);
+        const auto *call = llvm::dyn_cast<clang::CallExpr>(s);
+        const clang::FunctionDecl *callee =
+            call == nullptr ? nullptr : call->getDirectCallee();
+        for (unsigned i = 0; callee != nullptr && i < callee->getNumParams();
+             ++i) {
+          if (absl::c_any_of(
+                  ValueOf(*call->getArg(i), at),
+                  [&](const Source &one) { return one.text == what; }) &&
+              StoresParameter(*callee, i, field)) {
+            by.insert(std::string(NameOf(callee)));
+          }
+        }
+      }
+    }
+    return by;
   }
 
   std::vector<GivenUp> GivenUps() const {
@@ -742,21 +800,6 @@ class Walk {
                               one.no_error ? " where that is no error" : "");
   }
 
-  // Whether a field that is a `type` has an error once it has `one`: any number
-  // below 0, or a pointer that a function gave. A `long long` is a position, a
-  // size or a time. That one without a sign is stored with one is not asked
-  // (row_gaps.txt, G4).
-  static bool MayBeAnError(const Source &one, clang::QualType type) {
-    if (one.number.has_value()) {
-      return *one.number < 0;
-    }
-    if (type->isPointerType()) {
-      return !one.no_error && absl::StartsWith(one.text, kWhat);
-    }
-    return !one.no_error && !one.never_below_0 && type->isSignedIntegerType() &&
-           !type->isSpecificBuiltinType(clang::BuiltinType::LongLong);
-  }
-
   // Adds what `s` stores but in a variable that is or may be an error.
   void AddStored(const Stmt &s, const Known &known, Refusals &found) const {
     const auto *assign = llvm::dyn_cast<clang::BinaryOperator>(&s);
@@ -813,12 +856,65 @@ class Walk {
   In in_;
 };
 
+// What `f` asked of what it stores in `field` with `whole`. Adds the conditions
+// to `found`.
+std::string AskedText(const FuseFunction &f, const Whole &whole,
+                      const clang::FieldDecl &field, Refusals &found) {
+  absl::btree_set<std::string> asked;
+  for (const Paths::Side &side : AskedBefore(f, whole, field)) {
+    asked.insert(
+        absl::StrCat(side.holds ? "" : "not ",
+                     WrittenAs(*side.condition, f.decl->getASTContext())));
+    found.asked.push_back(side.condition);
+  }
+  return asked.empty() ? ""
+                       : absl::StrCat(" where ", absl::StrJoin(asked, ", "));
+}
+
+// Who is given the struct after `f` stored `whole`, and who may store what that
+// returns in `field`, over what came with it.
+std::string GivenText(const FuseFunction &f, const Walk &walk,
+                      const Whole &whole, const clang::FieldDecl &field) {
+  std::string text;
+  for (const GivenTo &given : GivenAfter(f, whole)) {
+    const clang::FunctionDecl *callee = CalleeOf(given.call);
+    std::string by = callee == nullptr ? WrittenAs(*given.call->getCallee(),
+                                                   f.decl->getASTContext())
+                                       : std::string(NameOf(callee));
+    absl::StrAppend(&text, ", then ", by,
+                    given.always ? " is given it" : " may be given it");
+    for (const std::string &over : walk.WhoStores(by, field)) {
+      absl::StrAppend(&text, ", and ", over,
+                      " may store what that returns over it");
+    }
+  }
+  return text;
+}
+
+// Adds what `f` stores with each whole struct: the fields that may have an
+// error. Those that a struct in it has are not said (row_gaps.txt, G4).
+void AddWholes(const FuseFunction &f, const Walk &walk, Refusals &found) {
+  for (const Whole &whole : walk.Wholes()) {
+    for (const clang::FieldDecl *absl_nonnull field :
+         whole.to->getType()->getAsRecordDecl()->fields()) {
+      if (Walk::MayBeAnError(Source(), field->getType())) {
+        found.wholes.insert(absl::StrCat("`", field->getName().str(), "` of ",
+                                         whole.what, " in ", NameOfField(field),
+                                         AskedText(f, whole, *field, found),
+                                         GivenText(f, walk, whole, *field)));
+      }
+    }
+  }
+}
+
 }  // namespace
 
 Refusals RefusalsBut(const FuseFunction &f, const Paths &paths,
                      std::span<const RefusingSide> but) {
   absl::flat_hash_set<const Stmt *> none;
-  Refusals found = Walk(f, paths, but, none).Found();
+  Walk walk(f, paths, but, none);
+  Refusals found = walk.Found();
+  AddWholes(f, walk, found);
   // The one number that a function returns where it does not refuse says
   // nothing; but where it may return something else, that may be the answer and
   // the number a refusal, as VM_FAULT_SIGBUS is.
@@ -845,6 +941,9 @@ std::string ElseText(const Refusals &refusals, const ErrorNames &errors) {
   for (const auto &[field, what] : refusals.stores) {
     absl::StrAppend(&text, " | else stores ", absl::StrJoin(what, " or "),
                     " in ", field);
+  }
+  for (const std::string &whole : refusals.wholes) {
+    absl::StrAppend(&text, " | else stores ", whole);
   }
   for (const Mark &mark : refusals.does) {
     absl::StrAppend(&text, " | else ", mark.Text(/*may=*/true));
