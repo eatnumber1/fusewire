@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Proofs about the kernel's own fs/fuse, for any input: what the rows of
 # //kernel/extract:table.txt say of fuse_copy_out_args, and what those take for
-# granted of fuse_file_put, what fuse_backing_open returns, what close(2) does of
-# a file with a flush, and what the `unique` of a request is.
+# granted of fuse_file_put, what fuse_backing_open returns, what close(2) does
+# of a file with a flush, and what the `unique` of a request is.
 #
 # The claims are files of the kernel's (*.c, GPL-2.0-only). Only these
 # proofs read them, and their text is in no program.
