@@ -491,6 +491,14 @@ COPIES_NOTHING = {
     }.items()
 }
 
+# Each hands on what ext4_xattr_get answers.
+EXT4_HANDLERS = [
+    "ext4_xattr_hurd_get",
+    "ext4_xattr_security_get",
+    "ext4_xattr_trusted_get",
+    "ext4_xattr_user_get",
+]
+
 # The functions with the claims of OF_VALUE in xattr_value.h: the program that
 # each is in, what the proofs have, and what the solver finds wrong if it may be
 # asked with a size and no room. Its caller is proven to ask it only with room
@@ -517,6 +525,13 @@ VALUES = {
         _VFS_GETXATTR,
         "handler_get is not called as the specification says",
     ),
+} | {
+    handler: (
+        handler,
+        gives_no_memory("ext4_xattr_get"),
+        "ext4_xattr_get is not called as the specification says",
+    )
+    for handler in EXT4_HANDLERS
 }
 
 # A part of XFS's getattr, which has a claim of its own.
