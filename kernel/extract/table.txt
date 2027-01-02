@@ -318,6 +318,8 @@
 # of its own. What a scope ends with (`cleanup`) is called too, and what an
 # inline asm goes to: F is then a symbol as it is written there. `may call what
 # handles a fault`: an asm of the function has an address that may have no page.
+# `may call what ASM does`: nobody has said of that instruction that it goes on
+# with the next one.
 # `outside BUG`: what handles a BUG or a WARN, which any function may have: no
 # other row says so. `is not read`: F is not in the files that are read (_CALLERS
 # and _OUTSIDE in //kernel/rows:rows.bzl), and may wait for anything. `may come
