@@ -52,6 +52,14 @@ constexpr auto kHas = std::to_array<std::string_view>(
     {"address_space.a_ops", "address_space_operations.direct_IO"});
 
 constexpr std::string_view kRelease = "file_operations.release";
+constexpr std::string_view kOpen = "file_operations.open";
+
+// What a path did (PathState::copied): it called open, which returned 0 or an
+// error, or release; or the file has no release.
+constexpr std::string_view kIsOpen = "open returned 0";
+constexpr std::string_view kIsNotOpen = "open failed";
+constexpr std::string_view kReleased = "released";
+constexpr std::string_view kHasNone = "no release";
 
 // What finish_open does it by.
 constexpr auto kFollowed =
@@ -142,19 +150,38 @@ class ModeRunner : private PathRunner {
     }
     return why_;
   }
+  // The same of do_dentry_open, for a file without the bit.
+  std::string WhyNotOpen(const FunctionDecl &open) {
+    bool opens = false;
+    for (const Outcome &one : From(open, /*is_new=*/true)) {
+      bool is_open = Did(one.state, kIsOpen);
+      opens = opens || is_open;
+      if ((is_open || Did(one.state, kIsNotOpen)) &&
+          IsOpened(one.state) != is_open) {
+        Refuse("the file may have the bit where open failed, or lack it");
+      }
+    }
+    if (!opens) {
+      Refuse("it calls no open");
+    }
+    return why_;
+  }
   // The same of __fput.
   std::string WhyNotPut(const FunctionDecl &fput) {
     puts_ = true;
-    From(fput);
-    if (!releases_) {
-      Refuse("it calls no release");
+    for (const Outcome &one : From(fput)) {
+      if (!Did(one.state, kReleased) && !Did(one.state, kHasNone) &&
+          IsOpened(one.state) != false) {
+        Refuse("it may call no release for a file with the bit");
+      }
     }
     return why_;
   }
 
  private:
-  // The ends of `f`, whose first parameter is the file.
-  Outcomes From(const FunctionDecl &f) {
+  // The ends of `f`, whose first parameter is the file, without the bit where
+  // it `is_new`.
+  Outcomes From(const FunctionDecl &f, bool is_new = false) {
     const clang::FieldDecl *mode =
         FieldNamed(RecordOf(f.getParamDecl(0)->getType()), "f_mode");
     if (mode == nullptr) {
@@ -165,8 +192,17 @@ class ModeRunner : private PathRunner {
     State s;
     std::vector<Val> given;
     given.reserve(f.getNumParams());
-    for (unsigned i = 0; i < f.getNumParams(); ++i) {
-      given.push_back(s.New({.nonzero = true}));
+    for (const clang::ParmVarDecl *one : f.parameters()) {
+      if (!one->getType()->isFunctionPointerType()) {
+        given.push_back(s.New({.nonzero = true}));
+      } else if (is_new) {
+        given.push_back(Val::Int(0));  // so it takes the file's own open
+      } else {
+        given.push_back(s.New({.nonzero = true, .field = std::string(kOpen)}));
+      }
+    }
+    if (is_new) {
+      s.Put({given[0].base, PlaceOfBit(mode_, opened_)}, 1, Val::Int(0));
     }
     // As who calls it has the file, it is known to the end.
     s.frames.push_back({.returned = given[0]});
@@ -186,6 +222,20 @@ class ModeRunner : private PathRunner {
       Refuse("it gives release to what is not followed");
     }
     return Run(f, given, std::move(s));
+  }
+  static bool Did(const State &s, std::string_view what) {
+    return absl::c_linear_search(s.copied, what);
+  }
+  // Notes that `s` did `what`, which it may do once.
+  void Note(State &s, std::string_view what, std::string_view twice) {
+    if (Did(s, what)) {
+      Refuse(twice);
+    }
+    s.copied.emplace_back(what);
+  }
+  // Whether `v` is the field `name` of some file's operations.
+  static bool Is(const State &s, const Val &v, std::string_view name) {
+    return v.kind == Kind::kPointer && s.bases.at(v.base).field == name;
   }
   std::optional<bool> IsOpened(const State &s) const {
     std::optional<Val> held =
@@ -216,11 +266,19 @@ class ModeRunner : private PathRunner {
   static std::optional<PathCell> ModeOf(const State &s, const Val &v) {
     return v.kind == Kind::kPointer ? s.bases.at(v.base).from : std::nullopt;
   }
+  void Learned(State &s, const Val &v, bool nonzero) override {
+    if (v.base >= 0 && s.bases.at(v.base).field == kRelease &&
+        nonzero == v.negated) {
+      s.copied.emplace_back(kHasNone);
+    }
+  }
   // The bit `number` of the mode at `at`.
   static Val BitOf(State &s, PathCell at, int64_t number);
   // Has the bits of the mode at `at` that `mask` has be `to`.
   static void Put(State &s, PathCell at, int64_t mask, bool to);
   Outcomes Call(State s, const CallExpr *absl_nonnull e) override;
+  // The ends of open, which is given `given`: one returned 0, and one not.
+  Outcomes Open(State s, const std::vector<Val> &given);
   void Assembly(State &s, const std::vector<Val> &given) override {
     s.Give(given);
   }
@@ -233,7 +291,6 @@ class ModeRunner : private PathRunner {
   bool changed_ = false;
   std::string why_;
   bool puts_ = false;  // it runs __fput
-  bool releases_ = false;
 };
 
 Val ModeRunner::Load(State &s, const Val &address,
@@ -248,6 +305,9 @@ Val ModeRunner::Load(State &s, const Val &address,
   }
   if (absl::c_linear_search(kHas, name)) {
     return s.New({.nonzero = true});
+  }
+  if (name == kRelease || name == kOpen) {
+    return s.New({.field = name});
   }
   return is_followed && s.IsLocal(address.base)
              ? s.Held({address.base, address.n}, WidthOf(lvalue, Context()))
@@ -342,6 +402,22 @@ void ModeRunner::AssemblyOf(State &s, const clang::AsmStmt &assembly,
   Assembly(s, given);
 }
 
+ModeRunner::Outcomes ModeRunner::Open(State s, const std::vector<Val> &given) {
+  constexpr std::string_view kTwice = "it may call open twice";
+  if (Did(s, kIsNotOpen)) {
+    Refuse(kTwice);
+  }
+  s.Give(given);
+  State failed = s;
+  Note(s, kIsOpen, kTwice);
+  Note(failed, kIsNotOpen, kTwice);
+  Val error = failed.New({.nonzero = true});
+  Outcomes out;
+  out.push_back({.state = std::move(s), .returned = Val::Int(0)});
+  out.push_back({.state = std::move(failed), .returned = error});
+  return out;
+}
+
 ModeRunner::Outcomes ModeRunner::Call(State s, const CallExpr *absl_nonnull e) {
   std::vector<Val> given;
   absl::c_transform(e->arguments(), std::back_inserter(given),
@@ -358,10 +434,13 @@ ModeRunner::Outcomes ModeRunner::Call(State s, const CallExpr *absl_nonnull e) {
     Refuse("it calls a pointer that it does not load from a field there");
   }
   if (by == kRelease) {
-    releases_ = true;
+    Note(s, kReleased, "it may call release twice");
     if (IsOpened(s) != true) {
       Refuse("it may call release for a file without the bit");
     }
+  }
+  if (callee == nullptr && Is(s, s.Get(e->getCallee()), kOpen)) {
+    return Open(std::move(s), given);
   }
   Val returned;
   if (name == "__builtin_expect") {
@@ -418,9 +497,10 @@ OpenedFiles ReadOpenedFiles(const FuseProgram &fuse,
     return {};
   }
   const FunctionDecl *finish_open = DefinitionOf("finish_open", callers);
+  const FunctionDecl *open = DefinitionOf("do_dentry_open", callers);
   const FunctionDecl *fput = DefinitionOf("__fput", callers);
-  if (finish_open == nullptr || fput == nullptr) {
-    return {.refused = {"finish_open or __fput is not read"}};
+  if (finish_open == nullptr || open == nullptr || fput == nullptr) {
+    return {.refused = {"finish_open, do_dentry_open or __fput is not read"}};
   }
   OpenedFiles files;
   Statements asks;
@@ -441,6 +521,10 @@ OpenedFiles ReadOpenedFiles(const FuseProgram &fuse,
     }
   };
   add("finish_open", ModeRunner(number).WhyNotFinish(*finish_open));
+  // finish_open calls it, and has said what both would.
+  if (files.refused.empty()) {
+    add("do_dentry_open", ModeRunner(number).WhyNotOpen(*open));
+  }
   add("__fput", ModeRunner(number).WhyNotPut(*fput));
   for (const auto &f : fuse.functions()) {
     if (!OnlyLoadsAndAssigns(f->stmts) ||
