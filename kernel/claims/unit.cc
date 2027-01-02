@@ -7,6 +7,7 @@
 #include <utility>
 #include <vector>
 
+#include "absl/status/status.h"
 #include "absl/status/status_macros.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
@@ -41,6 +42,7 @@ std::string Moved(std::string_view argument, std::string_view tree) {
 absl::StatusOr<ClaimUnit> ClaimUnitOf(const Files &bundle,
                                       std::string_view source,
                                       std::string_view claims,
+                                      const Files &headers,
                                       std::string_view tree) {
   auto log = bundle.find(kLog);
   if (log == bundle.end()) {
@@ -52,10 +54,16 @@ absl::StatusOr<ClaimUnit> ClaimUnitOf(const Files &bundle,
   for (const auto &[name, text] : bundle) {
     unit.files.emplace(absl::StrCat(tree, name), text);
   }
-  std::string name = absl::StrCat(
-      tree, "/linux/", source.substr(0, source.rfind('/') + 1), "claims.c");
-  if (!unit.files.emplace(name, claims).second) {
-    return AlreadyExistsErrorBuilder() << "the kernel has a " << name;
+  std::string beside =
+      absl::StrCat(tree, "/linux/", source.substr(0, source.rfind('/') + 1));
+  std::string name = absl::StrCat(beside, "claims.c");
+  auto add = [&](const std::string &path, std::string_view text) {
+    if (unit.files.emplace(path, text).second) return absl::OkStatus();
+    return absl::Status(AlreadyExistsErrorBuilder() << "there is a " << path);
+  };
+  RETURN_IF_ERROR(add(name, claims));
+  for (const auto &[header, text] : headers) {
+    RETURN_IF_ERROR(add(absl::StrCat(beside, header), text));
   }
   for (const std::string &argument : given) {
     unit.arguments.push_back(Moved(argument, tree));

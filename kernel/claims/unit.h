@@ -25,9 +25,11 @@ struct ClaimUnit {
 
 // The unit of `claims` about `source`, such as `fs/fuse/dev.c`, of the kernel
 // of `bundle` (bundle.h), with all of its files below the directory `tree`.
+// `headers`, each by its name, are beside the claims.
 absl::StatusOr<ClaimUnit> ClaimUnitOf(const Files &bundle,
                                       std::string_view source,
                                       std::string_view claims,
+                                      const Files &headers,
                                       std::string_view tree);
 
 }  // namespace dcfs
