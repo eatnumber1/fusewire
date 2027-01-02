@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
-/* What statx, fstat and fstatat write to their caller's memory: claims for the
- * prover of bedrock.
+/* What statx, fstat, fstatat and readlinkat write to their caller's memory:
+ * claims for the prover of bedrock.
  */
 #include <asm/unistd.h>
 #include <linux/blkdev.h>
@@ -27,6 +27,10 @@
 #define current_user_ns() NULL
 #define from_kuid_munged(spaces, user) ((uid_t)ELSEWHERE)
 #define from_kgid_munged(spaces, group) ((gid_t)ELSEWHERE)
+#undef security_inode_readlink
+#define security_inode_readlink(entry) any_error()
+#undef touch_atime
+#define touch_atime(path) ((void)ELSEWHERE)
 NAMES_ARE_FOUND
 
 #include "stat.c"
@@ -70,3 +74,35 @@ OF_ANSWER(fstatat_never_sets_it, BY_NAME, (OF_STAT), answer != 0)
 OF_ANSWER(fstat_sets_its_struct, BY_EITHER, (OF_EITHER), SETS_BUFFER(144))
 OF_ANSWER(fstat_sets_one_byte_less, BY_EITHER, (OF_EITHER), SETS_BUFFER(143))
 OF_ANSWER(fstat_never_sets_it, BY_EITHER, (OF_EITHER), answer != 0)
+
+/* What the claim readlink_sets_what_it_answers shows of vfs_readlink. A note
+ * says that the file system has a readlink of its own, as proc's magic links
+ * have: of that nothing is claimed.
+ */
+#define OF_READLINK struct dentry *dentry, char __user *buffer, int buflen
+int vfs_readlink(OF_READLINK) { return 0; }
+bool has_copied_nothing(int size);
+bool has_copied_nothing(int size) {
+  return ((copied.note != 0) | !copied.times) & (size > 0);
+}
+bool vfs_readlink_first(OF_READLINK);
+bool vfs_readlink_first(OF_READLINK) { return has_copied_nothing(buflen); }
+bool vfs_readlink_then(OF_READLINK, int returned);
+bool vfs_readlink_then(OF_READLINK, int returned) {
+  return (copied.note != 0) | SETS_ITS_ANSWER(returned, (unsigned long)buffer,
+                                              (unsigned long)buflen);
+}
+/* At the start of each try: an answer of ESTALE has copied nothing. */
+bool tries_anew(int bufsiz);
+bool tries_anew(int bufsiz) { return has_copied_nothing(bufsiz); }
+#define OF_LINK int dfd, const char __user *path, char __user *buffer, int count
+#define LINK __do_sys_readlinkat(dfd, path, buffer, count)
+OF_ANSWER(readlinkat_sets_what_it_answers, LINK, (OF_LINK),
+          (copied.note != 0) | SETS_ITS_ANSWER(answer, (unsigned long)buffer,
+                                               (unsigned long)count))
+/* Each a little wrong, to see that the prover finds it. */
+OF_ANSWER(readlinkat_sets_one_byte_less, LINK, (OF_LINK),
+          (copied.note != 0) | (answer <= 0) |
+              IS_SET((unsigned long)buffer, (unsigned long)answer - 1))
+OF_ANSWER(readlinkat_answers_less_than_count, LINK, (OF_LINK),
+          (copied.note != 0) | (answer < count) | (count <= 0))

@@ -1,0 +1,18 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment __d_entry_type
+alignment any_error
+alignment d_backing_inode
+alignment do_readlinkat
+alignment getname_flags
+alignment path_put
+alignment putname
+alignment readlinkat_sets_what_it_answers
+changes_only any_memory
+memory __d_entry_type
+memory d_backing_inode
+memory do_readlinkat
+requires readlinkat_sets_what_it_answers begins
+trusted any_memory
+trusted elsewhere
+trusted vfs_readlink

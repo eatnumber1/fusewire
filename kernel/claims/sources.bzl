@@ -19,6 +19,7 @@ SOURCES = {
     "fuse_uring_commit_fetch": "fs/fuse/dev_uring.c",
     "ioctl": "fs/ioctl.c",
     "statx": "fs/stat.c",
+    "vfs_readlink": "fs/namei.c",
     "xfs_file_ioctl": "fs/xfs/xfs_ioctl.c",
     "xfs_file_operations": "fs/xfs/xfs_file.c",
 }
@@ -30,6 +31,7 @@ HEADERS = {
     "fstatfs": ["caller_memory.h"],
     "ioctl": ["caller_memory.h"],
     "statx": ["caller_memory.h"],
+    "vfs_readlink": ["caller_memory.h"],
     "xfs_file_ioctl": ["caller_memory.h"],
 }
 
@@ -45,6 +47,7 @@ AT_THE_ENDS = [
     "fstatfs",
     "ioctl",
     "statx",
+    "vfs_readlink",
     "xfs_file_ioctl",
     "xfs_file_operations",
 ]
