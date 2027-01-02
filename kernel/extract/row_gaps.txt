@@ -36,6 +36,9 @@ enosys | G16 | a bit of the connection that no function sets is 0
 field | G9 | the field does not change while the server reads it
 field | G24 | which request has the struct, where several have one
 field | G24 | what a struct that `has no rows` holds
+field | G35 | a pointer of another type that a function is given, and sends from, is to no struct of a request
+field | G35 | what krealloc gives for the `value` that was there, as the extensions of a CREATE have it, has no struct of a request in it
+field | G35 | the address that fuse_get_user_addr gives is of the program's bytes
 field | G25 | the memory of kzalloc is new and all 0
 forget | G11 | a FORGET gives back what was counted
 header | G9 | the header does not change while the server reads it
