@@ -1,0 +1,19 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment EXT4_SB
+alignment __ext4_ioctl
+alignment copies
+alignment ext4_ioctl_getlabel
+alignment file_inode
+alignment file_mnt_idmap
+alignment label_sets_17_ext4
+alignment mnt_idmap
+changes_only leaves
+memory EXT4_SB
+memory __ext4_ioctl
+memory file_inode
+memory file_mnt_idmap
+memory mnt_idmap
+requires label_sets_17_ext4 begins
+trusted elsewhere
+trusted leaves

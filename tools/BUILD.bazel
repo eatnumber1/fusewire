@@ -3,15 +3,22 @@ load("@bedrock//checks:linked_licenses.bzl", "licenses")
 load("@bedrock//tools:style_checks.bzl", "style_findings_here")
 load("@bedrock//tools:style_checks_test.bzl", "style_checks_test")
 load("@rules_cc//cc:defs.bzl", "cc_test")
-load("//kernel/claims:sources.bzl", "SOURCES")
+load("//kernel/claims:sources.bzl", "HEADERS", "SOURCES")
 
 # What of ours is not under our own licence. A program that ships may link none
 # of it (docs/rules/licenses/gpl-no-linking.md of bedrock).
 licenses(
     name = "licenses",
     declared = {
-        "@@//kernel/claims:%s.c" % function: "GPL-2.0-only"
-        for function in SOURCES
+        "@@//kernel/claims:" + file: "GPL-2.0-only"
+        for file in [
+            function + ".c"
+            for function in SOURCES
+        ] + [
+            header
+            for headers in HEADERS.values()
+            for header in headers
+        ]
     },
     visibility = ["//visibility:public"],
 )

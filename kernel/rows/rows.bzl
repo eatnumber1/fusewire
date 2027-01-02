@@ -93,6 +93,24 @@ _OUTSIDE = [
     "mm/folio-compat.c",
 ]
 
+# The sources of ext4, XFS and btrfs that //kernel/claims has claims about, or
+# is to have: what a system call writes to its caller's memory. The analysis
+# does not read them. The claims are about x86_64, and other architectures are
+# configured without some of these.
+_CLAIMED = [
+    "fs/btrfs/file.c",
+    "fs/btrfs/inode.c",
+    "fs/btrfs/ioctl.c",
+    "fs/ext4/dir.c",
+    "fs/ext4/file.c",
+    "fs/ext4/inode.c",
+    "fs/ext4/ioctl.c",
+    "fs/ext4/namei.c",
+    "fs/xfs/xfs_file.c",
+    "fs/xfs/xfs_ioctl.c",
+    "fs/xfs/xfs_iops.c",
+]
+
 def _callers(release):
     """_CALLERS, and what `release`, as 7.4.1, has of fs/iomap beside them."""
     since = [int(part) for part in release.split(".")[:2]]
@@ -121,7 +139,8 @@ def kernel_bundle(name, release, arch = "x86_64", visibility = None):
         ] + WANTED,
         compile_files = ["fs/fuse/"] + [
             c.removesuffix(".c") + ".o"
-            for c in _callers(release) + _BODIES + _OUTSIDE
+            for c in _callers(release) + _BODIES + _OUTSIDE +
+                     (_CLAIMED if arch == "x86_64" else [])
         ],
         config = source.config,
         release_patch = source.patch,
