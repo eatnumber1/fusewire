@@ -85,17 +85,9 @@ bool bedrock_has_object(const void *place, size_t size);
  */
 bool is_given_room(OF_READ);
 bool is_given_room(OF_READ) {
-  return ((count <= U16_MAX) & IS_NO_NOTE(to, count) &
-          (eb->folio_size > 0) & (eb->folio_size <= INT_MAX) &
-          (eb->folio_shift < 64)) &&
+  return ((count <= U16_MAX) & IS_NO_NOTE(to, count) & (eb->folio_size > 0) &
+          (eb->folio_size <= INT_MAX) & (eb->folio_shift < 64)) &&
          bedrock_has_object(to, count);
-}
-/* The notes are as they were, which may be any. The first byte after the room
- * may be the first one of `times`, and the last before it the last one of
- * `note`. So this tells also of zeros that are written there.
- */
-static __always_inline int keeps_notes(unsigned int times, unsigned long note) {
-  return (copied.times == times) & (copied.note == note);
 }
 /* When a part of it is copied from the next folio. */
 bool is_at_part(const char *dst, unsigned long len, size_t offset,

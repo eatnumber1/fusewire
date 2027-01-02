@@ -10,6 +10,13 @@
 #define IS_NO_NOTE(value, size) \
   (((size) == 0) |              \
    are_apart((unsigned long)(value), size, &copied, sizeof(copied)))
+/* The notes are as they were, which may be any. The first byte after the room
+ * may be the first one of `times`, and the last before it the last one of
+ * `note`. So this tells also of zeros that are written there.
+ */
+static __always_inline int keeps_notes(unsigned int times, unsigned long note) {
+  return (copied.times == times) & (copied.note == note);
+}
 /* It is not there, if `is_none`, or is a whole object of `size` bytes. The
  * prover knows an object by a fact that says no more, so this has an && of its
  * own. Not ||, which makes a way for each.

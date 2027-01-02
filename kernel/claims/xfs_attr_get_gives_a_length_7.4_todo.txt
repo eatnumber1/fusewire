@@ -1,0 +1,39 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment I_INO
+alignment any_error
+alignment keeps_notes
+alignment xfs_attr_get
+alignment xfs_attr_get_gives_a_length
+alignment xfs_attr_get_ilocked
+alignment xfs_attr_hashname
+alignment xfs_attr_hashval
+alignment xfs_attr_is_leaf
+alignment xfs_attr_leaf_get
+alignment xfs_attr_node_get
+alignment xfs_attr_sethash
+alignment xfs_inode_has_attr_fork
+alignment xfs_inode_hasattr
+changes_nothing any_memory
+changes_nothing any_state
+frees_none any_memory
+frees_none any_state
+frees_none elsewhere
+keeps_none gives_length
+keeps_none gives_length_of_found
+memory I_INO
+memory xfs_attr_get
+memory xfs_attr_get_gives_a_length
+memory xfs_attr_get_ilocked
+memory xfs_attr_is_leaf
+memory xfs_attr_node_get
+memory xfs_attr_sethash
+memory xfs_inode_has_attr_fork
+memory xfs_inode_hasattr
+requires xfs_attr_get_gives_a_length is_asked
+trusted any_memory
+trusted any_state
+trusted elsewhere
+trusted gives_length
+trusted gives_length_of_found
+unset_or_null xfs_attr_get_gives_a_length

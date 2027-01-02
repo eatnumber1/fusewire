@@ -21,6 +21,7 @@ load(
     "copies_nothing",
     "gives_and_keeps",
     "gives_any",
+    "gives_length",
     "gives_no_memory",
     "gives_no_memory_and_keeps",
     "row_spec",
@@ -593,6 +594,46 @@ _READ_EXTENT_BUFFER = [
     "holds read_extent_buffer is_at_part while.cond",
 ] + _KEEPS_ALL + gives_and_keeps("any_memory")
 
+_XFS_LEAF = _KEEPS_ALL + gives_no_memory("reads_blocks") + [
+    "holds xfs_attr3_leaf_hdr_from_disk is_at_map for.cond",
+    "holds xfs_attr3_leaf_hdr_from_disk is_at_map for.cond50",
+    "never any_memory",
+    "trusted length_on_disk",
+    "changes_nothing length_on_disk",
+    "frees_none length_on_disk",
+]
+
+# The functions of XFS with the claims of OF_ARGS in xfs_value.h: the program
+# that each is in, and what the proofs have.
+LENGTHS = {
+    "xfs_attr_get": (
+        "xfs_attr_get",
+        [
+            "requires {claim} is_asked",
+            "trusted any_state is_a_state is_whole_state",
+            "changes_nothing any_state",
+            "frees_none any_state",
+            "holds xfs_attr_node_get has_length for.cond",
+        ] + _KEEPS_ALL + gives_and_keeps("any_memory") + gives_length(
+            "gives_length",
+        ) + gives_length("gives_length_of_found"),
+    ),
+    "xfs_inode_value": (
+        "xfs_attr_getvalue",
+        [
+            "requires {claim} is_asked",
+            "never any_memory",
+            "holds xfs_attr_sf_findname is_at_entry for.cond",
+        ] + _KEEPS_ALL + gives_and_keeps("reads_name") + gives_no_memory(
+            "reads_blocks",
+        ),
+    ),
+    "xfs_leaf_value": (
+        "xfs_attr_getvalue",
+        ["requires {claim} is_found"] + _XFS_LEAF,
+    ),
+}
+
 # The functions with the claims of OF_VALUE in xattr_value.h: the program that
 # each is in, what the proofs have, and what the solver finds wrong if it may be
 # asked with a size and no room. Its caller is proven to ask it only with room
@@ -630,6 +671,13 @@ VALUES = {
         "getxattr",
         _VFS_GETXATTR,
         "handler_get is not called as the specification says",
+    ),
+    "xfs_xattr_get": (
+        "xfs_xattr_get",
+        _KEEPS_ALL + gives_and_keeps("reads_name") + gives_length(
+            "gives_length",
+        ),
+        "gives_length is not called as the specification says",
     ),
 } | {
     handler: (
@@ -790,6 +838,20 @@ CLAIMS = {
             "holds xfs_get_atomic_write_min is_apart cleanup",
         ],
     ),
+    "xfs_leaf_value_gives_a_small_length": (
+        "xfs_attr_getvalue",
+        ["requires {claim} is_found"] + [
+            line.replace(
+                "trusted length_on_disk",
+                "trusted length_on_disk is_below_2_31",
+            )
+            for line in _XFS_LEAF
+        ],
+    ),
+    "xfs_leaf_value_writes_nothing": (
+        "xfs_attr_getvalue",
+        ["requires {claim} is_asked_for_none"] + _XFS_LEAF,
+    ),
 } | {
     function + "_copies_nothing": (program, lines)
     for function, (program, lines) in COPIES_NOTHING.items()
@@ -805,6 +867,9 @@ CLAIMS = {
         ["requires {claim} %s_first" % function] + lines,
     )
     for function, (program, lines, _) in VALUES.items()
+} | {
+    function + "_gives_a_length": (program, lines)
+    for function, (program, lines) in LENGTHS.items()
 } | {
     function + "_copies_nothing": (
         "ext4_xattr_get",
@@ -1486,6 +1551,35 @@ WRONG = {
         _REFUSES,
         _IS_CALLED,
     ),
+    "xfs_attr_get_gives_a_length_unasked": (
+        "xfs_attr_get_gives_a_length_unasked",
+        "xfs_attr_get",
+        [
+            line
+            for line in LENGTHS["xfs_attr_get"][1]
+            if "any_state" not in line and "holds" not in line
+        ],
+        _DIFFERS,
+    ),
+    # Of 6.18, as each wrong claim: the one that is proven of 7.4 alone.
+    "xfs_leaf_value_gives_any_length": (
+        "xfs_leaf_value_gives_a_length",
+        "xfs_attr_getvalue",
+        LENGTHS["xfs_leaf_value"][1],
+        "reads_blocks is not called as the specification says",
+    ),
+    "xfs_inode_value_clears_one_more": (
+        "xfs_inode_value_clears_one_more",
+        "xfs_attr_getvalue",
+        LENGTHS["xfs_inode_value"][1],
+        _DIFFERS,
+    ),
+    "xfs_leaf_value_gives_no_less_than_0": (
+        "xfs_leaf_value_gives_no_less_than_0",
+        "xfs_attr_getvalue",
+        ["requires {claim} is_asked_for_none"] + _XFS_LEAF,
+        _DIFFERS,
+    ),
     "xfs_writes_any_atomically": (
         "xfs_writes_any_atomically",
         "xfs_vn_getattr",
@@ -1542,6 +1636,18 @@ WRONG = {
         check,
     )
     for function, (program, lines, check) in VALUES.items()
+} | {
+    function + wrong: (
+        function + wrong,
+        program,
+        lines,
+        _DIFFERS,
+    )
+    for function, (program, lines) in LENGTHS.items()
+    for wrong in [
+        "_hides_its_length",
+        "_leaves_a_byte",
+    ]
 } | {
     function + wrong: (
         function + wrong,
@@ -1682,6 +1788,14 @@ PROVEN = {
     for function in AT_THE_ENDS
 }
 
+# What is not proven of a release: what it does not keep, which is a wrong claim
+# in WRONG, and what is claimed instead where the other keeps it.
+NOT_CLAIMED = [
+    "xfs_leaf_value_gives_a_length_6.18",
+    "xfs_leaf_value_gives_a_small_length_7.4",
+    "xfs_leaf_value_writes_nothing_7.4",
+]
+
 # Where a release has other functions on the way than the rest.
 TODO = {
     # With the claim's name a commit's line about the list is too long.
@@ -1738,6 +1852,9 @@ TODO = {
     "xfs_atomic_write_copies_nothing_7.4": (
         "xfs_atomic_write_copies_nothing_7.4_todo.txt"
     ),
+    "xfs_attr_get_gives_a_length_7.4": (
+        "xfs_attr_get_gives_a_length_7.4_todo.txt"
+    ),
 }
 
 [
@@ -1754,6 +1871,7 @@ TODO = {
     for claim, (function, _) in CLAIMS.items()
     for release in PROVEN[function]
     for proof in ["%s_%s" % (claim, release)]
+    if proof not in NOT_CLAIMED
 ]
 
 [
