@@ -679,6 +679,9 @@ functions of the kernel. Each is a claim to write.
   for that number. This is of `fuse_dev_do_read`.
 - **`fuse_copy_one` gives no `ENOENT` for a header**, and the callers of
   `fuse_dev_do_write` give it a copy that has no request yet.
+- **An entry of the ring keeps its queue** once it has one, each request in the
+  table of a queue has an entry there, and the lock of the queue keeps it so
+  until a commit has read it.
 
 ## 12. The order of the work
 

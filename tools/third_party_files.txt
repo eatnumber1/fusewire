@@ -12,3 +12,4 @@ kernel/claims/fuse_dev_do_write.c | GPL-2.0-only | test-only | ours: as kernel/c
 kernel/claims/fuse_file_io_release.c | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_copy_out_args.c
 kernel/claims/fuse_file_put.c | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_copy_out_args.c
 kernel/claims/fuse_request_assign_unique.c | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_copy_out_args.c
+kernel/claims/fuse_uring_commit_fetch.c | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_copy_out_args.c
