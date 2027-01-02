@@ -110,6 +110,7 @@ using ::absl_testing::IsOkAndHolds;
 using ::testing::_;
 using ::testing::AnyOf;
 using ::testing::Each;
+using ::testing::ElementsAre;
 using ::testing::Eq;
 using ::testing::Ge;
 using ::testing::HasSubstr;
@@ -176,15 +177,9 @@ class TestFiles final : public RequestServer {
       bedrock::Store(slot.reply_payload(), poll);
       co_return sizeof(poll);
     }
-    if (slot.header().nodeid == kPages) {
-      if (slot.header().opcode == FUSE_OPEN) {
-        fuse_open_out opened = {};
-        opened.open_flags = FOPEN_IO_URING_ZERO_COPY;
-        bedrock::Store(slot.reply_payload(), opened);
-        co_return sizeof(opened);
-      }
-      if (slot.header().opcode == FUSE_READ) co_return (co_await Read(slot));
-      if (slot.header().opcode == FUSE_WRITE) co_return (co_await Write(slot));
+    if (slot.header().nodeid == kPages &&
+        slot.header().opcode != FUSE_GETATTR) {
+      co_return (co_await ServePages(slot));
     }
     if (slot.header().opcode != FUSE_GETATTR) {
       co_return bedrock::ErrnoToStatus(ENOSYS, "stat and poll are served");
@@ -326,6 +321,18 @@ class TestFiles final : public RequestServer {
     ++unblocked_;
   }
 
+  // Waits until `count` closes and reads of kPages have come. Gives them in
+  // that order, a close as the number of its open, from 1, and a read as 0.
+  std::vector<uint64_t> WaitForClosesAndReads(size_t count)
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    absl::MutexLock lock(mutex_);
+    auto enough = [&]() ABSL_SHARED_LOCKS_REQUIRED(mutex_) {
+      return order_.size() >= count;
+    };
+    mutex_.Await(absl::Condition(&enough));
+    return order_;
+  }
+
   // The CPU that each request since the last call was served on.
   std::vector<int> TakeCpus() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
     absl::MutexLock lock(mutex_);
@@ -407,12 +414,32 @@ class TestFiles final : public RequestServer {
   }
 
  private:
+  // All of kPages but its attributes.
+  co::Co<absl::StatusOr<size_t>> ServePages(SlotRequest &slot)
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    if (slot.header().opcode == FUSE_OPEN) {
+      fuse_open_out opened = {};
+      // A close then waits for nothing.
+      opened.open_flags = FOPEN_IO_URING_ZERO_COPY | FOPEN_NOFLUSH;
+      opened.fh = CountOpen();
+      bedrock::Store(slot.reply_payload(), opened);
+      co_return sizeof(opened);
+    }
+    if (slot.header().opcode == FUSE_RELEASE) {
+      RecordOrder(bedrock::Load<fuse_release_in>(slot.op_header()).fh);
+      co_return 0;
+    }
+    if (slot.header().opcode == FUSE_READ) co_return (co_await Read(slot));
+    if (slot.header().opcode == FUSE_WRITE) co_return (co_await Write(slot));
+    co_return bedrock::ErrnoToStatus(ENOSYS, "no more of it is served");
+  }
   co::Co<absl::StatusOr<size_t>> Read(SlotRequest &slot)
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
     auto read = bedrock::Load<fuse_read_in>(slot.op_header());
     auto offset = static_cast<off_t>(read.offset);
     std::optional<co::syscalls::RegisteredBuffer> pages = slot.pages();
     CountReadOrWrite(pages.has_value());
+    RecordOrder(0);
     if (holds_reads_) {
       absl::Status waited = co_await reads_go_on_.Wait();
       if (!waited.ok()) co_return waited;
@@ -593,6 +620,14 @@ class TestFiles final : public RequestServer {
     absl::MutexLock lock(mutex_);
     ++works_ended_;
   }
+  uint64_t CountOpen() ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    absl::MutexLock lock(mutex_);
+    return ++opens_;
+  }
+  void RecordOrder(uint64_t what) ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+    absl::MutexLock lock(mutex_);
+    order_.push_back(what);
+  }
   void CountReadOrWrite(bool in_pages) ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
     absl::MutexLock lock(mutex_);
     ++(in_pages ? reads_and_writes_.first : reads_and_writes_.second);
@@ -638,6 +673,8 @@ class TestFiles final : public RequestServer {
   uint64_t poll_handle_ ABSL_GUARDED_BY(mutex_) = 0;
   bool readable_ ABSL_GUARDED_BY(mutex_) = false;
   int together_count_ ABSL_GUARDED_BY(mutex_) = 0;
+  uint64_t opens_ ABSL_GUARDED_BY(mutex_) = 0;
+  std::vector<uint64_t> order_ ABSL_GUARDED_BY(mutex_);
   std::pair<int, int> reads_and_writes_ ABSL_GUARDED_BY(mutex_);
   int works_begun_ ABSL_GUARDED_BY(mutex_) = 0;
   int works_ended_ ABSL_GUARDED_BY(mutex_) = 0;
@@ -1164,6 +1201,70 @@ INSTANTIATE_TEST_SUITE_P(
     [](const ::testing::TestParamInfo<CallsCase> &row) {
       return std::string(row.param.name);
     });
+
+class OneThreadTest : public RingConnectionTest {
+ protected:
+  OneThreadTest() { one_thread_ = true; }
+
+  // Opens kPages.
+  absl::StatusOr<bedrock::FileDescriptor> Open() const {
+    return bedrock::BackingOpenat(bedrock::DirFd::kCwd, Path(kPagesName),
+                                  O_RDONLY);
+  }
+  // Closes `file` on `cpu`. The kernel has queued its RELEASE then.
+  static absl::Status CloseOn(int cpu, bedrock::FileDescriptor file) {
+    ASSIGN_OR_RETURN(cpu_set_t before, bedrock::syscalls::sched_getaffinity(0));
+    RETURN_IF_ERROR(bedrock::syscalls::sched_setaffinity(0, OnlyCpu(cpu)));
+    file = {};
+    return bedrock::syscalls::sched_setaffinity(0, before);
+  }
+};
+
+// The queues of two CPUs each have one. A program that closes a file, and then
+// makes another request on another CPU, relies on it. No proof tried: crux-llvm
+// runs no coroutine and no kernel. formal/ring_order.tla has the order.
+TEST_F(OneThreadTest, RequestsOfTwoQueuesStartInTheOrderTheyCameIn) {
+  ASSERT_OK_AND_ASSIGN(bedrock::FileDescriptor first, Open());
+  ASSERT_OK_AND_ASSIGN(bedrock::FileDescriptor second, Open());
+  // Both come while the thread is in no ring.
+  StatProgram blocks(Path(kBlockName));
+  ASSERT_THAT(blocks.Start(signal_), IsOk());
+  files_.WaitUntilBlocked(1);
+  ASSERT_THAT(CloseOn(1, std::move(first)), IsOk());
+  ASSERT_THAT(CloseOn(0, std::move(second)), IsOk());
+  files_.Unblock();
+  EXPECT_THAT(files_.WaitForClosesAndReads(2), ElementsAre(1, 2));
+  EXPECT_EQ(blocks.Errno(), ENOENT);
+}
+
+// Where the kernel can, the read's data is in pages, and that is no reason to
+// serve it first. No proof tried, as above.
+TEST_F(OneThreadTest, AReadIntoPagesStartsAfterWhatCameBeforeIt) {
+  OfferSeen choose = {.max_write = kLargestRequest};
+  std::string data = PagesData();
+  ASSERT_NO_FATAL_FAILURE(StartWithPages(choose, data));
+  ASSERT_OK_AND_ASSIGN(bedrock::FileDescriptor closed, Open());
+  ASSERT_OK_AND_ASSIGN(bedrock::FileDescriptor file, Open());
+  // One request, of no more than what it wants.
+  ASSERT_THAT(bedrock::BackingPosixFadvise(file, 0, 0, POSIX_FADV_RANDOM),
+              IsOk());
+  constexpr size_t kPage = 4096;
+  StatProgram blocks(Path(kBlockName));
+  ASSERT_THAT(blocks.Start(signal_), IsOk());
+  files_.WaitUntilBlocked(1);
+  // The ring thread's, so that the read goes before that does.
+  int cpu = files_.TakeCpus().back();
+  ASSERT_THAT(CloseOn(cpu, std::move(closed)), IsOk());
+  Gate gate(1);
+  ReadProgram reads(file, kPage, gate);
+  ASSERT_THAT(reads.Start(OnlyCpu(cpu)), IsOk());
+  ASSERT_THAT(gate.Open(OnlyCpu(cpu)), IsOk());
+  files_.Unblock();
+  EXPECT_THAT(files_.WaitForClosesAndReads(2), ElementsAre(1, 0));
+  EXPECT_THAT(reads.Read(), IsOkAndHolds(Eq(data.substr(0, kPage))));
+  EXPECT_EQ(files_.TakeReadsAndWrites().first, choose.HasPools() ? 1 : 0);
+  EXPECT_EQ(blocks.Errno(), ENOENT);
+}
 
 // Its pages are in the ring of the thread that the request came to, so that
 // thread serves it, and the pool makes the call. No proof tried: what becomes

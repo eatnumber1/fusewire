@@ -310,6 +310,53 @@ tlc_test(
     spec = "cpu_ring.tla",
 )
 
+# The order in which one thread starts the requests of its queues.
+tlc_test(
+    name = "ring_order_test",
+    size = "medium",
+    timeout = "moderate",
+    config = "ring_order.cfg",
+    resources = "default",
+    spec = "ring_order.tla",
+)
+
+# A slot for each request: then they start as they were queued.
+changed_model(
+    name = "ring_order_room_test",
+    size = "medium",
+    timeout = "moderate",
+    change = {
+        "Slots = 1": "Slots = 3",
+        "StartsByArrival": "StartsByArrival StartsAsQueued",
+    },
+    config = "ring_order.cfg",
+    resources = "default",
+    spec = "ring_order.tla",
+)
+
+# Without that they do not: README.md. Whoever mends it sees this fail.
+broken_model(
+    name = "ring_order_full_queue_test",
+    size = "medium",
+    timeout = "moderate",
+    change = {"StartsByArrival": "StartsAsQueued"},
+    config = "ring_order.cfg",
+    resources = "small",
+    spec = "ring_order.tla",
+    violation = "Invariant StartsAsQueued is violated",
+)
+
+broken_model(
+    name = "ring_order_start_queue_by_queue_test",
+    size = "medium",
+    timeout = "moderate",
+    change = {'Mistake = "none"': 'Mistake = "start queue by queue"'},
+    config = "ring_order.cfg",
+    resources = "small",
+    spec = "ring_order.tla",
+    violation = "Invariant StartsByArrival is violated",
+)
+
 MORE_PROGRAMS = {
     "Late = FALSE": "Late = TRUE",
     "Programs = {p1, p2}": "Programs = {p1, p2, p3}",
