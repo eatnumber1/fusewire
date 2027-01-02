@@ -39,6 +39,7 @@ namespace {
 using ::absl_testing::IsOk;
 using ::absl_testing::IsOkAndHolds;
 using ::absl_testing::StatusIs;
+using ::testing::AnyOf;
 using ::testing::Contains;
 using ::testing::ElementsAre;
 using ::testing::HasSubstr;
@@ -1090,6 +1091,28 @@ TEST(RepliesTest, WhatBothSidesComeToIsSaid) {
              "switch (o->nodeid) { case 1: raw(); default: return -5; "
              "}"),
       IsOkAndHolds(ElementsAre(Row("f asks `o->nodeid` | both returns -EIO"))));
+}
+
+// What BUILD_BUG_ON asks in min() and clamp(), as readdir.c's bufsize and
+// notify.c's num have them, is asked of the compiler: no side of it is run, and
+// nothing after it is under it. A call that only warns may be run.
+// No proof: what the analysis makes of C has no model to prove against. None
+// tried.
+TEST(RepliesTest, WhatTheBuildFailsAtIsNoSide) {
+  constexpr std::string_view kMacros = R"(
+#define ASSERT(c, how) do { __attribute__((noreturn)) extern void bad(void) \
+  __attribute__((how("no"))); if (!(c)) bad(); } while (0)
+#define CHECKED(how, x, y) ({ __auto_type a = (x); __auto_type b = (y); \
+  ASSERT(!(__builtin_constant_p(a > b) && a > b), how); a < b ? a : b; })
+)";
+  constexpr std::string_view kAsks =
+      "unsigned n = CHECKED($0, o->attr.mode, 9); if (raw()) return -5;"
+      " raw(n);";
+  EXPECT_THAT(RowsIn(kMacros, absl::Substitute(kAsks, "error")),
+              IsOkAndHolds(Not(Contains(AnyOf(
+                  HasSubstr("where not"), HasSubstr("reply#1 if `CHECKED"))))));
+  EXPECT_THAT(RowsIn(kMacros, absl::Substitute(kAsks, "warning")),
+              IsOkAndHolds(Contains(HasSubstr("reply#1 if `CHECKED"))));
 }
 
 // The names that min() makes are numbered over a unit: not in a row.
