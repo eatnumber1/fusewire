@@ -15,12 +15,15 @@
 
 #include "absl/algorithm/container.h"
 #include "absl/base/nullability.h"
+#include "absl/container/btree_map.h"
 #include "absl/container/btree_set.h"
 #include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
+#include "absl/strings/ascii.h"
 #include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_split.h"
+#include "absl/strings/strip.h"
 #include "absl/types/optional_ref.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/Attr.h"
@@ -1079,6 +1082,49 @@ Marks AllPaths::LedTo(const Functions &from) const {
     }
   }
   return may;
+}
+
+bool AllPaths::Refuses(const FuseFunction *absl_nonnull one,
+                       std::string_view type) const {
+  auto by_another = [&](const Stmt *absl_nonnull s) {
+    const Expr *called = CalledByPointer(s);
+    return called != nullptr && PointedType(*called) != type &&
+           !MayByMany(*called).empty();
+  };
+  return absl::c_any_of(LedToBy({one}, kFew),
+                        [&](const FuseFunction *absl_nonnull led) {
+                          return !RefusalsIn(*led).empty() ||
+                                 absl::c_any_of(led->stmts, by_another);
+                        });
+}
+
+Refusers AllPaths::WhoRefusesBy(const std::string &type) const {
+  Refusers by = {.is_by_pointer = true};
+  for (const FuseFunction *one : pointed_.at(type)) {
+    (Refuses(one, type) ? by.refuse : by.do_not).insert(one->where);
+  }
+  return by;
+}
+
+absl::btree_map<std::string, Refusers> AllPaths::WhoRefuses() const {
+  constexpr bool kMay = true;
+  absl::btree_map<std::string, Refusers> who;
+  for (const auto &f : program_.functions()) {
+    for (const Stmt *s : f->stmts) {
+      if (std::optional<Mark::Kind> refuses = RefusalBy(s)) {
+        std::string text = Mark{.kind = *refuses}.Text(kMay);
+        std::string_view words = text;
+        absl::ConsumePrefix(&words, "the connection");
+        who[absl::StripLeadingAsciiWhitespace(words)].refuse.insert(f->where);
+      }
+      const Expr *called = CalledByPointer(s);
+      for (const Mark &mark :
+           called == nullptr ? Marks{} : MayByMany(*called)) {
+        who.try_emplace(mark.Text(kMay), WhoRefusesBy(PointedType(*called)));
+      }
+    }
+  }
+  return who;
 }
 
 const Paths &AllPaths::Of(const FuseFunction &f) {

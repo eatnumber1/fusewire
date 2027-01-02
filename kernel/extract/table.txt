@@ -406,6 +406,17 @@
 # wrote, or where a condition on that decides that it is done; and what is there
 # is not taken for the daemon's. FORM is what the store looks like (said.cc).
 # unfollowed_stores.txt says of each why it is not followed.
+#   RELEASES refusers WHAT | FILE:FUNC, FILE:FUNC
+#   RELEASES refusers WHAT | FILE:FUNC, FILE:FUNC | not FILE:FUNC
+# who it is, where an END or an `else` above says that somebody may refuse. WHAT
+# is the last words of that, without whose inode or connection it is: `may be
+# bad`, `may have an error`, `may be aborted`, or `what STRUCT.FIELD calls may
+# refuse too`. Each function of fs/fuse that makes an inode bad, gives the
+# connection an error or aborts it is there, also where that is of no answer, as
+# an unmount is; and of a pointer, each that is given to one of its type and may
+# refuse, itself or by what it calls, and behind `not` each other one: who only
+# calls by the same pointer again is behind it too, as who that leads to is in
+# the row. `G may be given` has no row: FUNC itself gives it.
 #   RELEASES FILE:FUNC before OPCODE,OPCODE | if `COND` | returns WHAT or WHAT
 #   RELEASES FILE:FUNC before OPCODE | unless `COND` | returns WHAT or WHAT
 #   RELEASES FILE:FUNC before OPCODE | if `X` is `CASE`|no case | returns WHAT
@@ -6092,6 +6103,14 @@ releases 7.4
 6.18- outside xas_try_split_min_order | is not read | named in __filemap_add_folio
 7.4- outside zap_vma_range | is not read | named in mmap_action_complete
 6.18- read fs/fuse/dev.c:fuse_dev_do_read | in.h | in_args, in order, the last by pages with in_pages | returns in.h.len, or fails
+6.18.25-6.18.71,7.0.2-7.1.13 refusers may be aborted | fs/fuse/control.c:fuse_conn_abort_write, fs/fuse/dev.c:fuse_check_timeout, fs/fuse/dev.c:fuse_dev_release, fs/fuse/dev.c:request_wait_answer, fs/fuse/inode.c:fuse_conn_destroy, fs/fuse/inode.c:fuse_umount_begin
+6.18-6.18.24,6.19-7.0.1 refusers may be aborted | fs/fuse/control.c:fuse_conn_abort_write, fs/fuse/dev.c:fuse_check_timeout, fs/fuse/dev.c:fuse_dev_release, fs/fuse/inode.c:fuse_conn_destroy, fs/fuse/inode.c:fuse_umount_begin
+7.2- refusers may be aborted | fs/fuse/control.c:fuse_conn_abort_write, fs/fuse/dev.c:fuse_dev_install, fs/fuse/dev.c:fuse_dev_release, fs/fuse/dev.c:request_wait_answer, fs/fuse/inode.c:fuse_conn_destroy, fs/fuse/inode.c:fuse_umount_begin, fs/fuse/req_timeout.c:fuse_check_timeout
+7.4- refusers may be bad | fs/fuse/dir.c:fuse_do_getattr, fs/fuse/dir.c:fuse_do_setattr, fs/fuse/dir.c:fuse_do_statx, fs/fuse/ext_map.c:fuse_ext_map_iomap_begin, fs/fuse/inode.c:fuse_iget, fs/fuse/inode.c:fuse_size_change_allowed, fs/fuse/readdir.c:fuse_direntplus_link
+6.18-7.3.11 refusers may be bad | fs/fuse/dir.c:fuse_do_getattr, fs/fuse/dir.c:fuse_do_setattr, fs/fuse/dir.c:fuse_do_statx, fs/fuse/inode.c:fuse_iget, fs/fuse/readdir.c:fuse_direntplus_link
+6.18- refusers may have an error | fs/fuse/inode.c:process_init_reply
+6.18-7.1.13 refusers what fuse_args.end calls may refuse too | fs/fuse/inode.c:process_init_reply | not fs/fuse/dev.c:fuse_retrieve_end, fs/fuse/file.c:fuse_aio_complete_req, fs/fuse/file.c:fuse_readpages_end, fs/fuse/file.c:fuse_release_end, fs/fuse/file.c:fuse_writepage_end
+7.2- refusers what fuse_args.end calls may refuse too | fs/fuse/inode.c:process_init_reply | not fs/fuse/file.c:fuse_aio_complete_req, fs/fuse/file.c:fuse_readpages_end, fs/fuse/file.c:fuse_release_end, fs/fuse/file.c:fuse_writepage_end, fs/fuse/notify.c:fuse_retrieve_end
 6.18- release fs/fuse/dir.c:fuse_dir_release | one | by=FUSE_RELEASEDIR | for=fuse_dir_operations.release
 6.18.3- release fs/fuse/file.c:fuse_file_put | the last `fuse_file.count` | after asking `!args`, `args->opcode == FUSE_RELEASE`, `ff->fm->fc->no_open`, `refcount_dec_and_test(&ff->count)`, `sync`
 6.18-6.18.2 release fs/fuse/file.c:fuse_file_put | the last `fuse_file.count` | after asking `!args`, `refcount_dec_and_test(&ff->count)`, `sync`
