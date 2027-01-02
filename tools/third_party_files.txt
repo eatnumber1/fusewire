@@ -7,6 +7,7 @@ kernel/claims/aa_audit.c | GPL-2.0-only | test-only | ours: as kernel/claims/fus
 kernel/claims/aa_capable.c | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_copy_out_args.c, of security/apparmor
 kernel/claims/aa_check_perms.c | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_copy_out_args.c, of security/apparmor
 kernel/claims/aa_may_ptrace.c | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_copy_out_args.c, of security/apparmor
+kernel/claims/aa_path_perm.c | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_copy_out_args.c, of security/apparmor
 kernel/claims/apparmor_hooks.c | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_copy_out_args.c, of security/apparmor
 kernel/claims/apparmor_profiles.h | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_copy_out_args.c, of security/apparmor
 kernel/claims/bad_inode_readlink.c | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_copy_out_args.c, of fs
