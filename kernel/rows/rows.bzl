@@ -132,6 +132,7 @@ MODULES = [
     "security/apparmor/task.c",
     "security/commoncap.c",
     "security/security.c",
+    "security/selinux/hooks.c",
 ]
 
 def kernel_bundle(

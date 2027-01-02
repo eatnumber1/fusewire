@@ -1,0 +1,15 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment any_error
+alignment cred_has_capability
+alignment cred_sid
+alignment selinux_cred
+alignment selinux_file_ioctl_copies_nothing
+changes_nothing any_memory
+memory cred_sid
+memory selinux_cred
+requires selinux_file_ioctl_copies_nothing begins
+trusted any_memory
+trusted elsewhere
+trusted file_has_perm
+trusted ioctl_has_perm

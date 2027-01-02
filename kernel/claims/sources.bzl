@@ -43,6 +43,7 @@ SOURCES = {
     "proc_pid_readlink": "fs/proc/base.c",
     "security_hooks": "security/security.c",
     "security_inode_getsecurity": "security/security.c",
+    "selinux_hooks": "security/selinux/hooks.c",
     "statx": "fs/stat.c",
     "vfs_readlink": "fs/namei.c",
     "xfs_attr_get": "fs/xfs/libxfs/xfs_attr.c",
@@ -132,6 +133,7 @@ HEADERS = {
         "caller_memory.h",
         "xattr_value.h",
     ],
+    "selinux_hooks": ["caller_memory.h"],
     "statx": ["caller_memory.h"],
     "vfs_readlink": ["caller_memory.h"],
     "xfs_attr_get": [
@@ -189,6 +191,7 @@ AT_THE_ENDS = [
     "proc_pid_readlink",
     "security_hooks",
     "security_inode_getsecurity",
+    "selinux_hooks",
     "statx",
     "vfs_readlink",
     "xfs_attr_get",

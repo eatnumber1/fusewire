@@ -1,0 +1,14 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment any_error
+alignment cred_sid
+alignment selinux_cred
+alignment selinux_ptrace_access_check_copies_nothing
+alignment task_sid_obj
+changes_nothing any_memory
+memory cred_sid
+memory selinux_cred
+memory task_sid_obj
+requires selinux_ptrace_access_check_copies_nothing begins
+trusted any_memory
+trusted elsewhere

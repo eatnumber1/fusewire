@@ -1,0 +1,19 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment file_inode
+alignment inode_security
+alignment selinux_file
+alignment selinux_file_permission
+alignment selinux_file_permission_copies_nothing
+alignment selinux_revalidate_file_permission
+changes_nothing any_memory
+changes_nothing file_mask_to_av
+memory file_inode
+memory selinux_file
+memory selinux_file_permission
+memory selinux_revalidate_file_permission
+requires selinux_file_permission_copies_nothing begins
+trusted any_memory
+trusted file_has_perm
+trusted file_mask_to_av
+trusted inode_doinit_with_dentry
