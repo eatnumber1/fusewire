@@ -355,6 +355,12 @@ TEST(InitFlagsTest, WhatIsNotKnownIsRefused) {
            {.from = "limit_it(&max_user);",
             .to = "max_user = 9;",
             .why = "it changes `max_user`, which it asks too"},
+           {.from = "ia->in.flags = flags;",
+            .to = "flags |= 1UL << 45; ia->in.flags = flags;",
+            .why = "it offers a flag that it gives no name of FUSE_"},
+           {.from = "ia->in.flags = flags;",
+            .to = "ia->in.flags = flags + 4096;",
+            .why = "it offers a flag that it gives no name of FUSE_"},
        }) {
     EXPECT_THAT(
         RowsWith(from, to),

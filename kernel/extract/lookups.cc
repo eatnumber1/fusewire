@@ -337,17 +337,17 @@ bool HasParameter(const FuseFunction &f, std::string_view name) {
                         });
 }
 
-// Which node `f` looks up itself, by a call of what counts lookups.
-std::optional<std::string> LookedUp(const FuseFunction &f,
-                                    const FuseProgram &program) {
-  std::optional<std::string> looked;
+// Which nodes `f` looks up itself, by each call of what counts lookups.
+std::vector<std::string> LookedUp(const FuseFunction &f,
+                                  const FuseProgram &program) {
+  std::vector<std::string> looked;
   for (const Stmt *s : f.stmts) {
     const FuseFunction *callee = program.Ours(CalleeOf(s));
     if (callee == nullptr || !HasStoreOf(*callee, "fuse_inode.nlookup")) {
       continue;
     }
     if (const Expr *node = Given(llvm::cast<CallExpr>(s), "nodeid")) {
-      looked = WrittenAs(*node, f.decl->getASTContext());
+      looked.push_back(WrittenAs(*node, f.decl->getASTContext()));
     }
   }
   return looked;
@@ -405,8 +405,14 @@ void AddOthers(std::string_view kernel, const FuseFunction &f,
       return;
     }
   }
-  std::optional<std::string> looked = LookedUp(f, known.program());
-  if (!looked.has_value()) {
+  std::vector<std::string> looked = LookedUp(f, known.program());
+  if (looked.size() > 1) {
+    rows.push_back(Refusal(kernel, f,
+                           absl::StrCat("it looks up more than one node: ",
+                                        absl::StrJoin(looked, ", "))));
+    return;
+  }
+  if (looked.empty()) {
     if (HasStoreOf(f, "fuse_inode.nlookup") && !StartsOnly(f, askers)) {
       rows.push_back(
           Refusal(kernel, f, "it changes how many lookups an inode has"));
@@ -421,7 +427,7 @@ void AddOthers(std::string_view kernel, const FuseFunction &f,
   }
   bool counts = runner.Ends().contains(kCounted.substr(1));
   rows.push_back(absl::StrCat(kernel, " lookup ", f.where, " | ",
-                              counts ? "one" : "none", " of ", *looked,
+                              counts ? "one" : "none", " of ", looked.front(),
                               ", which no reply has"));
 }
 
