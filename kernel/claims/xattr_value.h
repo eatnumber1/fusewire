@@ -58,6 +58,7 @@ int reads_name(void) { return 0; }
             GIVES_A_VALUE(answer, size))                              \
   OF_ANSWER(name##_leaves_a_byte, name given, parameters,             \
             (answer < 0) | ((size) == 0) | ((size_t)answer < (size))) \
-  OF_ANSWER(name##_always_fails, name given, parameters, IS_ERROR(answer))
+  OF_ANSWER(name##_hides_its_length, name given, parameters,          \
+            ((size) != 0) | (answer <= 0))
 
 #endif
