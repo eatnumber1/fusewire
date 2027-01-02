@@ -1,0 +1,8 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment dynamic_dname
+changes_nothing any_word
+frees_none writes
+requires dynamic_name_is_in_its_buffer has_a_buffer
+trusted any_word
+trusted writes

@@ -1,0 +1,8 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment prepend_copy
+alignment simple_dname
+alignment simple_name_is_in_its_buffer
+frees_none writes
+requires simple_name_is_in_its_buffer has_a_name
+trusted writes

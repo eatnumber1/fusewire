@@ -106,6 +106,7 @@ _CLAIMED = [
     "fs/btrfs/ioctl.c",
     "fs/btrfs/super.c",
     "fs/btrfs/xattr.c",
+    "fs/d_path.c",
     "fs/ext4/",
     "fs/nsfs.c",
     "fs/proc/base.c",

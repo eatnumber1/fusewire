@@ -828,9 +828,14 @@ bedrock's proofs about its own calls rest on them.
   guests' kernels are built with neither, so a proof needs another
   configuration. That each link of `/proc` has one of the two is for who stores
   `i_op` (bedrock's `who_stores_test`).
-- **`d_path` gives an error, or a text that ends where its buffer does**, and
-  each `proc_get_link` gives 0 or an error. To do: a claim about each, in
-  `fs/d_path.c` and `fs/proc`.
+- **`d_path` gives an error, or a text that begins within its buffer**, and each
+  `proc_get_link` gives 0 or an error. Of a file without a path, as a pipe or a
+  socket, `d_path` asks the `d_dname` of its file system. `dynamic_dname` and
+  `simple_dname`, which all of those end in, are proven to give no other, and to
+  write only within the buffer. To do: a claim about `d_path` itself, and one
+  about each `d_dname` and each `proc_get_link`; that no name of a dentry has
+  2^31 bytes or more (`fs/dcache.c`); and that `vsnprintf` writes no more than
+  it may (`lib/vsprintf.c`).
 - **`strnlen` gives at most the size that it is given.** To do: a claim about
   `lib/string.c`.
 - **What a handler calls writes nothing to the caller's memory**, but for

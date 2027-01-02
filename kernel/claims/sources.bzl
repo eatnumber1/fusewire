@@ -14,6 +14,7 @@ SOURCES = {
     "btrfs_read_extent_buffer": "fs/btrfs/extent_io.c",
     "btrfs_statfs": "fs/btrfs/super.c",
     "cap_inode_getsecurity": "security/commoncap.c",
+    "d_path": "fs/d_path.c",
     "do_get_acl": "fs/posix_acl.c",
     "ext4_dir_operations": "fs/ext4/dir.c",
     "ext4_file_operations": "fs/ext4/file.c",
@@ -70,6 +71,7 @@ HEADERS = {
         "caller_memory.h",
         "xattr_value.h",
     ],
+    "d_path": ["caller_memory.h"],
     "do_get_acl": [
         "caller_memory.h",
         "xattr_value.h",
@@ -144,6 +146,7 @@ AT_THE_ENDS = [
     "btrfs_read_extent_buffer",
     "btrfs_statfs",
     "cap_inode_getsecurity",
+    "d_path",
     "do_get_acl",
     "ext4_dir_operations",
     "ext4_file_operations",

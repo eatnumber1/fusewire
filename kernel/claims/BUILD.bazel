@@ -320,6 +320,22 @@ _READLINK_OF_A_FILE = [
     "requires {claim} nothing_is_copied",
 ] + _ASKS[1:] + gives_any("any_memory")
 
+# Each write to a name is within the buffer.
+_NAMES_IN_A_BUFFER = [
+    "requires writes writes_first",
+    "frees_none writes",
+]
+
+_NAMES_ANYTHING = _NAMES_IN_A_BUFFER + [
+    "requires {claim} has_a_buffer",
+    "trusted writes writes_then",
+] + gives_any("any_word")
+
+_NAMES_A_DENTRY = _NAMES_IN_A_BUFFER + [
+    "requires {claim} has_a_name",
+    "trusted writes writes_then keeps_the_name_short",
+]
+
 _READLINK_OF_NAMESPACE = [
     "requires {claim} nothing_is_copied",
     "trusted elsewhere elsewhere_then",
@@ -767,6 +783,7 @@ CLAIMS = {
         "fuse_uring_commit_fetch",
         _COMMITS,
     ),
+    "dynamic_name_is_in_its_buffer": ("d_path", _NAMES_ANYTHING),
     "end_requests_ends_each": (
         "fuse_dev_end_requests",
         _ENDS,
@@ -852,6 +869,7 @@ CLAIMS = {
         "fuse_file_put",
         _PUTS + ["requires sends sends_first"],
     ),
+    "simple_name_is_in_its_buffer": ("d_path", _NAMES_A_DENTRY),
     "statx_sets_its_struct": ("statx", _STATX),
     "taken_answer_has_ended_its_request": ("fuse_dev_do_write", _WRITES),
     "too_short": ("fuse_copy_out_args", _REFUSES),
@@ -900,6 +918,8 @@ _IS_KEPT = "elsewhere is not called as the specification says"
 _IS_READY = "of_inode is not called as the specification says"
 
 _IS_SENT = "sends is not called as the specification says"
+
+_IS_WITHIN = "writes is not called as the specification says"
 
 _DIFFERS = "the results differ"
 
@@ -954,6 +974,18 @@ WRONG = {
         "copy_leaves_a_byte",
         "statx",
         _ASKS[1:],
+        _DIFFERS,
+    ),
+    "dynamic_name_is_always_an_error": (
+        "dynamic_name_is_always_an_error",
+        "d_path",
+        _NAMES_ANYTHING,
+        _DIFFERS,
+    ),
+    "dynamic_name_is_never_an_error": (
+        "dynamic_name_is_never_an_error",
+        "d_path",
+        _NAMES_ANYTHING,
         _DIFFERS,
     ),
     "end_requests_ends_each_twice": (
@@ -1499,6 +1531,25 @@ WRONG = {
         "fuse_file_put",
         _PUTS + ["requires sends sends_with_no_input"],
         _IS_SENT,
+    ),
+    "simple_name_is_always_an_error": (
+        "simple_name_is_always_an_error",
+        "d_path",
+        _NAMES_A_DENTRY,
+        _DIFFERS,
+    ),
+    "simple_name_is_never_an_error": (
+        "simple_name_is_never_an_error",
+        "d_path",
+        _NAMES_A_DENTRY,
+        _DIFFERS,
+    ),
+    # As if its name could have any length after the first write.
+    "simple_name_of_any_length": (
+        "simple_name_is_in_its_buffer",
+        "d_path",
+        _NAMES_A_DENTRY[:-1] + ["trusted writes writes_then"],
+        _IS_WITHIN,
     ),
     "statx_never_sets_it": (
         "statx_never_sets_it",
