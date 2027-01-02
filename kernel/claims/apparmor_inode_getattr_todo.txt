@@ -1,0 +1,14 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment any_error
+alignment apparmor_inode_getattr_copies_nothing
+alignment common_perm
+alignment common_perm_cond
+alignment d_backing_inode
+assembly_of_files
+changes_nothing any_memory
+memory common_perm_cond
+memory d_backing_inode
+requires apparmor_inode_getattr_copies_nothing begins
+trusted any_memory
+trusted elsewhere
