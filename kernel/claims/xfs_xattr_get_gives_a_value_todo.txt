@@ -1,0 +1,14 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment begins
+alignment xfs_xattr_get
+changes_nothing reads_name
+frees_none elsewhere
+frees_none reads_name
+keeps_none gives_length
+memory xfs_xattr_get
+requires xfs_xattr_get_gives_a_value xfs_xattr_get_first
+trusted elsewhere
+trusted gives_length
+trusted reads_name
+unset_or_null xfs_xattr_get_gives_a_value

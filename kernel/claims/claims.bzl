@@ -77,6 +77,15 @@ def gives_no_memory_and_keeps(function):
     """gives_no_memory, and that `function` ends no object, as above."""
     return gives_no_memory(function) + ["frees_none " + function]
 
+def gives_length(function):
+    """What a proof takes for granted of `function`, of XFS's args.
+
+    It is one of xfs_value.h. The claims of OF_ARGS there show that, with that
+    premise, of each function that it stands for. Owed by each of those: that it
+    leaves the address of the args nowhere. xfs_da_state_alloc puts it into a
+    state, which is freed before the search returns."""
+    return gives_no_memory(function) + ["keeps_none " + function]
+
 def copies_nothing(function):
     """What a proof takes for granted of `function`, which is given a kstat.
 

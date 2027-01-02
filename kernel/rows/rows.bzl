@@ -109,9 +109,12 @@ _CLAIMED = [
     "fs/nsfs.c",
     "fs/proc/base.c",
     "fs/proc/namespaces.c",
+    "fs/xfs/libxfs/xfs_attr.c",
+    "fs/xfs/libxfs/xfs_attr_leaf.c",
     "fs/xfs/xfs_file.c",
     "fs/xfs/xfs_ioctl.c",
     "fs/xfs/xfs_iops.c",
+    "fs/xfs/xfs_xattr.c",
 ]
 
 def _callers(release):
