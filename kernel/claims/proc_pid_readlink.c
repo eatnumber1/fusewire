@@ -36,7 +36,7 @@ struct task_struct *get_pid_task(struct pid *pid, enum pid_type type) {
 #define proc_get_link(...) proc_get_link ? any_error() : 0
 #define path_put(path) ((void)goes_on())
 #undef kmalloc
-#define kmalloc(size, flags) any_memory()
+#define kmalloc(size, flags) ((void)goes_on(), any_memory())
 #undef kfree
 #define kfree(memory) ((void)goes_on())
 /* Owed by fs/d_path.c: an error, or a text that ends where the buffer does. */
@@ -61,3 +61,5 @@ OF_ANSWER(readlink_of_a_file_sets_one_less, LINK, (OF_LINK),
           (answer <= 0) |
               IS_SET((unsigned long)buffer, (unsigned long)answer - 1))
 OF_ANSWER(readlink_of_a_file_has_a_byte_left, LINK, (OF_LINK), answer < count)
+/* This is wrong. */
+LEAVES_A_BYTE(kmalloc_leaves_a_byte, kmalloc(1, GFP_KERNEL), false)

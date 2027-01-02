@@ -33,7 +33,10 @@
 NAMES_ARE_FOUND
 unsigned long any_word(void);
 unsigned long any_word(void) { return 0; }
-struct fd fdget(unsigned int fd) { return (struct fd){any_word()}; }
+struct fd fdget(unsigned int fd) {
+  (void)ELSEWHERE;
+  return (struct fd){any_word()};
+}
 void fput(struct file *file) { (void)ELSEWHERE; }
 void kvfree(const void *memory) { (void)ELSEWHERE; }
 
@@ -93,3 +96,5 @@ OF_ANSWER(getxattr_sets_one_byte_less, GETXATTR, (OF_GET),
               IS_SET((unsigned long)buffer, (unsigned long)answer - 1))
 OF_ANSWER(getxattr_never_answers_more_than_count, GETXATTR, (OF_GET),
           (answer < 0) | ((size_t)answer <= count))
+/* This is wrong. */
+LEAVES_A_BYTE(fdget_leaves_a_byte, fdget(0), false)

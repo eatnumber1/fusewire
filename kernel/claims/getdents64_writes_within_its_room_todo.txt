@@ -4,6 +4,7 @@ alignment __f_unlock_pos
 alignment any_error
 alignment begins_record
 alignment fails
+alignment fdget_pos
 alignment file_inode
 alignment fput
 alignment getdents64_writes_within_its_room

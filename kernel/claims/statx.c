@@ -37,7 +37,10 @@ NAMES_ARE_FOUND
  */
 unsigned long any_word(void);
 unsigned long any_word(void) { return 0; }
-struct fd fdget_raw(unsigned int fd) { return (struct fd){any_word()}; }
+struct fd fdget_raw(unsigned int fd) {
+  (void)ELSEWHERE;
+  return (struct fd){any_word()};
+}
 void fput(struct file *file) { (void)ELSEWHERE; }
 void bdev_statx(const struct path *path, struct kstat *stat, u32 request_mask) {
   (void)ELSEWHERE;
@@ -201,3 +204,6 @@ OF_FILLS(fills_leave_the_mask, u32 mask = stat->result_mask,
          stat->result_mask == mask)
 OF_FILLS(fills_leave_what_is_set, u64 set = stat->attributes,
          stat->attributes == set)
+/* These are wrong. */
+LEAVES_A_BYTE(fdget_raw_leaves_a_byte, fdget_raw(0), false)
+LEAVES_A_BYTE(copy_leaves_a_byte, copies(NULL, 1), false)
