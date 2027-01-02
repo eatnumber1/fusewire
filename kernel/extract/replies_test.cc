@@ -2012,7 +2012,16 @@ TEST(RepliesTest, AStructThatIsStoredIsAStoreInEachOfItsFields) {
            {"if (oh.error > 0) return -22;"
             " while (raw()) { to->h = oh; oh.error = err; }",
             std::string(kStored)},
+           {"to[raw()].h = oh;", std::string(kStored)},
+           {"if (oh.error++ > 0) return -22; to->h = oh;",
+            std::string(kStored)},
+           {"if (oh.error > 0) return -22;"
+            " { struct fuse_out_header oh = {0}; to->h = oh; }",
+            std::string(kStored)},
            // It may not.
+           {"copy_from_user(&oh, 0, 8); if (oh.error > 0) return -22;"
+            " to->h = oh;",
+            asked},
            {"while (raw()) { if (oh.error > 0) return -22; to->h = oh;"
             " oh.error = err; }",
             asked},
@@ -2036,6 +2045,12 @@ TEST(RepliesTest, AStructThatIsStoredIsAStoreInEachOfItsFields) {
            // Who is given it then, on each path or on one.
            {"to->h = oh; if (oh.len) asks(&to->h);",
             absl::StrCat(kStored, ", then asks may be given it")},
+           {"to->h = oh; to++; asks(&to->h);",
+            absl::StrCat(kStored, ", then asks may be given it")},
+           {"to->h = oh; memchr(&to, 0, 8); asks(&to->h);",
+            absl::StrCat(kStored, ", then asks may be given it")},
+           {"to++; to->h = oh; asks(&to->h); to++;",
+            absl::StrCat(kStored, ", then asks is given it")},
            {"if (oh.len) to->h = oh; else err = asks(&to->h);",
             std::string(kStored)},
            {"to->h = oh; err = sizeof(asks(&to->h));", std::string(kStored)},
