@@ -1457,14 +1457,22 @@ cc_test(
     size = "small",
     timeout = "short",
     srcs = ["unseen_forms_test.cc"],
-    args = ["'--SOURCES=%s'" % " ".join([
-        "$(rootpath %s)" % source
-        for source in _PASSES
-    ])],
-    data = _PASSES,
+    args = [
+        "--GAPS=$(rootpath row_gaps.txt)",
+        "--MESSAGES=$(rootpath //third_party/linux_uapi:fuse_h)",
+        "'--SOURCES=%s'" % " ".join([
+            "$(rootpath %s)" % source
+            for source in _PASSES
+        ]),
+    ],
+    data = _PASSES + [
+        "row_gaps.txt",
+        "//third_party/linux_uapi:fuse_h",
+    ],
     tags = ["clang_libraries"],
     deps = [
         ":analysis_lib",
+        ":row_gaps_lib",
         ":unseen_forms_lib",
         "//fusewire/testonly:test_arguments",
         "//fusewire/testonly:test_arguments_main",

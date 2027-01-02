@@ -44,16 +44,138 @@ using clang::Stmt;
 constexpr std::string_view kFuse = "fs/fuse/";
 constexpr std::string_view kMessages = "include/uapi/linux/fuse.h";
 
-// The structs of fs/fuse whose initialisers the passes read: a request's
-// arguments, what they are in, and tables of functions. And fuse_io_priv, of
-// which no pass asks for a field.
+// The structs of fs/fuse whose initialisers the passes read where a variable
+// starts with one: what the arguments of a request are in, though not those
+// (opens.cc and answers.cc read no initialiser of them), and tables of
+// functions. And fuse_io_priv: end_steady.cc asks for its `async`, and refuses
+// it in a struct that is filled at once by itself. Those of the messages are
+// let through too, but for the fields of kNamed.
 constexpr auto kRead = std::to_array<std::string_view>(
-    {"fuse_args", "fuse_args_pages", "fuse_arg", "fuse_in_arg", "fuse_io_args",
-     "fuse_folio_desc", "fuse_fill_read_data", "fuse_fill_wb_data",
-     "fuse_chan_param", "fuse_iqueue_ops", "fuse_io_priv"});
+    {"fuse_args_pages", "fuse_io_args", "fuse_folio_desc",
+     "fuse_fill_read_data", "fuse_fill_wb_data", "fuse_chan_param",
+     "fuse_iqueue_ops", "fuse_io_priv"});
 // Those that are not of fs/fuse, and have a field that a pass asks for.
 constexpr auto kAsked =
     std::to_array<std::string_view>({"fuse_forget_one", "file"});
+
+// The fields of the messages that a pass asks for by its name, and may find
+// only where one is stored by an assignment, as opens.cc does for a RELEASE: a
+// test says so (FieldsNamed).
+constexpr auto kNamed = std::to_array<std::string_view>({
+    "fuse_entry_out.nodeid",
+    "fuse_forget_in.nlookup",
+    "fuse_forget_one.nlookup",
+    "fuse_in_header.len",
+    "fuse_init_in.flags",
+    "fuse_init_in.flags2",
+    "fuse_init_out.flags",
+    "fuse_init_out.flags2",
+    "fuse_ioctl_out.result",
+    "fuse_out_header.error",
+    "fuse_release_in.fh",
+});
+
+// The file whose structs are those of the tracer, which fs/fuse only fills.
+constexpr std::string_view kTrace = "/fuse_trace.h";
+
+// What is done to a whole struct, as a row says it.
+constexpr std::string_view kFills = "fills a struct at once";
+constexpr std::string_view kClears = "clears a struct that may be in use";
+constexpr std::string_view kCopies = "copies a struct at once";
+constexpr std::string_view kBytes = "copies or fills a struct by its bytes";
+struct Done {
+  std::string_view where = {};  // `STRUCT in FUNC`
+  std::string_view what = {};
+};
+
+// What a function does at once to a struct that is not its own, and why no pass
+// says less for it.
+constexpr auto kDone = std::to_array<Done>({
+    // copy_ways.cc reads that a copy state starts so.
+    {.where = "fuse_copy_state in fuse_copy_init", .what = kClears},
+    // Each is new memory of the one caller, or a part of it.
+    {.where = "fuse_conn in fuse_conn_init", .what = kClears},
+    {.where = "fuse_iqueue in fuse_iqueue_init", .what = kClears},
+    // New memory too, but for the inode of the VFS that it starts with.
+    {.where = "fuse_inode in fuse_alloc_inode", .what = kClears},
+    // What a request is made of, and its answer, before it is sent.
+    {.where = "fuse_entry_out in fuse_lookup_init", .what = kClears},
+    {.where = "fuse_lk_in in fuse_lk_fill", .what = kClears},
+    {.where = "fuse_file_args in fuse_prepare_release", .what = kClears},
+    // A variable of the callers, which is given the attributes that they have.
+    {.where = "fuse_attr in fuse_statx_to_attr", .what = kClears},
+    {.where = "fuse_attr in fuse_fill_attr_from_inode", .what = kFills},
+    // hand_built.cc reads what these start with, and refuses what it does not.
+    {.where = "fuse_forget_in in fuse_read_single_forget", .what = kFills},
+    {.where = "fuse_in_header in fuse_read_single_forget", .what = kFills},
+    {.where = "fuse_in_header in fuse_read_batch_forget", .what = kFills},
+    {.where = "fuse_in_header in fuse_read_interrupt", .what = kFills},
+});
+
+// The same where nobody has looked yet what the passes say for it. Each
+// function is named in row_gaps.txt: a test says so (WholesUnread).
+constexpr auto kUnread = std::to_array<Done>({
+    {.where = "fuse_out_header in fuse_dev_do_write", .what = kCopies},
+    {.where = "fuse_out_header in fuse_uring_commit", .what = kCopies},
+    {.where = "fuse_in_header in fuse_uring_copy_to_ring", .what = kCopies},
+    {.where = "fuse_in_arg in get_create_ext", .what = kCopies},
+    {.where = "fuse_folio_desc in fuse_writepage_need_send", .what = kCopies},
+    {.where = "fuse_folio_desc in fuse_folios_need_send", .what = kCopies},
+    {.where = "fuse_folio_desc in fuse_pages_realloc", .what = kBytes},
+    {.where = "fuse_dirent in fuse_add_dirent_to_cache", .what = kBytes},
+});
+
+// The functions outside fs/fuse that are given a struct as a `void *` and store
+// nothing in it, `STRUCT in FUNC`: each keeps the pointer, and fs/fuse gets it
+// back as one to that struct. Looked up in 6.18 to 7.4.
+constexpr auto kKeepers = std::to_array<std::string_view>({
+    // lib/idr.c: radix_tree_iter_replace puts it in a slot. idr_find and
+    // idr_remove give it to a `struct fuse_backing *`, and idr_for_each to
+    // fuse_backing_free or its like.
+    "fuse_backing in idr_alloc_cyclic",
+    // fs/iomap/buffered-io.c: `.private = private` of the iomap_iter, which
+    // nothing else there uses. fuse_iomap_read_folio_range (file.c) has it
+    // back: `struct file *file = iter->private`.
+    "file in iomap_file_buffered_write",
+    // io_uring/rsrc.c, 7.3 on: `imu->priv = priv`, for `imu->release`, which is
+    // fuse_zero_copy_release: `struct fuse_zero_copy_bvs *zc_bvs = priv`.
+    "fuse_zero_copy_bvs in io_buffer_register_bvec",
+    // drivers/dax/super.c, fs/fuse 7.4: a cmpxchg of `dax_dev->holder_data`.
+    // fuse_dax_notify_failure has it back: `fb = dax_holder(daxdev)`.
+    "fuse_backing in fs_dax_get",
+    "fuse_backing in fs_put_dax",
+});
+
+// Those that free what they are given: nobody asks what is in it then, and who
+// is given it next finds anything there. The passes that read a start as 0 want
+// ___GFP_ZERO_BIT, or kzalloc's name. kfree_rcu (rcupdate.h) calls the second.
+constexpr auto kEnds =
+    std::to_array<std::string_view>({"kmem_cache_free", "kvfree_call_rcu"});
+
+// Those whose first argument is memory of the server, not of the kernel.
+constexpr auto kToServer = std::to_array<std::string_view>({"copy_to_user"});
+
+// Those that are not run, and only say what the compiler knows of what they are
+// given: rcu_assign_pointer asks so of a pointer. Clang has no prototype of it.
+constexpr auto kNotRun =
+    std::to_array<std::string_view>({"__builtin_constant_p"});
+
+// Those that only give the structs of an array another order.
+constexpr auto kMovers = std::to_array<std::string_view>({"sort"});
+
+// The fields that no pass asks for by its name, so a struct may have them from
+// where no pass looks: a test says so (FieldsUnasked). What runs the paths of a
+// function reads what its variables start with.
+constexpr auto kUnasked = std::to_array<std::string_view>({
+    // What a read of one folio starts with.
+    "fuse_args.out_pages",
+    "fuse_args.page_zeroing",
+    // An extent of a backing file, which fuse_ext_map_finish sorts.
+    "fuse_iext.start",
+    "fuse_iext.end",
+    "fuse_iext.backing",
+    "fuse_iext.backing_offset",
+});
 
 // The fields of the kernels of which an address goes where a store to it has no
 // name, or `FIELD in FUNC` where that is so in one function only, and why no
@@ -120,6 +242,10 @@ constexpr auto kFollowed = std::to_array<std::string_view>({
     "fuse_conn.release",
 });
 
+std::string_view NameOfRecord(const clang::RecordDecl &record) {
+  return record.getName();
+}
+
 // Whether all that `e` says is 0.
 bool IsZero(const Expr *absl_nonnull e, const clang::ASTContext &context) {
   std::vector<const Expr *> left = {e};
@@ -175,6 +301,52 @@ std::vector<std::string> GivenFunctions(const Stmt *absl_nonnull s) {
   return given;
 }
 
+bool IsUnasked(const clang::FieldDecl *absl_nonnull field) {
+  return absl::c_linear_search(kUnasked, NameOfField(field));
+}
+
+// The pointers that `given` may be, or be some bytes or elements beside, also
+// where it is made by numbers.
+std::vector<const Expr *> PointersIn(const Expr *absl_nonnull given) {
+  std::vector<const Expr *> pointers;
+  std::vector<const Expr *> left = {given};
+  while (!left.empty()) {
+    const Expr *at = SeenThrough(left.back());
+    left.pop_back();
+    const auto *sum = llvm::dyn_cast<clang::BinaryOperator>(at);
+    const auto *either = llvm::dyn_cast<clang::ConditionalOperator>(at);
+    const auto *first = llvm::dyn_cast<clang::BinaryConditionalOperator>(at);
+    if (sum != nullptr && (sum->isAdditiveOp() || sum->isBitwiseOp())) {
+      left.insert(left.end(), {sum->getLHS(), sum->getRHS()});
+    } else if (either != nullptr) {
+      left.insert(left.end(), {either->getTrueExpr(), either->getFalseExpr()});
+    } else if (first != nullptr) {
+      left.insert(left.end(), {first->getCommon(), first->getFalseExpr()});
+    } else if (at->getType()->isPointerType()) {
+      pointers.push_back(at);
+    }
+  }
+  return pointers;
+}
+
+// Whether `call` gives its argument `index` as a `void *` to what may store
+// there, or to what does not say how it takes it.
+bool HandsOut(const CallExpr &call, unsigned index) {
+  const auto *type = call.getCallee()
+                         ->getType()
+                         ->getPointeeType()
+                         ->getAs<clang::FunctionProtoType>();
+  if (type == nullptr) {
+    return true;
+  }
+  if (index >= type->getNumParams()) {
+    return false;
+  }
+  clang::QualType parameter = type->getParamType(index);
+  return parameter->isVoidPointerType() &&
+         !parameter->getPointeeType().isConstQualified();
+}
+
 // Finds the forms in one body, or one initialiser.
 class Forms {
  public:
@@ -200,11 +372,21 @@ class Forms {
   bool IsOfFuse(const clang::RecordDecl *absl_nonnull record) const {
     return absl::StartsWith(fuse_.FileOf(record), kFuse);
   }
-  // Whether a pass may ask for a field of `type` by its name, and for no whole
-  // struct.
-  bool IsByField(clang::QualType type) const;
+  // `type` when it is a struct that a pass may ask for a field of by its name,
+  // or one that has no name and is of fs/fuse; else null.
+  const clang::RecordDecl *absl_nullable Asked(clang::QualType type) const;
+  // Refuses `s`, which does `what` to a whole `record`, but for what is known
+  // of this function.
+  void RefuseWhole(const Stmt &s, const clang::RecordDecl &record,
+                   std::string_view what);
+  bool IsStart(const InitListExpr &list, const clang::RecordDecl &record) const;
   void CheckCall(const CallExpr &call);
-  // The same of `call`, which is by the field `by`.
+  // What `call` does to the structs that it is given.
+  void CheckArguments(const CallExpr &call);
+  std::string_view DoneTo(const Expr *absl_nonnull given,
+                          const clang::RecordDecl &record, const CallExpr &call,
+                          unsigned index) const;
+  // That of `call`, which is by the field `by`.
   void CheckGiven(const CallExpr &call, const MemberExpr &by);
   // What is done with `m`, when it is a number or a pointer, or in an array of
   // them, is what a pass reads.
@@ -212,8 +394,8 @@ class Forms {
   const Expr *absl_nullable ScalarOf(const MemberExpr &m) const;
   void CheckAddress(const clang::UnaryOperator &e,
                     const clang::FieldDecl *absl_nonnull field);
-  // `e` is of a struct that a pass asks for by its fields.
-  void CheckWhole(const Expr &e);
+  // `e` is a whole `record`, which is Asked for.
+  void CheckWhole(const Expr &e, const clang::RecordDecl &record);
   bool LeavesAsIs(const Expr *absl_nonnull address,
                   const Stmt *absl_nullable by) const;
   bool IsSeen(const Expr *absl_nonnull address) const;
@@ -230,15 +412,50 @@ class Forms {
   absl::btree_set<std::string> found_;
 };
 
-bool Forms::IsByField(clang::QualType type) const {
+const clang::RecordDecl *absl_nullable Forms::Asked(
+    clang::QualType type) const {
   const clang::RecordDecl *record = type->getAsRecordDecl();
-  if (record == nullptr) {
-    return false;
+  return record != nullptr && !absl::EndsWith(fuse_.FileOf(record), kTrace) &&
+                 (IsOfFuse(record) || fuse_.FileOf(record) == kMessages ||
+                  absl::c_linear_search(kAsked, NameOfRecord(*record)))
+             ? record
+             : nullptr;
+}
+
+void Forms::RefuseWhole(const Stmt &s, const clang::RecordDecl &record,
+                        std::string_view what) {
+  std::string where = absl::StrCat(NameOfRecord(record), " in ", by_);
+  auto is = [&](const Done &one) {
+    return one.where == where && one.what == what;
+  };
+  if (absl::c_none_of(kDone, is) && absl::c_none_of(kUnread, is)) {
+    Refuse(s, what);
   }
-  std::string_view name = record->getName();
-  return absl::c_linear_search(kAsked, name) ||
-         (!name.empty() && IsOfFuse(record) &&
-          !absl::c_linear_search(kRead, name));
+}
+
+// Whether `list`, which makes a `record`, is what a variable starts with, and
+// the passes read it there, or ask for nothing that it fills; or is a part
+// without a name of a list, which is asked itself.
+bool Forms::IsStart(const InitListExpr &list,
+                    const clang::RecordDecl &record) const {
+  std::string_view name = NameOfRecord(record);
+  bool is_message = fuse_.FileOf(&record) == kMessages &&
+                    !absl::c_linear_search(kAsked, name);
+  const Stmt *around = parents_.getParentIgnoreParenCasts(&list);
+  if (name.empty() && llvm::isa_and_nonnull<InitListExpr>(around)) {
+    return true;
+  }
+  while (llvm::isa_and_nonnull<InitListExpr>(around)) {
+    around = parents_.getParentIgnoreParenCasts(around);
+  }
+  // That of a variable of a file is in nothing.
+  return (around == nullptr || llvm::isa<clang::DeclStmt>(around)) &&
+         (name.empty() || absl::c_linear_search(kRead, name) ||
+          absl::c_all_of(InitialsOf(&list), [&](const Initial &one) {
+            return IsUnasked(one.field) || IsZero(one.value, context_) ||
+                   (is_message &&
+                    !absl::c_linear_search(kNamed, NameOfField(one.field)));
+          }));
 }
 
 // Whether a macro that is not of fs/fuse has what is at `at` in its own text.
@@ -455,18 +672,62 @@ void Forms::CheckAddress(const clang::UnaryOperator &e,
   }
 }
 
-void Forms::CheckCall(const CallExpr &call) {
-  if (const FunctionDecl *callee = call.getDirectCallee()) {
-    std::string_view name = NameOf(callee);
-    bool clears =
-        IsMemsetName(name) && ConstantOf(call.getArg(1), context_) == 0;
-    if ((IsMemsetName(name) || IsByteCopyName(name)) && !clears &&
-        absl::c_any_of(call.arguments(), [&](const Expr *absl_nonnull one) {
-          clang::QualType type = one->IgnoreParenCasts()->getType();
-          return type->isPointerType() && IsByField(type->getPointeeType());
-        })) {
-      Refuse(call, "copies or fills a struct by its bytes");
+// What `call`, of a function outside fs/fuse or by a field, does to the whole
+// `record` that `given`, its argument `index`, points to; empty for nothing
+// that matters.
+std::string_view Forms::DoneTo(const Expr *absl_nonnull given,
+                               const clang::RecordDecl &record,
+                               const CallExpr &call, unsigned index) const {
+  const FunctionDecl *callee = call.getDirectCallee();
+  std::string_view name = callee == nullptr ? "" : NameOf(callee);
+  if (IsMemsetName(name) && ConstantOf(call.getArg(1), context_) == 0) {
+    const Expr *own = AddressedBy(given);
+    return own != nullptr && NamedVariable(own) != nullptr ? "" : kClears;
+  }
+  if (IsMemsetName(name) || IsByteCopyName(name)) {
+    return kBytes;
+  }
+  if (absl::c_linear_search(kEnds, name) ||
+      absl::c_linear_search(kNotRun, name) ||
+      absl::c_linear_search(kKeepers,
+                            absl::StrCat(NameOfRecord(record), " in ", name)) ||
+      (index == 0 && absl::c_linear_search(kToServer, name)) ||
+      (absl::c_linear_search(kMovers, name) &&
+       absl::c_all_of(record.fields(), IsUnasked)) ||
+      // said.cc reads which message is copied in.
+      (absl::StrContains(name, "from_user") &&
+       fuse_.FileOf(&record) == kMessages)) {
+    return "";
+  }
+  return HandsOut(call, index) ? "hands out a struct as a `void *`" : "";
+}
+
+void Forms::CheckArguments(const CallExpr &call) {
+  for (unsigned i = 0; i < call.getNumArgs(); ++i) {
+    if (!call.getArg(i)->getType()->isPointerType()) {
+      continue;
     }
+    for (const Expr *pointer : PointersIn(call.getArg(i))) {
+      const clang::RecordDecl *record =
+          Asked(pointer->getType()->getPointeeType());
+      std::string_view does =
+          record == nullptr ? "" : DoneTo(pointer, *record, call, i);
+      if (!does.empty()) {
+        RefuseWhole(call, *record, does);
+      }
+    }
+  }
+}
+
+void Forms::CheckCall(const CallExpr &call) {
+  if (Asked(call.getType()) != nullptr) {
+    Refuse(call, "gives a struct at once");
+  }
+  const FunctionDecl *callee = call.getDirectCallee();
+  if (callee == nullptr || fuse_.Ours(callee) == nullptr) {
+    CheckArguments(call);
+  }
+  if (callee != nullptr) {
     return;
   }
   const Expr *by = call.getCallee()->IgnoreParenCasts();
@@ -493,13 +754,21 @@ void Forms::CheckGiven(const CallExpr &call, const MemberExpr &by) {
   }
 }
 
-void Forms::CheckWhole(const Expr &e) {
+void Forms::CheckWhole(const Expr &e, const clang::RecordDecl &record) {
+  const auto *list = llvm::dyn_cast<InitListExpr>(&e);
+  const auto *assign = llvm::dyn_cast<clang::BinaryOperator>(&e);
+  const auto *made = assign == nullptr
+                         ? nullptr
+                         : llvm::dyn_cast<clang::CompoundLiteralExpr>(
+                               SeenThrough(assign->getRHS()));
   const auto *cast = llvm::dyn_cast<clang::CastExpr>(&e);
-  if (llvm::isa<InitListExpr>(e) && !IsZero(&e, context_)) {
-    Refuse(e, "fills a struct at once");
+  if (list != nullptr && !IsZero(list, context_) && !IsStart(*list, record)) {
+    RefuseWhole(e, record, kFills);
+  } else if (made != nullptr && IsZero(made->getInitializer(), context_)) {
+    RefuseWhole(e, record, kClears);
   } else if (cast != nullptr && !llvm::isa<clang::CompoundLiteralExpr>(
                                     cast->getSubExpr()->IgnoreParens())) {
-    Refuse(e, "copies a struct at once");
+    RefuseWhole(e, record, kCopies);
   }
 }
 
@@ -512,9 +781,10 @@ void Forms::Check(const Stmt *absl_nonnull s) {
     CheckCall(*call);
   } else if (const auto *m = llvm::dyn_cast<MemberExpr>(s)) {
     CheckField(*m);
-  } else if (const auto *whole = llvm::dyn_cast<Expr>(s);
-             whole != nullptr && IsByField(whole->getType())) {
-    CheckWhole(*whole);
+  } else if (const auto *whole = llvm::dyn_cast<Expr>(s); whole != nullptr) {
+    if (const clang::RecordDecl *record = Asked(whole->getType())) {
+      CheckWhole(*whole, *record);
+    }
   }
 }
 
@@ -522,6 +792,14 @@ void Forms::Check(const Stmt *absl_nonnull s) {
 
 std::span<const std::string_view> FieldsStoredUnseen() { return kAddressed; }
 std::span<const std::string_view> FieldsOfBits() { return kBits; }
+std::span<const std::string_view> FieldsUnasked() { return kUnasked; }
+std::span<const std::string_view> FieldsNamed() { return kNamed; }
+std::vector<std::string_view> WholesUnread() {
+  std::vector<std::string_view> wheres;
+  absl::c_transform(kUnread, std::back_inserter(wheres),
+                    [](const Done &one) { return one.where; });
+  return wheres;
+}
 
 std::vector<std::string> UnseenForms(std::string_view kernel,
                                      std::span<clang::ASTContext *const> units,
