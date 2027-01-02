@@ -634,6 +634,7 @@ cc_library(
         "@absl//absl/container:btree",
         "@absl//absl/container:flat_hash_map",
         "@absl//absl/container:flat_hash_set",
+        "@absl//absl/functional:function_ref",
         "@absl//absl/strings",
     ],
 )
@@ -1033,6 +1034,25 @@ cc_library(
     ],
 )
 
+# Whether who sends a request and waits does so to its end (waited_sends.h).
+cc_library(
+    name = "waited_sends_lib",
+    srcs = ["waited_sends.cc"],
+    hdrs = ["waited_sends.h"],
+    tags = ["clang_libraries"],
+    visibility = ["//visibility:private"],
+    deps = [
+        ":counted_code_lib",
+        ":path_runner_lib",
+        ":program_lib",
+        "//third_party/clang:analysis",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/base:nullability",
+        "@absl//absl/container:btree",
+        "@absl//absl/strings",
+    ],
+)
+
 # Where on the io_uring ring each part of a request goes (ring.h).
 cc_library(
     name = "ring_lib",
@@ -1245,9 +1265,11 @@ cc_library(
     tags = ["clang_libraries"],
     visibility = ["//visibility:private"],
     deps = [
+        ":counted_code_lib",
         ":program_lib",
         ":references_lib",
         ":table_lib",
+        ":waited_sends_lib",
         "//third_party/clang:analysis",
         "@absl//absl/algorithm:container",
         "@absl//absl/base:nullability",
@@ -1344,6 +1366,26 @@ cc_test(
         ":program_lib",
         "//third_party/clang:analysis",
         "//third_party/clang:tooling",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "waited_sends_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["waited_sends_test.cc"],
+    tags = ["clang_libraries"],
+    deps = [
+        ":analysis_lib",
+        ":program_lib",
+        ":waited_sends_lib",
+        "//third_party/clang:analysis",
+        "//third_party/clang:tooling",
+        "@absl//absl/container:btree",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
         "@googletest//:gtest",

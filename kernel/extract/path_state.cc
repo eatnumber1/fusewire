@@ -149,7 +149,9 @@ std::string TextOf(const PathBase &b) {
               b.ended, b.dropped, b.in_file, b.own, b.was_read, b.given,
               b.may_hold, b.holds, b.lent, b.other_end, b.opened.has_value(),
               b.opened.value_or(false)}),
-      ",", b.at.value_or(-1), ",", b.first, ",", b.taken, ",", b.sent_by, ",",
+      BitsOf({b.kept, b.of_kiocb, b.away}), ",", b.at.value_or(-1), ",",
+      b.first, ",", b.taken, ",", b.sent_by, ",", absl::StrJoin(b.held_by, " "),
+      ",", b.of_file, ",", b.handle_of, ",", absl::StrJoin(b.handles, " "), ",",
       from.first, ",", from.second, ",", b.field, ",",
       absl::StrJoin(b.lost, " ",
                     [](std::string *absl_nonnull out, const PathRange &r) {
@@ -385,6 +387,12 @@ void PathState::Rename() {
     int old = names.reached()[i];
     PathBase b = bases.at(old);
     b.sent_by = names.Reach(b.sent_by);
+    b.of_file = names.Reach(b.of_file);
+    b.handle_of = names.Reach(b.handle_of);
+    for (int &object : b.handles) {
+      object = names.Reach(object);
+    }
+    absl::c_sort(b.handles);
     kept[now] = std::move(b);
     for (auto [cell, v] : CellsOf(old)) {
       v.base = names.Reach(v.base);
@@ -392,6 +400,14 @@ void PathState::Rename() {
     }
   }
   for (auto &[now, b] : kept) {
+    // Memory of others that this path no longer leads to stays as it is.
+    b.kept = b.kept || absl::c_any_of(b.held_by, [&](int memory) {
+               return names.Of(memory) < 0 && !bases.at(memory).allocated;
+             });
+    absl::c_transform(b.held_by, b.held_by.begin(),
+                      [&](int memory) { return names.Of(memory); });
+    std::erase(b.held_by, -1);
+    absl::c_sort(b.held_by);
     if (b.from.has_value()) {
       b.from->first = names.Of(b.from->first);
     }

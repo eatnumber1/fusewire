@@ -104,6 +104,83 @@ std::vector<Val> RequestsIn(const FunctionDecl &f,
   return found;
 }
 
+// Whether somebody keeps `object`, which has the count.
+bool IsKept(const Base &object) {
+  return object.kept || !object.held_by.empty() ||
+         object.first + object.taken > 0;
+}
+
+// Whether `a` and `b` are known to be one object.
+bool IsSame(const State &s, int a, int b) {
+  int file = s.bases.at(a).of_file;
+  return a == b || (file >= 0 && file == s.bases.at(b).of_file);
+}
+
+// The objects whose handle `b` is, or has in it.
+std::vector<int> HandlesOf(const Base &b) {
+  std::vector<int> all = b.handles;
+  if (b.handle_of >= 0) {
+    all.push_back(b.handle_of);
+  }
+  return all;
+}
+
+// Whether `memory` has a reference to `object`.
+bool IsHeldBy(const State &s, int object, int memory) {
+  return absl::c_any_of(s.bases, [&](const auto &b) {
+    return absl::c_linear_search(b.second.held_by, memory) &&
+           IsSame(s, b.first, object);
+  });
+}
+
+// Other memory may have `v` from here on, and by it each variable that it leads
+// to.
+void SendAway(State &s, const Val &v) {
+  for (int base : s.LocalsFrom(v)) {
+    s.bases.at(base).away = true;
+  }
+}
+
+// The objects whose handle may be in the request in `memory`. One that is in
+// other memory with a reference of its own is of another request, and so is one
+// in a variable that no memory leads to.
+absl::btree_set<int> HandlesFor(const State &s, int memory) {
+  absl::btree_set<int> locals;
+  for (const auto &[id, b] : s.bases) {
+    if (b.away) {
+      locals.merge(s.LocalsFrom(Val::At(id, 0)));
+    }
+  }
+  absl::btree_set<int> found;
+  for (const auto &[id, b] : s.bases) {
+    for (int object : b.handles) {
+      if (id == memory ||
+          (s.IsLocal(id) ? locals.contains(id) : !IsHeldBy(s, object, id))) {
+        found.insert(object);
+      }
+    }
+  }
+  return found;
+}
+
+// The objects whose handle is in what this path leads to.
+absl::btree_set<int> HandlesIn(const State &s) {
+  absl::btree_set<int> found;
+  for (const auto &[id, b] : s.bases) {
+    absl::c_copy(HandlesOf(b), std::inserter(found, found.end()));
+  }
+  return found;
+}
+
+// The memory `b` is somebody else's, with the reference in it: that keeps no
+// object for this path.
+void Unkeep(State &s, int memory) {
+  for (auto &[id, b] : s.bases) {
+    std::erase(b.held_by, memory);
+  }
+  s.bases.at(memory).handles.clear();
+}
+
 // Whether `file`, where it is known, is opened from here on.
 void SetOpened(State &s, const Val &file, bool opened) {
   if (file.kind == Kind::kPointer) {
@@ -135,6 +212,8 @@ class Follower : private PathRunner {
   struct Status {
     bool alone = false;  // each reference it drops, it took itself
     bool gave = false;   // it leaves one with its caller
+    // It leaves a handle with its caller, or sends a request that it was given.
+    bool hands = false;
     absl::btree_set<std::string> refused = {};
   };
   // Says what is known of what a function is given.
@@ -163,14 +242,22 @@ class Follower : private PathRunner {
            const Expr *absl_nonnull lvalue) override;
   // What `lvalue`, which is in `cell`, has.
   Val LoadCell(State &s, PathCell cell, const Expr *absl_nonnull lvalue);
+  std::optional<Val> LoadKnown(State &s, int from, std::string_view field);
   void LoadRecord(const State &s, const Val &address,
                   const Expr *absl_nonnull lvalue);
+  void KeepLoaded(const State &s, PathCell cell, std::string_view field,
+                  Base &loaded);
+  void StoreHandle(State &s, int memory, const Val &v);
+  void CheckSent(const State &s, const FunctionDecl *absl_nullable callee,
+                 const std::vector<Val> &arguments);
+  void CheckSentAlone(const State &s, int request,
+                      const absl::btree_set<int> &handles);
   void LoadSent(State &s, PathCell cell,
                 const clang::FieldDecl *absl_nonnull field, Base &loaded);
   void Store(State &s, const Val &address, Val v,
              const Expr *absl_nonnull lvalue) override;
   void StoreInMemory(State &s, const Val &address, const Val &v,
-                     const std::string &name);
+                     const Expr &lvalue);
   void StoreInFile(State &s, const Val &v);
   void StoreSent(State &s, int object, const Val &v);
   void StoreEnd(Base &in, const Val &v, const Expr *absl_nonnull lvalue,
@@ -184,6 +271,7 @@ class Follower : private PathRunner {
   }
   void Initialised(State &s, PathCell cell, const Val &v,
                    const std::string &name) override {
+    StoreHandle(s, cell.first, v);
     Hold(s, cell, v, name);
   }
   Val Computed(State &s, const clang::BinaryOperator *absl_nonnull e,
@@ -191,6 +279,9 @@ class Follower : private PathRunner {
   void Change(State &s, int sent, bool fills);
   void Settle(State &s);
   void GiveAway(Base &b);
+  void GiveStored(State &s, int in, const Val &v, bool pointer);
+  bool LeavesSome(const State &s, const FunctionDecl *absl_nonnull body,
+                  const std::vector<Val> &kept);
 
   Outcomes Call(State s, const CallExpr *absl_nonnull e) override;
   void Assembly(State &s, const std::vector<Val> &given) override {
@@ -199,10 +290,10 @@ class Follower : private PathRunner {
         })) {
       Refuse("it gives a reference to assembly");
     }
-    CallOther(s, given);
+    CallOther(s, given, given);
   }
   void Cleanup(State &s, const clang::VarDecl & /*var*/) override {
-    CallOther(s, {});
+    CallOther(s, {}, {});
   }
   std::optional<Outcomes> CallKnown(State &s, const FunctionDecl &callee,
                                     const CallExpr *absl_nonnull e,
@@ -216,7 +307,8 @@ class Follower : private PathRunner {
   void TakeFromList(State &s, const std::vector<Val> &arguments,
                     const Expr *absl_nonnull entry);
   Outcomes Drop(State s, int object);
-  Val CallOther(State &s, const std::vector<Val> &arguments);
+  Val CallOther(State &s, const std::vector<Val> &arguments,
+                const std::vector<Val> &kept);
   void Free(State &s, const Val &v, const Expr *absl_nonnull given);
   void FreeHolders(State &s, const Val &v, const Expr *absl_nonnull freed);
 
@@ -242,6 +334,7 @@ class Follower : private PathRunner {
 
   // Of the function whose Status is found.
   absl::btree_set<std::string> *absl_nullable refusals_ = nullptr;
+  bool hands_ = false;
 };
 
 // The functions below call one another: a function is run where another calls
@@ -252,7 +345,7 @@ class Follower : private PathRunner {
 
 bool Follower::IsHeld(const FunctionDecl *absl_nullable f) {
   const FunctionDecl *known = f;
-  return code_.IsRelevant(known) && !StatusOf(known).alone;
+  return code_.IsFollowed(known) && !StatusOf(known).alone;
 }
 
 // Whether `v` is a function that must not be called by who is not followed, or
@@ -317,6 +410,69 @@ void Follower::Escape(const Val &v) {
   }
 }
 
+// --- Who has a handle while it is used.
+
+// Where `v` is a handle, it is in `memory` from here on.
+void Follower::StoreHandle(State &s, int memory, const Val &v) {
+  int object = v.kind == Kind::kPointer ? s.bases.at(v.base).handle_of : -1;
+  if (object < 0) {
+    return;
+  }
+  hands_ = hands_ || !s.IsLocal(memory);
+  std::vector<int> &in = s.bases.at(memory).handles;
+  std::erase(in, object);
+  in.insert(absl::c_lower_bound(in, object), object);
+}
+
+// Who keeps what `field`, in `cell`, points to.
+void Follower::KeepLoaded(const State &s, PathCell cell, std::string_view field,
+                          Base &loaded) {
+  const Base &in = s.bases.at(cell.first);
+  if (field == kPrivateData) {
+    loaded.kept = true;
+    loaded.of_file = cell.first;
+    loaded.of_kiocb = in.of_kiocb;
+  } else if (loaded.from.has_value() && code_.IsHolder(field) && !in.given) {
+    loaded.held_by = {cell.first};
+  }
+  loaded.of_kiocb = loaded.of_kiocb || field == "kiocb.ki_filp";
+}
+
+// Where `callee` is given a request to send: each handle that may be in it is
+// of an object that is kept until the request ended, as who sends it waits for
+// it.
+void Follower::CheckSent(const State &s,
+                         const FunctionDecl *absl_nullable callee,
+                         const std::vector<Val> &arguments) {
+  if (callee == nullptr ||
+      absl::c_all_of(RequestsIn(*callee, arguments), [&](const Val &v) {
+        return v.kind == Kind::kPointer && s.bases.at(v.base).sent_by >= 0;
+      })) {
+    return;
+  }
+  for (int object : HandlesIn(s)) {
+    if (!IsKept(s.bases.at(object))) {
+      Refuse(
+          "it sends a request after the object whose handle it read was "
+          "dropped");
+    }
+  }
+}
+
+// The same of one with `handles` that nobody waits for, in `request`: that
+// memory has to hold a reference to the object, which its `end` drops.
+void Follower::CheckSentAlone(const State &s, int request,
+                              const absl::btree_set<int> &handles) {
+  for (int object : handles) {
+    // The VFS keeps the file of a kiocb until that is complete (G8).
+    if (!IsHeldBy(s, object, request) && !s.bases.at(object).of_kiocb) {
+      Refuse(
+          "it sends a request with a handle and does not wait, and its memory "
+          "has no reference to the object");
+    }
+  }
+}
+
 // --- Memory.
 
 // What `field` of `cell`, the pointer to what an object sends, is loaded as.
@@ -367,17 +523,37 @@ Val Follower::Load(State &s, const Val &address,
   if (address.kind == Kind::kPointer) {
     return LoadCell(s, {address.base, address.n}, lvalue);
   }
-  if (std::string field = NameOfLvalue(lvalue); field == code_.sent()) {
+  std::string field = NameOfLvalue(lvalue);
+  if (field == code_.sent()) {
     Refuse(absl::StrCat("it loads ", field, " of memory that is not followed"));
   }
+  if (field == kHandle) {
+    Refuse("it reads the handle of an object that is not followed");
+  }
   return {};
+}
+
+// What `field` of `from` is loaded as, where that is its own matter: how a file
+// is opened, and a handle.
+std::optional<Val> Follower::LoadKnown(State &s, int from,
+                                       std::string_view field) {
+  if (field == "file.f_mode") {
+    return s.New({.opened = s.bases.at(from).opened});
+  }
+  if (field != kHandle) {
+    return std::nullopt;
+  }
+  if (!IsKept(s.bases.at(from))) {
+    Refuse("it reads the handle of an object that nobody keeps");
+  }
+  return s.New({.handle_of = from});
 }
 
 Val Follower::LoadCell(State &s, PathCell cell,
                        const Expr *absl_nonnull lvalue) {
   std::string field = NameOfLvalue(lvalue);
-  if (field == "file.f_mode") {
-    return s.New({.opened = s.bases.at(cell.first).opened});
+  if (std::optional<Val> known = LoadKnown(s, cell.first, field)) {
+    return *known;
   }
   bool sent = field == code_.sent();
   int64_t width = WidthOf(lvalue, Context());
@@ -400,6 +576,7 @@ Val Follower::LoadCell(State &s, PathCell cell,
     loaded.from = cell;
     loaded.field = field;
   }
+  KeepLoaded(s, cell, field, loaded);
   Val v = s.New(std::move(loaded));
   // Of memory, what a list leads to has no end.
   if (((local && !IsCounter(lvalue)) || object || sent) &&
@@ -463,11 +640,26 @@ void Follower::StoreInFile(State &s, const Val &v) {
   s.bases.at(v.base).in_file = true;
 }
 
+// `v` is stored in the memory `in`, by a `pointer` or not: who has that memory
+// has the reference in what is stored.
+void Follower::GiveStored(State &s, int in, const Val &v, bool pointer) {
+  if (v.base != in && pointer) {
+    const std::vector<int> &handles = s.bases.at(v.base).handles;
+    CheckSentAlone(s, v.base, {handles.begin(), handles.end()});
+  }
+  if (const Base &b = s.bases.at(v.base); b.allocated || b.holds || b.lent) {
+    Unkeep(s, v.base);
+  }
+  GiveAway(s.bases.at(v.base));
+}
+
 // What a store of `v` in memory that others may have comes to, but for that
 // memory.
 void Follower::StoreInMemory(State &s, const Val &address, const Val &v,
-                             const std::string &name) {
+                             const Expr &lvalue) {
+  std::string name = NameOfLvalue(&lvalue);
   Escape(v);
+  SendAway(s, v);
   if (!IsHeld(v) && Carries(s, v)) {
     Refuse("it stores the address of a variable with a reference away");
   }
@@ -488,10 +680,9 @@ void Follower::StoreInMemory(State &s, const Val &address, const Val &v,
       })) {
     Settle(s);
   }
-  // Who has the memory that is stored has the reference in it.
   if (const Base &in = s.bases.at(address.base);
       v.kind == Kind::kPointer && (!in.allocated || in.given)) {
-    GiveAway(s.bases.at(v.base));
+    GiveStored(s, address.base, v, lvalue.getType()->isPointerType());
   }
   // A pointer that is not known may be to the same memory.
   s.EraseCells([&](const auto &cell) {
@@ -549,8 +740,12 @@ void Follower::Store(State &s, const Val &address, Val v,
   bool within = address.kind == Kind::kWithin;
   if (address.kind != Kind::kPointer && !within) {
     Escape(v);
+    SendAway(s, v);
     if (Carries(s, v)) {
       Refuse("it stores what leads to a reference away");
+    }
+    if (v.kind == Kind::kPointer && s.bases.at(v.base).handle_of >= 0) {
+      Refuse("it stores a handle in memory that is not followed");
     }
     s.DropShared();
     return;
@@ -559,7 +754,11 @@ void Follower::Store(State &s, const Val &address, Val v,
     v = s.New();
   }
   if (!s.IsLocal(address.base)) {
-    StoreInMemory(s, address, v, name);
+    StoreInMemory(s, address, v, *lvalue);
+  }
+  StoreHandle(s, address.base, v);
+  if (within) {
+    SendAway(s, v);
   }
   Keep(s, address, v, lvalue, Context());
   StoreEnd(s.bases.at(address.base), v, lvalue, within);
@@ -615,6 +814,9 @@ void Follower::Settle(State &s) {
       s.cells.erase(d.cell);
       if (d.cell.first >= 0) {
         Base &in = s.bases.at(d.cell.first);
+        std::vector<int> &by = s.bases.at(d.object).held_by;
+        std::erase(by, d.cell.first);
+        by.insert(absl::c_lower_bound(by, d.cell.first), d.cell.first);
         in.holds = in.allocated && !in.given;
         in.lent = !in.holds;
       } else {
@@ -661,6 +863,7 @@ void Follower::Free(State &s, const Val &v, const Expr *absl_nonnull given) {
     Refuse("it frees memory that may hold a reference as a part of it");
   }
   s.bases.at(v.base).holds = false;
+  Unkeep(s, v.base);
   std::erase_if(s.unfreed, [&](const PathDebt &d) {
     bool freed = d.cell.first == v.base && d.cell.second >= v.n;
     if (freed) {
@@ -683,10 +886,12 @@ Follower::Outcomes Follower::Drop(State s, int object) {
   if (b.first > 0 && (b.filled || b.empty)) {
     b.first = 0;
     b.dropped = true;
+    b.kept = false;
   } else if (b.taken > 0) {
     --b.taken;
   } else if (b.from.has_value()) {
     s.unfreed.push_back({.cell = *b.from, .object = object, .field = b.field});
+    std::erase(b.held_by, b.from->first);
     b.from.reset();
   } else if (b.first > 0) {
     Refuse(
@@ -743,7 +948,7 @@ Follower::Outcomes Follower::CallCount(
 // its reference; and only there (opened_files.h).
 Follower::Outcomes Follower::FinishOpen(State s,
                                         const std::vector<Val> &arguments) {
-  CallOther(s, arguments);
+  CallOther(s, arguments, arguments);
   SetOpened(s, arguments[0], false);
   State opened = s;
   SetOpened(opened, arguments[0], true);
@@ -760,9 +965,13 @@ Follower::Outcomes Follower::FinishOpen(State s,
 }
 
 // A call of a function that is not followed: it may store in what it is given,
-// and others may run.
-Val Follower::CallOther(State &s, const std::vector<Val> &arguments) {
+// and others may run. The addresses in `kept` it may store elsewhere.
+Val Follower::CallOther(State &s, const std::vector<Val> &arguments,
+                        const std::vector<Val> &kept) {
   Settle(s);
+  for (const Val &v : kept) {
+    SendAway(s, v);
+  }
   for (int base : s.Give(arguments)) {
     GiveAway(s.bases.at(base));
     if (int by = s.bases.at(base).sent_by; by >= 0) {
@@ -778,14 +987,19 @@ Val Follower::CallOther(State &s, const std::vector<Val> &arguments) {
 // returns 0, and only there (end_once.h).
 Follower::Outcomes Follower::CallSend(State s, const FunctionDecl &callee,
                                       const std::vector<Val> &arguments) {
-  CallOther(s, arguments);
+  CallOther(s, arguments, arguments);
   State failed = s;
   for (const Val &request : RequestsIn(callee, arguments)) {
     if (request.kind != Kind::kPointer) {
       Refuse("it sends a request that is not followed");
       return {};
     }
+    hands_ = hands_ || !s.bases.at(request.base).allocated;
+    if (s.bases.at(request.base).sent_by < 0) {
+      CheckSentAlone(s, request.base, HandlesFor(s, request.base));
+    }
     TakeBack(failed.bases.at(request.base));
+    Unkeep(s, request.base);
   }
   Outcomes out;
   out.push_back({.state = std::move(s), .returned = Val::Int(0)});
@@ -797,7 +1011,7 @@ Follower::Outcomes Follower::CallSend(State s, const FunctionDecl &callee,
 // whose struct `entry` has to name.
 void Follower::TakeFromList(State &s, const std::vector<Val> &arguments,
                             const Expr *absl_nonnull entry) {
-  CallOther(s, arguments);
+  CallOther(s, arguments, arguments);
   const auto *address =
       llvm::dyn_cast<clang::UnaryOperator>(entry->IgnoreParenCasts());
   const clang::MemberExpr *in =
@@ -900,6 +1114,38 @@ std::string NameOrNot(const FunctionDecl *absl_nullable f) {
                           : std::string(NameOf(known));
 }
 
+// Those of `arguments` that `callee` may keep.
+std::vector<Val> KeptBy(const CountedCode &code,
+                        const FunctionDecl *absl_nullable callee,
+                        const std::vector<Val> &arguments) {
+  std::vector<Val> kept;
+  for (unsigned i = 0; i < arguments.size(); ++i) {
+    if (code.MayKeep(callee, i)) {
+      kept.push_back(arguments[i]);
+    }
+  }
+  return kept;
+}
+
+// Whether one of `arguments` leads to a variable that a handle is in.
+bool LeadToHandle(const State &s, const std::vector<Val> &arguments) {
+  return absl::c_any_of(arguments, [&](const Val &v) {
+    return absl::c_any_of(s.LocalsFrom(v), [&](int base) {
+      return !s.bases.at(base).handles.empty();
+    });
+  });
+}
+
+// Whether `body` may leave its caller a reference or a handle, or sends what it
+// is given, or may store where a handle is: it may keep `kept`.
+bool Follower::LeavesSome(const State &s, const FunctionDecl *absl_nonnull body,
+                          const std::vector<Val> &kept) {
+  return !code_.HoldersIn(body->getReturnType()).empty() ||
+         LeadToHandle(s, kept) ||
+         (code_.IsFollowed(body) &&
+          (StatusOf(body).gave || StatusOf(body).hands));
+}
+
 Follower::Outcomes Follower::Call(State s, const CallExpr *absl_nonnull e) {
   std::vector<Val> arguments;
   absl::c_transform(e->arguments(), std::back_inserter(arguments),
@@ -914,6 +1160,7 @@ Follower::Outcomes Follower::Call(State s, const CallExpr *absl_nonnull e) {
     }
   }
   const FunctionDecl *body = code_.Defined(callee);
+  std::vector<Val> kept = KeptBy(code_, callee, arguments);
   bool carries =
       absl::c_any_of(arguments, [&](const Val &v) { return Carries(s, v); });
   bool frees = absl::c_any_of(s.unfreed, [&](const PathDebt &d) {
@@ -924,7 +1171,7 @@ Follower::Outcomes Follower::Call(State s, const CallExpr *absl_nonnull e) {
   bool holds =
       absl::c_any_of(arguments, [&](const Val &v) { return IsHolding(s, v); });
   if (body != nullptr && (carries || frees || holds || IsHeld(body) ||
-                          (code_.IsRelevant(body) && StatusOf(body).gave))) {
+                          LeavesSome(s, body, kept))) {
     return Run(body, arguments, std::move(s));
   }
   if (carries) {
@@ -935,7 +1182,8 @@ Follower::Outcomes Follower::Call(State s, const CallExpr *absl_nonnull e) {
     Refuse(absl::StrCat("it gives memory with a reference to ",
                         NameOrNot(callee), ", whose source is not here"));
   }
-  Val returned = CallOther(s, arguments);
+  CheckSent(s, callee, arguments);
+  Val returned = CallOther(s, arguments, kept);
   if (code_.IsRelevant(body)) {
     MayHold(s, arguments);
   }
@@ -952,9 +1200,10 @@ Follower::Status Follower::Alone(const FunctionDecl *absl_nonnull f,
       std::exchange(refusals_, &status.refused);
   std::vector<const FunctionDecl *> outside = std::exchange(running_, {});
   int steps = std::exchange(steps_, 0);
+  bool hands = std::exchange(hands_, false);
   State s;
   std::vector<Val> arguments(f->getNumParams());
-  absl::c_generate(arguments, [&] { return s.New(); });
+  absl::c_generate(arguments, [&] { return s.New({.kept = true}); });
   known(s, arguments);
   Outcomes outcomes = Run(f, arguments, std::move(s));
   running_.push_back(f);
@@ -972,10 +1221,14 @@ Follower::Status Follower::Alone(const FunctionDecl *absl_nonnull f,
     if (Leaves(one.state, one.returned)) {
       Refuse("it may end with a reference that nobody has");
     }
+    hands_ =
+        hands_ || (one.returned.kind == Kind::kPointer &&
+                   !HandlesOf(one.state.bases.at(one.returned.base)).empty());
     status.gave = status.gave || one.state.gave || one.state.filed ||
                   HasReference(one.state);
   }
   status.alone = status.refused.empty();
+  status.hands = std::exchange(hands_, hands);
   running_ = std::move(outside);
   refusals_ = outer;
   steps_ = steps;
@@ -1086,7 +1339,7 @@ absl::flat_hash_set<const FunctionDecl *> Follower::LedTo() {
   absl::flat_hash_set<const FunctionDecl *> led;
   std::vector<const FunctionDecl *> work;
   auto lead = [&](const FunctionDecl *absl_nullable f) {
-    if (code_.IsRelevant(f) && led.insert(f).second) {
+    if (code_.IsFollowed(f) && led.insert(f).second) {
       work.push_back(f);
     }
   };

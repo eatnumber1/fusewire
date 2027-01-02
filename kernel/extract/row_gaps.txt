@@ -56,8 +56,10 @@ read | G10 | a read by splice gives the whole request
 refusals | G4 | an error that a function stores in an unsigned field or one that is a `long long`, from a value that is unsigned, as a pointer that it was given, with its whole struct or by an operator as `|=`, or that it hands on as it was given it
 refusals | G5 | what code outside fs/fuse refuses, where it is not what it returns
 refusals | G15 | what the program gets, which is not what a function returns
+release | G7 | a request that is taken from its list, as a signal ended the wait for it, is not read
 release | G8 | the VFS releases each handle once
-release | G22 | no request has the handle after its release
+release | G8 | the VFS keeps a file while it calls fs/fuse for it, and the file of a kiocb until its I/O is complete: no request has the handle after its release
+release | G22 | a handle is only stored in a field: one that is given to a function, computed with or copied with its struct is not followed
 reply | G4 | a condition that is in reply_conditions.txt refuses nothing, where the `refusals` row has more than `else none`
 reply | G5 | what code outside fs/fuse refuses
 reply | G14 | with for=?, whose answer it is about
