@@ -52,7 +52,8 @@ three layers:
    - What arguments lead to is, once they are sent with an `end`, what others
      have too. So is what a list or a field of another struct leads to.
    - Arguments may be put in a list, as its entry or its head, only by who has
-     them alone and did not send them; who takes them out has them alone.
+     them alone and did not send them; who takes them out, by the link that
+     they were found by, has them alone.
    - Where a struct has two of a field, as in an array or in two structs of one
      type, a path knows only what either may be. Such a struct may not have two
      `fuse_args` of which one is given an `end` or sent.

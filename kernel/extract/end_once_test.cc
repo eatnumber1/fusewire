@@ -8,6 +8,7 @@
 #include "kernel/extract/end_once.h"
 
 #include <array>
+#include <deque>
 #include <memory>
 #include <ostream>
 #include <span>
@@ -86,7 +87,7 @@ static inline void list_move_tail(struct list_head *one,
   one->next->prev = one->prev;
   list_add_tail(one, head);
 }
-void list_del_init(struct list_head *one);
+void list_del(struct list_head *one); void list_del_init(struct list_head *one);
 int list_empty(const struct list_head *head);
 static inline struct list_head *same_list(struct list_head *one) { return one; }
 static inline void keep_in(struct list_head *one, struct list_head *head) {
@@ -1805,6 +1806,24 @@ int conditions(struct folio *folio, struct folio **folios, int n,
   return (ask(), ask()) && sum + a.idx;
 })";
 
+// Arguments with two links, found by `a.list`, and sent after `takes`.
+std::string_view TakesByLink(std::string_view takes) {
+  // The cases hold views of them.
+  static absl::NoDestructor<std::deque<std::string>> codes;
+  return codes->emplace_back(absl::StrCat(
+      "struct link { struct list_head list; };\n"
+      "struct linked { struct fuse_io_args ia; struct link a, b; };\n"
+      "void list_del_rcu(struct list_head *entry);\n"
+      "void takes(struct fuse_chan *fch, struct list_head *h) {\n"
+      "  struct linked *a = list_first_entry_or_null(h, struct linked, "
+      "a.list);\n"
+      "  if (!a) return;\n  ",
+      takes,
+      "\n  a->ia.args.end = fuse_release_end;\n"
+      "  fuse_simple_background(fch, &a->ia.args, 0);\n"
+      "}"));
+}
+
 constexpr std::string_view kCalls = R"(
 struct polled {
   struct fuse_io_args *ia;
@@ -2494,6 +2513,20 @@ void ends_fixed(struct fuse_io_args *ia) {
                     "}",
             .where = "fs/fuse/dev.c:fuse_args_to_req",
             .reason = "may send more than once"},
+           // They are still in the list that they were found in: another link
+           // was taken out, or which one is not told.
+           {.code = TakesByLink("list_del_init(&a->b.list);"),
+            .where = "fs/fuse/file.c:takes",
+            .reason = "sets end of arguments that others may have"},
+           {.code = TakesByLink("struct list_head *at = &a->a.list;\n"
+                                "  list_del_init(at);"),
+            .where = "fs/fuse/file.c:takes",
+            .reason = "sets end of arguments that others may have"},
+           // Who reads the list may still find them.
+           {.code = TakesByLink("list_del_rcu(&a->a.list);"),
+            .where = "fs/fuse/file.c:takes",
+            .reason = "sets end of arguments that others may have"},
+           {.code = TakesByLink("list_del(&a->a.list);")},
            // Out of the list, they are of this path alone.
            {.code = "void del_twice(struct fuse_chan *fch, struct list_head *h) {\n"
                     "  struct fuse_writepage_args *a =\n"
