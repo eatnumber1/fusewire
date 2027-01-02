@@ -221,9 +221,7 @@ inline void NameEveryField(const fuse_open_in &fields) {
   Used(fields.open_flags);
 }
 // dropped_read_flags: its one flag says that lock_owner is set (FlagWord);
-// dropped_lock_owner: as SETATTR's. Of READDIR and READDIRPLUS `flags` is
-// dropped too: a directory's open flags change no reading of it, fusewire has
-// them from OPENDIR (READ reads it).
+// dropped_lock_owner: as SETATTR's.
 inline auto NameEveryField(const fuse_read_in &fields) {
   const auto &[fh, offset, size, dropped_read_flags, dropped_lock_owner, flags,
                dropped_padding] = fields;
@@ -693,11 +691,12 @@ void CheckOp(Checker check, OpTag<FUSE_READDIR>, const RequestBody &body,
              std::span<const char> args, const RowLayout &layout) {
   const auto *r = std::get_if<ReaddirRequest>(&body);
   check(r != nullptr, "type");
-  const auto &[fh, offset, size] = *r;
+  const auto &[fh, offset, size, flags] = *r;
   auto in = At<fuse_read_in>(check, args, layout[0].offset);
   check(fh == in.fh, "fh");
   check(offset == in.offset, "offset");
   check(size == in.size, "size");
+  check(flags == in.flags, "flags");
 }
 
 template <typename Checker>
@@ -705,11 +704,12 @@ void CheckOp(Checker check, OpTag<FUSE_READDIRPLUS>, const RequestBody &body,
              std::span<const char> args, const RowLayout &layout) {
   const auto *r = std::get_if<ReaddirplusRequest>(&body);
   check(r != nullptr, "type");
-  const auto &[fh, offset, size] = *r;
+  const auto &[fh, offset, size, flags] = *r;
   auto in = At<fuse_read_in>(check, args, layout[0].offset);
   check(fh == in.fh, "fh");
   check(offset == in.offset, "offset");
   check(size == in.size, "size");
+  check(flags == in.flags, "flags");
 }
 
 template <typename Checker>

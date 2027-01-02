@@ -579,12 +579,15 @@ TEST(KernelFactsFuseRequestsTest, ATmpfileIsLinkedByAnOpenTheServerNeverSaw) {
 // Directories
 // ---------------------------------------------------------------------------
 
-// What a directory's reads send, with and without FUSE_DO_READDIRPLUS.
+// What a directory's reads send, with and without FUSE_DO_READDIRPLUS. A flag
+// that fcntl(2) sets after the open comes with each of them.
 absl::Status ReadADirectory(RawFuse &fuse) {
   {
     ASSIGN_OR_RETURN(
         FileDescriptor dir,
         BackingOpenat(DirFd::kCwd, fuse.In("d"), O_RDONLY | O_DIRECTORY));
+    ASSIGN_OR_RETURN(int flags, syscalls::fcntl<F_GETFL>(dir));
+    RETURN_IF_ERROR(syscalls::fcntl<F_SETFL>(dir, flags | O_NOATIME));
     std::array<char, kFusePage> buffer = {};
     while (true) {
       ASSIGN_OR_RETURN(auto n,
@@ -606,6 +609,7 @@ TEST(KernelFactsFuseRequestsTest, ADirectoryIsReadByReaddir) {
   auto [open_header, open] = Find<OpendirRequest>(all, "OPENDIR");
   EXPECT_EQ(open_header.nodeid, kDir);
   EXPECT_EQ(open.flags & O_ACCMODE, uint32_t{O_RDONLY});
+  EXPECT_EQ(open.flags & O_NOATIME, 0u);
   std::vector<std::pair<RequestHeader, ReaddirRequest>> reads =
       FindAll<ReaddirRequest>(all);
   ASSERT_GE(reads.size(), 2u);
@@ -615,6 +619,9 @@ TEST(KernelFactsFuseRequestsTest, ADirectoryIsReadByReaddir) {
   EXPECT_GT(reads.front().second.size, 0u);
   // The second asks from where the first reply's last entry ended.
   EXPECT_EQ(reads[1].second.offset, 2u);
+  for (const auto &[header, read] : reads) {
+    EXPECT_NE(read.flags & O_NOATIME, 0u);
+  }
   auto [fsync_header, fsync] = Find<FsyncdirRequest>(all, "FSYNCDIR");
   EXPECT_EQ(fsync.fh, kDirHandle + kDir);
   EXPECT_FALSE(fsync.datasync);
@@ -638,6 +645,9 @@ TEST(KernelFactsFuseRequestsTest, ADirectoryIsReadByReaddirplusWhenGranted) {
   EXPECT_EQ(reads.front().second.offset, 0u);
   EXPECT_GT(reads.front().second.size, 0u);
   EXPECT_EQ(reads[1].second.offset, 2u);
+  for (const auto &[header, read] : reads) {
+    EXPECT_NE(read.flags & O_NOATIME, 0u);
+  }
 }
 
 // The size of one record of a name of one byte: 19 bytes before the name, its
