@@ -701,6 +701,76 @@ obligations are the kernel's side of what `KernelHolds` keeps, so a change of
 `Entry`, `Opened`, `Created` or `KernelHolds` should wait for them or be agreed
 with whoever derives them.
 
+### In what is proven of the kernel
+
+The claims in `kernel/claims` about an answer take these for granted of other
+functions of the kernel. Each is a claim to write.
+
+- **No two requests that wait for an answer have one number.** Until then, that
+  an answer ends the request it finds does not say that the daemon meant that
+  one.
+- **A request is in the table before the daemon has its number**, in the list
+  for that number. This is of `fuse_dev_do_read`.
+- **`fuse_copy_one` gives no `ENOENT` for a header**, and the callers of
+  `fuse_dev_do_write` give it a copy that has no request yet.
+- **An entry of the ring keeps its queue** once it has one, each request in the
+  table of a queue has an entry there, and the lock of the queue keeps it so
+  until a commit has read it.
+- **The table of a device stays** until the device is freed, and who moves a
+  request from list to list holds the lock of the device.
+
+The claims about what a system call writes to its caller's memory take these for
+granted. They are of `FS_IOC_GETVERSION` and `FS_IOC_GETFSLABEL` on ext4, XFS
+and btrfs, and of `FS_IOC_GETFSUUID`, `statx`, `fstat`, `fstatat`, `fstatfs`,
+`readlinkat`, `getxattr` and `fgetxattr` on any file system. bedrock's proofs
+about its own calls rest on them.
+
+- **What `getdents64` writes** is not claimed yet: that each byte of its answer
+  is set, but for the padding after a name. The solver has no answer for one
+  step of its loop, that a further name leaves each byte of the records before
+  it as it was. To do: a claim about each store of `filldir64` alone.
+- **Each release between 6.18 and 7.4.** Those two are proven. Between them the
+  handler of ext4 has 43 other programs and that of btrfs 58, as each has all
+  its commands, and each release may add one. To do: a program of the two
+  commands alone, of which the releases have few. Open: can the cut be checked
+  and not trusted, so that it is known that the `switch` of the whole handler
+  goes to that code for that command? If not, a proof for each.
+- **A file has the table of its file system, and keeps it.** The six tables are
+  claimed to have the handler. To do: who stores `i_fop` and `f_op` (bedrock's
+  `who_stores_test`).
+- **`fdget` gives an open file or none**, and what `ioctl(2)` calls beside the
+  handler, as a security module, writes nothing to the caller's memory. To do:
+  a claim about each.
+- **A function that is not given the caller's memory writes nothing there**, and
+  answers 0 or an error: `vfs_statx`, `vfs_statx_fd`, `vfs_fstat`,
+  `vfs_fstatat`, `fd_statfs` and `import_xattr_name`. To do, in this order: a
+  claim about each with the `getattr` of ext4, XFS and btrfs, on 6.18 and 7.4;
+  then the file systems that are left.
+- **A hook of a security module gives 0 or any error**, and writes nothing to
+  the caller's memory. No claim says which error. To do: a claim about each hook
+  of AppArmor and SELinux on the way of these calls, as `inode_getattr` and
+  `file_ioctl`; then of the other modules. Our guests' kernels are built with
+  none of them, so a proof about those says nothing of a user's kernel.
+- **A file system gives no more of an attribute than there is room for**, and
+  neither does `do_get_acl`. To do: a claim about each handler of ext4, XFS and
+  btrfs, on 6.18 and 7.4, and about `fs/posix_acl.c`; then the others.
+- **Only `super_set_uuid` stores how long the identity of a file system is.** It
+  is proven to store at most 16. To do: who stores `s_uuid_len` (bedrock's
+  `who_stores_test`).
+- **A link that has a `readlink` of its own**, as the magic links of `/proc`
+  have, is claimed nothing of.
+- **`strnlen` gives at most the size that it is given.** To do: a claim about
+  `lib/string.c`.
+- **What a handler calls writes nothing to the caller's memory**, but for
+  `copy_to_user` and `put_user`. To do: a claim about each function that it
+  calls for these two commands.
+- **`copy_to_user` and `put_user` write only the bytes that they are asked
+  for**, and say how many they did not. This stays assumed: it is assembly with
+  tables of exceptions.
+- **The entry of a system call hands the registers over as the C has them**, and
+  a check of `lib/usercopy.c` that finds a fault does not return. These stay
+  assumed too.
+
 ## 12. The order of the work
 
 russ agreed to this order on 2026-12-28. It puts first what the first user

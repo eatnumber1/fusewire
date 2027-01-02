@@ -108,6 +108,7 @@ build --dynamic_mode=off
 build:release --compilation_mode=opt
 build:release --features=thin_lto
 build:release --features=omit_frame_pointer
+build:release --features=sink_addresses
 
 # The lint's: the old code is in dcfs, and the new in fusewire.
 build --@bedrock//tools/style_matchers:namespaces=dcfs,fusewire,examples,hello,loopback,parallel_bench

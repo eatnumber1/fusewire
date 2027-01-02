@@ -1,0 +1,10 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment copies
+alignment cp_new_stat
+alignment fstatat_sets_its_struct
+changes_only leaves
+requires fstatat_sets_its_struct begins
+trusted elsewhere
+trusted leaves
+trusted vfs_fstatat

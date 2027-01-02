@@ -1,17 +1,28 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-# Proofs about the kernel's own fs/fuse, for any input: what the rows of
-# //kernel/extract:table.txt say of fuse_copy_out_args.
+# Proofs about the kernel's own code, for any input: what the rows of
+# //kernel/extract:table.txt say of fuse_copy_out_args, what those take for
+# granted of fuse_file_put, and which request has ended when a daemon's answer
+# is taken or refused.
 #
-# The claims are a file of the kernel's (fuse_copy_out_args.c, GPL-2.0-only).
-# Only these proofs read it, and its text is in no program.
+# And what a system call writes to its caller's memory, as statx and an ioctl
+# do.
+#
+# The claims are files of the kernel's (FUNCTION.c and caller_memory.h,
+# GPL-2.0-only). Only these proofs read them, and their text is in no program.
 load("@bedrock//bedrock/equivalence:equivalence.bzl", "property_canary_test", "property_test")
 load("@bedrock//bedrock/proof:rests_on.bzl", "rests_on", "stand_in")
 load("@bedrock//tools:run_program.bzl", "run_program")
 load("@bedrock//tools:style_checks.bzl", "style_findings_here")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
 load("//kernel/rows:rows.bzl", "RELEASES")
-load(":claims.bzl", "claimed_source", "row_spec")
-load(":sources.bzl", "SOURCES")
+load(
+    ":claims.bzl",
+    "claimed_source",
+    "gives_any",
+    "gives_no_memory",
+    "row_spec",
+)
+load(":sources.bzl", "AT_THE_ENDS", "HEADERS", "SOURCES")
 
 package(default_testonly = True)
 
@@ -22,6 +33,7 @@ cc_library(
     deps = [
         "//kernel/extract:bundle_lib",
         "//kernel/extract:inputs_lib",
+        "@absl//absl/status",
         "@absl//absl/status:status_macros",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
@@ -97,15 +109,21 @@ cc_test(
     ],
 )
 
+_FIRST_AND_LAST = [
+    "6.18",
+    "7.4",
+]
+
 [
     claimed_source(
         name = "%s_%s" % (function, release),
         bundle = "//kernel/rows:tree_%s.bundle" % release,
         claims = function + ".c",
+        headers = HEADERS.get(function, []),
         source = source,
     )
     for function, source in SOURCES.items()
-    for release in RELEASES
+    for release in (_FIRST_AND_LAST if function in AT_THE_ENDS else RELEASES)
 ]
 
 # What holds when fuse_len_args begins a turn of its loop.
@@ -121,35 +139,702 @@ _GOES_ON = _AT_EACH_TURN + [
     "requires fuse_copy_args takes_all",
 ]
 
+_PREPARES = [
+    "requires {claim} args_are_apart",
+    "trusted elsewhere elsewhere_then",
+    "requires elsewhere elsewhere_first",
+    "trusted of_inode of_inode_then",
+    "requires of_inode of_inode_first",
+]
+
+_PUTS = [
+    "trusted drops drops_then",
+    "trusted of_inode of_inode_then",
+    "requires of_inode of_inode_first",
+    "trusted sends",
+]
+
+# What the proofs take for granted holds in a state that a kernel has.
+_GRANTED = ["requires {claim} are_allocations"]
+
+_LEAVES = [
+    "requires {claim} parts_are_apart",
+    "trusted elsewhere elsewhere_then",
+    "requires elsewhere elsewhere_first",
+]
+
+# A write to the device, whose callees may change all but what a claim knows.
+_WRITES = [
+    "requires {claim} begins",
+    "trusted copies copies_then",
+    "requires copies copies_first",
+    "changes_only copies",
+    "trusted elsewhere elsewhere_then",
+    "trusted finds finds_then",
+    "changes_only finds",
+]
+
+# A search for a request: at each turn, and where one is in the list.
+_SEARCHES = [
+    "trusted steps steps_then",
+    "changes_only steps",
+    "holds fuse_request_find searches for.cond",
+]
+
+_SEARCHES_FOR_ONE = _SEARCHES + [
+    "requires {claim} is_in_the_list",
+    "holds fuse_request_find has_it_ahead for.cond",
+]
+
+_SEARCHES_FOR_ANY = _SEARCHES + ["requires {claim} asks_for_it"]
+
+_COMMITS = [
+    "requires {claim} begins",
+    "trusted any_number",
+    "changes_only any_number",
+    "trusted elsewhere elsewhere_then",
+    "trusted finds finds_then",
+    "changes_only finds",
+]
+
+# The requests of a list are ended, and what puts them there.
+_LISTS = [
+    "trusted any_node any_node_then",
+    "changes_only any_node",
+    "trusted elsewhere elsewhere_then",
+]
+
+_ENDS = _LISTS + [
+    "requires {claim} has_it_in_the_list",
+    "holds fuse_dev_end_requests ends_one_by_one while.cond",
+]
+
+# What end_requests_ends_each shows.
+_ENDED = _LISTS + [
+    "requires fuse_dev_end_requests has_it_in_the_list",
+    "trusted fuse_dev_end_requests end_requests_then",
+]
+
+_RELEASES = _ENDED + [
+    "requires {claim} is_released",
+    "holds fuse_dev_release goes_through_its_table for.cond",
+]
+
+# The loops of the abort have one name up to Linux 7.1 and another from 7.2. A
+# proof that comes to a loop of which nothing is said fails.
+_ABORTS = _ENDED + [
+    "requires {claim} is_aborted",
+    "trusted steps steps_then",
+    "changes_only steps",
+    "holds fuse_chan_abort goes_through_a_table for.cond54 for.cond56",
+    "holds fuse_chan_abort has_all_to_end while.cond",
+    "holds fuse_chan_abort has_all_to_end for.cond86 for.cond88",
+    "holds fuse_chan_abort walks_the_devices for.cond",
+    "holds fuse_chan_abort walks_what_is_copied for.cond30 for.cond32",
+    "holds fuse_chan_abort walks_requests for.cond30 for.cond32",
+    "holds fuse_chan_abort walks_requests for.cond86 for.cond88",
+]
+
+# A command of ioctl, which writes to its caller's memory.
+_ASKS = [
+    "requires {claim} begins",
+    "trusted leaves leaves_then",
+    "changes_only leaves",
+    "trusted elsewhere elsewhere_then",
+]
+
+_ASKS_FOR_TEXT = _ASKS + [
+    "trusted lengths lengths_then",
+    "changes_only lengths",
+]
+
+# ioctl(2) itself, for the two commands.
+_ASKS_THE_HANDLER = [
+    "requires {claim} is_one_of_the_two",
+    "trusted meanwhile meanwhile_then",
+    "trusted any_answer",
+    "changes_only any_answer",
+    "trusted any_word is_a_file",
+    "changes_only any_word",
+]
+
+_ASKS_FOR_THE_UUID = [
+    "requires {claim} asks_for_the_uuid",
+    "trusted leaves leaves_then",
+    "changes_only leaves",
+    "trusted meanwhile meanwhile_then",
+    "trusted any_word is_a_file",
+    "changes_only any_word",
+]
+
+_FSTATAT = _ASKS + gives_no_memory("vfs_fstatat")
+
+_FSTAT = _FSTATAT + gives_no_memory("vfs_fstat")
+
+_FSTATFS = [
+    "requires {claim} begins",
+    "trusted leaves leaves_then",
+    "changes_only leaves",
+] + gives_no_memory("fd_statfs")
+
+_STATX = _ASKS + gives_any("any_memory") + gives_no_memory(
+    "vfs_statx",
+) + gives_no_memory("vfs_statx_fd")
+
+_READLINKAT = [
+    "requires {claim} begins",
+    "trusted elsewhere elsewhere_then",
+    "holds do_readlinkat tries_anew retry",
+] + gives_any("any_memory") + gives_no_memory("vfs_readlink")
+
+_READLINK = [
+    "requires {claim} has_room",
+] + _ASKS[1:] + gives_any("any_link") + gives_any("any_length")
+
+_GETXATTR = _ASKS + [
+    "holds filename_getxattr tries_anew retry",
+] + gives_any("any_memory") + gives_any("any_word") + gives_no_memory(
+    "import_xattr_name",
+) + gives_no_memory("vfs_getxattr") + gives_no_memory("gives_acl")
+
+# Each claim, of what function it is, and what else its proof has.
 CLAIMS = {
-    "goes_on_short_of_one": _GOES_ON,
-    "goes_on_short_of_two": _GOES_ON,
-    "goes_on_whole": _GOES_ON,
-    "too_short": _REFUSES,
-    "wrong_length": _REFUSES,
+    "abort_ends_each_or_was_before": ("fuse_dev_end_requests", _ABORTS),
+    "answer_ends_no_other": ("fuse_dev_do_write", _WRITES),
+    "answer_ends_what_it_finds": ("fuse_dev_do_write", _WRITES),
+    "answer_to_none_ended_it_or_finds_none": ("fuse_dev_do_write", _WRITES),
+    "commit_tells_if_its_request_has_ended": (
+        "fuse_uring_commit_fetch",
+        _COMMITS,
+    ),
+    "end_requests_ends_each": (
+        "fuse_dev_end_requests",
+        _ENDS,
+    ),
+    "finds_no_other": ("fuse_dev_do_write", _SEARCHES_FOR_ANY),
+    "finds_one_that_is_there": ("fuse_dev_do_write", _SEARCHES_FOR_ONE),
+    "fstat_sets_its_struct": ("statx", _FSTAT),
+    "fstatat_sets_its_struct": ("statx", _FSTATAT),
+    "fstatfs_sets_its_struct": ("fstatfs", _FSTATFS),
+    "getfsuuid_sets_its_struct": ("ioctl", _ASKS_FOR_THE_UUID),
+    "getversion_sets_an_int_btrfs": ("btrfs_ioctl", _ASKS_FOR_TEXT),
+    "getversion_sets_an_int_ext4": ("ext4_ioctl", _ASKS),
+    "getversion_sets_an_int_xfs": ("xfs_file_ioctl", _ASKS),
+    "getxattr_sets_what_it_answers": ("getxattr", _GETXATTR),
+    "goes_on_short_of_one": ("fuse_copy_out_args", _GOES_ON),
+    "goes_on_short_of_two": ("fuse_copy_out_args", _GOES_ON),
+    "goes_on_whole": ("fuse_copy_out_args", _GOES_ON),
+    "granted_of_a_file_that_is_in_no_list": ("fuse_file_put", _GRANTED),
+    "granted_of_a_file_that_is_in_the_list": ("fuse_file_put", _GRANTED),
+    "granted_of_a_file_that_was_in_the_list": ("fuse_file_put", _GRANTED),
+    "granted_of_a_file_without_an_inode": ("fuse_file_put", _GRANTED),
+    "granted_of_a_release": ("fuse_file_io_release", _GRANTED),
+    "granted_of_references": ("fuse_file_put", _GRANTED),
+    "identity_has_at_most_16_bytes": ("ioctl", []),
+    "io_release_leaves_args": ("fuse_file_io_release", _LEAVES),
+    "ioctl_of_btrfs_dir_file_operations": ("btrfs_dir_file_operations", []),
+    "ioctl_of_btrfs_file_operations": ("btrfs_file_operations", []),
+    "ioctl_of_ext4_dir_operations": ("ext4_dir_operations", []),
+    "ioctl_of_ext4_file_operations": ("ext4_file_operations", []),
+    "ioctl_of_xfs_dir_file_operations": ("xfs_file_operations", []),
+    "ioctl_of_xfs_file_operations": ("xfs_file_operations", []),
+    "label_sets_13_xfs": ("xfs_file_ioctl", _ASKS),
+    "label_sets_17_ext4": ("ext4_ioctl", _ASKS),
+    "label_sets_at_most_255_btrfs": ("btrfs_ioctl", _ASKS_FOR_TEXT),
+    "label_sets_its_text_btrfs": ("btrfs_ioctl", _ASKS_FOR_TEXT),
+    "makes_ready": ("fuse_file_put", _PREPARES),
+    "passthrough_release_leaves_args": ("fuse_file_io_release", _LEAVES),
+    "readlink_sets_what_it_answers": ("vfs_readlink", _READLINK),
+    "readlinkat_sets_what_it_answers": ("statx", _READLINKAT),
+    "release_ends_each": ("fuse_dev_end_requests", _RELEASES),
+    "sends_what_is_ready": (
+        "fuse_file_put",
+        _PUTS + ["requires sends sends_first"],
+    ),
+    "statx_sets_its_struct": ("statx", _STATX),
+    "taken_answer_has_ended_its_request": ("fuse_dev_do_write", _WRITES),
+    "too_short": ("fuse_copy_out_args", _REFUSES),
+    "way_asks_the_handler_alone": ("ioctl", _ASKS_THE_HANDLER),
+    "wrong_length": ("fuse_copy_out_args", _REFUSES),
 }
 
 _IS_CALLED = "fuse_copy_args is not called as the specification says"
 
+_IS_KEPT = "elsewhere is not called as the specification says"
+
+_IS_READY = "of_inode is not called as the specification says"
+
+_IS_SENT = "sends is not called as the specification says"
+
 _DIFFERS = "the results differ"
 
-# A wrong claim, and what the solver then has a case of.
+# A wrong proof: its claim, of what function that is, what else the proof has,
+# and what the solver then has a case of.
 WRONG = {
-    "goes_on_but_too_short": (_GOES_ON, _DIFFERS),
-    "too_short_but_equal": (_REFUSES, _IS_CALLED),
-    "wrong_length_but_eio": (_REFUSES, _DIFFERS),
-    "wrong_length_but_equal": (_REFUSES, _IS_CALLED),
+    "abort_ends_each": (
+        "abort_ends_each",
+        "fuse_dev_end_requests",
+        _ABORTS,
+        _DIFFERS,
+    ),
+    "abort_leaves_each": (
+        "abort_leaves_each",
+        "fuse_dev_end_requests",
+        _ABORTS,
+        _DIFFERS,
+    ),
+    "answer_to_none_finds_none": (
+        "answer_to_none_finds_none",
+        "fuse_dev_do_write",
+        _WRITES,
+        _DIFFERS,
+    ),
+    "answer_to_none_has_ended_it": (
+        "answer_to_none_has_ended_it",
+        "fuse_dev_do_write",
+        _WRITES,
+        _DIFFERS,
+    ),
+    "commit_has_ended_its_request": (
+        "commit_has_ended_its_request",
+        "fuse_uring_commit_fetch",
+        _COMMITS,
+        _DIFFERS,
+    ),
+    "end_requests_ends_each_twice": (
+        "end_requests_ends_each_twice",
+        "fuse_dev_end_requests",
+        _ENDS,
+        _DIFFERS,
+    ),
+    "end_requests_leaves_each": (
+        "end_requests_leaves_each",
+        "fuse_dev_end_requests",
+        _ENDS,
+        _DIFFERS,
+    ),
+    "finds_always_one": (
+        "finds_always_one",
+        "fuse_dev_do_write",
+        _SEARCHES_FOR_ANY,
+        _DIFFERS,
+    ),
+    "finds_none_that_is_there": (
+        "finds_none_that_is_there",
+        "fuse_dev_do_write",
+        _SEARCHES_FOR_ONE,
+        _DIFFERS,
+    ),
+    "fstat_never_sets_it": (
+        "fstat_never_sets_it",
+        "statx",
+        _FSTAT,
+        _DIFFERS,
+    ),
+    "fstat_sets_one_byte_less": (
+        "fstat_sets_one_byte_less",
+        "statx",
+        _FSTAT,
+        _DIFFERS,
+    ),
+    "fstatat_never_sets_it": (
+        "fstatat_never_sets_it",
+        "statx",
+        _FSTATAT,
+        _DIFFERS,
+    ),
+    "fstatat_sets_one_byte_less": (
+        "fstatat_sets_one_byte_less",
+        "statx",
+        _FSTATAT,
+        _DIFFERS,
+    ),
+    "fstatfs_never_sets_it": (
+        "fstatfs_never_sets_it",
+        "fstatfs",
+        _FSTATFS,
+        _DIFFERS,
+    ),
+    "fstatfs_sets_one_byte_less": (
+        "fstatfs_sets_one_byte_less",
+        "fstatfs",
+        _FSTATFS,
+        _DIFFERS,
+    ),
+    "getfsuuid_never_sets_it": (
+        "getfsuuid_never_sets_it",
+        "ioctl",
+        _ASKS_FOR_THE_UUID,
+        _DIFFERS,
+    ),
+    "getfsuuid_sets_one_byte_less": (
+        "getfsuuid_sets_one_byte_less",
+        "ioctl",
+        _ASKS_FOR_THE_UUID,
+        _DIFFERS,
+    ),
+    "getversion_never_sets_it_btrfs": (
+        "getversion_never_sets_it_btrfs",
+        "btrfs_ioctl",
+        _ASKS_FOR_TEXT,
+        _DIFFERS,
+    ),
+    "getversion_never_sets_it_ext4": (
+        "getversion_never_sets_it_ext4",
+        "ext4_ioctl",
+        _ASKS,
+        _DIFFERS,
+    ),
+    "getversion_never_sets_it_xfs": (
+        "getversion_never_sets_it_xfs",
+        "xfs_file_ioctl",
+        _ASKS,
+        _DIFFERS,
+    ),
+    "getversion_sets_a_long_btrfs": (
+        "getversion_sets_a_long_btrfs",
+        "btrfs_ioctl",
+        _ASKS_FOR_TEXT,
+        _DIFFERS,
+    ),
+    "getversion_sets_a_long_ext4": (
+        "getversion_sets_a_long_ext4",
+        "ext4_ioctl",
+        _ASKS,
+        _DIFFERS,
+    ),
+    "getversion_sets_a_long_xfs": (
+        "getversion_sets_a_long_xfs",
+        "xfs_file_ioctl",
+        _ASKS,
+        _DIFFERS,
+    ),
+    "getxattr_never_answers_more_than_count": (
+        "getxattr_never_answers_more_than_count",
+        "getxattr",
+        _GETXATTR,
+        _DIFFERS,
+    ),
+    "getxattr_sets_one_byte_less": (
+        "getxattr_sets_one_byte_less",
+        "getxattr",
+        _GETXATTR,
+        _DIFFERS,
+    ),
+    "goes_on_but_too_short": (
+        "goes_on_but_too_short",
+        "fuse_copy_out_args",
+        _GOES_ON,
+        _DIFFERS,
+    ),
+    "identity_has_at_most_15_bytes": (
+        "identity_has_at_most_15_bytes",
+        "ioctl",
+        [],
+        _DIFFERS,
+    ),
+    "identity_is_as_long_as_was_said": (
+        "identity_is_as_long_as_was_said",
+        "ioctl",
+        [],
+        _DIFFERS,
+    ),
+    "io_release_leaves_mode": (
+        "io_release_leaves_mode",
+        "fuse_file_io_release",
+        _LEAVES,
+        _DIFFERS,
+    ),
+    # As if the args could be a part of the file or of the inode.
+    "io_release_with_any_args": (
+        "io_release_leaves_args",
+        "fuse_file_io_release",
+        _LEAVES[1:],
+        _DIFFERS,
+    ),
+    "label_never_sets_it_btrfs": (
+        "label_never_sets_it_btrfs",
+        "btrfs_ioctl",
+        _ASKS_FOR_TEXT,
+        _DIFFERS,
+    ),
+    "label_never_sets_it_ext4": (
+        "label_never_sets_it_ext4",
+        "ext4_ioctl",
+        _ASKS,
+        _DIFFERS,
+    ),
+    "label_never_sets_it_xfs": (
+        "label_never_sets_it_xfs",
+        "xfs_file_ioctl",
+        _ASKS,
+        _DIFFERS,
+    ),
+    "label_sets_12_xfs": (
+        "label_sets_12_xfs",
+        "xfs_file_ioctl",
+        _ASKS,
+        _DIFFERS,
+    ),
+    "label_sets_16_ext4": (
+        "label_sets_16_ext4",
+        "ext4_ioctl",
+        _ASKS,
+        _DIFFERS,
+    ),
+    "label_sets_a_0_after_it_btrfs": (
+        "label_sets_a_0_after_it_btrfs",
+        "btrfs_ioctl",
+        _ASKS_FOR_TEXT,
+        _DIFFERS,
+    ),
+    "label_sets_at_most_254_btrfs": (
+        "label_sets_at_most_254_btrfs",
+        "btrfs_ioctl",
+        _ASKS_FOR_TEXT,
+        _DIFFERS,
+    ),
+    # As if the next file in the list could be a part of this one's args.
+    "makes_ready_with_any_list": (
+        "makes_ready",
+        "fuse_file_put",
+        [
+            _PREPARES[0],
+            "trusted elsewhere elsewhere_then_any_list",
+        ] + _PREPARES[2:],
+        _IS_KEPT,
+    ),
+    "makes_ready_with_no_input": (
+        "makes_ready_with_no_input",
+        "fuse_file_put",
+        _PREPARES,
+        _DIFFERS,
+    ),
+    "no_ioctl_of_btrfs_dir_file_operations": (
+        "no_ioctl_of_btrfs_dir_file_operations",
+        "btrfs_dir_file_operations",
+        [],
+        _DIFFERS,
+    ),
+    "no_ioctl_of_btrfs_file_operations": (
+        "no_ioctl_of_btrfs_file_operations",
+        "btrfs_file_operations",
+        [],
+        _DIFFERS,
+    ),
+    "no_ioctl_of_ext4_dir_operations": (
+        "no_ioctl_of_ext4_dir_operations",
+        "ext4_dir_operations",
+        [],
+        _DIFFERS,
+    ),
+    "no_ioctl_of_ext4_file_operations": (
+        "no_ioctl_of_ext4_file_operations",
+        "ext4_file_operations",
+        [],
+        _DIFFERS,
+    ),
+    "no_ioctl_of_xfs_dir_file_operations": (
+        "no_ioctl_of_xfs_dir_file_operations",
+        "xfs_file_operations",
+        [],
+        _DIFFERS,
+    ),
+    "no_ioctl_of_xfs_file_operations": (
+        "no_ioctl_of_xfs_file_operations",
+        "xfs_file_operations",
+        [],
+        _DIFFERS,
+    ),
+    "open_is_ioctl_of_btrfs_dir_file_operations": (
+        "open_is_ioctl_of_btrfs_dir_file_operations",
+        "btrfs_dir_file_operations",
+        [],
+        _DIFFERS,
+    ),
+    "open_is_ioctl_of_btrfs_file_operations": (
+        "open_is_ioctl_of_btrfs_file_operations",
+        "btrfs_file_operations",
+        [],
+        _DIFFERS,
+    ),
+    "open_is_ioctl_of_ext4_dir_operations": (
+        "open_is_ioctl_of_ext4_dir_operations",
+        "ext4_dir_operations",
+        [],
+        _DIFFERS,
+    ),
+    "open_is_ioctl_of_ext4_file_operations": (
+        "open_is_ioctl_of_ext4_file_operations",
+        "ext4_file_operations",
+        [],
+        _DIFFERS,
+    ),
+    "open_is_ioctl_of_xfs_dir_file_operations": (
+        "open_is_ioctl_of_xfs_dir_file_operations",
+        "xfs_file_operations",
+        [],
+        _DIFFERS,
+    ),
+    "open_is_ioctl_of_xfs_file_operations": (
+        "open_is_ioctl_of_xfs_file_operations",
+        "xfs_file_operations",
+        [],
+        _DIFFERS,
+    ),
+    "passthrough_release_leaves_cred": (
+        "passthrough_release_leaves_cred",
+        "fuse_file_io_release",
+        _LEAVES,
+        _DIFFERS,
+    ),
+    "passthrough_release_with_any_args": (
+        "passthrough_release_leaves_args",
+        "fuse_file_io_release",
+        _LEAVES[1:],
+        _IS_KEPT,
+    ),
+    "readlink_answers_less_than_count": (
+        "readlink_answers_less_than_count",
+        "vfs_readlink",
+        _READLINK,
+        _DIFFERS,
+    ),
+    "readlink_sets_one_byte_less": (
+        "readlink_sets_one_byte_less",
+        "vfs_readlink",
+        _READLINK,
+        _DIFFERS,
+    ),
+    "readlinkat_answers_less_than_count": (
+        "readlinkat_answers_less_than_count",
+        "statx",
+        _READLINKAT,
+        _DIFFERS,
+    ),
+    "readlinkat_sets_one_byte_less": (
+        "readlinkat_sets_one_byte_less",
+        "statx",
+        _READLINKAT,
+        _DIFFERS,
+    ),
+    "refused_answer_has_ended_its_request": (
+        "refused_answer_has_ended_its_request",
+        "fuse_dev_do_write",
+        _WRITES,
+        _DIFFERS,
+    ),
+    "refused_answer_has_not_ended_its_request": (
+        "refused_answer_has_not_ended_its_request",
+        "fuse_dev_do_write",
+        _WRITES,
+        _DIFFERS,
+    ),
+    "refused_commit_has_ended_none": (
+        "refused_commit_has_ended_none",
+        "fuse_uring_commit_fetch",
+        _COMMITS,
+        _DIFFERS,
+    ),
+    "release_ends_each_twice": (
+        "release_ends_each_twice",
+        "fuse_dev_end_requests",
+        _RELEASES,
+        _DIFFERS,
+    ),
+    "release_leaves_each": (
+        "release_leaves_each",
+        "fuse_dev_end_requests",
+        _RELEASES,
+        _DIFFERS,
+    ),
+    # As if the last reference could be dropped before fuse_prepare_release.
+    "sends_what_is_not_ready": (
+        "sends_what_is_ready",
+        "fuse_file_put",
+        ["trusted drops"] + _PUTS[1:] + ["requires sends sends_first"],
+        _IS_READY,
+    ),
+    "sends_with_no_input": (
+        "sends_what_is_ready",
+        "fuse_file_put",
+        _PUTS + ["requires sends sends_with_no_input"],
+        _IS_SENT,
+    ),
+    "statx_never_sets_it": (
+        "statx_never_sets_it",
+        "statx",
+        _STATX,
+        _DIFFERS,
+    ),
+    "statx_sets_one_byte_less": (
+        "statx_sets_one_byte_less",
+        "statx",
+        _STATX,
+        _DIFFERS,
+    ),
+    "taken_interrupt_has_ended_its_request": (
+        "taken_interrupt_has_ended_its_request",
+        "fuse_dev_do_write",
+        _WRITES,
+        _DIFFERS,
+    ),
+    "taken_notification_has_ended_its_request": (
+        "taken_notification_has_ended_its_request",
+        "fuse_dev_do_write",
+        _WRITES,
+        _DIFFERS,
+    ),
+    "too_short_but_equal": (
+        "too_short_but_equal",
+        "fuse_copy_out_args",
+        _REFUSES,
+        _IS_CALLED,
+    ),
+    "way_always_asks": (
+        "way_always_asks",
+        "ioctl",
+        _ASKS_THE_HANDLER,
+        _DIFFERS,
+    ),
+    "way_asks_nobody": (
+        "way_asks_nobody",
+        "ioctl",
+        _ASKS_THE_HANDLER,
+        _DIFFERS,
+    ),
+    "way_gives_the_answer_as_it_is": (
+        "way_gives_the_answer_as_it_is",
+        "ioctl",
+        _ASKS_THE_HANDLER,
+        _DIFFERS,
+    ),
+    "wrong_length_but_eio": (
+        "wrong_length_but_eio",
+        "fuse_copy_out_args",
+        _REFUSES,
+        _DIFFERS,
+    ),
+    "wrong_length_but_equal": (
+        "wrong_length_but_equal",
+        "fuse_copy_out_args",
+        _REFUSES,
+        _IS_CALLED,
+    ),
 }
 
 [
     row_spec(
-        name = claim + "_spec",
+        name = name + "_spec",
         claim = claim,
         lines = lines,
     )
-    for claim, lines in CLAIMS.items() + [
-        (claim, lines)
-        for claim, (lines, _) in WRONG.items()
+    for name, claim, lines in [
+        (claim, claim, lines)
+        for claim, (_, lines) in CLAIMS.items()
+    ] + [
+        (name, claim, lines)
+        for name, (claim, _, lines, _) in WRONG.items()
     ]
 ]
 
@@ -176,88 +861,171 @@ WITHOUT_RESEND = [
 
 # The releases that the proofs are of: the first of each that differ in where a
 # field is that the proofs read. Each other one has the program of one of these,
-# to the letter (same_program_test).
-PROVEN = [
-    "6.18",
-    "6.18.51",
-    "7.2",
-    "7.4",
-]
+# to the letter (the tests same_program_*).
+PROVEN = {
+    "fuse_copy_out_args": [
+        "6.18",
+        "6.18.51",
+        "7.2",
+        "7.4",
+    ],
+    "fuse_dev_do_write": [
+        "6.18",
+        "6.18.51",
+        "6.19",
+        "7.1",
+        "7.2",
+        "7.3",
+        "7.3.8",
+        "7.4",
+    ],
+    "fuse_dev_end_requests": [
+        "6.18",
+        "6.19",
+        "7.1",
+        "7.2",
+        "7.3",
+        "7.4",
+    ],
+    "fuse_file_io_release": [
+        "6.18",
+        "6.18.51",
+        "6.19",
+        "7.1",
+        "7.2",
+        "7.3",
+        "7.4",
+    ],
+    "fuse_file_put": [
+        "6.18",
+        "6.18.3",
+        "6.18.51",
+        "6.19",
+        "7.1",
+        "7.2",
+        "7.3",
+        "7.4",
+    ],
+    "fuse_uring_commit_fetch": [
+        "6.18",
+        "6.18.39",
+        "6.18.51",
+        "6.18.67",
+        "6.19",
+        "7.0",
+        "7.1",
+        "7.1.4",
+        "7.2",
+        "7.2.4",
+        "7.3",
+        "7.4",
+    ],
+} | {
+    function: _FIRST_AND_LAST
+    for function in AT_THE_ENDS
+}
+
+# Where a release has other functions on the way than the rest.
+TODO = {
+    "identity_has_at_most_16_bytes_7.4": (
+        "identity_has_at_most_16_bytes_7.4_todo.txt"
+    ),
+    "makes_ready_7.4": "makes_ready_7.4_todo.txt",
+    "passthrough_release_leaves_args_7.4": (
+        "passthrough_release_leaves_args_7.4_todo.txt"
+    ),
+}
 
 [
     property_test(
         name = "%s_%s_test" % (claim, release),
         claim = claim,
-        program = ":fuse_copy_out_args_%s.ll" % release,
+        program = ":%s_%s.ll" % (function, release),
         spec = ":%s_spec.txt" % claim,
-        todo = claim + "_todo.txt",
+        todo = TODO.get(
+            "%s_%s" % (claim, release),
+            claim + "_todo.txt",
+        ),
     )
-    for release in PROVEN
-    for claim in CLAIMS
+    for claim, (function, _) in CLAIMS.items()
+    for release in PROVEN[function]
 ]
 
 [
     property_canary_test(
-        name = "%s_canary_test" % claim,
+        name = "%s_canary_test" % name,
         check = check,
         claim = claim,
-        program = ":fuse_copy_out_args_%s.ll" % PROVEN[0],
-        spec = ":%s_spec.txt" % claim,
+        program = ":%s_%s.ll" % (
+            function,
+            PROVEN[function][0],
+        ),
+        spec = ":%s_spec.txt" % name,
     )
-    for claim, (_, check) in WRONG.items()
+    for name, (claim, function, _, check) in WRONG.items()
 ]
 
 # What the proofs come to in each release.
 [
     run_program(
-        name = "program_" + release,
+        name = "program_%s_%s" % (function, release),
         srcs = [
-            "every_claim.txt",
-            ":fuse_copy_out_args_%s.ll" % release,
+            "every_claim_%s.txt" % function,
+            ":%s_%s.ll" % (function, release),
         ],
         outs = [
-            "program_%s.ll" % release,
-            "program_%s.txt" % release,
+            "program_%s_%s.ll" % (function, release),
+            "program_%s_%s.txt" % (function, release),
         ],
         arguments = [
-            "$(execpath :fuse_copy_out_args_%s.ll)" % release,
-            "$(execpath every_claim.txt)",
-            "$(execpath :program_%s.ll)" % release,
-            "$(execpath :program_%s.txt)" % release,
+            "$(execpath :%s_%s.ll)" % (function, release),
+            "$(execpath every_claim_%s.txt)" % function,
+            "$(execpath :program_%s_%s.ll)" % (function, release),
+            "$(execpath :program_%s_%s.txt)" % (function, release),
         ],
         program = "@bedrock//bedrock/equivalence:cut_main",
     )
+    for function in SOURCES
     for release in RELEASES
+    if function not in AT_THE_ENDS
 ]
 
-cc_test(
-    name = "same_program_test",
-    size = "small",
-    timeout = "short",
-    srcs = ["same_program_test.cc"],
-    args = [
-        "'--PROGRAMS=%s'" % " ".join([
-            "$(rootpath :program_%s.ll)" % release
+[
+    cc_test(
+        name = "same_program_%s_test" % function,
+        size = "small",
+        timeout = "short",
+        srcs = ["same_program_test.cc"],
+        args = [
+            "--FUNCTION=" + function,
+            "'--PROGRAMS=%s'" % " ".join([
+                "$(rootpath :program_%s_%s.ll)" % (function, release)
+                for release in RELEASES
+            ]),
+            "'--PROVEN=%s'" % " ".join([
+                "$(rootpath :program_%s_%s.ll)" % (function, release)
+                for release in PROVEN[function]
+            ]),
+        ],
+        data = [
+            ":program_%s_%s.ll" % (function, release)
             for release in RELEASES
-        ]),
-        "'--PROVEN=%s'" % " ".join([
-            "$(rootpath :program_%s.ll)" % release
-            for release in PROVEN
-        ]),
-    ],
-    data = [":program_%s.ll" % release for release in RELEASES],
-    deps = [
-        "//fusewire/testonly:test_arguments",
-        "//fusewire/testonly:test_arguments_main",
-        "@absl//absl/container:btree",
-        "@absl//absl/status:status_matchers",
-        "@absl//absl/status:statusor",
-        "@absl//absl/strings",
-        "@bedrock//bedrock/testonly:assert_ok_and_assign",
-        "@bedrock//bedrock/testonly:files",
-        "@googletest//:gtest",
-    ],
-)
+        ],
+        deps = [
+            "//fusewire/testonly:test_arguments",
+            "//fusewire/testonly:test_arguments_main",
+            "@absl//absl/container:btree",
+            "@absl//absl/status:status_matchers",
+            "@absl//absl/status:statusor",
+            "@absl//absl/strings",
+            "@bedrock//bedrock/testonly:assert_ok_and_assign",
+            "@bedrock//bedrock/testonly:files",
+            "@googletest//:gtest",
+        ],
+    )
+    for function in SOURCES
+    if function not in AT_THE_ENDS
+]
 
 cc_test(
     name = "senders_test",

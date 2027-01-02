@@ -1,0 +1,16 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment abort_ends_each_or_was_before
+alignment fuse_chan_abort
+alignment goes_on
+alignment moves
+alignment moves_all
+alignment others
+changes_only any_node
+changes_only steps
+memory fuse_chan_abort
+requires abort_ends_each_or_was_before is_aborted
+trusted any_node
+trusted elsewhere
+trusted fuse_dev_end_requests
+trusted steps

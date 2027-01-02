@@ -1,0 +1,8 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment copies
+alignment fstatfs_sets_its_struct
+changes_only leaves
+requires fstatfs_sets_its_struct begins
+trusted fd_statfs
+trusted leaves

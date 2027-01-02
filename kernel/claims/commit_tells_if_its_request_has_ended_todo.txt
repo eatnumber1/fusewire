@@ -1,0 +1,23 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment commit_tells_if_its_request_has_ended
+alignment ends
+alignment fuse_ring_ent_set_commit
+alignment fuse_uring_commit
+alignment fuse_uring_commit_fetch
+alignment fuse_uring_out_header_has_err
+alignment fuse_uring_req_end
+alignment looks_for
+changes_only any_number
+changes_only finds
+memory fuse_ring_ent_set_commit
+memory fuse_uring_commit
+memory fuse_uring_commit_fetch
+memory fuse_uring_out_header_has_err
+memory fuse_uring_req_end
+memory looks_for
+range fuse_uring_commit_fetch
+requires commit_tells_if_its_request_has_ended begins
+trusted any_number
+trusted elsewhere
+trusted finds

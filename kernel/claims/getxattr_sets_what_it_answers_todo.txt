@@ -1,0 +1,24 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment any_error
+alignment copies
+alignment do_getxattr
+alignment file_getxattr
+alignment fput
+alignment getname_flags
+alignment getxattr_sets_what_it_answers
+alignment kvfree
+alignment path_put
+alignment putname
+changes_only any_memory
+changes_only any_word
+changes_only leaves
+memory file_getxattr
+requires getxattr_sets_what_it_answers begins
+trusted any_memory
+trusted any_word
+trusted elsewhere
+trusted gives_acl
+trusted import_xattr_name
+trusted leaves
+trusted vfs_getxattr

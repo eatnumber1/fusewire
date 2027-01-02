@@ -7,6 +7,7 @@
 #include <utility>
 #include <vector>
 
+#include "absl/status/status.h"
 #include "absl/status/status_macros.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
@@ -20,10 +21,11 @@ namespace {
 // Where the log of the kernel's build is (//kernel/rows:rows.bzl).
 constexpr std::string_view kLog = "/build/compile.log";
 
+constexpr std::string_view kInclude = "-I";
+
 // An argument as it is where /linux and /build are below `tree`, and where
 // clang does not start in /build.
 std::string Moved(std::string_view argument, std::string_view tree) {
-  constexpr std::string_view kInclude = "-I";
   size_t equals = argument.find('=');
   // None is also one before the first character.
   size_t begin = argument.starts_with(kInclude) ? kInclude.size() : equals + 1;
@@ -41,6 +43,7 @@ std::string Moved(std::string_view argument, std::string_view tree) {
 absl::StatusOr<ClaimUnit> ClaimUnitOf(const Files &bundle,
                                       std::string_view source,
                                       std::string_view claims,
+                                      const Files &headers,
                                       std::string_view tree) {
   auto log = bundle.find(kLog);
   if (log == bundle.end()) {
@@ -52,13 +55,26 @@ absl::StatusOr<ClaimUnit> ClaimUnitOf(const Files &bundle,
   for (const auto &[name, text] : bundle) {
     unit.files.emplace(absl::StrCat(tree, name), text);
   }
-  std::string name = absl::StrCat(
-      tree, "/linux/", source.substr(0, source.rfind('/') + 1), "claims.c");
-  if (!unit.files.emplace(name, claims).second) {
-    return AlreadyExistsErrorBuilder() << "the kernel has a " << name;
+  std::string beside =
+      absl::StrCat(tree, "/linux/", source.substr(0, source.rfind('/') + 1));
+  std::string name = absl::StrCat(beside, "claims.c");
+  auto add = [&](const std::string &path, std::string_view text) {
+    if (unit.files.emplace(path, text).second) return absl::OkStatus();
+    return absl::Status(AlreadyExistsErrorBuilder() << "there is a " << path);
+  };
+  RETURN_IF_ERROR(add(name, claims));
+  for (const auto &[header, text] : headers) {
+    RETURN_IF_ERROR(add(absl::StrCat(beside, header), text));
   }
+  // fs/xfs is built with -I and its directory as two words. Here they are one.
+  std::string option;
   for (const std::string &argument : given) {
-    unit.arguments.push_back(Moved(argument, tree));
+    if (argument == kInclude) {
+      option = argument;
+      continue;
+    }
+    unit.arguments.push_back(
+        Moved(absl::StrCat(std::exchange(option, ""), argument), tree));
   }
   // What clang gives before it optimizes, with the names of the source, which a
   // specification uses: as program_text of bedrock has it.

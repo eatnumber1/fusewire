@@ -24,6 +24,7 @@
 namespace dcfs {
 namespace {
 
+using ::absl_testing::IsOk;
 using ::absl_testing::IsOkAndHolds;
 using ::absl_testing::StatusIs;
 using ::testing::AllOf;
@@ -92,6 +93,26 @@ TEST(CompileTest, GivesTheSourceAndItsClaimsAsTextAndLeavesNothingElse) {
   EXPECT_THAT(
       bedrock::ReadFileToString(absl::StrCat(out, ".tree/linux/fs/fuse/dev.c")),
       StatusIs(absl::StatusCode::kNotFound));
+}
+
+TEST(CompileTest, HeadersAreBesideTheClaims) {
+  ASSERT_OK_AND_ASSIGN(
+      Given given,
+      Arguments("shared",
+                "#include \"shared.h\"\n"
+                "#include \"dev.c\"\n"
+                "int is_even(int n) { return twice(n) % TWO == 0; }\n"));
+  std::string header = absl::StrCat(::testing::TempDir(), "/shared.h");
+  ASSERT_THAT(bedrock::WriteStringToFile(header, "#define TWO 2\n"), IsOk());
+  std::vector<std::string> arguments = {given.bundle, given.source,
+                                        given.claims, given.clang, given.out};
+  arguments.push_back(header);
+  ASSERT_OK_AND_ASSIGN(Outcome outcome, Compile(arguments));
+  EXPECT_EQ(outcome.code, 0) << outcome.output;
+  arguments.back() = "no_header.h";
+  ASSERT_OK_AND_ASSIGN(outcome, Compile(arguments));
+  EXPECT_EQ(outcome.code, 1);
+  EXPECT_THAT(outcome.output, HasSubstr("no_header.h"));
 }
 
 TEST(CompileTest, FailsWhereAnyPartOfItDoes) {

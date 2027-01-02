@@ -1,0 +1,8 @@
+# All that the proofs about fuse_dev_do_write come to, but for what the
+# stand-ins stand for: same_program_test compares it.
+# shrink-only: no
+true every_claim
+trusted copies copies_then
+trusted elsewhere elsewhere_then
+trusted finds finds_then
+trusted steps steps_then
