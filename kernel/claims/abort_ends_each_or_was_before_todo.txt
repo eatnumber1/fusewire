@@ -7,11 +7,13 @@ alignment moves
 alignment moves_all
 alignment others
 assembly_of_files
-changes_nothing any_node
-changes_nothing steps
 memory fuse_chan_abort
+owed any_node
+owed changes_nothing any_node
+owed changes_nothing steps
+owed frees_none any_node
+owed frees_none steps
+owed steps
 requires abort_ends_each_or_was_before is_aborted
-trusted any_node
 trusted elsewhere
 trusted fuse_dev_end_requests
-trusted steps
