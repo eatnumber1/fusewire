@@ -24,6 +24,7 @@ cc_library(
     deps = [
         "//kernel/extract:bundle_lib",
         "//kernel/extract:inputs_lib",
+        "@absl//absl/status",
         "@absl//absl/status:status_macros",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
