@@ -1,0 +1,5 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment begins
+requires ext4_xattr_security_get_gives_a_value ext4_xattr_security_get_first
+trusted ext4_xattr_get
