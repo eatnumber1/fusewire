@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "absl/algorithm/container.h"
@@ -58,19 +59,27 @@ absl::btree_set<std::string> NamedIn(std::string_view text) {
   return names;
 }
 
-// What each option that is set is, of the header that defines them.
-absl::btree_map<std::string, std::string> SetIn(std::string_view header) {
+// What each option that is set is, of the header that defines them. A line that
+// has one in another form than Kconfig writes is an error: it would be taken
+// for not set.
+absl::StatusOr<absl::btree_map<std::string, std::string>> SetIn(
+    std::string_view header) {
   absl::btree_map<std::string, std::string> values;
   for (std::string_view line : absl::StrSplit(header, '\n')) {
-    size_t end = line.find(' ', kDefine.size());
-    if (!absl::ConsumePrefix(&line, kDefine) || end == std::string_view::npos) {
+    if (!absl::StrContains(line, kOption)) {
       continue;
     }
-    end -= kDefine.size();
-    std::string_view name = line.substr(0, end);
+    std::string_view defined = line;
+    bool is_defined = absl::ConsumePrefix(&defined, kDefine);
+    auto [name, value] = std::pair<std::string_view, std::string_view>(
+        absl::StrSplit(defined, absl::MaxSplits(' ', 1)));
+    if (!is_defined || value.empty() || !absl::c_all_of(name, IsOfName)) {
+      return UnimplementedErrorBuilder()
+             << "what `" << line << "` sets in autoconf.h";
+    }
     bool is_module = absl::ConsumeSuffix(&name, kModule);
-    values[name] = is_module ? std::string(kOfModule)
-                             : absl::StrCat("is ", line.substr(end + 1));
+    values[name] =
+        is_module ? std::string(kOfModule) : absl::StrCat("is ", value);
   }
   return values;
 }
@@ -98,7 +107,8 @@ absl::StatusOr<std::vector<std::string>> ConfigurationRows(
       names.merge(NamedIn(text));
     }
   }
-  absl::btree_map<std::string, std::string> values = SetIn(header->second);
+  ASSIGN_OR_RETURN((absl::btree_map<std::string, std::string> values),
+                   SetIn(header->second));
   std::vector<std::string> rows;
   rows.reserve(names.size());
   for (const std::string &name : names) {

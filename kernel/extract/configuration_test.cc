@@ -30,7 +30,7 @@ Files Kernel(std::string_view flags) {
           {"/build/include/generated/autoconf.h",
            "/* made by Kconfig */\n#define CONFIG_FUSE_FS 1\n"
            "#define CONFIG_CUSE_MODULE 1\n#define CONFIG_NAME \"a b\"\n"
-           "#define CONFIG_OTHER 1\n#define CONFIG_EMPTY\n"},
+           "#define CONFIG_OTHER 1\n"},
           {"/linux/fs/fuse/inode.c",
            "#ifdef CONFIG_FUSE_FS\n#if IS_REACHABLE(CONFIG_DEV_DAX_FSDEV)\n"
            "MY_CONFIG_LOCAL CONFIG_NAME"},
@@ -61,6 +61,20 @@ TEST(ConfigurationTest, WhereTheAnswerIsNotThatOfTheBuildItIsAnError) {
   Files unbuilt = Kernel("");
   unbuilt.erase(std::string(kCommandsName));
   EXPECT_THAT(ConfigurationRows("7.4", unbuilt), Not(IsOk()));
+}
+
+// No proof: a text in a header has no model to prove against. None tried.
+TEST(ConfigurationTest, AnOptionInAFormThatIsNotKnownIsAnError) {
+  for (std::string_view line :
+       {"#define CONFIG_NAME", "#define CONFIG_NAME ", "#undef CONFIG_NAME",
+        "#define CONFIG_NAME(x) 1", "# define CONFIG_NAME 1"}) {
+    Files files = Kernel("");
+    absl::StrAppend(&files["/build/include/generated/autoconf.h"], line, "\n");
+    EXPECT_THAT(ConfigurationRows("7.4", files),
+                StatusIs(absl::StatusCode::kUnimplemented,
+                         HasSubstr(absl::StrCat("what `", line, "` sets"))))
+        << line;
+  }
 }
 
 }  // namespace
