@@ -18,7 +18,7 @@ compat | - | no gap but those of `*` is known
 config | G12 | fs/fuse is the same by an option that it does not name, and that a header it includes asks for
 consumer | - | no gap but those of `*` is known
 copy | - | no gap but those of `*` is known
-counted | G8 | the VFS releases each handle once, and makes a file that fs/fuse opens without FMODE_OPENED, which nobody else changes
+counted | G8 | the VFS is done with a file once, and makes a file that fs/fuse opens without FMODE_OPENED, which nobody else changes
 counted | G22 | memory with a reference that is put in a list, or in other memory, is taken from there; and where that is not by list_del or list_del_init, it is not asked that who takes it drops the reference
 counted | G22 | a request that could be sent ends at last, which is what drops the reference in its memory
 counted | G22 | a function that is given the memory of a request while no reference is in it does not change what ends the request
@@ -45,7 +45,7 @@ locks | G12 | another configuration has no more rows: arm64 has 3 more
 locks | G13 | a caller holds no other lock
 lookup | G16 | a bit of the connection that no function sets is 0
 op | - | no gap but those of `*` is known
-open | G8 | the VFS releases each handle once
+open | G8 | the VFS opens a file once, and is done with it once: that it then calls release once is derived
 open | G16 | nobody else stores in a fuse_file
 open | G22 | memory with a reference that is put in a list, or in other memory, is taken from there; and where that is not by list_del or list_del_init, it is not asked that who takes it drops the reference
 open | G22 | a request that could be sent ends at last, which is what drops the reference in its memory
@@ -59,7 +59,7 @@ refusals | G5 | what code outside fs/fuse refuses, where it is not what it retur
 refusals | G15 | what the program gets, which is not what a function returns
 refusals | G49 | a function with `at least these` refuses by nothing else
 release | G7 | a request that is taken from its list, as a signal ended the wait for it, is not read: nor is it asked that who takes it holds the lock of that list
-release | G8 | the VFS releases each handle once
+release | G8 | the VFS is done with a file once: that it then calls release once is derived
 release | G8 | the VFS keeps a file while it calls fs/fuse for it, and the file of a kiocb until its I/O is complete: no request has the handle after its release
 reply | G4 | a condition that is in reply_conditions.txt refuses nothing, where the `refusals` row has more than `else none`
 reply | G5 | what code outside fs/fuse refuses
