@@ -1,0 +1,16 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment any_error
+alignment smack_cred
+alignment smack_ptrace_access_check
+alignment smack_ptrace_access_check_copies_nothing
+alignment smk_of_task
+alignment smk_ptrace_rule_check
+memory smack_cred
+memory smk_of_task
+memory smk_ptrace_rule_check
+requires smack_ptrace_access_check_copies_nothing begins
+trusted elsewhere
+trusted smk_of_task_struct_obj
+unset_or_null smk_of_task
+unset_or_null smk_ptrace_rule_check

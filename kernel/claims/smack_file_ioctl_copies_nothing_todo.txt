@@ -1,0 +1,10 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment any_error
+alignment file_inode
+alignment smack_file_ioctl
+alignment smack_file_ioctl_copies_nothing
+memory file_inode
+memory smack_file_ioctl
+requires smack_file_ioctl_copies_nothing begins
+trusted elsewhere

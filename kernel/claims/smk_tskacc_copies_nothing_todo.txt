@@ -1,0 +1,13 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment smk_of_task
+alignment smk_tskacc
+alignment smk_tskacc_copies_nothing
+changes_nothing smk_access_entry
+memory smk_of_task
+memory smk_tskacc
+requires smk_tskacc_copies_nothing begins
+trusted smack_log
+trusted smack_privileged
+trusted smk_access
+trusted smk_access_entry

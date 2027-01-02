@@ -1,0 +1,15 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment any_error
+alignment smack_cred
+alignment smack_sb_statfs
+alignment smack_sb_statfs_copies_nothing
+alignment smack_superblock
+alignment smk_bu_current
+memory smack_cred
+memory smack_sb_statfs
+memory smack_superblock
+memory smk_bu_current
+requires smack_sb_statfs_copies_nothing begins
+trusted elsewhere
+unset_or_null smack_cred

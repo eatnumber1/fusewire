@@ -133,6 +133,8 @@ MODULES = [
     "security/commoncap.c",
     "security/security.c",
     "security/selinux/hooks.c",
+    "security/smack/smack_access.c",
+    "security/smack/smack_lsm.c",
 ]
 
 def kernel_bundle(

@@ -1,0 +1,6 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment any_error
+alignment smack_inode_getxattr_copies_nothing
+requires smack_inode_getxattr_copies_nothing begins
+trusted elsewhere

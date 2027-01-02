@@ -1,0 +1,9 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment smack_cred
+alignment smk_curacc_copies_nothing
+changes_nothing any_memory
+memory smack_cred
+requires smk_curacc_copies_nothing begins
+trusted any_memory
+trusted smk_tskacc
