@@ -1,2 +1,20 @@
 # What is taken for granted (@bedrock//bedrock/equivalence:README.md).
 # shrink-only: lines
+makes fusewire::SharedList::Take() slot
+memory fusewire::RingServer::Lane::HoldNoOps(fusewire::RingServer::Lane::Part&, unsigned long)
+memory std::__exchange<fusewire::SharedList, fusewire::SharedList>(fusewire::SharedList&, fusewire::SharedList&&)
+requires EachArrivedSlotIsHeldOrListedAgain IsAPartOfAQueue
+takes_none absl::MutexLock::MutexLock(absl::Mutex&) slot
+takes_none absl::MutexLock::~MutexLock() slot
+takes_none fusewire::(anonymous namespace)::Served::AnswerNoOp() slot
+trusted absl::MutexLock::MutexLock(absl::Mutex&)
+trusted absl::MutexLock::~MutexLock()
+trusted fusewire::(anonymous namespace)::Served::AnswerNoOp()
+trusted fusewire::CpuShare::Hold(fusewire::SharedSlot&)
+trusted fusewire::SharedList::Add(fusewire::SharedSlot&)
+trusted fusewire::SharedList::Take()
+unset_or_null EachArrivedSlotIsHeldOrListedAgain
+unset_or_null fusewire::RingServer::Lane::HoldNoOps(fusewire::RingServer::Lane::Part&, unsigned long)
+unset_or_null std::exchange<fusewire::SharedList, fusewire::SharedList>(fusewire::SharedList&, fusewire::SharedList&&)
+uses fusewire::CpuShare::Hold(fusewire::SharedSlot&) slot
+uses fusewire::SharedList::Add(fusewire::SharedSlot&) slot

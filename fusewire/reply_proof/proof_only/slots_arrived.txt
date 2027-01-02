@@ -11,3 +11,8 @@ requires "fusewire::SharedList::Add(fusewire::SharedSlot&)" "fusewire::Given::Is
 requires "fusewire::SharedList::Add(fusewire::SharedSlot&)" "fusewire::Given::IsListedByItsPages() const"
 trusted "fusewire::SharedList::Add(fusewire::SharedSlot&)"
 uses slot "fusewire::SharedList::Add(fusewire::SharedSlot&)" 1
+# It is const, and where the data is stays so until the next request.
+trusted "fusewire::RingSlot::pages() const" SaysOfThePages
+changes_only "fusewire::RingSlot::pages() const" 0
+keeps_none "fusewire::RingSlot::pages() const"
+takes_none "fusewire::RingSlot::pages() const" slot

@@ -1,2 +1,14 @@
 # What is taken for granted (@bedrock//bedrock/equivalence:README.md).
 # shrink-only: lines
+makes fusewire::SharedList::Take() slot
+memory fusewire::RingServer::Lane::AnswerEnded()
+memory std::__exchange<fusewire::SharedList, fusewire::SharedList>(fusewire::SharedList&, fusewire::SharedList&&)
+passes fusewire::(anonymous namespace)::Served::Answer() slot
+requires EachStartedRequestIsListedAgainOrAnswered IsALane
+trusted fusewire::(anonymous namespace)::Served::Answer()
+trusted fusewire::SharedList::Add(fusewire::SharedSlot&)
+trusted fusewire::SharedList::Take()
+unset_or_null EachStartedRequestIsListedAgainOrAnswered
+unset_or_null fusewire::RingServer::Lane::AnswerEnded()
+unset_or_null std::exchange<fusewire::SharedList, fusewire::SharedList>(fusewire::SharedList&, fusewire::SharedList&&)
+uses fusewire::SharedList::Add(fusewire::SharedSlot&) slot

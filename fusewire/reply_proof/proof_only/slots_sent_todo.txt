@@ -1,2 +1,10 @@
 # What is taken for granted (@bedrock//bedrock/equivalence:README.md).
 # shrink-only: lines
+makes fusewire::SharedList::Take() slot
+memory fusewire::RingServer::Lane::SendReplies(fusewire::RingServer::Lane::Part&)
+requires EachReplyOfAThreadIsSent IsThePart
+trusted fusewire::(anonymous namespace)::Served::Fetch(fusewire::(anonymous namespace)::OfThread&)
+trusted fusewire::SharedList::Take()
+unset_or_null EachReplyOfAThreadIsSent
+unset_or_null fusewire::RingServer::Lane::SendReplies(fusewire::RingServer::Lane::Part&)
+uses fusewire::(anonymous namespace)::Served::Fetch(fusewire::(anonymous namespace)::OfThread&) slot

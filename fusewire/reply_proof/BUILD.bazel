@@ -477,3 +477,38 @@ property_mutants_test(
     program = ":slots_kept_text.ll",
     spec = "proof_only/slots_waited.txt",
 )
+
+property_mutants_test(
+    name = "slots_end_mutants_test",
+    function = "_ZN8fusewire12_GLOBAL__N_16Served8Arrivals7FetchedERNS_8RingSlotERKN4absl12lts_202608176StatusE",
+    program = ":slots_kept_text.ll",
+    spec = "proof_only/slots_ended.txt",
+)
+
+property_mutants_test(
+    name = "slots_hold_mutants_test",
+    function = "_ZN8fusewire10RingServer4Lane9HoldNoOpsERNS1_4PartEm",
+    program = ":slots_kept_text.ll",
+    spec = "proof_only/slots_held.txt",
+)
+
+property_mutants_test(
+    name = "slots_next_of_mutants_test",
+    function = "_ZN8fusewire10RingServer4Lane6NextOfERNS0_5QueueERNS1_4PartE",
+    program = ":slots_kept_text.ll",
+    spec = "proof_only/slots_next.txt",
+)
+
+property_mutants_test(
+    name = "slots_add_mutants_test",
+    function = "_ZN8fusewire10RingServer4Lane7AddSlotERNS1_4PartERKN7bedrock14FileDescriptorEm",
+    program = ":slots_kept_text.ll",
+    spec = "proof_only/slots_added.txt",
+)
+
+property_mutants_test(
+    name = "slots_turn_mutants_test",
+    function = "_ZN8fusewire10RingServer4Lane8TakeTurnERNS1_4PartE",
+    program = ":slots_kept_text.ll",
+    spec = "proof_only/slots_started.txt",
+)

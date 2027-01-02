@@ -1,2 +1,31 @@
 # What is taken for granted (@bedrock//bedrock/equivalence:README.md).
 # shrink-only: lines
+changes_only fusewire::PayloadPool::buffers() const
+changes_only operator new(unsigned long)
+makes fusewire::(anonymous namespace)::Served::Served(bedrock::FileDescriptor const&, unsigned short, fusewire::PayloadPool&, unsigned short) slot
+makes fusewire::(anonymous namespace)::Served::Served(bedrock::FileDescriptor const&, unsigned short, unsigned long) slot
+memory fusewire::RingServer::Lane::AddSlot(fusewire::RingServer::Lane::Part&, bedrock::FileDescriptor const&, unsigned long)
+memory fusewire::RingServer::Lane::TakePlace(fusewire::RingServer::Queue&)
+memory std::__optional_storage_base<fusewire::PayloadPool, false>::has_value() const
+memory std::make_unique<fusewire::(anonymous namespace)::Served, bedrock::FileDescriptor const&, unsigned short const&, fusewire::PayloadPool&, unsigned short, 0>(bedrock::FileDescriptor const&, unsigned short const&, fusewire::PayloadPool&, unsigned short&&)
+memory std::make_unique<fusewire::(anonymous namespace)::Served, bedrock::FileDescriptor const&, unsigned short const&, unsigned long&, 0>(bedrock::FileDescriptor const&, unsigned short const&, unsigned long&)
+range fusewire::RingServer::Lane::TakePlace(fusewire::RingServer::Queue&)
+range std::__optional_storage_base<fusewire::PayloadPool, false>::has_value() const
+requires ANewSlotIsFetchedOnce IsALaneToAddTo
+trusted absl::MutexLock::MutexLock(absl::Mutex&)
+trusted absl::MutexLock::~MutexLock()
+trusted fusewire::(anonymous namespace)::Served::Fetch(fusewire::(anonymous namespace)::OfThread&)
+trusted fusewire::(anonymous namespace)::Served::Served(bedrock::FileDescriptor const&, unsigned short, fusewire::PayloadPool&, unsigned short)
+trusted fusewire::(anonymous namespace)::Served::Served(bedrock::FileDescriptor const&, unsigned short, unsigned long)
+trusted fusewire::CpuShare::SetOpen(unsigned long, unsigned long)
+trusted fusewire::PayloadPool::buffers() const
+trusted operator new(unsigned long)
+trusted std::unique_ptr<fusewire::(anonymous namespace)::Served, std::default_delete<fusewire::(anonymous namespace)::Served>>::~unique_ptr()
+trusted std::vector<std::unique_ptr<fusewire::(anonymous namespace)::Served, std::default_delete<fusewire::(anonymous namespace)::Served>>, std::allocator<std::unique_ptr<fusewire::(anonymous namespace)::Served, std::default_delete<fusewire::(anonymous namespace)::Served>>>>::push_back(std::unique_ptr<fusewire::(anonymous namespace)::Served, std::default_delete<fusewire::(anonymous namespace)::Served>>&&)
+unset_or_null ANewSlotIsFetchedOnce
+unset_or_null fusewire::RingServer::Lane::AddSlot(fusewire::RingServer::Lane::Part&, bedrock::FileDescriptor const&, unsigned long)
+unset_or_null fusewire::RingServer::Lane::TakePlace(fusewire::RingServer::Queue&)
+unset_or_null std::__optional_storage_base<fusewire::PayloadPool, false>::__get() &
+unset_or_null std::__optional_storage_base<fusewire::PayloadPool, false>::operator*() &
+unset_or_null std::__optional_storage_base<fusewire::PayloadPool, false>::operator->()
+uses fusewire::(anonymous namespace)::Served::Fetch(fusewire::(anonymous namespace)::OfThread&) slot

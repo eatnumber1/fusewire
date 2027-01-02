@@ -1,2 +1,60 @@
 # What is taken for granted (@bedrock//bedrock/equivalence:README.md).
 # shrink-only: lines
+atomic std::__cxx_atomic_load<bool>(std::__cxx_atomic_base_impl<bool> const*, std::memory_order)
+atomic std::__cxx_atomic_store<fusewire::(anonymous namespace)::OfThread*>(std::__cxx_atomic_base_impl<fusewire::(anonymous namespace)::OfThread*>*, fusewire::(anonymous namespace)::OfThread*, std::memory_order)
+changes_only absl::Mutex::unlock()
+makes fusewire::RingServer::Lane::NextOf(fusewire::RingServer::Queue&, fusewire::RingServer::Lane::Part&) slot
+memory absl::Status::ok() const
+memory fusewire::(anonymous namespace)::Served::Claimed(fusewire::(anonymous namespace)::OfThread&)
+memory fusewire::(anonymous namespace)::Served::slot()
+memory fusewire::DeviceReader::ReadNext()
+memory fusewire::RingServer::Lane::TakeTurn(fusewire::RingServer::Lane::Part&)
+memory fusewire::RingSlot::header() const
+memory fusewire::SharedList::empty() const
+memory std::__cxx_atomic_load<bool>(std::__cxx_atomic_base_impl<bool> const*, std::memory_order)
+memory std::__cxx_atomic_store<fusewire::(anonymous namespace)::OfThread*>(std::__cxx_atomic_base_impl<fusewire::(anonymous namespace)::OfThread*>*, fusewire::(anonymous namespace)::OfThread*, std::memory_order)
+memory std::__exchange<bool, bool>(bool&, bool&&)
+memory std::__exchange<std::optional<unsigned long>, std::nullopt_t const&>(std::optional<unsigned long>&, std::nullopt_t const&)
+memory std::__optional_destruct_base<unsigned long, true>::__optional_destruct_base<unsigned long const&>(std::in_place_t, unsigned long const&)
+memory std::__optional_destruct_base<unsigned long, true>::reset()
+passes fusewire::(anonymous namespace)::Served::Answer() slot
+range std::__cxx_atomic_load<bool>(std::__cxx_atomic_base_impl<bool> const*, std::memory_order)
+range std::__exchange<bool, bool>(bool&, bool&&)
+requires EachClaimedSlotIsStartedAndKept IsATurn
+takes_none absl::Mutex::lock() slot
+takes_none absl::Mutex::unlock() slot
+takes_none fusewire::(anonymous namespace)::Served::Start(fusewire::(anonymous namespace)::OfThread&) slot
+takes_none fusewire::CpuShare::End(unsigned long, fusewire::SharedList&, unsigned long, unsigned long) slot
+takes_none fusewire::RingServer::Lane::SendReplies(fusewire::RingServer::Lane::Part&) slot
+takes_none fusewire::RingServer::Lane::Wake() slot
+takes_none fusewire::RingSlot::Interrupt(unsigned long) slot
+trusted absl::Mutex::lock()
+trusted absl::Mutex::unlock()
+trusted fusewire::(anonymous namespace)::Served::Answer()
+trusted fusewire::(anonymous namespace)::Served::Start(fusewire::(anonymous namespace)::OfThread&)
+trusted fusewire::CpuShare::End(unsigned long, fusewire::SharedList&, unsigned long, unsigned long)
+trusted fusewire::CpuShare::Run(unsigned long)
+trusted fusewire::RingServer::Lane::NextOf(fusewire::RingServer::Queue&, fusewire::RingServer::Lane::Part&)
+trusted fusewire::RingServer::Lane::SendReplies(fusewire::RingServer::Lane::Part&)
+trusted fusewire::RingServer::Lane::Wake()
+trusted fusewire::RingSlot::Interrupt(unsigned long)
+trusted fusewire::SharedList::Add(fusewire::SharedSlot&)
+unset_or_null EachClaimedSlotIsStartedAndKept
+unset_or_null fusewire::(anonymous namespace)::Served::Claimed(fusewire::(anonymous namespace)::OfThread&)
+unset_or_null fusewire::(anonymous namespace)::Served::slot()
+unset_or_null fusewire::DeviceReader::ReadNext()
+unset_or_null fusewire::RingServer::Lane::TakeTurn(fusewire::RingServer::Lane::Part&)
+unset_or_null fusewire::RingSlot::header() const
+unset_or_null std::__atomic_base<bool, false>::operator bool() const
+unset_or_null std::__exchange<std::optional<unsigned long>, std::nullopt_t const&>(std::optional<unsigned long>&, std::nullopt_t const&)
+unset_or_null std::__optional_copy_assign_base<unsigned long, true>::__optional_copy_assign_base<unsigned long const&>(std::in_place_t, unsigned long const&)
+unset_or_null std::__optional_copy_base<unsigned long, true>::__optional_copy_base<unsigned long const&>(std::in_place_t, unsigned long const&)
+unset_or_null std::__optional_iterator_base<unsigned long>::__optional_iterator_base<unsigned long const&>(std::in_place_t, unsigned long const&)
+unset_or_null std::__optional_move_assign_base<unsigned long, true>::__optional_move_assign_base<unsigned long const&>(std::in_place_t, unsigned long const&)
+unset_or_null std::__optional_move_base<unsigned long, true>::__optional_move_base<unsigned long const&>(std::in_place_t, unsigned long const&)
+unset_or_null std::__optional_storage_base<unsigned long, false>::__optional_storage_base<unsigned long const&>(std::in_place_t, unsigned long const&)
+unset_or_null std::exchange<bool, bool>(bool&, bool&&)
+unset_or_null std::exchange<std::optional<unsigned long>, std::nullopt_t const&>(std::optional<unsigned long>&, std::nullopt_t const&)
+unset_or_null std::optional<unsigned long>::operator=(std::nullopt_t)
+unset_or_null std::optional<unsigned long>::optional<unsigned long const&, 0>(unsigned long const&)
+uses fusewire::SharedList::Add(fusewire::SharedSlot&) slot

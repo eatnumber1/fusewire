@@ -1,2 +1,22 @@
 # What is taken for granted (@bedrock//bedrock/equivalence:README.md).
 # shrink-only: lines
+atomic std::__cxx_atomic_load<fusewire::(anonymous namespace)::OfThread*>(std::__cxx_atomic_base_impl<fusewire::(anonymous namespace)::OfThread*> const*, std::memory_order)
+atomic std::__cxx_atomic_store<fusewire::(anonymous namespace)::OfThread*>(std::__cxx_atomic_base_impl<fusewire::(anonymous namespace)::OfThread*>*, fusewire::(anonymous namespace)::OfThread*, std::memory_order)
+changes_only an_end_is_put
+changes_only slot_is_held
+changes_only slot_is_kept
+keeps_none an_end_is_put
+makes slot_is_held slot
+memory ASlotThatEndedIsListedNowhere
+memory fusewire::(anonymous namespace)::Served::Arrivals::Fetched(fusewire::RingSlot&, absl::Status const&)
+memory std::__cxx_atomic_load<fusewire::(anonymous namespace)::OfThread*>(std::__cxx_atomic_base_impl<fusewire::(anonymous namespace)::OfThread*> const*, std::memory_order)
+memory std::__cxx_atomic_store<fusewire::(anonymous namespace)::OfThread*>(std::__cxx_atomic_base_impl<fusewire::(anonymous namespace)::OfThread*>*, fusewire::(anonymous namespace)::OfThread*, std::memory_order)
+requires ASlotThatEndedIsListedNowhere IsASlotThatEnded
+takes_none fusewire::(anonymous namespace)::SlotEnds::Add(absl::Status const&) slot
+trusted an_end_is_put
+trusted fusewire::(anonymous namespace)::SlotEnds::Add(absl::Status const&)
+trusted slot_is_held
+trusted slot_is_kept
+unset_or_null ASlotThatEndedIsListedNowhere
+unset_or_null fusewire::(anonymous namespace)::Served::Arrivals::Fetched(fusewire::RingSlot&, absl::Status const&)
+uses slot_is_kept slot

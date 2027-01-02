@@ -20,3 +20,8 @@ requires "fusewire::(anonymous namespace)::Served::Fetch(fusewire::(anonymous na
 requires "fusewire::(anonymous namespace)::Served::Fetch(fusewire::(anonymous namespace)::OfThread&)" "fusewire::Given::IsCountedAsSent() const"
 trusted "fusewire::(anonymous namespace)::Served::Fetch(fusewire::(anonymous namespace)::OfThread&)"
 uses slot "fusewire::(anonymous namespace)::Served::Fetch(fusewire::(anonymous namespace)::OfThread&)" 0
+# It is const, and where the data is stays so until the next request.
+trusted "fusewire::RingSlot::pages() const" SaysOfThePages
+changes_only "fusewire::RingSlot::pages() const" 0
+keeps_none "fusewire::RingSlot::pages() const"
+takes_none "fusewire::RingSlot::pages() const" slot

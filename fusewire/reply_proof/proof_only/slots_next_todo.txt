@@ -1,2 +1,16 @@
 # What is taken for granted (@bedrock//bedrock/equivalence:README.md).
 # shrink-only: lines
+changes_only slot_is_kept
+makes fusewire::CpuShare::Claim(unsigned long, fusewire::SharedList&, fusewire::SharedList&) slot
+makes fusewire::SharedList::Take() slot
+memory fusewire::(anonymous namespace)::HasAnOptional(fusewire::(anonymous namespace)::Served const&)
+memory fusewire::(anonymous namespace)::Waits(fusewire::SharedSlot const&)
+memory fusewire::RingServer::Lane::NextOf(fusewire::RingServer::Queue&, fusewire::RingServer::Lane::Part&)
+range fusewire::(anonymous namespace)::Waits(fusewire::SharedSlot const&)
+requires TheNextSlotWaits IsAQueueOfThePart
+trusted fusewire::CpuShare::Claim(unsigned long, fusewire::SharedList&, fusewire::SharedList&)
+trusted fusewire::SharedList::Take()
+trusted slot_is_kept
+unset_or_null TheNextSlotWaits
+unset_or_null fusewire::RingServer::Lane::NextOf(fusewire::RingServer::Queue&, fusewire::RingServer::Lane::Part&)
+uses slot_is_kept slot

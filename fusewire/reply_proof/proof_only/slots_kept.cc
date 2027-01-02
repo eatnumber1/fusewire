@@ -40,6 +40,8 @@ extern const SharedList *absl_nonnull const the_waiting;
 extern const Served *absl_nonnull const the_slot;
 extern const size_t the_fetching;
 extern const size_t the_started;
+// What RingSlot::pages says of it: whether its data is in pages, 0 or 1.
+extern const unsigned char the_in_pages;
 
 // These have no body. Somebody has the slot, and is done with it.
 void slot_is_held(const SharedSlot *absl_nonnull slot);
@@ -56,6 +58,9 @@ bool GivesAStartedOne(const SharedList *absl_nonnull list,
                       const SharedList *absl_nonnull waited);
 bool TakesTheReply(const RingSlot *absl_nonnull slot, bool is_taken,
                    const Served *absl_nonnull served);
+bool SaysOfThePages(
+    const std::optional<co::syscalls::RegisteredBuffer> *absl_nonnull returned,
+    const RingSlot *absl_nonnull slot);
 bool IsStillHeld(const Served *absl_nonnull slot, bool is_answered);
 bool StillWaits(const Served *absl_nonnull slot, bool is_answered);
 bool IsServedByTheThread(const Served *absl_nullable served);
@@ -187,7 +192,7 @@ bool IsAnObject(const T *absl_nullable place) {
 // Whether `served` is the slot whose thread has the counts.
 bool IsTheSlot(const Served *absl_nullable served) {
   return served == the_slot && IsLow(the_slot) && IsLow(the_fetching) &&
-         IsLow(the_started);
+         IsLow(the_started) && IsLow(the_in_pages);
 }
 
 // Whether the_thread is an object that is apart from `other`, which is one.
@@ -217,19 +222,9 @@ bool IsNobodys(const Served &served) {
   return served.of_.load(std::memory_order_relaxed) == nullptr;
 }
 
-// Whether the kernel's buffers of `served` are an object apart from the others.
-bool HasItsBuffers(const Served &served) {
-  const fuse_uring_req_header *buffers = served.slot_.buffers_.get();
-  if (!IsAnObject(buffers) || !IsApartFromTheThread(*buffers)) return false;
-  auto at = std::bit_cast<uintptr_t>(buffers);
-  auto slot = std::bit_cast<uintptr_t>(&served);
-  return at + sizeof(*buffers) <= slot || slot + sizeof(served) <= at;
-}
-
-// Whether `served` has them, and is a slot of the_thread.
+// Whether `served` is a slot of the_thread.
 bool IsWhole(const Served &served) {
-  return HasItsBuffers(served) && IsOfTheThread(served) &&
-         IsApartFromTheThread(served);
+  return IsOfTheThread(served) && IsApartFromTheThread(served);
 }
 
 }  // namespace
@@ -258,8 +253,8 @@ bool Given::IsCountedAsCome() const {
 // Another thread's ring does not have the pages (OfThread::in_pages).
 bool Given::IsListedByItsPages() const {
   const auto *list = reinterpret_cast<const SharedList *>(this);
-  return list == (the_slot->slot_.pages().has_value() ? &the_thread->in_pages
-                                                      : &the_thread->arrived);
+  if (the_in_pages != 0) return list == &the_thread->in_pages;
+  return list == &the_thread->arrived;
 }
 bool Given::IsCountedAsEnded() const {
   return the_thread->fetching == the_fetching - 1 && IsNobodys(*the_slot);
@@ -269,11 +264,11 @@ bool Given::IsCountedAsFetched() const {
 }
 bool Given::IsCountedAsAnswered() const {
   return the_thread->started == the_started - 1 && IsNobodys(*the_slot) &&
-         !the_slot->slot_.pages().has_value();
+         the_in_pages == 0;
 }
 bool Given::IsCountedAsSent() const {
   return the_thread->started == the_started - 1 && the_thread->sent &&
-         the_slot->slot_.pages().has_value();
+         the_in_pages != 0;
 }
 bool Given::WaitsForItsReply() const { return !IsAnswered(); }
 bool Given::IsANoOpThatWaits() const {
@@ -305,6 +300,19 @@ bool TakesTheReply(const RingSlot *absl_nonnull /*slot*/, bool is_taken,
                    const Served *absl_nonnull served) {
   return Waits(*served) != is_taken && IsWhole(*served) &&
          the_thread->started == the_started;
+}
+
+bool SaysOfThePages(
+    const std::optional<co::syscalls::RegisteredBuffer> *absl_nonnull returned,
+    const RingSlot *absl_nonnull /*slot*/) {
+  struct Parts {
+    co::syscalls::RegisteredBuffer value;
+    unsigned char has_value;
+  };
+  static_assert(sizeof(Parts) == sizeof(*returned));
+  unsigned char is_in_pages =
+      reinterpret_cast<const Parts *>(returned)->has_value;
+  return is_in_pages == the_in_pages && is_in_pages <= 1;
 }
 
 // Of Served::Answer, as slots_answered.txt proves.
@@ -343,8 +351,7 @@ bool AFetchGoesToTheKernelOnce(Served *absl_nonnull served,
 bool IsASlotWithARequest(const Served *absl_nullable served) {
   return IsAnObject(served) && Waits(*served) && IsOfTheThread(*served) &&
          IsTheSlot(served) && the_thread->fetching == the_fetching &&
-         IsApartFromTheThread(*served) &&
-         &served->arrivals_.served_ == served && HasItsBuffers(*served);
+         IsApartFromTheThread(*served) && &served->arrivals_.served_ == served;
 }
 bool ARequestThatComesIsListedOnce(Served *absl_nonnull served) {
   slot_is_held(served);
