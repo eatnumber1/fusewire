@@ -796,10 +796,13 @@ bedrock's proofs about its own calls rest on them.
   has, of a kernel without `CONFIG_SECURITY_SMACK_BRINGUP`, if `smack_log`
   writes nothing there, and the functions that look for a rule or a privilege
   only read. With that option its `ptrace_access_check` may give a number above
-  0, which the kernel takes for a refusal. To do: a claim about each of those,
-  and about the function of each other module, first of Yama; one that the list
-  of a hook has only those; and the same for the other hooks that are come to
-  when a name is looked up or a file is closed:
+  0, which the kernel takes for a refusal. So are those of commoncap.c, which each
+  kernel has, and of Yama and SafeSetID, if `report_access` and
+  `setid_policy_lookup` write nothing there, nor do `ns_capable`, which asks the
+  modules again, and who listens to the tracepoint `cap_capable`. To do: a claim
+  about each of those, and about the functions of Landlock and TOMOYO; one that
+  the list of a hook has only those; and the same for the other hooks that are
+  come to when a name is looked up or a file is closed:
   `inode_alloc_security`, and `d_instantiate`, `task_to_inode` and
   `file_release`, which answer nothing. Our guests' kernels are built with none
   of the modules, so the claims are about a kernel that has each

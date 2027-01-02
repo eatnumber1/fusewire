@@ -1,0 +1,8 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment cap_ptrace_access_check
+alignment cap_ptrace_access_check_copies_nothing
+assembly_of_files
+memory cap_ptrace_access_check
+requires cap_ptrace_access_check_copies_nothing begins
+trusted elsewhere

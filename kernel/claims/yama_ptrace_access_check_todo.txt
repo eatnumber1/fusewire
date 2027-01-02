@@ -1,0 +1,13 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment pid_alive
+alignment yama_ptrace_access_check
+alignment yama_ptrace_access_check_copies_nothing
+changes_nothing ptracer_exception_found
+changes_nothing task_is_descendant
+memory pid_alive
+requires yama_ptrace_access_check_copies_nothing begins
+trusted elsewhere
+trusted ptracer_exception_found
+trusted report_access
+trusted task_is_descendant

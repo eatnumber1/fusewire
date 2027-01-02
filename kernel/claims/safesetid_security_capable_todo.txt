@@ -1,0 +1,8 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment safesetid_security_capable
+alignment safesetid_security_capable_copies_nothing
+memory safesetid_security_capable
+requires safesetid_security_capable_copies_nothing begins
+trusted elsewhere
+trusted setid_policy_lookup

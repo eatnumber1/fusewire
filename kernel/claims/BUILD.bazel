@@ -676,6 +676,24 @@ COPIES_NOTHING = {
         _ASKS_RULES + gives_no_memory("smk_access") +
         gives_no_memory("smack_privileged"),
     ),
+    "cap_capable": (
+        "cap_capable",
+        [
+            "requires {claim} is_a_capability",
+            "holds cap_capable_helper begins for.cond",
+            "trusted elsewhere elsewhere_then",
+        ],
+    ),
+    "cap_ptrace_access_check": ("cap_capable", _ASKS_NOTHING),
+    "safesetid_security_capable": (
+        "safesetid_hooks",
+        _ASKS_NOTHING + gives_no_memory("setid_policy_lookup"),
+    ),
+    "yama_ptrace_access_check": (
+        "yama_hooks",
+        _ASKS_NOTHING + gives_no_memory("report_access") +
+        gives_any("task_is_descendant") + gives_any("ptracer_exception_found"),
+    ),
     "file_has_perm": ("selinux_hooks", _ASKS_NOTHING),
     "ioctl_has_perm": (
         "selinux_hooks",
@@ -2053,7 +2071,13 @@ TODO = {
     "readlink_of_namespace_sets_answer_7.4": (
         "readlink_of_namespace_sets_answer_7.4_todo.txt"
     ),
-    # As of ext4_xattr_inode_verify_hashes.
+    # As of ext4_xattr_inode_verify_hashes, and so the next ones.
+    "safesetid_security_capable_copies_nothing_6.18": (
+        "safesetid_security_capable_todo.txt"
+    ),
+    "safesetid_security_capable_copies_nothing_7.4": (
+        "safesetid_security_capable_todo.txt"
+    ),
     "smack_ptrace_access_check_copies_nothing_6.18": (
         "smack_ptrace_access_check_todo.txt"
     ),
@@ -2061,6 +2085,12 @@ TODO = {
         "smack_ptrace_access_check_todo.txt"
     ),
     "smack_sb_statfs_copies_nothing_7.4": "smack_sb_statfs_7.4_todo.txt",
+    "yama_ptrace_access_check_copies_nothing_6.18": (
+        "yama_ptrace_access_check_todo.txt"
+    ),
+    "yama_ptrace_access_check_copies_nothing_7.4": (
+        "yama_ptrace_access_check_todo.txt"
+    ),
     "xfs_atomic_write_copies_nothing_7.4": (
         "xfs_atomic_write_copies_nothing_7.4_todo.txt"
     ),

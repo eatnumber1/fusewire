@@ -17,6 +17,7 @@ SOURCES = {
     "btrfs_getxattr": "fs/btrfs/xattr.c",
     "btrfs_ioctl": "fs/btrfs/ioctl.c",
     "btrfs_read_extent_buffer": "fs/btrfs/extent_io.c",
+    "cap_capable": "security/commoncap.c",
     "cap_inode_getsecurity": "security/commoncap.c",
     "do_get_acl": "fs/posix_acl.c",
     "ext4_dir_operations": "fs/ext4/dir.c",
@@ -41,6 +42,7 @@ SOURCES = {
     "ns_get_name": "fs/nsfs.c",
     "proc_ns_readlink": "fs/proc/namespaces.c",
     "proc_pid_readlink": "fs/proc/base.c",
+    "safesetid_hooks": "security/safesetid/lsm.c",
     "security_hooks": "security/security.c",
     "security_inode_getsecurity": "security/security.c",
     "selinux_hooks": "security/selinux/hooks.c",
@@ -54,6 +56,7 @@ SOURCES = {
     "xfs_file_operations": "fs/xfs/xfs_file.c",
     "xfs_vn_getattr": "fs/xfs/xfs_iops.c",
     "xfs_xattr_get": "fs/xfs/xfs_xattr.c",
+    "yama_hooks": "security/yama/yama_lsm.c",
 }
 
 # What the claims of each of these functions include by its name.
@@ -87,6 +90,7 @@ HEADERS = {
         "caller_memory.h",
         "xattr_value.h",
     ],
+    "cap_capable": ["caller_memory.h"],
     "cap_inode_getsecurity": [
         "caller_memory.h",
         "xattr_value.h",
@@ -130,6 +134,7 @@ HEADERS = {
     "ns_get_name": ["caller_memory.h"],
     "proc_ns_readlink": ["caller_memory.h"],
     "proc_pid_readlink": ["caller_memory.h"],
+    "safesetid_hooks": ["caller_memory.h"],
     "security_hooks": ["caller_memory.h"],
     "security_inode_getsecurity": [
         "caller_memory.h",
@@ -157,6 +162,7 @@ HEADERS = {
         "xattr_value.h",
         "xfs_value.h",
     ],
+    "yama_hooks": ["caller_memory.h"],
 }
 
 # The functions whose claims are compiled and proven for the first and the last
@@ -175,6 +181,7 @@ AT_THE_ENDS = [
     "btrfs_getxattr",
     "btrfs_ioctl",
     "btrfs_read_extent_buffer",
+    "cap_capable",
     "cap_inode_getsecurity",
     "do_get_acl",
     "ext4_dir_operations",
@@ -193,6 +200,7 @@ AT_THE_ENDS = [
     "ns_get_name",
     "proc_ns_readlink",
     "proc_pid_readlink",
+    "safesetid_hooks",
     "security_hooks",
     "security_inode_getsecurity",
     "selinux_hooks",
@@ -206,4 +214,5 @@ AT_THE_ENDS = [
     "xfs_file_operations",
     "xfs_vn_getattr",
     "xfs_xattr_get",
+    "yama_hooks",
 ]

@@ -1,0 +1,10 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment cap_capable
+alignment cap_capable_copies_nothing
+alignment cap_capable_helper
+assembly_of_files
+memory cap_capable
+memory cap_capable_helper
+requires cap_capable_copies_nothing is_a_capability
+trusted elsewhere

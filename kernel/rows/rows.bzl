@@ -131,10 +131,12 @@ MODULES = [
     "security/apparmor/lsm.c",
     "security/apparmor/task.c",
     "security/commoncap.c",
+    "security/safesetid/lsm.c",
     "security/security.c",
     "security/selinux/hooks.c",
     "security/smack/smack_access.c",
     "security/smack/smack_lsm.c",
+    "security/yama/yama_lsm.c",
 ]
 
 def kernel_bundle(
