@@ -41,6 +41,7 @@
 #include "fusewire/fuse_wire.h"
 #include "fusewire/testonly/raw_fuse.h"
 #include "gmock/gmock.h"
+#include "gtest/gtest-spi.h"
 #include "gtest/gtest.h"
 #include "test/qemu/guest/guest.h"
 
@@ -51,17 +52,22 @@ using ::absl_testing::IsOk;
 using ::absl_testing::IsOkAndHolds;
 using ::testing::ElementsAre;
 
-// The errno, 0 for none, of the write of a reply to `unique` whose header has
-// `error` and says it is `extra` bytes longer than it is, with `body` after it.
-int WriteReply(const RawFuse &fuse, uint64_t unique, int32_t error,
-               std::string_view body = "", uint32_t extra = 0) {
+// A reply to `unique` whose header has `error` and says it is `extra` bytes
+// longer than it is, with `body` after it.
+std::string ReplyOf(uint64_t unique, int32_t error, std::string_view body = "",
+                    uint32_t extra = 0) {
   fuse_out_header header = {};
   header.len = static_cast<uint32_t>(sizeof(header) + body.size()) + extra;
   header.error = error;
   header.unique = unique;
   auto head = std::bit_cast<std::array<char, sizeof(header)>>(header);
-  std::string bytes =
-      absl::StrCat(std::string_view(head.data(), head.size()), body);
+  return absl::StrCat(std::string_view(head.data(), head.size()), body);
+}
+
+// The errno, 0 for none, of the write of that reply.
+int WriteReply(const RawFuse &fuse, uint64_t unique, int32_t error,
+               std::string_view body = "", uint32_t extra = 0) {
+  std::string bytes = ReplyOf(unique, error, body, extra);
   return StatusToErrno(
       BackingWrite(fuse.device(), bytes.data(), bytes.size()).status());
 }
@@ -106,6 +112,24 @@ TEST(FuseReplyFactsTest, AnErrorOutOfRangeLeavesTheRequestWaiting) {
       }));
   EXPECT_THAT(answered.writes, ElementsAre(EINVAL, EINVAL, EINVAL, EINVAL, 0));
   EXPECT_EQ(answered.got, -(kRefused + 1));
+}
+
+// RawFuse itself: a reply of its own that the kernel refuses, which leaves the
+// request waiting (above), ends the connection, so that the caller returns and
+// a wrong server fails its test and does not hang it. No proof, and none tried:
+// it is the kernel that wakes the caller, and crux-llvm runs none.
+TEST(RawFuseTest, ARefusedReplyEndsTheConnection) {
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<RawFuse> fuse,
+                       RawFuse::Mount("refused_reply", {}));
+  fuse->OnNext(FUSE_STATFS, [&](const RequestHeader &header) {
+    fuse->Write(ReplyOf(header.unique, 0, "", /*extra=*/1));
+    return true;
+  });
+  absl::Status got = absl::OkStatus();
+  EXPECT_NONFATAL_FAILURE(got = fuse->Serve([&] { return Barrier(*fuse); }),
+                          "reply failed: ");
+  EXPECT_EQ(StatusToErrno(got), ECONNABORTED) << got;
+  EXPECT_EQ(fuse->Next(), std::nullopt);
 }
 
 // A body that is not the request's, or one after an error, is refused once the

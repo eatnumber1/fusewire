@@ -358,6 +358,9 @@ TEST(FuseInvalInodeFactsTest, AnUnansweredReadaheadKeepsTheInode) {
   ASSERT_OK_AND_ASSIGN(std::unique_ptr<RawFuse> fuse,
                        RawFuse::Mount("inval_reading", {.dcfs_policy = true,
                                                         .async_read = true}));
+  ASSERT_THAT(fuse->Serve([&] { return Barrier(*fuse); }), IsOk());
+  // Without it the readahead below would wait for its reply, for ever.
+  ASSERT_EQ(fuse->InitFlags() & FUSE_ASYNC_READ, uint32_t{FUSE_ASYNC_READ});
   std::string path = fuse->In("f");
   // Left unanswered.
   fuse->OnNext(FUSE_READ, [](const RequestHeader &) { return true; });
