@@ -22,11 +22,22 @@
 //   as it is given the memory while no reference is in it, does not change what
 //   ends the request; and
 //   memory that holds one is freed only once that one is dropped.
-// A path that comes to a call of what Clang knows not to return has no end.
-// Each path through each function that has to do with the count is run on
-// abstract values, with the functions it calls where what they do with a
-// reference is not a matter of their own, those outside fs/fuse that call it
-// back included.
+// And no request has the handle of an object once its count ended, when
+//   each load of the handle is of an object that somebody keeps: this path, who
+//   calls, a file of the VFS, or memory with a reference; and
+//   no path then drops what keeps it before the last request that may have the
+//   handle is sent. Who waits for that does so to its end (waited_sends.h); and
+//   the memory of a request that nobody waits for has a reference of its own.
+// A handle is taken to be in each request that is sent while this path leads to
+// memory that it was stored in; but not in one that nobody waits for, where
+// that is other memory with such a reference, or a variable whose address went
+// to no memory. Not derived yet (G22): that a handle is only stored in a field,
+// as where it is given to a function, computed with or copied with its struct
+// it is not followed. A path that comes to a call of what Clang knows not to
+// return has no end. Each path through each function that has to do with the
+// count is run on abstract values, with the functions it calls where what they
+// do with a reference is not a matter of their own, those outside fs/fuse that
+// call it back included.
 //
 // Taken for granted, of every kernel and no function of fs/fuse:
 //   memory is freed once and not used after. A reference that memory holds is
@@ -43,6 +54,9 @@
 //   f_mode is OPEN_FMODE(flags). fs/namei.c has them all: path_openat by
 //   lookup_open and do_tmpfile, vfs_lookup_open, dentry_create, and by
 //   vfs_tmpfile kernel_tmpfile_open and fs/backing-file.c.
+//   the VFS keeps a file, and its private_data, while it calls fs/fuse for it,
+//   and the file of a kiocb until ki_complete: a request of direct I/O that
+//   nobody waits for has no other reference to what it has the handle of (G8).
 //   kzalloc gives zeroed memory, and refcount_t's functions do as they say.
 //   a file whose private_data is read as a fuse_dev is one of /dev/fuse, for
 //   whose operations fs/fuse asks first.
@@ -89,10 +103,6 @@
 #include "kernel/extract/kernel_functions.h"
 
 namespace dcfs {
-
-// The function that sends a request and does not wait. It is not followed: that
-// it never runs `end` where it fails is asked of its `end` row (counts.h).
-inline constexpr std::string_view kSendsInBackground = "fuse_simple_background";
 
 // The kernels' own take some 1'100'000.
 inline constexpr int kMaxSteps = 4'000'000;

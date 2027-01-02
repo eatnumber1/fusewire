@@ -17,6 +17,7 @@
 #include "absl/container/btree_set.h"
 #include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
+#include "absl/functional/function_ref.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/Decl.h"
 #include "clang/AST/Expr.h"
@@ -29,7 +30,12 @@ namespace dcfs {
 inline constexpr std::string_view kEndField = "fuse_args.end";
 // What a server knows a file by that it opened.
 inline constexpr std::string_view kHandle = "fuse_file.fh";
-// The function that sends a request and waits for it (waited_sends.h).
+// Where a file that is open has its object.
+inline constexpr std::string_view kPrivateData = "file.private_data";
+// The function that sends a request and does not wait. It is not followed: that
+// it never runs `end` where it fails is asked of its `end` row (counts.h).
+inline constexpr std::string_view kSendsInBackground = "fuse_simple_background";
+// The one that sends a request and waits for it (waited_sends.h).
 inline constexpr std::string_view kSendsAndWaits = "fuse_simple_request";
 
 // The refcount_t functions that are followed.
@@ -115,6 +121,20 @@ class CountedCode {
   bool IsRelevant(const clang::FunctionDecl *absl_nullable f) const {
     return relevant_.contains(f);
   }
+  // Whether `f` reads a handle, or sends a request and does not wait, or calls
+  // one that does.
+  bool UsesHandle(const clang::FunctionDecl *absl_nullable f) const {
+    return handlers_.contains(f);
+  }
+  // Whether `f` has to be run: on its own, or else by who calls it.
+  bool IsFollowed(const clang::FunctionDecl *absl_nullable f) const {
+    return IsRelevant(f) || UsesHandle(f);
+  }
+  // Whether `callee`, null when it is not known, may store the address that its
+  // parameter `index` has somewhere, or give it on. memset does not; nor has
+  // anybody one that was in a request, once who waits for that returns.
+  bool MayKeep(const clang::FunctionDecl *absl_nullable callee,
+               unsigned index) const;
   bool IsObject(clang::QualType pointer) const;
   // Whether `assign` stores an object with the count, or a pointer that may be
   // to one, in a file's private_data.
@@ -128,6 +148,12 @@ class CountedCode {
   void AddTable(const clang::VarDecl *absl_nonnull var);
   void AddFunction(const clang::FunctionDecl *absl_nonnull f, bool ours);
   bool MayHoldReference(clang::QualType type) const;
+  // Adds to `found` each function with a statement that `matters`, until there
+  // is no more, as that may ask `found`.
+  void Spread(
+      absl::flat_hash_set<const clang::FunctionDecl *> &found,
+      absl::FunctionRef<bool(const clang::Stmt *absl_nonnull)> matters) const;
+  bool MattersToHandles(const clang::Stmt *absl_nonnull s) const;
   bool Matters(const clang::Stmt *absl_nonnull s) const;
   bool NamesRelevant(const clang::DeclRefExpr *absl_nonnull ref) const;
   bool HasReference(clang::QualType type) const;
@@ -167,6 +193,7 @@ class CountedCode {
   std::vector<clang::QualType> records_;  // those of fs/fuse
   std::vector<clang::QualType> wholes_;   // those that may hold a reference
   absl::flat_hash_set<const clang::FunctionDecl *> relevant_;
+  absl::flat_hash_set<const clang::FunctionDecl *> handlers_;
 };
 
 }  // namespace dcfs

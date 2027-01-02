@@ -226,10 +226,11 @@
 # kind of row, and the others are the request that FUNC makes for it itself.
 # Which path does which is not said. An error for a reply opened nothing. The
 # request is sent when the last reference to the open file goes (`counted`),
-# also while it is still read or written, and only after what the third kind of
-# row asks: from 6.18.3 on none is sent for a FUSE_RELEASE once a FUSE_OPEN was
-# answered with ENOSYS (`no_open`), those opened before it included. What is
-# taken for granted is in opens.cc.
+# so when no other request has its handle that did not end yet, and none gets it
+# after that (references.h); and only after what the third kind of row asks: from
+# 6.18.3 on none is sent for a FUSE_RELEASE once a FUSE_OPEN was answered with
+# ENOSYS (`no_open`), those opened before it included. What is taken for granted
+# is in opens.cc and references.h.
 #   RELEASES enosys FILE:FUNC | NAME | sent no more, by STRUCT.FIELD=N |
 #       then sends NAME or NAME, or returns N or N, or goes on | later ... |
 #       set by=FILE:FUNC
