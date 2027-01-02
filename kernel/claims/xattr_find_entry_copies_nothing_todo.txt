@@ -1,7 +1,7 @@
 # What is left to prove (bedrock/equivalence/README.md of bedrock).
 # shrink-only: lines
+alignment begins
 alignment xattr_find_entry
-alignment xattr_find_entry_copies_nothing
 changes_nothing reads_name
 frees_none elsewhere
 frees_none reads_name
