@@ -64,6 +64,12 @@ void *memset(void *p, int c, size_t n), *memcpy(void *to, const void *from, size
 void prints(const char *how, ...), looks(const unsigned *at), changes(unsigned *at), takes(int n);
 unsigned long copy_from_user(void *to, const void *from, size_t n);
 unsigned *gives_back(const unsigned *at);
+unsigned long gives_number(const unsigned *at);
+struct iovec gives_within(const unsigned *at);
+int ends_at(const unsigned *at, unsigned **end), ends_in(const unsigned *at, void *end);
+int ends_as(const unsigned *at, unsigned long *end);
+int compares(const unsigned *at, const void *to, unsigned *less);
+void __free_kfree(void *at), frees(void *at);
 void cleans(unsigned **at);
 int idr_alloc_cyclic(void *kept), finds(void *given, ...);
 void fput(struct file *file), old();
@@ -149,6 +155,7 @@ TEST(UnseenFormsTest, AFormThatNoPassSeesIsRefused) {
   std::string clears = "clears a struct that may be in use";
   std::string handed = "hands out a struct as a `void *`";
   std::string copies = "copies a struct at once";
+  std::string assembled = "is given to assembly, which may store anywhere in it";
   std::string bytes = "copies or fills a struct by its bytes";
   for (const auto &[code, form, why] :
        std::vector<std::tuple<std::string_view, std::string_view, std::string>>{
@@ -199,6 +206,34 @@ TEST(UnseenFormsTest, AFormThatNoPassSeesIsRefused) {
             "smp_load_acquire(({ IN_MEMORY(fc->minor); (unsigned *)0; }))",
             unread("minor")},
            {"*gives_back(&fc->minor) = 1;", "&fc->minor", minor},
+           {"gives_number(&fc->minor);", "&fc->minor", minor},
+           {"gives_within(&fc->minor);", "&fc->minor", minor},
+           {"unsigned *to; ends_at(&fc->minor, &to);", "&fc->minor", minor},
+           {"unsigned to[2]; ends_in(&fc->minor, to);", "&fc->minor", minor},
+           {"unsigned long to; ends_as(&fc->minor, &to);", "&fc->minor", minor},
+           {"extern struct fuse_dev *dev;"
+            "*(unsigned __int128 *)&dev->fc = 0;",
+            "&dev->fc", address("fuse_dev.fc")},
+           {"extern struct fuse_dev *dev;"
+            "struct later *at = (void *)&dev->fc;",
+            "&dev->fc", address("fuse_dev.fc")},
+           {"extern struct fuse_dev *dev; (&dev->fc)[1] = 0;", "&dev->fc",
+            address("fuse_dev.fc")},
+           {"extern struct fuse_dev *dev; *(&dev->fc + 1) = 0;", "&dev->fc",
+            address("fuse_dev.fc")},
+           {"struct fuse_conn *at __attribute__((cleanup(frees))) = other;",
+            "struct fuse_conn *at __attribute__((cleanup(frees))) = other;",
+            "runs frees on a struct, and no call says so"},
+           {"struct fuse_backing at __attribute__((cleanup(frees)));",
+            "struct fuse_backing at __attribute__((cleanup(frees)));",
+            "runs frees on a struct, and no call says so"},
+           {R"(asm("" : "=m"(*fc));)", "*fc", assembled},
+           {R"(asm("" : : "r"(fc) : "memory");)", "fc", assembled},
+           {R"(asm("" : : "r"((char *)fc + 8) : "memory");)", "(char *)fc + 8",
+            assembled},
+           {R"(asm("" : "=m"(*(struct iovec *)fc));)", "*(struct iovec *)fc",
+            assembled},
+           {R"(asm("" : "=m"(fc->users));)", "fc->users", assembled},
            {"sneaks(&fc->minor);", "&fc->minor", minor},
            {"hands_on(&fc->minor);", "&fc->minor", minor},
            {"keeps(&fc->minor);", "&fc->minor", minor},
@@ -483,6 +518,34 @@ void fuse_get_link(struct kiocb *io, struct folio *folio) {
 }
 )"),
               IsEmpty());
+}
+
+// No proof: what Clang makes of C has no model to prove against. None tried.
+TEST(UnseenFormsTest, WhatLeavesTheStructThatItIsGivenIsNone) {
+  EXPECT_THAT(RowsOf(R"(
+int lets(struct fuse_conn *fc, struct fuse_dev *dev, unsigned *less, char *name) {
+  struct fuse_conn *own __attribute__((cleanup(__free_kfree))) = 0;
+  char *text __attribute__((cleanup(frees))) = name;
+  struct fuse_conn **at = (struct fuse_conn **)(void *)&dev->fc;
+  asm("" : "=m"(*name) : "r"(less));
+  return compares(&fc->minor, dev, less) + (&dev->fc == at);
+}
+)"),
+              IsEmpty());
+  for (std::string_view macro :
+       {"xchg", "cmpxchg", "smp_load_acquire", "smp_store_release",
+        "rcu_assign_pointer"}) {
+    EXPECT_THAT(
+        RowsOf(absl::StrCat(
+            "\n# 1 \"/src/include/linux/atomic.h\"\n#undef ", macro,
+            "\n#define ", macro,
+            R"((v) ({ typeof(v) __v = (v); asm("" : "+r"(__v)); __v; }))",
+            "\n# 1 \"/src/fs/fuse/dir.c\"\n"
+            "int keeps_it(struct fuse_conn *fc) { return !",
+            macro, "(fc); }")),
+        IsEmpty())
+        << macro;
+  }
 }
 
 // No proof: what Clang makes of C has no model to prove against. None tried.

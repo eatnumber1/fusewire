@@ -7,8 +7,9 @@
 // that is in no field, or in one of a variable; what is done with a number or a
 // pointer in a struct of fs/fuse but to load it and to store in it by its name,
 // where somebody may store there; and a struct that is filled, cleared or
-// copied at once, or goes as its bytes to who may do so, but for what a
-// variable starts with, where the passes read that.
+// copied at once, or goes as its bytes to who may do so, or to assembly, or to
+// what runs as a variable goes out of scope, but for what a variable starts
+// with, where the passes read that.
 #ifndef KERNEL_EXTRACT_UNSEEN_FORMS_H_
 #define KERNEL_EXTRACT_UNSEEN_FORMS_H_
 

@@ -192,6 +192,27 @@ constexpr auto kKeepers = std::to_array<std::string_view>({
 constexpr auto kEnds =
     std::to_array<std::string_view>({"kmem_cache_free", "kvfree_call_rcu"});
 
+// What runs on a local that points to a struct as it goes out of scope, and why
+// no pass says less for it: no statement calls it (CleanupsOf).
+constexpr auto kCleanups = std::to_array<std::string_view>({
+    // As those of kEnds.
+    "__free_kfree",
+    // fs/fuse 7.3, dev.h: fuse_chan_free, of one that no connection has yet. It
+    // frees it and its lists, and stores nothing.
+    "__free_fuse_chan_free",
+    // fs/fuse 7.3, fuse_parse_param: the /dev/fuse that is mounted, of which
+    // fuse_opt_fd has a reference of its own.
+    "__free_fput",
+});
+
+// The macros whose assembly has a pointer that it is given as the number to
+// store or to compare, or the one that it loads, and does nothing to what that
+// points to: include/linux/atomic/atomic-instrumented.h, asm-generic/barrier.h
+// and rcupdate.h.
+constexpr auto kOfPointers = std::to_array<std::string_view>(
+    {"xchg", "cmpxchg", "smp_load_acquire", "smp_store_release",
+     "rcu_assign_pointer"});
+
 // Those whose first argument is memory of the server, not of the kernel.
 constexpr auto kToServer = std::to_array<std::string_view>({"copy_to_user"});
 
@@ -394,6 +415,31 @@ bool HandsOut(const CallExpr &call, unsigned index) {
          !parameter->getPointeeType().isConstQualified();
 }
 
+// Whether a `type` has room for a pointer, also as a number.
+bool HasRoom(clang::QualType type, const clang::ASTContext &context) {
+  return type->isPointerType() || type->isRecordType() ||
+         (type->isIntegerType() && context.getTypeSize(type) >=
+                                       context.getTypeSize(context.VoidPtrTy));
+}
+
+// Whether `call` may give back a pointer that it is given as its argument
+// `index`, as memchr and PTR_ERR do, or store it where another argument points,
+// as simple_strtoul does: without its const then.
+bool MayGiveBack(const CallExpr &call, unsigned index,
+                 const clang::ASTContext &context) {
+  if (HasRoom(call.getType(), context)) {
+    return true;
+  }
+  for (unsigned i = 0; i < call.getNumArgs(); ++i) {
+    clang::QualType to = call.getArg(i)->getType()->getPointeeType();
+    if (i != index && !to.isNull() && !to.isConstQualified() &&
+        (to->isVoidType() || HasRoom(to, context))) {
+      return true;
+    }
+  }
+  return false;
+}
+
 // Finds the forms in one body, or one initialiser.
 class Forms {
  public:
@@ -422,6 +468,8 @@ class Forms {
   // `type` when it is a struct that a pass may ask for a field of by its name,
   // or one that has no name and is of fs/fuse; else null.
   const clang::RecordDecl *absl_nullable Asked(clang::QualType type) const;
+  // Whether a pass may ask for `field` by its name.
+  bool IsAsked(const clang::FieldDecl *absl_nonnull field) const;
   // Refuses `s`, which does `what` to a whole `record`, but for what is known
   // of this function.
   void RefuseWhole(const Stmt &s, const clang::RecordDecl &record,
@@ -441,11 +489,16 @@ class Forms {
   const Expr *absl_nullable ScalarOf(const MemberExpr &m) const;
   void CheckAddress(const clang::UnaryOperator &e,
                     const clang::FieldDecl *absl_nonnull field);
+  // What runs as the variables of `declares` go out of scope.
+  void CheckCleanups(const clang::DeclStmt &declares);
+  void CheckAssembly(const clang::AsmStmt &assembly);
+  bool IsGivenWhole(const Expr *absl_nonnull operand) const;
   // `e` is a whole `record`, which is Asked for.
   void CheckWhole(const Expr &e, const clang::RecordDecl &record);
   bool LeavesAsIs(const Expr *absl_nonnull address,
                   const Stmt *absl_nullable by) const;
   bool IsSeen(const Expr *absl_nonnull address) const;
+  bool IsOfOne(const Expr *absl_nonnull address) const;
   bool IsUseSeen(const Expr *absl_nonnull one, clang::QualType whole,
                  std::vector<const Expr *> &left) const;
   bool IsStoreSeen(const Expr *absl_nonnull address) const;
@@ -469,6 +522,12 @@ const clang::RecordDecl *absl_nullable Forms::Asked(
                   IsAskedByField(NameOfRecord(*record)))
              ? record
              : nullptr;
+}
+
+bool Forms::IsAsked(const clang::FieldDecl *absl_nonnull field) const {
+  return IsOfFuse(field->getParent()) || fuse_.FileOf(field) == kMessages ||
+         absl::c_linear_search(kAsked, OwnerOf(field)) ||
+         absl::c_linear_search(kAskedFields, NameOfField(field));
 }
 
 void Forms::RefuseWhole(const Stmt &s, const clang::RecordDecl &record,
@@ -609,11 +668,9 @@ bool Forms::LeavesAsIs(const Expr *absl_nonnull address,
     if (call->getArg(i)->IgnoreParenCasts() == address) {
       clang::QualType type = callee->getParamDecl(i)->getType();
       const FuseFunction *ours = fuse_.Ours(callee);
-      // One that gives a pointer may give this one back without its const, as
-      // memchr does.
       return type->isPointerType() &&
              type->getPointeeType().isConstQualified() &&
-             (ours == nullptr ? !callee->getReturnType()->isPointerType()
+             (ours == nullptr ? !MayGiveBack(*call, i, context_)
                               : OnlyLoads(*ours, *ours->decl->getParamDecl(i)));
     }
   }
@@ -726,10 +783,7 @@ const Expr *absl_nullable Forms::ScalarOf(const MemberExpr &m) const {
 void Forms::CheckField(const MemberExpr &m) {
   const clang::FieldDecl *field = FieldOf(&m);
   const Expr *at = ScalarOf(m);
-  if (at == nullptr ||
-      (!IsOfFuse(field->getParent()) && fuse_.FileOf(field) != kMessages &&
-       !absl::c_linear_search(kAsked, OwnerOf(field)) &&
-       !absl::c_linear_search(kAskedFields, NameOfField(field)))) {
+  if (at == nullptr || !IsAsked(field)) {
     return;
   }
   // No body and no initialiser is a field as it is, so something is around it.
@@ -747,13 +801,42 @@ void Forms::CheckField(const MemberExpr &m) {
   }
 }
 
+// Whether what is stored where a `pointer` leads is as large as a `whole`.
+// Nothing is stored in a `void`, and a number leads nowhere.
+bool IsAsLarge(clang::QualType pointer, clang::QualType whole,
+               const clang::ASTContext &context) {
+  clang::QualType at = pointer->getPointeeType();
+  return at.isNull() || at->isVoidType() ||
+         (!at->isIncompleteType() &&
+          context.getTypeSize(at) == context.getTypeSize(whole));
+}
+
+// Whether `address`, one of a field, stays one of what is as large as the
+// field, and of that alone: no element beside it is taken.
+bool Forms::IsOfOne(const Expr *absl_nonnull address) const {
+  const Stmt *by = parents_.getParent(address);
+  while (llvm::isa_and_nonnull<clang::ParenExpr, clang::CastExpr>(by)) {
+    if (!IsAsLarge(llvm::cast<Expr>(by)->getType(),
+                   address->getType()->getPointeeType(), context_)) {
+      return false;
+    }
+    by = parents_.getParent(by);
+  }
+  const auto *sum = llvm::dyn_cast_or_null<clang::BinaryOperator>(by);
+  return !llvm::isa_and_nonnull<clang::ArraySubscriptExpr>(by) &&
+         (sum == nullptr || !sum->isAdditiveOp());
+}
+
 void Forms::CheckAddress(const clang::UnaryOperator &e,
                          const clang::FieldDecl *absl_nonnull field) {
   std::string name = NameOfField(field);
   bool is_known =
-      absl::c_linear_search(kAddressed, name)
-          ? !absl::c_linear_search(kStoresSeen, name) || IsStoreSeen(&e)
-          : absl::c_linear_search(kAddressed, absl::StrCat(name, " in ", by_));
+      absl::c_linear_search(kStoresSeen, name)
+          ? IsStoreSeen(&e)
+          : (absl::c_linear_search(kAddressed, name) ||
+             absl::c_linear_search(kAddressed,
+                                   absl::StrCat(name, " in ", by_))) &&
+                IsOfOne(&e);
   if (!is_known && !IsSeen(&e)) {
     Refuse(e, absl::StrCat("is the address of ", name,
                            ", and goes where a store to it has no name"));
@@ -860,6 +943,55 @@ void Forms::CheckWhole(const Expr &e, const clang::RecordDecl &record) {
   }
 }
 
+void Forms::CheckCleanups(const clang::DeclStmt &declares) {
+  bool is_asked = absl::c_any_of(
+      declares.decls(), [&](const clang::Decl *absl_nonnull one) {
+        const auto *var = llvm::dyn_cast<clang::VarDecl>(one);
+        return var != nullptr &&
+               (Asked(var->getType()) != nullptr ||
+                (var->getType()->isPointerType() &&
+                 Asked(var->getType()->getPointeeType()) != nullptr));
+      });
+  for (const FunctionDecl *cleanup : CleanupsOf(declares)) {
+    if (is_asked && !absl::c_linear_search(kCleanups, NameOf(cleanup))) {
+      Refuse(declares, absl::StrCat("runs ", NameOf(cleanup),
+                                    " on a struct, and no call says so"));
+    }
+  }
+}
+
+// Whether `operand`, of assembly, is a whole struct that a pass may ask for a
+// field of, an array in one, or what is where a pointer to one leads, or is
+// such a pointer.
+bool Forms::IsGivenWhole(const Expr *absl_nonnull operand) const {
+  const Expr *at = SeenThrough(operand);
+  const MemberExpr *m = MemberOf(at);
+  const auto *through = llvm::dyn_cast<clang::UnaryOperator>(at);
+  bool is_through =
+      through != nullptr && through->getOpcode() == clang::UO_Deref;
+  return Asked(at->getType()) != nullptr ||
+         (m != nullptr && at->getType()->isArrayType() &&
+          IsAsked(FieldOf(m))) ||
+         absl::c_any_of(PointersIn(is_through ? through->getSubExpr() : at),
+                        [&](const Expr *absl_nonnull pointer) {
+                          return Asked(pointer->getType()->getPointeeType()) !=
+                                 nullptr;
+                        });
+}
+
+void Forms::CheckAssembly(const clang::AsmStmt &assembly) {
+  if (IsOfHeader(assembly.getBeginLoc(), context_) &&
+      absl::c_linear_search(kOfPointers, MacroThatHas(assembly, context_))) {
+    return;
+  }
+  for (const Stmt *absl_nonnull operand : assembly.children()) {
+    const auto *e = llvm::cast<Expr>(operand);
+    if (IsGivenWhole(e)) {
+      Refuse(*e, "is given to assembly, which may store anywhere in it");
+    }
+  }
+}
+
 void Forms::Check(const Stmt *absl_nonnull s) {
   // What is in a type, as in typeof, is not run.
   if (s != body_ && !parents_.hasParent(s)) {
@@ -869,6 +1001,10 @@ void Forms::Check(const Stmt *absl_nonnull s) {
     CheckCall(*call);
   } else if (const auto *m = llvm::dyn_cast<MemberExpr>(s)) {
     CheckField(*m);
+  } else if (const auto *declares = llvm::dyn_cast<clang::DeclStmt>(s)) {
+    CheckCleanups(*declares);
+  } else if (const auto *assembly = llvm::dyn_cast<clang::AsmStmt>(s)) {
+    CheckAssembly(*assembly);
   } else if (const auto *whole = llvm::dyn_cast<Expr>(s); whole != nullptr) {
     if (const clang::RecordDecl *record = Asked(whole->getType())) {
       CheckWhole(*whole, *record);
