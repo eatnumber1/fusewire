@@ -4,6 +4,7 @@
 # Each function with claims, `FUNCTION.c`, and the source of the kernel that it
 # is in. //tools:licenses says of each file of claims that it is GPL-2.0-only.
 SOURCES = {
+    "bad_inode_readlink": "fs/bad_inode.c",
     "btrfs_dir_file_operations": "fs/btrfs/inode.c",
     "btrfs_file_operations": "fs/btrfs/file.c",
     "btrfs_getattr": "fs/btrfs/inode.c",
@@ -22,6 +23,7 @@ SOURCES = {
     "getdents64": "fs/readdir.c",
     "getxattr": "fs/xattr.c",
     "ioctl": "fs/ioctl.c",
+    "ns_get_name": "fs/nsfs.c",
     "proc_ns_readlink": "fs/proc/namespaces.c",
     "proc_pid_readlink": "fs/proc/base.c",
     "statx": "fs/stat.c",
@@ -33,6 +35,7 @@ SOURCES = {
 
 # What the claims of each of these functions include by its name.
 HEADERS = {
+    "bad_inode_readlink": ["caller_memory.h"],
     "btrfs_getattr": ["caller_memory.h"],
     "btrfs_ioctl": ["caller_memory.h"],
     "ext4_getattr": ["caller_memory.h"],
@@ -43,6 +46,7 @@ HEADERS = {
         "xattr_value.h",
     ],
     "ioctl": ["caller_memory.h"],
+    "ns_get_name": ["caller_memory.h"],
     "proc_ns_readlink": ["caller_memory.h"],
     "proc_pid_readlink": ["caller_memory.h"],
     "statx": ["caller_memory.h"],
@@ -54,6 +58,7 @@ HEADERS = {
 # The functions whose claims are compiled and proven for the first and the last
 # release alone. Each release between is owed (DESIGN.md, section 11).
 AT_THE_ENDS = [
+    "bad_inode_readlink",
     "btrfs_dir_file_operations",
     "btrfs_file_operations",
     "btrfs_getattr",
@@ -66,6 +71,7 @@ AT_THE_ENDS = [
     "getdents64",
     "getxattr",
     "ioctl",
+    "ns_get_name",
     "proc_ns_readlink",
     "proc_pid_readlink",
     "statx",

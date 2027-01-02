@@ -27,7 +27,9 @@ struct task_struct *get_pid_task(struct pid *pid, enum pid_type type) {
 #define down_read_killable(lock) any_error()
 #undef up_read
 #define up_read(lock) ((void)ELSEWHERE)
-/* Owed by fs/nsfs.c: an error, or how long the name is. It may be any. */
+/* An error, or how long the name is, which may be any length. Its own claim is
+ * in ns_get_name.c.
+ */
 #define ns_get_name(name, size, task, operations) gives_length()
 static __always_inline int gives_length(void) {
   int length = ELSEWHERE;

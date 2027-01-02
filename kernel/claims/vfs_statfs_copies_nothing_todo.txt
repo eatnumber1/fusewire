@@ -1,0 +1,14 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment any_error
+alignment calculate_f_flags
+alignment statfs_by_dentry
+alignment vfs_statfs
+alignment vfs_statfs_copies_nothing
+assembly_of_files
+memory calculate_f_flags
+memory statfs_by_dentry
+memory vfs_statfs
+requires vfs_statfs_copies_nothing is_no_note
+trusted elsewhere
+trusted fills

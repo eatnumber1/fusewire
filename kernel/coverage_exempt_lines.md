@@ -9,6 +9,7 @@ for a whole file that no measured program links. Write a `|` in a cell as `\|`.
 
 | File | Text of the line | Reason |
 |---|---|---|
+| `kernel/claims/bad_inode_readlink.c` | `(no coverage record)` | As fuse_copy_out_args.c |
 | `kernel/claims/btrfs_dir_file_operations.c` | `(no coverage record)` | As fuse_copy_out_args.c |
 | `kernel/claims/btrfs_file_operations.c` | `(no coverage record)` | As fuse_copy_out_args.c |
 | `kernel/claims/btrfs_getattr.c` | `(no coverage record)` | As fuse_copy_out_args.c |
@@ -28,6 +29,7 @@ for a whole file that no measured program links. Write a `|` in a cell as `\|`.
 | `kernel/claims/getdents64.c` | `(no coverage record)` | As fuse_copy_out_args.c |
 | `kernel/claims/getxattr.c` | `(no coverage record)` | As fuse_copy_out_args.c |
 | `kernel/claims/ioctl.c` | `(no coverage record)` | As fuse_copy_out_args.c |
+| `kernel/claims/ns_get_name.c` | `(no coverage record)` | As fuse_copy_out_args.c |
 | `kernel/claims/proc_ns_readlink.c` | `(no coverage record)` | As fuse_copy_out_args.c |
 | `kernel/claims/proc_pid_readlink.c` | `(no coverage record)` | As fuse_copy_out_args.c |
 | `kernel/claims/statx.c` | `(no coverage record)` | As fuse_copy_out_args.c |

@@ -93,11 +93,12 @@ _OUTSIDE = [
     "mm/folio-compat.c",
 ]
 
-# The sources of ext4, XFS, btrfs and /proc that //kernel/claims has claims
-# about, or is to have: what a system call writes to its caller's memory. The
-# analysis does not read them. The claims are about x86_64, and other
+# The other sources that //kernel/claims has claims about, or is to have: what a
+# system call writes to its caller's memory. Most are of ext4, XFS, btrfs and
+# /proc. The analysis does not read them. The claims are about x86_64, and other
 # architectures are configured without some of these.
 _CLAIMED = [
+    "fs/bad_inode.c",
     "fs/btrfs/file.c",
     "fs/btrfs/inode.c",
     "fs/btrfs/ioctl.c",
@@ -106,6 +107,7 @@ _CLAIMED = [
     "fs/ext4/inode.c",
     "fs/ext4/ioctl.c",
     "fs/ext4/namei.c",
+    "fs/nsfs.c",
     "fs/proc/base.c",
     "fs/proc/namespaces.c",
     "fs/xfs/xfs_file.c",

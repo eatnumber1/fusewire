@@ -1,0 +1,11 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment fd_statfs_copies_nothing
+alignment fdget_raw
+alignment fput
+assembly_of_files
+changes_nothing any_word
+requires fd_statfs_copies_nothing is_no_note
+trusted any_word
+trusted elsewhere
+trusted vfs_statfs

@@ -1,0 +1,5 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment readlink_of_bad_inode_copies_nothing
+assembly_of_files
+requires readlink_of_bad_inode_copies_nothing begins
