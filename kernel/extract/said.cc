@@ -13,6 +13,7 @@
 #include "absl/algorithm/container.h"
 #include "absl/base/nullability.h"
 #include "absl/container/btree_set.h"
+#include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/match.h"
@@ -168,24 +169,109 @@ const Expr *absl_nonnull Bare(const Expr *absl_nonnull e) {
   }
 }
 
-// The field that a store to `target` is of: of a member, or of what a local
-// that was made with its address points to, as in cmpxchg; null for no field.
-const clang::FieldDecl *absl_nullable FieldAt(const Expr *absl_nonnull target) {
-  const Expr *bare = Bare(target);
-  const auto *unary = llvm::dyn_cast<clang::UnaryOperator>(bare);
-  if (unary != nullptr && unary->getOpcode() == clang::UO_Deref) {
-    const VarDecl *pointer = NamedVariable(unary->getSubExpr());
-    const auto *address = pointer == nullptr || pointer->getInit() == nullptr
-                              ? nullptr
-                              : llvm::dyn_cast<clang::UnaryOperator>(
-                                    pointer->getInit()->IgnoreParenCasts());
-    if (address == nullptr || address->getOpcode() != clang::UO_AddrOf) {
-      return nullptr;
-    }
-    bare = Bare(address->getSubExpr());
+// What `at` is an element of, or is made of by `*`, `&` or a sum with a
+// pointer; null for anything else. `through` is set when a pointer leads to
+// `at`.
+const Expr *absl_nullable Inside(const Expr *absl_nonnull at, bool &through) {
+  if (const auto *element = llvm::dyn_cast<clang::ArraySubscriptExpr>(at)) {
+    through = true;
+    return element->getBase();
   }
-  const auto *member = llvm::dyn_cast<clang::MemberExpr>(bare);
-  return member == nullptr ? nullptr : FieldOf(member);
+  const auto *unary = llvm::dyn_cast<clang::UnaryOperator>(at);
+  if (unary != nullptr && (unary->getOpcode() == clang::UO_Deref ||
+                           unary->getOpcode() == clang::UO_AddrOf ||
+                           unary->isIncrementDecrementOp())) {
+    through |= unary->getOpcode() == clang::UO_Deref;
+    return unary->getSubExpr();
+  }
+  const auto *sum = llvm::dyn_cast<clang::BinaryOperator>(at);
+  if (sum != nullptr && sum->isAdditiveOp() &&
+      sum->getType()->isPointerType()) {
+    return sum->getLHS()->getType()->isPointerType() ? sum->getLHS()
+                                                     : sum->getRHS();
+  }
+  return nullptr;
+}
+
+// X, where `var` is made with `&X`; null for anything else.
+const Expr *absl_nullable MadeWithAddressOf(const VarDecl &var) {
+  const auto *address = llvm::dyn_cast_or_null<clang::UnaryOperator>(
+      var.hasInit() ? var.getInit()->IgnoreParenCasts() : nullptr);
+  return address != nullptr && address->getOpcode() == clang::UO_AddrOf
+             ? address->getSubExpr()
+             : nullptr;
+}
+
+// Where a store to `target` goes: past the elements of an array, and past what
+// a local that was made with an address points to, as in cmpxchg.
+Place PlaceOf(const Expr *absl_nonnull target) {
+  Place place;
+  const Expr *at = target;
+  while (at != nullptr) {
+    const Expr *bare = Bare(at);
+    if (const auto *member = llvm::dyn_cast<clang::MemberExpr>(bare)) {
+      place.field = FieldOf(member);
+      return place;
+    }
+    const VarDecl *var = NamedVariable(bare);
+    if (var == nullptr) {
+      at = Inside(bare, place.through);
+      continue;
+    }
+    at = place.through ? MadeWithAddressOf(*var) : nullptr;
+    if (at == nullptr) {
+      place.var = var;
+    }
+  }
+  return place;
+}
+
+const clang::FieldDecl *absl_nullable FieldAt(const Expr *absl_nonnull target) {
+  return PlaceOf(target).field;
+}
+
+// What `s` stores in, when it stores in one place.
+Place StoredAt(const Stmt *absl_nonnull s) {
+  const auto *assign = llvm::dyn_cast<clang::BinaryOperator>(s);
+  const auto *unary = llvm::dyn_cast<clang::UnaryOperator>(s);
+  if (assign != nullptr && assign->isAssignmentOp()) {
+    return PlaceOf(assign->getLHS());
+  }
+  return unary != nullptr && unary->isIncrementDecrementOp()
+             ? PlaceOf(unary->getSubExpr())
+             : Place();
+}
+
+// A field, and what a list in braces that makes a struct gives it.
+struct Initial {
+  const clang::FieldDecl *absl_nonnull field;
+  const Expr *absl_nonnull value;
+};
+std::vector<Initial> InitialsOf(const Stmt *absl_nonnull s) {
+  const auto *list = llvm::dyn_cast<clang::InitListExpr>(s);
+  const clang::InitListExpr *whole = list == nullptr || list->isSemanticForm()
+                                         ? list
+                                         : list->getSemanticForm();
+  const clang::RecordDecl *record =
+      whole == nullptr ? nullptr : whole->getType()->getAsRecordDecl();
+  if (record == nullptr) {
+    return {};
+  }
+  std::vector<const clang::FieldDecl *> fields;
+  if (const clang::FieldDecl *one = whole->getInitializedFieldInUnion()) {
+    fields.push_back(one);
+  } else {
+    absl::c_copy_if(record->fields(), std::back_inserter(fields),
+                    [](const clang::FieldDecl *absl_nonnull field) {
+                      return !field->isUnnamedBitField();
+                    });
+  }
+  std::vector<Initial> all;
+  all.reserve(whole->getNumInits());
+  for (unsigned i = 0; i < whole->getNumInits(); ++i) {
+    all.push_back({.field = fields[i], .value = whole->getInit(i)});
+  }
+  return all;
 }
 
 // The fields that `s` itself stores in.
@@ -266,6 +352,49 @@ const clang::FieldDecl *absl_nullable ExchangedBy(const Stmt *absl_nonnull s,
              : FieldAt(address->getSubExpr());
 }
 
+// The fields whose addresses `s`, a call, gives a function that is not of
+// fs/fuse, and that may store there, as set_bit does.
+std::vector<const clang::FieldDecl *> HandedOut(const Stmt *absl_nonnull s,
+                                                const FuseProgram &program) {
+  std::vector<const clang::FieldDecl *> fields;
+  const auto *call = llvm::dyn_cast<clang::CallExpr>(s);
+  if (CalleeOf(s) == nullptr || program.Ours(CalleeOf(s)) != nullptr) {
+    return fields;
+  }
+  for (const Expr *argument : call->arguments()) {
+    const auto *address = llvm::dyn_cast<clang::UnaryOperator>(Bare(argument));
+    if (address == nullptr || address->getOpcode() != clang::UO_AddrOf ||
+        argument->getType()->getPointeeType().isConstQualified()) {
+      continue;
+    }
+    if (const clang::FieldDecl *field = FieldAt(address->getSubExpr())) {
+      fields.push_back(field);
+    }
+  }
+  return fields;
+}
+
+// The fields that `s` may change: that it stores in, exchanges, or has another
+// function change.
+std::vector<const clang::FieldDecl *> ChangedBy(const Stmt *absl_nonnull s,
+                                                const FuseFunction &f,
+                                                const FuseProgram &program) {
+  std::vector<const clang::FieldDecl *> fields = StoredBy(s);
+  if (const clang::FieldDecl *field = ExchangedBy(s, f.decl->getASTContext())) {
+    fields.push_back(field);
+  }
+  absl::c_move(HandedOut(s, program), std::back_inserter(fields));
+  return fields;
+}
+
+// What a store looks like that is not followed (unfollowed_stores.txt).
+constexpr std::string_view kForOneRequest = "a field of one request";
+constexpr std::string_view kOfOthers = "a field that is not of fs/fuse";
+constexpr std::string_view kNoFlag = "a field that is given no flag";
+constexpr std::string_view kByAnother = "a field whose address is handed out";
+constexpr std::string_view kPointer = "a local that points";
+constexpr std::string_view kMayBeAnError = "a local that may have an error";
+
 // Whether `s` stores a number that is always the same, or counts by one: what
 // it stores in says that it was run. A pointer, a time or a version is what it
 // is by itself, also when it is stored by assembly, as smp_store_release of
@@ -279,6 +408,20 @@ bool SaysItRan(const Stmt *absl_nonnull s, const clang::FieldDecl &field,
   const auto *assign = llvm::dyn_cast<clang::BinaryOperator>(s);
   return assign == nullptr || (!assign->getRHS()->getType()->isPointerType() &&
                                assign->getRHS()->isEvaluatable(context));
+}
+
+// Whether a `type` that is given `value` may have an error in it: an error
+// that is, or what nobody says is none.
+bool MayBeAnError(const Expr *absl_nonnull value, clang::QualType type,
+                  const ASTContext &context) {
+  if (!type->isSignedIntegerType()) {
+    return false;
+  }
+  Expr::EvalResult is;
+  if (value->EvaluateAsInt(is, context)) {
+    return is.Val.getInt().isNegative();
+  }
+  return !value->IgnoreParenImpCasts()->isKnownToHaveBooleanValue();
 }
 
 // Whether `field` is of an object that the VFS keeps between requests, which
@@ -303,6 +446,7 @@ Said::Said(const FuseProgram &program, absl::flat_hash_set<std::string> records,
     for (const Stmt *s : f->stmts) {
       NoteLocals(*s);
     }
+    NoteFlags(*f);
   }
   for (const VarDecl *table : program_.variables()) {
     if (table->hasInit()) {
@@ -360,6 +504,48 @@ void Said::NoteLocals(const Stmt &s) {
   }
 }
 
+// Notes that `var` may have an error, where `value`, which it is given, may be
+// one.
+void Said::NoteError(const VarDecl *absl_nullable var,
+                     const Expr *absl_nullable value) {
+  const Expr *given = value;
+  if (var != nullptr && given != nullptr &&
+      MayBeAnError(given, var->getType(), var->getASTContext())) {
+    errors_in_.insert(var);
+  }
+}
+
+void Said::NoteDeclared(const clang::DeclStmt &declared) {
+  for (const clang::Decl *decl : declared.decls()) {
+    if (const auto *var = llvm::dyn_cast<VarDecl>(decl)) {
+      declared_.emplace(var, &declared);
+      NoteError(var, var->getInit());
+    }
+  }
+}
+
+// Notes where the locals of `f` are declared, and which of them, and whether
+// `f` itself, may have an error: how those come about is their callers'
+// business, and is not followed (GiveFlag).
+void Said::NoteFlags(const FuseFunction &f) {
+  for (const Stmt *s : f.stmts) {
+    if (const clang::BinaryOperator *assign =
+            llvm::dyn_cast<clang::BinaryOperator>(s);
+        assign != nullptr && assign->getOpcode() == clang::BO_Assign) {
+      NoteError(NamedVariable(assign->getLHS()), assign->getRHS());
+    }
+    if (const auto *declared = llvm::dyn_cast<clang::DeclStmt>(s)) {
+      NoteDeclared(*declared);
+    }
+    const auto *end = llvm::dyn_cast<clang::ReturnStmt>(s);
+    const Expr *value = end == nullptr ? nullptr : end->getRetValue();
+    if (value != nullptr &&
+        MayBeAnError(value, f.decl->getReturnType(), f.decl->getASTContext())) {
+      returns_errors_.insert(&f);
+    }
+  }
+}
+
 std::vector<Paths::Side> Said::Around(const Stmt *absl_nonnull branch,
                                       const Expr *absl_nonnull asks,
                                       const FuseFunction &f, bool past) {
@@ -389,9 +575,10 @@ bool Said::Tells(const Expr *absl_nonnull condition,
 }
 
 bool Said::IsUnder(const Stmt *absl_nonnull s, const FuseFunction &f) {
-  if (under_.contains(&f)) {
-    return true;
-  }
+  return under_.contains(&f) || IsUnderHere(s, f);
+}
+
+bool Said::IsUnderHere(const Stmt *absl_nonnull s, const FuseFunction &f) {
   auto [it, added] = deciding_.try_emplace(s);
   if (added) {
     it->second = PathsOf(f).Deciding(s);
@@ -517,38 +704,100 @@ bool Said::IsOfOneRequest(const clang::RecordDecl *absl_nonnull record) const {
   return false;
 }
 
-// Notes the fields of fs/fuse's own, or of the VFS's, that `s` stores what the
-// daemon wrote in, and those of its own where it stores anything because a
-// condition on that says so.
-bool Said::Keep(const Stmt *absl_nonnull s, const FuseFunction &f) {
-  const auto *assign = llvm::dyn_cast<clang::BinaryOperator>(s);
-  bool grew = false;
-  const ASTContext &context = f.decl->getASTContext();
-  std::vector<const clang::FieldDecl *> stored = StoredBy(s);
-  if (const clang::FieldDecl *exchanged = ExchangedBy(s, context)) {
-    stored.push_back(exchanged);
+// Whether what `field` has is never followed: the daemon's own records are all
+// said, and a trace changes nothing.
+bool Said::IsNoMatter(const clang::FieldDecl &field) const {
+  return records_.contains(std::string(OwnerOf(&field))) ||
+         absl::EndsWith(program_.FileOf(&field), "/fuse_trace.h");
+}
+
+// Whether what `s`, a store in `field`, keeps there is followed: what the
+// daemon wrote, or a flag that a condition on that decides.
+bool Said::IsFollowed(const Stmt *absl_nonnull s, const clang::FieldDecl &field,
+                      const FuseFunction &f) {
+  if (!IsOfTheVfs(&field) &&
+      !absl::StartsWith(program_.FileOf(&field), "fs/fuse/")) {
+    return false;
   }
-  for (const clang::FieldDecl *field : stored) {
+  const auto *assign = llvm::dyn_cast<clang::BinaryOperator>(s);
+  if (assign != nullptr && MayCarry(field.getType()) &&
+      Look(assign->getRHS(), f, /*for_flow=*/true)) {
+    return true;
+  }
+  // A flag stored past a check of what the daemon wrote, as inode.c's
+  // rootmode_present and dev_uring.c's io_uring: the other side of the check
+  // refuses, and the flag still says that the check passed.
+  return SaysItRan(s, field, f.decl->getASTContext()) &&
+         !IsOfOneRequest(field.getParent()) &&
+         (IsUnder(s, f) || UnderAll(s, f));
+}
+
+// Whether what the daemon wrote is stored by `s`, or decides that it is run.
+bool Said::Chooses(const Stmt *absl_nonnull s, const FuseFunction &f) {
+  const auto *assign = llvm::dyn_cast<clang::BinaryOperator>(s);
+  return IsUnder(s, f) ||
+         (assign != nullptr && Look(assign->getRHS(), f, /*for_flow=*/true));
+}
+
+// Notes the fields that `s` stores what the daemon wrote in, or stores anything
+// in because a condition on that says so, as super_block.s_iflags for
+// FUSE_ALLOW_IDMAP.
+bool Said::Keep(const Stmt *absl_nonnull s, const FuseFunction &f) {
+  bool grew = false;
+  for (const clang::FieldDecl *field : ChangedBy(s, f, program_)) {
     std::string name = NameOfField(field);
-    bool own = absl::StartsWith(program_.FileOf(field), "fs/fuse/");
-    if (records_.contains(std::string(OwnerOf(field))) ||
-        kept_.contains(name) || (!own && !IsOfTheVfs(field)) ||
-        absl::EndsWith(program_.FileOf(field), "/fuse_trace.h")) {
-      continue;
-    }
-    bool says = assign != nullptr && MayCarry(field->getType()) &&
-                Look(assign->getRHS(), f, /*for_flow=*/true);
-    // A flag stored past a check of what the daemon wrote, as inode.c's
-    // rootmode_present and dev_uring.c's io_uring: the other side of the check
-    // refuses, and the flag still says that the check passed.
-    bool ran = own && SaysItRan(s, *field, context) &&
-               !IsOfOneRequest(field->getParent());
-    if (says || (ran && (IsUnder(s, f) || UnderAll(s, f)))) {
+    if (!kept_.contains(name) && !IsNoMatter(*field) &&
+        (IsFollowed(s, *field, f) || (all_ && Chooses(s, f)))) {
       kept_.insert(std::move(name));
       grew = true;
     }
   }
+  for (const Initial &each : InitialsOf(s)) {
+    if (!IsNoMatter(*each.field) && MayCarry(each.field->getType()) &&
+        Look(each.value, f, /*for_flow=*/true)) {
+      grew |= kept_.insert(NameOfField(each.field)).second;
+    }
+  }
   return grew;
+}
+
+// What `s`, a store in `field`, looks like.
+std::string_view Said::FormOf(const Stmt *absl_nonnull s,
+                              const clang::FieldDecl &field) const {
+  if (llvm::isa<clang::CallExpr>(s)) {
+    return kByAnother;
+  }
+  if (!absl::StartsWith(program_.FileOf(&field), "fs/fuse/") &&
+      !IsOfTheVfs(&field)) {
+    return kOfOthers;
+  }
+  return IsOfOneRequest(field.getParent()) ? kForOneRequest : kNoFlag;
+}
+
+// What `s` stores in, and is not followed there, a field or a local.
+std::vector<std::string> Said::Unfollowed(const Stmt *absl_nonnull s,
+                                          const FuseFunction &f) {
+  std::vector<std::string> all;
+  for (const clang::FieldDecl *field : ChangedBy(s, f, program_)) {
+    if (!kept_.contains(NameOfField(field)) && !IsNoMatter(*field) &&
+        Chooses(s, f)) {
+      all.push_back(absl::StrCat(FormOf(s, *field), " | ", NameOfField(field)));
+    }
+  }
+  if (const VarDecl *to = StoredAt(s).var;
+      to != nullptr && IsChosen(s, *to, f) && !variables_.contains(to) &&
+      !found_.contains(to)) {
+    all.push_back(
+        absl::StrCat(MayCarry(to->getType()) ? kMayBeAnError : kPointer, " | ",
+                     to->getType().getUnqualifiedType().getAsString()));
+  }
+  return all;
+}
+
+void Said::FollowAll() {
+  all_ = true;
+  while (Grow()) {
+  }
 }
 
 // Notes the functions that are called only where a condition says so.
@@ -694,6 +943,76 @@ bool Said::MayCarry(clang::QualType type) const {
          IsSaidRecord(type);
 }
 
+// Whether a condition on what the daemon wrote decides that `s` gives `to`, a
+// local of `f`, what it has, and not whether the local is there at all.
+bool Said::IsChosen(const Stmt *absl_nonnull s, const VarDecl &to,
+                    const FuseFunction &f) {
+  if (!IsUnderHere(s, f)) {
+    return false;
+  }
+  std::vector<const Expr *> there;
+  if (auto at = declared_.find(&to); at != declared_.end()) {
+    there = PathsOf(f).Deciding(at->second);
+  }
+  return absl::c_any_of(
+      PathsOf(f).Deciding(s), [&](const Expr *absl_nonnull each) {
+        return !absl::c_linear_search(there, each) && Tells(each, f);
+      });
+}
+
+// Notes that `s` gives a local anything, or returns it, where a condition on
+// what the daemon wrote says so, as inode.c's `ok = false`: what it has then
+// tells of the condition.
+bool Said::GiveFlag(const Stmt *absl_nonnull s, const FuseFunction &f) {
+  if (llvm::isa<clang::ReturnStmt>(s)) {
+    bool says = !results_.contains(&f) &&
+                !f.decl->getReturnType()->isVoidType() &&
+                MayCarry(f.decl->getReturnType()) &&
+                (all_ || !returns_errors_.contains(&f)) && IsUnderHere(s, f);
+    if (says) {
+      results_.insert(&f);
+    }
+    return says;
+  }
+  Place place = StoredAt(s);
+  const VarDecl *to = place.var;
+  if (to == nullptr) {
+    return false;
+  }
+  if (place.through) {
+    const auto *assign = llvm::dyn_cast<clang::BinaryOperator>(s);
+    bool says =
+        assign != nullptr && Look(assign->getRHS(), f, /*for_flow=*/true);
+    return (says || IsUnderHere(s, f)) && GivePlace(place);
+  }
+  bool carries = MayCarry(to->getType());
+  auto &known = carries ? variables_ : found_;
+  bool says = !known.contains(to) &&
+              (all_ || (carries && !errors_in_.contains(to))) &&
+              IsChosen(s, *to, f);
+  if (says) {
+    known.insert(to);
+  }
+  return says;
+}
+
+// Notes that what is in `place`, which a pointer leads to, is said.
+bool Said::GivePlace(const Place &place) {
+  if (const clang::FieldDecl *field = place.field) {
+    return !records_.contains(std::string(OwnerOf(field))) &&
+           kept_.insert(NameOfField(field)).second;
+  }
+  if (place.var == nullptr) {
+    return false;
+  }
+  bool grew = variables_.insert(place.var).second;
+  const auto *param = llvm::dyn_cast<clang::ParmVarDecl>(place.var);
+  if (param != nullptr && param->getType()->isPointerType()) {
+    grew |= given_back_.insert(param).second;
+  }
+  return grew;
+}
+
 // Notes that `to` is given `value`; whether it was not known to be said.
 bool Said::Give(const VarDecl *absl_nullable to,
                 const Expr *absl_nullable value, const FuseFunction &f) {
@@ -780,6 +1099,13 @@ bool Said::GiveCallee(const Stmt *absl_nonnull s, const FuseFunction &f) {
     const Expr *given = call->getArg(param->getFunctionScopeIndex());
     grew |= Give(param, given, f) ||
             (IsNotifyCode(given) && variables_.insert(param).second);
+    if (param->getType()->isPointerType() && !MayCarry(param->getType()) &&
+        !found_.contains(param) && IsFound(given, f)) {
+      grew |= found_.insert(param).second;
+    }
+    if (given_back_.contains(param)) {
+      grew |= GivePlace(PlaceOf(given));
+    }
   }
   return grew;
 }
@@ -789,6 +1115,7 @@ bool Said::Grow() {
   for (const auto &f : program_.functions()) {
     for (const Stmt *s : f->stmts) {
       grew |= GiveBy(s, *f);
+      grew |= GiveFlag(s, *f);
       grew |= Find(s, *f);
       grew |= Keep(s, *f);
     }

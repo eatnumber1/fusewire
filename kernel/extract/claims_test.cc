@@ -287,12 +287,12 @@ err:
 })"));
   EXPECT_THAT(
       claims.list,
-      AllOf(Contains("claim fs/fuse/dir.c f_1_then | given nothing | loops none"
+      AllOf(Contains("claim fs/fuse/dir.c f_2_then | given nothing | loops none"
                      " | trusts fuse_copy_finish, fuse_copy_one f_gives"
-                     " | requires f_1_then_apart"),
-            Contains("claim fs/fuse/dir.c f_2_then | given nothing | loops none"
+                     " | requires f_2_then_apart"),
+            Contains("claim fs/fuse/dir.c f_3_then | given nothing | loops none"
                      " | trusts fuse_copy_finish, fuse_copy_one f_gives, "
-                     "fuse_ilookup claims_finds | requires f_2_then_apart")));
+                     "fuse_ilookup claims_finds | requires f_3_then_apart")));
   constexpr std::string_view kParameters =
       "(struct file *my_file, unsigned int my_size, struct state *my_cs)";
   constexpr std::string_view kCall =
@@ -334,19 +334,19 @@ err:
   EXPECT_THAT(
       lines,
       AllOf(
-          Contains(EndsWith(absl::StrCat("bool f_1_then_apart", kParameters,
+          Contains(EndsWith(absl::StrCat("bool f_2_then_apart", kParameters,
                                          " { return ", apart("claims_copied"),
                                          " && ", apart("f_said"), "; }"))),
           Contains(EndsWith(absl::StrCat(
-              "bool f_2_then_apart", kParameters,
+              "bool f_3_then_apart", kParameters,
               " { return (unsigned long)&claims_inode > 4095 && ",
               apart("claims_copied"), " && ", apart("f_said"), " && ",
               apart("claims_inode"), " && ", apart("claims_is_found"), "; }"))),
           Contains(
-              EndsWith(absl::StrCat("bool f_1_then", kParameters, " ", before,
+              EndsWith(absl::StrCat("bool f_2_then", kParameters, " ", before,
                                     differs, ")", kCall, "-22; }); }"))),
           Contains(EndsWith(absl::StrCat(
-              "bool f_2_then", kParameters, " ", before, "!", differs,
+              "bool f_3_then", kParameters, " ", before, "!", differs,
               " && (!((struct inode *)((claims_is_found ? &claims_inode : "
               "0)))))",
               kCall, "-2; }); }")))));
