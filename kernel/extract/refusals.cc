@@ -701,8 +701,10 @@ Refusals RefusalsBut(const FuseFunction &f, const Paths &paths,
   absl::flat_hash_set<const Stmt *> none;
   Refusals found = Walk(f, paths, but, none).Found();
   // The one number that a function returns where it does not refuse says
-  // nothing.
-  if (absl::c_count_if(found.returns, [](int64_t n) { return n >= 0; }) == 1) {
+  // nothing; but where it may return something else, that may be the answer and
+  // the number a refusal, as VM_FAULT_SIGBUS is.
+  if (found.gives.empty() &&
+      absl::c_count_if(found.returns, [](int64_t n) { return n >= 0; }) == 1) {
     absl::erase_if(found.returns, [](int64_t n) { return n >= 0; });
   }
   return found;

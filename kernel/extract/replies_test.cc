@@ -1594,8 +1594,8 @@ TEST(RepliesTest, WhatRefusesButTheRowsIsSaid) {
   err = o->attr.mode ? -5 : 0;
 out:
   return err ? err : 7;)"),
-              IsOkAndHolds("by=reply#1,reply#3 | else gives what is_old "
-                           "returns, what raw returns"));
+              IsOkAndHolds("by=reply#1,reply#3 | else returns 7 | else gives "
+                           "what is_old returns, what raw returns"));
   EXPECT_THAT(RefusalsIn("int",
                          "if (o->nodeid) return -5;"
                          " if (o->attr.size) raw(); return 0;"),
@@ -1612,8 +1612,8 @@ out:
                          "err = -22; if (o->nodeid) { err = raw();"
                          " if (is_old(inode) && err < 0) return 0; }"
                          " return err;"),
-              IsOkAndHolds("by=reply#1 | else gives what raw returns, what raw "
-                           "returns where that is no error"));
+              IsOkAndHolds("by=reply#1 | else returns 0 | else gives what raw "
+                           "returns, what raw returns where that is no error"));
 }
 
 // A refusal that no row says, and one that a path comes to past a row.
@@ -1628,24 +1628,26 @@ TEST(RepliesTest, ARefusalThatNoRowSaysIsSaid) {
             " return 0;",
             "returns -EINVAL"},
            {"err = raw(); if (err < 0) return 0; return err;",
-            "gives what raw returns where that is no error"},
+            "returns 0 | else gives what raw returns where that is no error"},
            {"err = raw(); if (err) return 0; return err;", "none"},
            {"err = raw(); if (!err) return 0; return err;",
-            "gives what raw returns"},
+            "returns 0 | else gives what raw returns"},
            // What it was given, where only one path has another.
-           {"if (is_old(inode)) err = 0; return err;", "gives `err`"},
+           {"if (is_old(inode)) err = 0; return err;",
+            "returns 0 | else gives `err`"},
            {"err += 1; return err;", "gives `err`"},
            {"return (err = raw());", "gives what raw returns"},
            {"err = -22; while (is_old(inode)) err = 0; return err;",
             "returns -EINVAL"},
-           {"return err ?: 0;", "gives `err`"},
+           {"return err ?: 0;", "returns 0 | else gives `err`"},
            {"return !err ? err : -12;", "returns -ENOMEM"},
-           {"int had = err; return raw() ? had : 0;", "gives `err`"},
+           {"int had = err; return raw() ? had : 0;",
+            "returns 0 | else gives `err`"},
            {"return raw(), err;", "gives `err`"},
            {"return io->err = -12;",
             "returns -ENOMEM | else stores -ENOMEM in fuse_io_priv.err"},
            {"err = raw(); if (err < 3) return 0; return err;",
-            "gives what raw returns"},
+            "returns 0 | else gives what raw returns"},
            {"err = is_old(inode) ? -22 : 0; if (err < 0) return 0;"
             " return err;",
             "none"},
@@ -1656,10 +1658,11 @@ TEST(RepliesTest, ARefusalThatNoRowSaysIsSaid) {
            {"err = 1; return is_old(inode) && err ? 0 : -12;",
             "returns -ENOMEM"},
            // What a cast leaves of a number says nothing of the rest of it.
-           {"if ((unsigned char)err) return 0; return err;", "gives `err`"},
+           {"if ((unsigned char)err) return 0; return err;",
+            "returns 0 | else gives `err`"},
            {"if ((long)err) return 0; return err;", "none"},
            {"if ((long)(unsigned)err < 0) return 0; return err;",
-            "gives `err`"},
+            "returns 0 | else gives `err`"},
            {"unsigned char low = (unsigned char)-256;"
             " if (low) return 0; return -12;",
             "returns -ENOMEM"},
@@ -1673,13 +1676,13 @@ TEST(RepliesTest, ARefusalThatNoRowSaysIsSaid) {
            {"err = is_old(inode) ? -22 : 0; return err ? err : sizeof(int);",
             "returns -EINVAL"},
            {"err = raw(); if (err < 0) return 0; return (unsigned char)err;",
-            "gives what raw returns"},
+            "returns 0 | else gives what raw returns"},
            {"unsigned long big = 18446744073709551615ul;"
             " return big ? -12 : 0;",
             "returns -ENOMEM"},
            {"struct inode *found = find(); if ((long)found) return 0;"
             " return found ? -5 : is_old(inode);",
-            "gives what is_old returns"},
+            "returns 0 | else gives what is_old returns"},
        }) {
     EXPECT_THAT(RefusalsIn("int", absl::StrCat(kAsks, body)),
                 IsOkAndHolds(absl::StrCat("by=reply#1 | else ", says)))
@@ -1719,6 +1722,11 @@ TEST(RepliesTest, OneOfSeveralNumbersMayRefuse) {
       RefusalsIn("unsigned",
                  absl::StrCat(kAsks, "return is_old(inode) ? 2 : 512;")),
       IsOkAndHolds("by=- | else returns 2 or 512"));
+  EXPECT_THAT(RefusalsIn("unsigned",
+                         "if (o->nodeid) return -5; if (err) return 2;"
+                         " return raw();"),
+              IsOkAndHolds("by=reply#1 | else returns 2 | else gives what raw "
+                           "returns"));
 }
 
 // dev.c's `req->out.h.error = -EIO`, and file.c's `io->err = io->err ?: err`.

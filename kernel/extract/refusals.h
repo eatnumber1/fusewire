@@ -32,7 +32,7 @@ struct RefusingSide {
 // What the paths of a function may refuse by.
 struct Refusals {
   // The errors that it returns of itself; and the numbers that are none, when
-  // there are several: one of them may say no.
+  // there are several, or something in `gives`: one of them may say no.
   absl::btree_set<int64_t> returns = {};
   // What else it returns that may be an error: `what G returns`, or the
   // expression as it is written.
