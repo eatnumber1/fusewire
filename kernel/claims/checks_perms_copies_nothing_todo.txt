@@ -1,0 +1,7 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment aa_check_perms
+alignment checks_perms_copies_nothing
+memory checks_perms
+requires checks_perms_copies_nothing begins
+trusted elsewhere

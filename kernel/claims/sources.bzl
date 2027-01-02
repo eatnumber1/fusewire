@@ -4,7 +4,9 @@
 # Each function with claims, `FUNCTION.c`, and the source of the kernel that it
 # is in. //tools:licenses says of each file of claims that it is GPL-2.0-only.
 SOURCES = {
+    "aa_audit": "security/apparmor/audit.c",
     "aa_capable": "security/apparmor/capability.c",
+    "aa_check_perms": "security/apparmor/lib.c",
     "aa_may_ptrace": "security/apparmor/task.c",
     "apparmor_hooks": "security/apparmor/lsm.c",
     "bad_inode_readlink": "fs/bad_inode.c",
@@ -52,10 +54,15 @@ SOURCES = {
 
 # What the claims of each of these functions include by its name.
 HEADERS = {
+    "aa_audit": [
+        "apparmor_profiles.h",
+        "caller_memory.h",
+    ],
     "aa_capable": [
         "apparmor_profiles.h",
         "caller_memory.h",
     ],
+    "aa_check_perms": ["caller_memory.h"],
     "aa_may_ptrace": [
         "apparmor_profiles.h",
         "caller_memory.h",
@@ -144,7 +151,9 @@ HEADERS = {
 # The functions whose claims are compiled and proven for the first and the last
 # release alone. Each release between is owed (DESIGN.md, section 11).
 AT_THE_ENDS = [
+    "aa_audit",
     "aa_capable",
+    "aa_check_perms",
     "aa_may_ptrace",
     "apparmor_hooks",
     "bad_inode_readlink",
