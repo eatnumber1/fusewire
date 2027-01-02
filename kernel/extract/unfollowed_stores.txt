@@ -261,3 +261,49 @@ a local that points | struct iovec * | which object it is, and seldom a question
 a local that points | struct kvfree_rcu_head * | which object it is, and seldom a question of its own: nearly every `if` of it asks for memory
 a local that points | struct rb_node * | which object it is, and seldom a question of its own: nearly every `if` of it asks for memory
 a local that points | struct super_block * | which object it is, and seldom a question of its own: nearly every `if` of it asks for memory
+a struct that is stored at once | atomic64_t | a lock, a list, a count or a piece of work, which the kernel changes too: it says when, not what was answered
+a struct that is stored at once | atomic_t | a lock, a list, a count or a piece of work, which the kernel changes too: it says when, not what was answered
+a struct that is stored at once | kgid_t | what the VFS or the program is given, in an object that every file system fills
+a struct that is stored at once | kuid_t | what the VFS or the program is given, in an object that every file system fills
+a struct that is stored at once | release_pages_arg | where the bytes of one copy are, or a name of one call
+a struct that is stored at once | struct backing_file_ctx | where the bytes of one copy are, or a name of one call
+a struct that is stored at once | struct fuse_access_in | each request has such an object, so one request that stores the daemon's there would make it the daemon's in all
+a struct that is stored at once | struct fuse_args | each request has such an object, so one request that stores the daemon's there would make it the daemon's in all
+a struct that is stored at once | struct fuse_batch_forget_in | each request has such an object, so one request that stores the daemon's there would make it the daemon's in all
+a struct that is stored at once | struct fuse_bmap_in | each request has such an object, so one request that stores the daemon's there would make it the daemon's in all
+a struct that is stored at once | struct fuse_create_in | each request has such an object, so one request that stores the daemon's there would make it the daemon's in all
+a struct that is stored at once | struct fuse_flush_in | each request has such an object, so one request that stores the daemon's there would make it the daemon's in all
+a struct that is stored at once | struct fuse_fsync_in | each request has such an object, so one request that stores the daemon's there would make it the daemon's in all
+a struct that is stored at once | struct fuse_getattr_in | each request has such an object, so one request that stores the daemon's there would make it the daemon's in all
+a struct that is stored at once | struct fuse_in_header | each request has such an object, so one request that stores the daemon's there would make it the daemon's in all
+a struct that is stored at once | struct fuse_interrupt_in | each request has such an object, so one request that stores the daemon's there would make it the daemon's in all
+a struct that is stored at once | struct fuse_io_args | each request has such an object, so one request that stores the daemon's there would make it the daemon's in all
+a struct that is stored at once | struct fuse_io_priv | each request has such an object, so one request that stores the daemon's there would make it the daemon's in all
+a struct that is stored at once | struct fuse_link_in | each request has such an object, so one request that stores the daemon's there would make it the daemon's in all
+a struct that is stored at once | struct fuse_lk_in | each request has such an object, so one request that stores the daemon's there would make it the daemon's in all
+a struct that is stored at once | struct fuse_open_in | each request has such an object, so one request that stores the daemon's there would make it the daemon's in all
+a struct that is stored at once | struct fuse_setattr_in | each request has such an object, so one request that stores the daemon's there would make it the daemon's in all
+a struct that is stored at once | struct fuse_statx_in | each request has such an object, so one request that stores the daemon's there would make it the daemon's in all
+a struct that is stored at once | struct fuse_syncfs_in | each request has such an object, so one request that stores the daemon's there would make it the daemon's in all
+a struct that is stored at once | struct iovec | where the bytes of one copy are, or a name of one call
+a struct that is stored at once | struct kref | a lock, a list, a count or a piece of work, which the kernel changes too: it says when, not what was answered
+a struct that is stored at once | struct list_head | a lock, a list, a count or a piece of work, which the kernel changes too: it says when, not what was answered
+a struct that is stored at once | struct lsm_context | where the bytes of one copy are, or a name of one call
+a struct that is stored at once | struct qspinlock | a lock, a list, a count or a piece of work, which the kernel changes too: it says when, not what was answered
+a struct that is stored at once | struct qstr | where the bytes of one copy are, or a name of one call
+a struct that is stored at once | struct ratelimit_state | a lock, a list, a count or a piece of work, which the kernel changes too: it says when, not what was answered
+a struct that is stored at once | struct raw_spinlock | a lock, a list, a count or a piece of work, which the kernel changes too: it says when, not what was answered
+a struct that is stored at once | struct refcount_struct | a lock, a list, a count or a piece of work, which the kernel changes too: it says when, not what was answered
+a struct that is stored at once | struct spinlock | a lock, a list, a count or a piece of work, which the kernel changes too: it says when, not what was answered
+a struct that is stored at once | struct wait_queue_head | a lock, a list, a count or a piece of work, which the kernel changes too: it says when, not what was answered
+what a pointer leads to | char | which object a pointer of a parameter or a table leads to is not followed back; the fields of this type whose address is taken would all be the daemon's
+what a pointer leads to | loff_t | which object a pointer of a parameter or a table leads to is not followed back; the fields of this type whose address is taken would all be the daemon's
+what a pointer leads to | size_t | which object a pointer of a parameter or a table leads to is not followed back; the fields of this type whose address is taken would all be the daemon's
+what a pointer leads to | struct folio * | which object a pointer of a parameter or a table leads to is not followed back; the fields of this type whose address is taken would all be the daemon's
+what a pointer leads to | struct fuse_dev * | which object a pointer of a parameter or a table leads to is not followed back; the fields of this type whose address is taken would all be the daemon's
+what a pointer leads to | struct page * | which object a pointer of a parameter or a table leads to is not followed back; the fields of this type whose address is taken would all be the daemon's
+what a pointer leads to | u16 | which object a pointer of a parameter or a table leads to is not followed back; the fields of this type whose address is taken would all be the daemon's
+what a pointer leads to | u32 | which object a pointer of a parameter or a table leads to is not followed back; the fields of this type whose address is taken would all be the daemon's
+what a pointer leads to | u64 | which object a pointer of a parameter or a table leads to is not followed back; the fields of this type whose address is taken would all be the daemon's
+what a pointer leads to | u8 | which object a pointer of a parameter or a table leads to is not followed back; the fields of this type whose address is taken would all be the daemon's
+what a pointer leads to | void | which object a pointer of a parameter or a table leads to is not followed back; the fields of this type whose address is taken would all be the daemon's

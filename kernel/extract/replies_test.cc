@@ -1378,6 +1378,8 @@ TEST(RepliesTest, AStoreThatIsNotFollowedIsSaid) {
       "# 1 \"fs/fuse/dir.c\"\n"
       "struct part { int done; int all[2]; int led; };"
       "extern struct part *part, *other; extern int *at; int *find_it(void);"
+      "struct held { struct { int deep; }; }; extern struct held *held;"
+      "void keep(struct held *of);"
       "void take(struct part *of); void *memset(void *, int, unsigned long);"
       "void lead(void) { at = &part->led; }"
       "static void store(int *to) { *to = 1; }"
@@ -1400,6 +1402,9 @@ TEST(RepliesTest, AStoreThatIsNotFollowedIsSaid) {
             "a field whose address is handed out | part.all"},
            {"{ struct part p = {.done = 1}; take(&p); }", "part->done",
             "a struct that is stored at once | struct part"},
+           // By the name of what the part without one is in.
+           {"{ struct held h = {.deep = 1}; keep(&h); }", "held->deep",
+            "a struct that is stored at once | struct held"},
            {"*other = *part;", "part->done",
             "a struct that is stored at once | struct part"},
            {"memset(part, 0, sizeof *part);", "part->done",
@@ -1415,11 +1420,13 @@ TEST(RepliesTest, AStoreThatIsNotFollowedIsSaid) {
                                    "int f(struct fuse_entry_out *o) {"
                                    " if (o->nodeid == 3) ",
                                    store, " return 0; }")),
-        IsOkAndHolds(IsSupersetOf(
-            {absl::StrCat("k unfollowed ", row),
-             std::string(
-                 "k fs/fuse/dir.c:next refusals | by=- | else returns -EIO"
-                 " | at least these")})))
+        IsOkAndHolds(AllOf(
+            IsSupersetOf(
+                {absl::StrCat("k unfollowed ", row),
+                 std::string(
+                     "k fs/fuse/dir.c:next refusals | by=- | else returns -EIO"
+                     " | at least these")}),
+            Not(Contains(HasSubstr("(anonymous"))))))
         << store;
   }
   // One that says whether something holds.

@@ -407,6 +407,9 @@
 # a store of fs/fuse in that field, or in a local of TYPE, of what the daemon
 # wrote, or where a condition on that decides that it is done; and what is there
 # is not taken for the daemon's. FORM is what the store looks like (said.cc).
+# TYPE is also of a struct that is stored at once, some field of which is not
+# followed from there, and of what a pointer leads to, where whose it is is not
+# followed: a field of that type whose address is taken may be what is there.
 # unfollowed_stores.txt says of each why it is not followed.
 #   RELEASES refusers WHAT | FILE:FUNC, FILE:FUNC
 #   RELEASES refusers WHAT | FILE:FUNC, FILE:FUNC | not FILE:FUNC

@@ -348,7 +348,13 @@ std::vector<const clang::FieldDecl *> FieldsWithin(
 }
 
 std::string NameOfRecord(const clang::RecordDecl &record) {
-  clang::QualType type = record.getASTContext().getCanonicalTagType(&record);
+  const clang::RecordDecl *named = &record;
+  while (named->getDeclName().isEmpty() &&
+         named->getTypedefNameForAnonDecl() == nullptr &&
+         llvm::isa<clang::RecordDecl>(named->getDeclContext())) {
+    named = llvm::cast<clang::RecordDecl>(named->getDeclContext());
+  }
+  clang::QualType type = named->getASTContext().getCanonicalTagType(named);
   return type.getAsString();
 }
 
