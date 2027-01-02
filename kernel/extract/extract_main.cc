@@ -48,6 +48,7 @@
 #include "kernel/extract/end_once.h"
 #include "kernel/extract/end_unproved.h"
 #include "kernel/extract/enosys.h"
+#include "kernel/extract/failures.h"
 #include "kernel/extract/gather.h"
 #include "kernel/extract/header_fields.h"
 #include "kernel/extract/init_flags.h"
@@ -395,8 +396,9 @@ absl::StatusOr<std::vector<std::string>> Run(const Flags &flags) {
         dcfs::ArgumentFieldRows(flags.kernel, contexts, kRoot),
         std::move(configuration), std::move(by_hand), std::move(headers),
         std::move(replies.rows), std::move(replies.refusals),
-        std::move(refusers), std::move(before), std::move(lookups),
-        std::move(opens), std::move(enosys), std::move(init), std::move(locks),
+        std::move(refusers), dcfs::FailureRows(flags.kernel, contexts, kRoot),
+        std::move(before), std::move(lookups), std::move(opens),
+        std::move(enosys), std::move(init), std::move(locks),
         std::move(end_once)}) {
     rows.insert(rows.end(), more.begin(), more.end());
   }

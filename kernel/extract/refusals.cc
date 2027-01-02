@@ -3,6 +3,7 @@
 
 #include <array>
 #include <cstdint>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -20,6 +21,7 @@
 #include "absl/container/flat_hash_set.h"
 #include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
+#include "absl/strings/str_join.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/Decl.h"
 #include "clang/AST/Expr.h"
@@ -47,9 +49,12 @@ using clang::VarDecl;
 // 0.
 struct Source {
   std::optional<int64_t> number = {};
-  std::string text = {};
+  std::string text = {};  // of a number, only that it is -EPERM
   bool no_error = false;
   bool never_below_0 = false;
+  // Or a path found only that it is not 0, of a number.
+  bool is_error = false;
+  bool is_errno = false;  // IS_ERR said so: an int has it too
 
   auto operator<=>(const Source &other) const = default;
 };
@@ -167,18 +172,32 @@ llvm::APSInt Made(const llvm::APSInt &n, clang::QualType type,
   return made;
 }
 
+// Whether `type` has each number that IS_ERR takes for an error: of those that
+// do not hold what it is asked of, only an int.
+bool HasEachErrno(clang::QualType type) {
+  return type->isSpecificBuiltinType(clang::BuiltinType::Int);
+}
+
 // What `one` is once it is made each of `types`, the last of them first.
 Source MadeEach(Source one, const std::vector<clang::QualType> &types,
                 const clang::ASTContext &context) {
   one.no_error = one.no_error && types.empty();
+  one.is_error =
+      one.is_error &&
+      (one.is_errno ? absl::c_all_of(types, HasEachErrno) : types.empty());
   if (one.number.has_value()) {
     llvm::APSInt made = llvm::APSInt::get(*one.number);
     for (clang::QualType type : std::views::reverse(types)) {
       made = Made(made, type, context);
     }
-    one.number = made.tryExtValue();
+    std::optional<int64_t> number = made.tryExtValue();
     // As an unsigned number, where it is too large for another.
-    one.text = one.number.has_value() ? "" : absl::StrCat(made.getZExtValue());
+    if (!number.has_value()) {
+      one.text = absl::StrCat(made.getZExtValue());
+    } else if (number != one.number) {
+      one.text.clear();
+    }
+    one.number = number;
   }
   return one;
 }
@@ -207,6 +226,16 @@ Question AskedBy(const Expr *absl_nonnull condition,
   return asked;
 }
 
+// `one`, which a path `asked` and found to be an error, or not 0: as it was,
+// where it is known to be none. A pointer that is not 0 says nothing.
+Source Errored(Source one, const Question &asked) {
+  bool is_pointer = asked.of->getType()->isPointerType();
+  one.is_error = one.is_error || (!one.no_error && !one.never_below_0 &&
+                                  (asked.of_error || !is_pointer));
+  one.is_errno = asked.of_error && is_pointer;
+  return one;
+}
+
 // Those of `all` of which the answer may be `yes`.
 Sources Left(const Sources &all, const Question &asked, bool yes) {
   Sources left;
@@ -216,16 +245,24 @@ Sources Left(const Sources &all, const Question &asked, bool yes) {
         left.insert(one);
       }
     } else if (!asked.of_error) {
-      left.insert(yes ? one : Source{.number = 0});
+      left.insert(yes ? Errored(one, asked) : Source{.number = 0});
     } else if (!yes) {
       left.insert({.text = one.text,
                    .no_error = true,
                    .never_below_0 = one.never_below_0});
     } else if (!one.no_error) {
-      left.insert(one);
+      left.insert(Errored(one, asked));
     }
   }
   return left;
+}
+
+// Whether `e` is written `-EPERM`, and not as the number that this is.
+bool IsEperm(const Expr &e, const clang::ASTContext &context) {
+  const auto *minus =
+      llvm::dyn_cast<clang::UnaryOperator>(e.IgnoreParenImpCasts());
+  return minus != nullptr && minus->getOpcode() == clang::UO_Minus &&
+         ConstantAs(*minus->getSubExpr(), context) == "EPERM";
 }
 
 class Walk {
@@ -298,14 +335,31 @@ class Walk {
         }
         if (std::optional<Known> then = Along(*block, edge, at)) {
           found.push_back(SideOf(*block, edge, *next));
-          AddEnds(RunFrom(*next, *then), found.back());
+          AddEnds(EndsOf(RunFrom(*next, *then)), found.back());
         }
       }
     }
     return found;
   }
 
+  Errors FoundErrors() const {
+    Errors found;
+    for (const auto &[block, known] : in_) {
+      AddErrors(*block, Past(*block, known), found);
+    }
+    found.may = absl::c_any_of(EndsOf(in_), MayBeBelow0);
+    return found;
+  }
+
  private:
+  static bool IsAnError(const Source &one) {
+    return one.number.has_value() ? *one.number < 0 : one.is_error;
+  }
+  static bool MayBeBelow0(const Source &one) {
+    return one.number.has_value() ? *one.number < 0
+                                  : !one.no_error && !one.never_below_0;
+  }
+
   // What is known where a path comes to each block.
   using In = absl::flat_hash_map<const CFGBlock *, Known>;
 
@@ -348,8 +402,9 @@ class Walk {
             .of = llvm::dyn_cast_or_null<clang::CaseStmt>(next.getLabel())};
   }
 
-  // Gives `side` what the paths of `in` return.
-  void AddEnds(const In &in, GivenUp &side) const {
+  // What the paths of `in` return.
+  Sources EndsOf(const In &in) const {
+    Sources ends;
     for (const auto &[block, known] : in) {
       Known at = known;
       for (const clang::CFGElement &element : *block) {
@@ -359,14 +414,58 @@ class Walk {
         if (end == nullptr || end->getRetValue() == nullptr) {
           continue;
         }
-        for (const Source &one : ValueOf(*end->getRetValue(), at)) {
-          if (one.number.has_value()) {
-            side.returns.insert(*one.number);
-          } else {
-            side.gives.insert(one.text);
-          }
-        }
+        ends.merge(ValueOf(*end->getRetValue(), at));
       }
+    }
+    return ends;
+  }
+
+  // Adds `number`, whose Source has the `text`, to those that a path `returns`.
+  static void AddNumber(int64_t number, const std::string &text,
+                        absl::btree_set<int64_t> &returns,
+                        absl::btree_set<std::string> &ones) {
+    returns.insert(number);
+    if (number == -1) {
+      ones.insert(text.empty() ? "-1" : text);
+    }
+  }
+
+  // Gives `side` the `ends` of its paths.
+  static void AddEnds(const Sources &ends, GivenUp &side) {
+    for (const Source &one : ends) {
+      if (one.number.has_value()) {
+        AddNumber(*one.number, one.text, side.returns, side.ones);
+      } else {
+        side.gives.insert(one.text);
+      }
+    }
+  }
+
+  // Adds the sides of `block` where each path returns an error, if a path by
+  // another side need not. What is known there is `at`.
+  void AddErrors(const CFGBlock &block, const Known &at, Errors &found) const {
+    Errors here;
+    bool may_be_none = false;
+    for (unsigned edge = 0; edge < block.succ_size(); ++edge) {
+      const CFGBlock *next = NextOf(block, edge);
+      std::optional<Known> then =
+          next == nullptr ? std::nullopt : Along(block, edge, at);
+      if (!then.has_value()) {
+        continue;
+      }
+      Sources ends = EndsOf(RunFrom(*next, *then));
+      if (ends.empty() || !absl::c_all_of(ends, IsAnError)) {
+        may_be_none = true;
+        continue;
+      }
+      here.sides.push_back(SideOf(block, edge, *next));
+      AddEnds(ends, here.sides.back());
+      here.but.push_back(
+          {.branch = block.getTerminatorStmt(), .edge = edge, .alone = true});
+    }
+    if (may_be_none) {
+      absl::c_move(here.sides, std::back_inserter(found.sides));
+      absl::c_move(here.but, std::back_inserter(found.but));
     }
   }
 
@@ -401,7 +500,7 @@ class Walk {
     Expr::EvalResult result;
     if (e.EvaluateAsInt(result, context_)) {
       if (std::optional<int64_t> n = result.Val.getInt().tryExtValue()) {
-        return {.number = n};
+        return {.number = n, .text = IsEperm(e, context_) ? "-EPERM" : ""};
       }
     }
     const clang::FunctionDecl *callee = CalleeOf(&e);
@@ -533,7 +632,12 @@ class Walk {
 
   // Notes the edges that `side` begins with.
   void BanSide(const RefusingSide &side) {
-    std::vector<Edge> edges = EdgesTo(*ended_.at(side.branch), side.edge);
+    const CFGBlock &block = *ended_.at(side.branch);
+    if (side.alone) {
+      banned_.emplace(&block, NextOf(block, side.edge));
+      return;
+    }
+    std::vector<Edge> edges = EdgesTo(block, side.edge);
     banned_.insert(edges.begin(), edges.end());
   }
 
@@ -611,7 +715,7 @@ class Walk {
                    Refusals &found) const {
     for (const Source &one : ValueOf(value, known)) {
       if (one.number.has_value()) {
-        found.returns.insert(*one.number);
+        AddNumber(*one.number, one.text, found.returns, found.ones);
       } else {
         found.gives.insert(TextOf(one));
       }
@@ -710,10 +814,60 @@ Refusals RefusalsBut(const FuseFunction &f, const Paths &paths,
   return found;
 }
 
+std::string ElseText(const Refusals &refusals, const ErrorNames &errors) {
+  std::string text;
+  if (!refusals.returns.empty()) {
+    auto add_number = [&](std::string *absl_nonnull out, int64_t n) {
+      absl::StrAppend(out, errors.TextOf(n));
+    };
+    absl::StrAppend(&text, " | else returns ",
+                    absl::StrJoin(refusals.returns, " or ", add_number));
+  }
+  if (!refusals.gives.empty()) {
+    absl::StrAppend(&text, " | else gives ",
+                    absl::StrJoin(refusals.gives, ", "));
+  }
+  for (const auto &[field, what] : refusals.stores) {
+    absl::StrAppend(&text, " | else stores ", absl::StrJoin(what, " or "),
+                    " in ", field);
+  }
+  for (const Mark &mark : refusals.does) {
+    absl::StrAppend(&text, " | else ", mark.Text(/*may=*/true));
+  }
+  return text;
+}
+
+std::string SideText(const GivenUp &side, const clang::ASTContext &context,
+                     const ErrorNames &errors) {
+  std::string when = side.asks == nullptr
+                         ? " | by a way of an asm goto"
+                         : absl::StrCat(side.holds ? " | if " : " | unless ",
+                                        WrittenAs(*side.asks, context));
+  if (side.is_switch) {
+    absl::StrAppend(&when, " is ",
+                    side.of == nullptr
+                        ? "no case"
+                        : WrittenAs(*side.of->getLHS(), context));
+  }
+  std::vector<std::string> values;
+  for (int64_t n : side.returns) {
+    values.push_back(errors.TextOf(n));
+  }
+  values.insert(values.end(), side.gives.begin(), side.gives.end());
+  return absl::StrCat(
+      when, " | returns ",
+      values.empty() ? "nothing" : absl::StrJoin(values, " or "));
+}
+
 std::vector<GivenUp> GivenUpBefore(
     const FuseFunction &f, const Paths &paths,
     const absl::flat_hash_set<const Stmt *> &steps) {
   return Walk(f, paths, {}, steps).GivenUps();
+}
+
+Errors ErrorSidesOf(const FuseFunction &f, const Paths &paths) {
+  absl::flat_hash_set<const Stmt *> none;
+  return Walk(f, paths, {}, none).FoundErrors();
 }
 
 }  // namespace dcfs
