@@ -220,6 +220,9 @@ void CountedCode::AddUnit(const clang::ASTContext &unit, bool ours) {
       AddTable(var);
     } else if (const auto *f = llvm::dyn_cast<FunctionDecl>(d)) {
       AddFunction(f, ours);
+    } else if (const auto *record = llvm::dyn_cast<clang::RecordDecl>(d);
+               ours && record != nullptr && record->isCompleteDefinition()) {
+      records_.push_back(unit.getCanonicalTagType(record));
     }
   }
 }
@@ -295,6 +298,9 @@ std::span<const TableEntry> CountedCode::EntriesOf(
 
 void CountedCode::SetHolders(absl::btree_set<std::string> holders) {
   holders_ = std::move(holders);
+  wholes_.clear();
+  absl::c_copy_if(records_, std::back_inserter(wholes_),
+                  [&](clang::QualType type) { return MayHoldReference(type); });
   relevant_.clear();
   for (bool more = true; more;) {
     more = false;
@@ -338,27 +344,15 @@ std::vector<std::pair<std::string, int64_t>> CountedCode::HoldersIn(
   return found;
 }
 
-bool CountedCode::IsPartOfHolder(clang::QualType pointer,
-                                 const clang::ASTContext &context) const {
+bool CountedCode::IsPartOfHolder(clang::QualType pointer) const {
   const clang::RecordDecl *part =
       pointer->isPointerType() ? pointer->getPointeeType()->getAsRecordDecl()
                                : nullptr;
-  if (part == nullptr) {
-    return true;
-  }
-  return HoldersIn(pointer).empty() &&
-         absl::c_any_of(holders_, [&](std::string_view holder) {
-           // A unit that has no such struct cannot say.
-           return absl::c_all_of(
-               context.getTranslationUnitDecl()->lookup(
-                   &context.Idents.get(holder.substr(0, holder.find('.')))),
-               [&](const clang::NamedDecl *absl_nonnull named) {
-                 const auto *whole = llvm::dyn_cast<clang::RecordDecl>(named);
-                 return whole == nullptr ||
-                        MayHold(context.getCanonicalTagType(whole),
-                                std::string_view(part->getName()));
-               });
-         });
+  return part == nullptr ||
+         (HoldersIn(pointer).empty() &&
+          absl::c_any_of(wholes_, [&](clang::QualType whole) {
+            return MayHold(whole, std::string_view(part->getName()));
+          }));
 }
 
 bool CountedCode::IsObject(clang::QualType pointer) const {
@@ -520,7 +514,8 @@ std::string_view CountedCode::WhyNot(
     const Expr *to = AddressedBy(unary);
     const clang::MemberExpr *field = to == nullptr ? nullptr : MemberOf(to);
     std::string name = field == nullptr ? "" : NameOfField(FieldOf(field));
-    return !name.empty() && (name == sent_ || IsHolder(name))
+    return !name.empty() &&
+                   (name == sent_ || name == kEndField || IsHolder(name))
                ? "is the address of a field that is followed by its name"
                : "";
   }

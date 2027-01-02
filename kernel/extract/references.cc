@@ -173,7 +173,8 @@ class Follower : private PathRunner {
                      const std::string &name);
   void StoreInFile(State &s, const Val &v);
   void StoreSent(State &s, int object, const Val &v);
-  void StoreEnd(Base &in, const Val &v);
+  void StoreEnd(Base &in, const Val &v, const Expr *absl_nonnull lvalue,
+                bool within);
   void Hold(State &s, PathCell cell, const Val &v, const std::string &name);
   void Assigning(State &s, const clang::BinaryOperator *absl_nonnull e,
                  const Val &v) override {
@@ -541,7 +542,7 @@ void Follower::Store(State &s, const Val &address, Val v,
                      const Expr *absl_nonnull lvalue) {
   std::string name = NameOfLvalue(lvalue);
   if (address.kind != Kind::kPointer &&
-      (code_.IsHolder(name) || name == code_.sent())) {
+      (code_.IsHolder(name) || name == code_.sent() || name == kEndField)) {
     Refuse(
         absl::StrCat("it stores in ", name, " of memory that is not followed"));
   }
@@ -561,25 +562,31 @@ void Follower::Store(State &s, const Val &address, Val v,
     StoreInMemory(s, address, v, name);
   }
   Keep(s, address, v, lvalue, Context());
+  StoreEnd(s.bases.at(address.base), v, lvalue, within);
   if (within || lvalue->getType()->isRecordType()) {
     return;
   }
   Hold(s, {address.base, address.n}, v, name);
-  if (name == "fuse_args.end") {
-    StoreEnd(s.bases.at(address.base), v);
-  }
 }
 
-// `v` is to end the request in `in`.
-void Follower::StoreEnd(Base &in, const Val &v) {
+// `v` is stored where `lvalue` is, in `in`, and only known to be somewhere
+// `within` it: where that may be what ends a request, it is said from here on.
+void Follower::StoreEnd(Base &in, const Val &v, const Expr *absl_nonnull lvalue,
+                        bool within) {
+  clang::QualType type = lvalue->getType();
+  if (NameOfLvalue(lvalue) != kEndField &&
+      !(type->isRecordType() && MayHold(type, "fuse_args"))) {
+    return;
+  }
   const FunctionDecl *end =
-      v.kind == Kind::kStatic
+      v.kind == Kind::kStatic && !within
           ? code_.Defined(llvm::dyn_cast<FunctionDecl>(v.decl))
           : nullptr;
   if (in.end != nullptr && in.end != end) {
     Refuse("it says twice what ends a request");
   }
   in.end = end;
+  in.other_end = end == nullptr;
 }
 
 // Somebody else has the memory `b` from here on, and the reference in it, which
@@ -587,8 +594,9 @@ void Follower::StoreEnd(Base &in, const Val &v) {
 void Follower::GiveAway(Base &b) {
   if (b.end != nullptr && (b.holds || b.lent)) {
     ends_.insert(b.end);
-  } else if ((b.holds && b.allocated) || b.lent) {
-    // Of other memory, who gave it away first has said it.
+  } else if ((b.holds && (b.allocated || b.other_end)) || b.lent) {
+    // Of other memory of which this path said nothing, who gave it away first
+    // has said it.
     Refuse(
         "it gives memory with a reference away, and has not said what ends "
         "its request");
@@ -649,8 +657,7 @@ void Follower::Free(State &s, const Val &v, const Expr *absl_nonnull given) {
   }
   FreeHolders(s, v, given);
   if (const Base &b = s.bases.at(v.base);
-      b.holds &&
-      code_.IsPartOfHolder(given->IgnoreParenCasts()->getType(), Context())) {
+      b.holds && code_.IsPartOfHolder(given->IgnoreParenCasts()->getType())) {
     Refuse("it frees memory that may hold a reference as a part of it");
   }
   s.bases.at(v.base).holds = false;
@@ -786,7 +793,8 @@ Follower::Outcomes Follower::CallSend(State s, const FunctionDecl &callee,
   return out;
 }
 
-// An entry is taken from a list: whoever takes it has the memory that it is in.
+// An entry is taken from a list: whoever takes it has the memory that it is in,
+// whose struct `entry` has to name.
 void Follower::TakeFromList(State &s, const std::vector<Val> &arguments,
                             const Expr *absl_nonnull entry) {
   CallOther(s, arguments);
@@ -797,9 +805,14 @@ void Follower::TakeFromList(State &s, const std::vector<Val> &arguments,
   while (in != nullptr && !in->isArrow()) {
     in = MemberOf(in->getBase());
   }
-  if (in != nullptr && arguments[0].kind == Kind::kPointer &&
-      !code_.HoldersIn(in->getBase()->getType()).empty()) {
+  bool holder =
+      in != nullptr && !code_.HoldersIn(in->getBase()->getType()).empty();
+  if (holder && arguments[0].kind == Kind::kPointer) {
     TakeBack(s.bases.at(arguments[0].base));
+  } else if (holder || in == nullptr ||
+             code_.IsPartOfHolder(in->getBase()->getType())) {
+    Refuse(
+        "it takes from a list what may have a reference, and is not followed");
   }
 }
 
