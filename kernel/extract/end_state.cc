@@ -99,10 +99,10 @@ std::string KeyOf(const std::vector<EndObject> &heap) {
   std::string key;
   for (const EndObject &o : heap) {
     absl::StrAppend(&key, "[", o.record, " ", static_cast<int>(o.flight),
-                    " ", KeyOf(o.sent), " ");
+                    " ", KeyOf(o.sent), " ", o.listed, " ");
     for (bool each : {o.end_set, o.attached, o.kept, o.held, o.lost, o.cell, o.steady.has_value(),
                       o.steady.value_or(false), o.flags_known, o.unfinished, o.fresh,
-                      o.others, o.listed, o.last_reference, o.stale, o.zeroed,
+                      o.others, o.last_reference, o.stale, o.zeroed,
                       o.maybe_null, o.maybe_error, o.freed, o.ending, o.inside, o.finished,
                       o.ended}) {
       key.push_back(each ? '1' : '0');

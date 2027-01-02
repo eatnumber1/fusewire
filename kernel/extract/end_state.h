@@ -82,7 +82,9 @@ struct EndObject {
   // Who has it.
   bool fresh = false;   // it was made on this path, so no other name has it
   bool others = true;   // other threads, or code that is not read, may have it
-  bool listed = false;  // it was found in a list, and is still there
+  // The link, as LinkIn names it, of the list that it was found in and is still
+  // in; empty for none.
+  std::string listed = {};
   bool last_reference = false;
   bool stale = false;  // another name of it may have had the last reference
   bool zeroed = false;  // what is not in `fields` is null
