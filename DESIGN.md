@@ -719,6 +719,28 @@ functions of the kernel. Each is a claim to write.
 - **The table of a device stays** until the device is freed, and who moves a
   request from list to list holds the lock of the device.
 
+The claims about what a system call writes to its caller's memory take these for
+granted. They are of `FS_IOC_GETVERSION` and `FS_IOC_GETFSLABEL` on ext4, XFS
+and btrfs. bedrock's proofs about its own calls rest on them.
+
+- **Each release between 6.18 and 7.4.** Those two are proven. Between them the
+  handler of ext4 has 43 other programs and that of btrfs 58, as each has all
+  its commands, and each release may add one. To do: a program of the two
+  commands alone, of which the releases have few. Open: can the cut be checked
+  and not trusted, so that it is known that the `switch` of the whole handler
+  goes to that code for that command? If not, a proof for each.
+- **A file of these file systems has the handler that is claimed of**, by the
+  table that its inode got and the file kept. To do: who stores `i_fop` and
+  `f_op` (bedrock's `who_stores_test`), and a claim about each table.
+- **`strnlen` gives at most the size that it is given.** To do: a claim about
+  `lib/string.c`.
+- **What a handler calls writes nothing to the caller's memory**, but for
+  `copy_to_user` and `put_user`. To do: a claim about each function that it
+  calls for these two commands.
+- **`copy_to_user` and `put_user` write only the bytes that they are asked
+  for**, and say how many they did not. This stays assumed: it is assembly with
+  tables of exceptions.
+
 ## 12. The order of the work
 
 russ agreed to this order on 2026-12-28. It puts first what the first user

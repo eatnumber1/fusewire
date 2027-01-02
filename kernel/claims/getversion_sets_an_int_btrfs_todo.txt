@@ -1,0 +1,16 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment btrfs_ioctl
+alignment btrfs_ioctl_getversion
+alignment copies
+alignment file_inode
+alignment getversion_sets_an_int_btrfs
+changes_only leaves
+changes_only lengths
+memory btrfs_ioctl
+memory btrfs_ioctl_getversion
+memory file_inode
+requires getversion_sets_an_int_btrfs begins
+trusted elsewhere
+trusted leaves
+trusted lengths

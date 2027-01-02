@@ -1,0 +1,13 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment copies
+alignment file_inode
+alignment label_sets_13_xfs
+alignment xfs_file_ioctl
+alignment xfs_ioc_getlabel
+changes_only leaves
+memory file_inode
+memory xfs_file_ioctl
+requires label_sets_13_xfs begins
+trusted elsewhere
+trusted leaves

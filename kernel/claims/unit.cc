@@ -21,10 +21,11 @@ namespace {
 // Where the log of the kernel's build is (//kernel/rows:rows.bzl).
 constexpr std::string_view kLog = "/build/compile.log";
 
+constexpr std::string_view kInclude = "-I";
+
 // An argument as it is where /linux and /build are below `tree`, and where
 // clang does not start in /build.
 std::string Moved(std::string_view argument, std::string_view tree) {
-  constexpr std::string_view kInclude = "-I";
   size_t equals = argument.find('=');
   // None is also one before the first character.
   size_t begin = argument.starts_with(kInclude) ? kInclude.size() : equals + 1;
@@ -65,8 +66,15 @@ absl::StatusOr<ClaimUnit> ClaimUnitOf(const Files &bundle,
   for (const auto &[header, text] : headers) {
     RETURN_IF_ERROR(add(absl::StrCat(beside, header), text));
   }
+  // fs/xfs is built with -I and its directory as two words. Here they are one.
+  std::string option;
   for (const std::string &argument : given) {
-    unit.arguments.push_back(Moved(argument, tree));
+    if (argument == kInclude) {
+      option = argument;
+      continue;
+    }
+    unit.arguments.push_back(
+        Moved(absl::StrCat(std::exchange(option, ""), argument), tree));
   }
   // What clang gives before it optimizes, with the names of the source, which a
   // specification uses: as program_text of bedrock has it.
