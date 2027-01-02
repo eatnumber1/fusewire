@@ -20,7 +20,9 @@
 namespace dcfs {
 namespace {
 
+using ::testing::Contains;
 using ::testing::ElementsAre;
+using ::testing::HasSubstr;
 
 constexpr std::string_view kTypes = R"(
 # 1 "/src/include/linux/types.h"
@@ -38,7 +40,7 @@ void kfree(const void *p);
 # 1 "/src/fs/fuse/file.c"
 void send(void *args);
 struct fuse_args { int opcode; };
-struct fuse_file { refcount_t count; struct fuse_args *args; };
+struct fuse_file { refcount_t count; struct fuse_args *args; int fh; };
 struct holder { struct fuse_file *ff; };
 )";
 
@@ -104,6 +106,15 @@ TEST(CountsTest, WhatIsNotShownIsARefusal) {
                   "k fs/fuse/file.c:fuse_file_put not derived: the references "
                   "fuse_file.count counts: fs/fuse/file.c:fuse_file_put: it "
                   "drops a reference that was not taken for it"));
+}
+
+// A handle that is read is sent, and who sends it has to wait.
+// No proof: what the analysis makes of C has no model to prove against. None
+// tried.
+TEST(CountsTest, WhoWaitsForARequestWithAHandleIsAsked) {
+  EXPECT_THAT(CountedIn(absl::StrCat(
+                  kPut, "int more(struct fuse_file *ff) { return ff->fh; }")),
+              Contains(HasSubstr("; __fuse_request_send is not read; ")));
 }
 
 TEST(CountsTest, WhatIsSentWhateverTheCountIsIsNotRuledOut) {
