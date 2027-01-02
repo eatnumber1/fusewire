@@ -21,7 +21,7 @@
 #include <linux/xattr.h>
 
 /* None of this copies anything to the caller. */
-#define NOTES_ARE_ANY
+#define COPIES_NONE
 #include "caller_memory.h"
 #include "xattr_value.h"
 

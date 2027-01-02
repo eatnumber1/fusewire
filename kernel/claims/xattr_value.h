@@ -8,7 +8,8 @@
 
 /* None of `size` bytes at `value` is one of the notes. */
 #define IS_NO_NOTE(value, size) \
-  (((size) == 0) | IS_OFF_THE_NOTES((unsigned long)(value), size))
+  (((size) == 0) |              \
+   are_apart((unsigned long)(value), size, &copied, sizeof(copied)))
 /* The notes are as they were, which may be any. The first byte after the room
  * may be the first one of `times`, and the last before it the last one of
  * `note`. So this tells also of zeros that are written there.
@@ -68,7 +69,7 @@ u64 reads_name(void) { return 0; }
             (answer < 0) | ((size) == 0) | ((size_t)answer < (size))) \
   OF_ANSWER(name##_hides_its_length, name given, parameters,          \
             ((size) != 0) | (answer <= 0))
-/* Wrong of what has NOTES_ARE_ANY: after the answer a 0 is written right after
+/* Wrong of what has COPIES_NONE: after the answer a 0 is written right after
  * the room, if any was, where a note may be.
  */
 static __always_inline long clears_one_more(char *room, size_t size,

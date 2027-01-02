@@ -86,30 +86,23 @@ static __always_inline int are_apart(unsigned long start, unsigned long size,
          (int)(note_start - start >= size);
 }
 
-#ifdef NOTES_ARE_ANY
-/* For claims about what copies nothing: the notes are as they were at first,
- * which may be anything. With notes of 0 a claim does not see a 0 that is
- * written there, such as one right after the room that a function was given.
- * Nobody writes to what is const, so no room has a part of it.
+#ifdef COPIES_NONE
+/* For a source of which no function copies anything: the notes are numbers
+ * without a byte of 0. With notes of 0 a claim does not see a 0 that is written
+ * there, such as one right after the room that a function was given. The code
+ * does not know the notes, so what it does to these it does to those of 0. Not
+ * seen is who writes there just the byte that the place has.
  */
-extern const struct at_first {
-  unsigned int times;
-  unsigned long note;
-} at_first;
 bool begins(void);
 bool begins(void) {
-  return (copied.times == at_first.times) & (copied.note == at_first.note);
+  return (copied.times == 0xa4b3c2d1) & (copied.note == 0xe8f7a6b5c4d3e2f1);
 }
 #define WAS_COPIED (!begins())
-#define IS_OFF_THE_NOTES(at, size)                \
-  (are_apart(at, size, &copied, sizeof(copied)) & \
-   are_apart(at, size, &at_first, sizeof(at_first)))
 #else
 /* Nothing was copied yet. */
 bool begins(void);
 bool begins(void) { return !copied.times & !copied.note; }
 #define WAS_COPIED copied.times
-#define IS_OFF_THE_NOTES(at, size) are_apart(at, size, &copied, sizeof(copied))
 #endif
 /* The same for claims that have no note of their own. */
 bool nothing_is_copied(void);

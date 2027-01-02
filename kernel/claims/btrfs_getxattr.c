@@ -27,7 +27,7 @@
 /* clang-format on */
 
 /* None of this copies anything to the caller. */
-#define NOTES_ARE_ANY
+#define COPIES_NONE
 #include "caller_memory.h"
 #include "xattr_value.h"
 
@@ -50,13 +50,12 @@ void btrfs_free_path(struct btrfs_path *path) { (void)ELSEWHERE; }
 
 /* How long the value of the item is that was found. The leaf is locked as long
  * as the path has it, so nobody changes that. Owed by fs/btrfs/ctree.c. The
- * kernel does not know this. It has the place of a size that was copied, as
- * nothing is copied here.
+ * kernel does not know this variable.
  */
-#define found_size copied.size
+u16 found_size;
 #define btrfs_lookup_xattr(trans, root, path, number, name, size, mode) \
   (found_size = (u16)ELSEWHERE, (struct btrfs_dir_item *)any_memory())
-#define btrfs_dir_data_len(leaf, item) ((u16)found_size)
+#define btrfs_dir_data_len(leaf, item) found_size
 #define btrfs_dir_name_len(leaf, item) ((u16)reads_name())
 /* What the claims of read_extent_buffer show (btrfs_read_extent_buffer.c). */
 #define OF_BUFFER void *to, unsigned long size, u16 found
@@ -70,8 +69,7 @@ bool fills_first(OF_BUFFER) {
 }
 bool fills_then(OF_BUFFER);
 bool fills_then(OF_BUFFER) { return begins() & (found_size == found); }
-#define read_extent_buffer(leaf, to, from, size) \
-  fills(to, size, (u16)found_size)
+#define read_extent_buffer(leaf, to, from, size) fills(to, size, found_size)
 
 #include "xattr.c"
 

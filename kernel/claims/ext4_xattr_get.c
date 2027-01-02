@@ -21,7 +21,7 @@
 /* clang-format on */
 
 /* None of this copies anything to the caller. */
-#define NOTES_ARE_ANY
+#define COPIES_NONE
 #include "caller_memory.h"
 #include "xattr_value.h"
 
@@ -126,8 +126,7 @@ COPIES_NOTHING(check_xattrs, (OF_CHECK),
   struct inode *inode, struct ext4_xattr_entry **pentry, void *end, \
       int name_index, const char *name, int sorted
 GIVES_ONLY(xattr_find_entry, (OF_SEARCH), (OF_SEARCH, int returned),
-           IS_NO_NOTE(pentry, sizeof(*pentry)) &&
-               bedrock_is_object(pentry, sizeof(*pentry)))
+           bedrock_is_object(pentry, sizeof(*pentry)))
 COPIES_NOTHING(xattr_find_entry, (OF_SEARCH),
                (inode, pentry, end, name_index, name, sorted))
 #define OF_HASHES                                                       \
