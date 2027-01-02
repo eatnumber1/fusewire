@@ -657,6 +657,12 @@ the differences that the code shows:
   types to its users.
 - **The mount.** `Connection` takes a mount that the caller made. The library
   has the data of the `mount(2)`, and no call that opens, mounts and starts.
+- **Synchronous INIT.** Nothing here asks for it (`FUSE_DEV_IOC_SYNC_INIT`).
+  Whoever adds that asks only where `SyncInitIsSafe` is true, and a test fails
+  if it asks elsewhere. In the other releases a mounter that is killed can be
+  freed while its request is still read or written. The claims about
+  `fuse_copy_out_args` in `kernel/claims` take for granted that this does not
+  happen, and no test holds that yet.
 - **Root.** `ConnectionAbort::Open` mounts fusectl for itself, which takes
   `CAP_SYS_ADMIN` in the initial user namespace. dcfs runs as root. refold is to
   run as any user, and cannot use the ring server as it is.
