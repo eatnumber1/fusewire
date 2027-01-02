@@ -20,6 +20,8 @@ exports_files(
         "cpu_share.cc",
         "file_system_server.h",
         "fuse_wire.cc",
+        "ring_server.cc",
+        "ring_server.h",
         "shared_list.cc",
     ],
     visibility = ["//visibility:public"],
@@ -440,7 +442,10 @@ cc_test(
 cc_library(
     name = "shared_list_header",
     hdrs = ["shared_list.h"],
-    visibility = ["//fusewire/proof:__pkg__"],
+    visibility = [
+        "//fusewire/proof:__pkg__",
+        "//fusewire/reply_proof:__pkg__",
+    ],
     deps = ["@absl//absl/base:nullability"],
 )
 
@@ -463,6 +468,22 @@ cc_library(
         ":shared_list",
         ":shared_list_header",
         "@absl//absl/base:nullability",
+    ],
+)
+
+cc_library(
+    name = "refusal",
+    srcs = ["refusal.cc"],
+    hdrs = ["refusal.h"],
+    visibility = ["//fusewire:__subpackages__"],
+    deps = [
+        ":fuse_device",
+        ":fuse_wire",
+        "@absl//absl/functional:any_invocable",
+        "@absl//absl/log",
+        "@absl//absl/status",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
     ],
 )
 
@@ -824,10 +845,12 @@ cc_library(
     name = "device_messages",
     srcs = ["device_messages.cc"],
     hdrs = ["device_messages.h"],
+    visibility = ["//fusewire/reply_proof:__pkg__"],
     deps = [
         ":fuse_device",
         ":fuse_wire",
         ":own_file",
+        ":refusal",
         ":ring_slot",
         "@absl//absl/base:core_headers",
         "@absl//absl/base:nullability",

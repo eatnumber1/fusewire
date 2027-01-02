@@ -1,0 +1,76 @@
+# Of init_answered.cc: an INIT is answered, or the connection ends.
+# shrink-only: no
+true AnInitIsAnsweredOrTheConnectionEnds
+requires AnInitIsAnsweredOrTheConnectionEnds IsADevice
+right answer must
+trusted init_waits
+makes answer init_waits 0
+trusted connection_ends
+uses answer connection_ends 0
+trusted dcfs::WriteFuseDevice(...)
+passes answer dcfs::WriteFuseDevice(...) 1 unless IsNotAnswered
+# It reads what it is given to write. It sets the status, and errno, which
+# nobody here reads.
+changes_only dcfs::WriteFuseDevice(...) 0
+keeps_none dcfs::WriteFuseDevice(...)
+trusted dcfs::ReadFuseDevice(...) ReadsTheInit
+takes_none dcfs::ReadFuseDevice(...) answer
+keeps_none dcfs::ReadFuseDevice(...)
+requires dcfs::DecodeDeviceMessage(...) IsTheInit
+trusted dcfs::DecodeDeviceMessage(...) IsTheOneThatWaits
+takes_none dcfs::DecodeDeviceMessage(...) answer
+trusted Chosen(...)
+takes_none Chosen(...) answer
+# What it is offered is const.
+changes_only Chosen(...) 0
+keeps_none Chosen(...)
+requires bedrock::UnforkedMemory::OfSize(...) IsWhatAReadNeeds
+trusted bedrock::UnforkedMemory::OfSize(...)
+takes_none bedrock::UnforkedMemory::OfSize(...) answer
+keeps_none bedrock::UnforkedMemory::OfSize(...)
+trusted bedrock::UnforkedMemory::~UnforkedMemory()
+takes_none bedrock::UnforkedMemory::~UnforkedMemory() answer
+keeps_none bedrock::UnforkedMemory::~UnforkedMemory()
+trusted absl::Status::Unref(unsigned long)
+takes_none absl::Status::Unref(unsigned long) answer
+# The text of an error, which knows no device.
+trusted "absl::Status::AddSourceLocationImpl(unsigned long, std::source_location)" StaysAnError
+takes_none "absl::Status::AddSourceLocationImpl(unsigned long, std::source_location)" answer
+trusted "absl::StatusBuilder::StatusBuilder(absl::StatusCode, std::source_location)"
+takes_none "absl::StatusBuilder::StatusBuilder(absl::StatusCode, std::source_location)" answer
+keeps_none "absl::StatusBuilder::StatusBuilder(absl::StatusCode, std::source_location)"
+trusted "absl::StatusBuilder::StatusBuilder(absl::Status&&, std::source_location)"
+takes_none "absl::StatusBuilder::StatusBuilder(absl::Status&&, std::source_location)" answer
+keeps_none "absl::StatusBuilder::StatusBuilder(absl::Status&&, std::source_location)"
+trusted absl::StatusBuilder::~StatusBuilder()
+takes_none absl::StatusBuilder::~StatusBuilder() answer
+keeps_none absl::StatusBuilder::~StatusBuilder()
+trusted "absl::StatusBuilder::operator<<<char [8]>(char const (&) [8]) &&" ReturnsItself
+takes_none "absl::StatusBuilder::operator<<<char [8]>(char const (&) [8]) &&" answer
+keeps_none "absl::StatusBuilder::operator<<<char [8]>(char const (&) [8]) &&"
+trusted "absl::StatusBuilder::operator<<<unsigned int>(unsigned int const&) &&" ReturnsItself
+takes_none "absl::StatusBuilder::operator<<<unsigned int>(unsigned int const&) &&" answer
+keeps_none "absl::StatusBuilder::operator<<<unsigned int>(unsigned int const&) &&"
+trusted "absl::StatusBuilder::operator<<<char [59]>(char const (&) [59]) &&" ReturnsItself
+takes_none "absl::StatusBuilder::operator<<<char [59]>(char const (&) [59]) &&" answer
+keeps_none "absl::StatusBuilder::operator<<<char [59]>(char const (&) [59]) &&"
+trusted "absl::StatusBuilder::operator absl::Status() &&" IsAnError
+takes_none "absl::StatusBuilder::operator absl::Status() &&" answer
+keeps_none "absl::StatusBuilder::operator absl::Status() &&"
+trusted bedrock::RetCheckFail(...)
+takes_none bedrock::RetCheckFail(...) answer
+keeps_none bedrock::RetCheckFail(...)
+trusted "bedrock::UnforkedMemory::UnforkedMemory(bedrock::UnforkedMemory&&)"
+takes_none "bedrock::UnforkedMemory::UnforkedMemory(bedrock::UnforkedMemory&&)" answer
+keeps_none "bedrock::UnforkedMemory::UnforkedMemory(bedrock::UnforkedMemory&&)"
+trusted "dcfs::DecodedRequest::DecodedRequest(dcfs::DecodedRequest&&)" IsStillTheOne
+takes_none "dcfs::DecodedRequest::DecodedRequest(dcfs::DecodedRequest&&)" answer
+keeps_none "dcfs::DecodedRequest::DecodedRequest(dcfs::DecodedRequest&&)"
+trusted dcfs::DecodedRequest::~DecodedRequest()
+takes_none dcfs::DecodedRequest::~DecodedRequest() answer
+keeps_none dcfs::DecodedRequest::~DecodedRequest()
+trusted strlen
+takes_none strlen answer
+# Of page_size.
+trusted sysconf
+takes_none sysconf answer

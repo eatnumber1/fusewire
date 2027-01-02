@@ -1,0 +1,28 @@
+# Of slots_listed.cc: a slot whose server has answered is listed or fetched,
+# once.
+# shrink-only: no
+true AnAnsweredSlotIsListedOrFetched
+requires AnAnsweredSlotIsListedOrFetched IsServedByTheThread
+right slot must
+trusted slot_is_held
+makes slot slot_is_held 0
+changes_only slot_is_held
+trusted slot_is_kept
+uses slot slot_is_kept 0
+changes_only slot_is_kept
+trusted fusewire::RingSlot::TakeReply() TakesTheReply
+takes_none fusewire::RingSlot::TakeReply() slot
+requires "fusewire::SharedList::Add(fusewire::SharedSlot&)" "fusewire::Given::IsListedRight(fusewire::SharedSlot const&) const"
+requires "fusewire::SharedList::Add(fusewire::SharedSlot&)" "fusewire::Given::IsCountedAsAnswered() const"
+trusted "fusewire::SharedList::Add(fusewire::SharedSlot&)"
+uses slot "fusewire::SharedList::Add(fusewire::SharedSlot&)" 1
+# As it has a claim of its own.
+requires "fusewire::(anonymous namespace)::Served::Fetch(fusewire::(anonymous namespace)::OfThread&)" "fusewire::Given::HasItsReply() const"
+requires "fusewire::(anonymous namespace)::Served::Fetch(fusewire::(anonymous namespace)::OfThread&)" "fusewire::Given::IsCountedAsSent() const"
+trusted "fusewire::(anonymous namespace)::Served::Fetch(fusewire::(anonymous namespace)::OfThread&)"
+uses slot "fusewire::(anonymous namespace)::Served::Fetch(fusewire::(anonymous namespace)::OfThread&)" 0
+# It is const, and where the data is stays so until the next request.
+trusted "fusewire::SlotRequest::pages() const" SaysOfThePages
+changes_only "fusewire::SlotRequest::pages() const" 0
+keeps_none "fusewire::SlotRequest::pages() const"
+takes_none "fusewire::SlotRequest::pages() const" slot

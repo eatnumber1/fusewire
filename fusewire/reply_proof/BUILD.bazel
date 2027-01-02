@@ -1,0 +1,640 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# The proofs that each request has one reply, its own. A package apart, because
+# all that a proof builds is testonly. The mutants are small wrong changes of the
+# function that a claim is about: each has to make the claim fail, or is in
+# `not_found` with the reason.
+load(
+    "@bedrock//bedrock/equivalence:equivalence.bzl",
+    "program_text",
+    "property_mutants_test",
+    "property_test",
+)
+load("@rules_cc//cc:defs.bzl", "cc_library")
+
+package(default_testonly = True)
+
+# What a program has that includes ring_server.cc (thread_slots.h).
+_RING_SERVER_DEPS = [
+    "//fusewire:cpu_share",
+    "//fusewire:device_messages",
+    "//fusewire:init_answer",
+    "//fusewire:linux_uapi_fuse",
+    "//fusewire:own_file",
+    "//fusewire:own_requests",
+    "//fusewire:payload_pool",
+    "//fusewire:ring_slot",
+    "//fusewire:ring_threads",
+    "//fusewire:shared_list",
+    "//fusewire:shared_list_header",
+    "@absl//absl/algorithm:container",
+    "@absl//absl/base:core_headers",
+    "@absl//absl/base:nullability",
+    "@absl//absl/debugging:leak_check",
+    "@absl//absl/functional:function_ref",
+    "@absl//absl/log",
+    "@absl//absl/status",
+    "@absl//absl/status:status_macros",
+    "@absl//absl/status:statusor",
+    "@absl//absl/strings",
+    "@absl//absl/synchronization",
+    "@bedrock//bedrock:blocking",
+    "@bedrock//bedrock:blocking_pool",
+    "@bedrock//bedrock:status",
+    "@bedrock//bedrock:syscalls",
+    "@bedrock//bedrock:syscalls_process",
+    "@bedrock//bedrock:thread",
+    "@ringwork//ringwork:co",
+    "@ringwork//ringwork:inbox",
+    "@ringwork//ringwork:io",
+    "@ringwork//ringwork:pool",
+    "@ringwork//ringwork:ring",
+    "@ringwork//ringwork:status_macros",
+]
+
+# A message's id stays what the kernel gave it.
+cc_library(
+    name = "id_kept",
+    srcs = ["proof_only/id_kept.cc"],
+    deps = [
+        "//fusewire:fuse_wire",
+        "//fusewire:linux_uapi_fuse",
+        "@absl//absl/base:nullability",
+        "@absl//absl/status:statusor",
+    ],
+)
+
+program_text(
+    name = "id_kept_text",
+    dep = ":id_kept",
+)
+
+property_test(
+    name = "id_decoded_test",
+    program = ":id_kept_text.ll",
+    spec = "proof_only/id_decoded.txt",
+    todo = "proof_only/id_decoded_todo.txt",
+)
+
+property_test(
+    name = "id_moved_test",
+    program = ":id_kept_text.ll",
+    spec = "proof_only/id_moved.txt",
+    todo = "proof_only/id_moved_todo.txt",
+)
+
+property_mutants_test(
+    name = "decoded_header_mutants_test",
+    function = "_ZN4dcfs12_GLOBAL__N_115ToRequestHeaderERK14fuse_in_header",
+    program = ":id_kept_text.ll",
+    spec = "proof_only/id_decoded.txt",
+)
+
+property_mutants_test(
+    name = "decoded_move_mutants_test",
+    function = "_ZN4dcfs14DecodedRequestC2EOS0_",
+    not_found = [
+        # A byte more of the header, over which the move of the body writes.
+        "entry 8: 40 is one more",
+    ],
+    program = ":id_kept_text.ll",
+    spec = "proof_only/id_moved.txt",
+)
+
+# No request on /dev/fuse itself waits for ever: one that Refuse refuses, and the
+# INIT.
+cc_library(
+    name = "refused",
+    srcs = ["proof_only/refused.cc"],
+    deps = [
+        "//fusewire:fuse_wire",
+        "//fusewire:linux_uapi_fuse",
+        "//fusewire:refusal",
+        "@absl//absl/base:nullability",
+        "@absl//absl/functional:any_invocable",
+        "@absl//absl/status",
+        "@bedrock//bedrock:syscalls",
+    ],
+)
+
+program_text(
+    name = "refused_text",
+    dep = ":refused",
+)
+
+property_test(
+    name = "refused_test",
+    program = ":refused_text.ll",
+    spec = "proof_only/refused.txt",
+    todo = "proof_only/refused_todo.txt",
+)
+
+property_mutants_test(
+    name = "refuse_mutants_test",
+    function = "_ZN8fusewire6RefuseERKN7bedrock14FileDescriptorERKN4dcfs13RequestHeaderERKN4absl12lts_202608176StatusERKNS9_12AnyInvocableIKFvSC_EEE",
+    # The line that the log names.
+    not_found = ["entry 18: 24 is one more"],
+    program = ":refused_text.ll",
+    spec = "proof_only/refused.txt",
+)
+
+cc_library(
+    name = "init_answered",
+    srcs = ["proof_only/init_answered.cc"],
+    deps = [
+        "//fusewire:fuse_wire",
+        "//fusewire:init_answer",
+        "//fusewire:init_choice",
+        "//fusewire:linux_uapi_fuse",
+        "@absl//absl/base:nullability",
+        "@absl//absl/status:status_builder",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock:unforked_memory",
+    ],
+)
+
+program_text(
+    name = "init_answered_text",
+    dep = ":init_answered",
+)
+
+property_test(
+    name = "init_answered_test",
+    program = ":init_answered_text.ll",
+    spec = "proof_only/init_answered.txt",
+    todo = "proof_only/init_answered_todo.txt",
+)
+
+property_mutants_test(
+    name = "answer_init_mutants_test",
+    function = "_ZN8fusewire10AnswerInitERKN7bedrock14FileDescriptorEN4absl12lts_2026081711FunctionRefIFNS5_8StatusOrIN4dcfs10InitChoiceEEERKNS8_9InitOfferEEEE",
+    not_found = [
+        # What clang writes for a debugger, and a number of its own that says
+        # where a clean-up goes on: nothing reads it on these ways, or 2 goes
+        # the same way as 1.
+        "entry 43: the store is left out",
+        "if.then 13: 1 is one more",
+        "if.then 13: the store is left out",
+        "if.then8 13: 1 is one more",
+        "if.then8 13: the store is left out",
+        "if.then25 13: 1 is one more",
+        "if.then25 13: the store is left out",
+        "if.else 18: 1 is one more",
+        "if.else 18: the store is left out",
+        "if.then49 13: 1 is one more",
+        "if.then49 13: the store is left out",
+        "if.then61 10: 1 is one more",
+        "if.then61 10: the store is left out",
+        "if.else87 5: 1 is one more",
+        "cleanup.cont 7: 1 is one more",
+        "cleanup.cont 7: the store is left out",
+        # Which way is the likely one.
+        "entry 54: 0 is one more",
+        "if.end 9: 0 is one more",
+        "if.end13 33: 0 is one more",
+        "if.end30 10: 1 is one more",
+        "if.end43 7: 0 is one more",
+        # The line that an error names.
+        "if.then 4: the store is left out",
+        "if.then8 4: the store is left out",
+        "if.then25 4: the store is left out",
+        "if.else 3: the store is left out",
+        "if.then49 4: the store is left out",
+        "if.then61 2: the store is left out",
+        "if.end66 43: the store is left out",
+        # What is granted, and whether the ring has to be. Of that
+        # init_answer_test.cc says more.
+        "if.end54 4: 1073741824 is one more",
+        "if.end54 6: 262144 is one more",
+        "if.end54 8: 2199023255552 is one more",
+        "if.end54 9: the branch goes the other way",
+        # The size of the whole buffer, of which the decoder gets what was read.
+        "if.end13 13: the store is left out",
+        # What is returned: init_answer_test.cc,
+        # GrantsTheRingWithWhatTheFileSystemChose, fails for it.
+        "cleanup.cont 3: the store is left out",
+        # A byte more of what has 16, which nothing reads.
+        "cleanup.cont 4: 9 is one more",
+    ],
+    program = ":init_answered_text.ll",
+    spec = "proof_only/init_answered.txt",
+)
+
+# A slot's request waits until its one reply.
+cc_library(
+    name = "slot_answered",
+    srcs = ["proof_only/slot_answered.cc"],
+    # They read what the class keeps.
+    copts = ["-fno-access-control"],
+    deps = [
+        "//fusewire:linux_uapi_fuse",
+        "//fusewire:payload_pool",
+        "//fusewire:ring_slot",
+        "@absl//absl/base:nullability",
+        "@absl//absl/status",
+        "@absl//absl/status:statusor",
+        "@bedrock//bedrock:span_of",
+        "@bedrock//bedrock:syscalls",
+        "@liburing",
+        "@ringwork//ringwork:io",
+    ],
+)
+
+program_text(
+    name = "slot_answered_text",
+    dep = ":slot_answered",
+)
+
+property_test(
+    name = "slot_replies_test",
+    program = ":slot_answered_text.ll",
+    spec = "proof_only/slot_replies.txt",
+    todo = "proof_only/slot_replies_todo.txt",
+)
+
+property_test(
+    name = "slot_fetched_test",
+    program = ":slot_answered_text.ll",
+    spec = "proof_only/slot_fetched.txt",
+    todo = "proof_only/slot_fetched_todo.txt",
+)
+
+property_test(
+    name = "slot_commits_test",
+    program = ":slot_answered_text.ll",
+    spec = "proof_only/slot_commits.txt",
+    todo = "proof_only/slot_commits_todo.txt",
+)
+
+property_test(
+    name = "slot_started_test",
+    program = ":slot_answered_text.ll",
+    spec = "proof_only/slot_started.txt",
+    todo = "proof_only/slot_started_todo.txt",
+)
+
+property_test(
+    name = "slot_interrupted_test",
+    program = ":slot_answered_text.ll",
+    spec = "proof_only/slot_interrupted.txt",
+    todo = "proof_only/slot_interrupted_todo.txt",
+)
+
+property_mutants_test(
+    name = "take_reply_mutants_test",
+    function = "_ZN8fusewire8RingSlot9TakeReplyEv",
+    program = ":slot_answered_text.ll",
+    spec = "proof_only/slot_replies.txt",
+)
+
+property_mutants_test(
+    name = "put_reply_header_mutants_test",
+    function = "_ZN8fusewire8RingSlot14PutReplyHeaderEim",
+    program = ":slot_answered_text.ll",
+    spec = "proof_only/slot_replies.txt",
+)
+
+property_mutants_test(
+    name = "finished_mutants_test",
+    function = "_ZN8fusewire8RingSlot8FinishedEi",
+    not_found = [
+        # Which error it is: ring_slot_test.cc,
+        # ServeRepliesToEachRequestUntilTheConnectionEnds, fails for it.
+        "if.then 4: 0 is one more",
+    ],
+    program = ":slot_answered_text.ll",
+    spec = "proof_only/slot_fetched.txt",
+)
+
+property_mutants_test(
+    name = "take_request_mutants_test",
+    function = "_ZN8fusewire8RingSlot11TakeRequestEv",
+    not_found = [
+        # Where the payload is in a pool: ring_slot_test.cc,
+        # APayloadAndItsReplyAreInTheBufferOfTheRequest, fails for it.
+        "cond.false 11: the store is left out",
+        "cond.false 14: the store is left out",
+        # What MemorySanitizer is told, which does nothing without it.
+        "if.end 4: the store is left out",
+        "if.end 7: the store is left out",
+        "if.end 13: the store is left out",
+        "if.end 16: the store is left out",
+    ],
+    program = ":slot_answered_text.ll",
+    spec = "proof_only/slot_fetched.txt",
+)
+
+property_mutants_test(
+    name = "prepare_entry_mutants_test",
+    function = "_ZN8fusewire8RingSlot12PrepareEntryERN2co9RingEntryE",
+    not_found = [
+        # That the store of zeros is volatile.
+        "entry 9: 0 is one more",
+        # A number of clang's own, where 1 goes the same way as 0.
+        "if.end 42: 0 is one more",
+    ],
+    program = ":slot_answered_text.ll",
+    spec = "proof_only/slot_commits.txt",
+)
+
+property_mutants_test(
+    name = "slot_start_mutants_test",
+    function = "_ZN8fusewire8RingSlot5StartERN2co2IoERNS_10SlotServerE",
+    program = ":slot_answered_text.ll",
+    spec = "proof_only/slot_started.txt",
+)
+
+property_mutants_test(
+    name = "slot_interrupt_mutants_test",
+    function = "_ZN8fusewire8RingSlot9InterruptEm",
+    program = ":slot_answered_text.ll",
+    spec = "proof_only/slot_interrupted.txt",
+)
+
+# A ring's thread loses no slot that has a request (thread_slots.h).
+cc_library(
+    name = "slots_listed",
+    srcs = [
+        "proof_only/slots_listed.cc",
+        "proof_only/thread_slots.h",
+        "//fusewire:ring_server.h",
+    ],
+    # They read what the classes keep.
+    copts = ["-fno-access-control"],
+    textual_hdrs = ["//fusewire:ring_server.cc"],
+    deps = _RING_SERVER_DEPS,
+)
+
+program_text(
+    name = "slots_listed_text",
+    dep = ":slots_listed",
+)
+
+property_test(
+    name = "slots_answered_test",
+    program = ":slots_listed_text.ll",
+    spec = "proof_only/slots_answered.txt",
+    todo = "proof_only/slots_answered_todo.txt",
+)
+
+property_test(
+    name = "slots_noop_test",
+    program = ":slots_listed_text.ll",
+    spec = "proof_only/slots_noop.txt",
+    todo = "proof_only/slots_noop_todo.txt",
+)
+
+property_test(
+    name = "slots_held_test",
+    program = ":slots_listed_text.ll",
+    spec = "proof_only/slots_held.txt",
+    todo = "proof_only/slots_held_todo.txt",
+)
+
+property_test(
+    name = "slots_waited_test",
+    program = ":slots_listed_text.ll",
+    spec = "proof_only/slots_waited.txt",
+    todo = "proof_only/slots_waited_todo.txt",
+)
+
+property_mutants_test(
+    name = "slots_answer_mutants_test",
+    function = "_ZN8fusewire12_GLOBAL__N_16Served6AnswerEv",
+    not_found = [
+        # As in slots_noop_mutants_test.
+        "if.end 2: 0 is one more",
+        "if.end6 1: 0 is one more",
+        # A number of clang's own that says where a clean-up goes on, as above.
+        "if.then5 6: 1 is one more",
+        "if.then5 6: the store is left out",
+        "if.end6 6: 1 is one more",
+        "if.end6 6: the store is left out",
+    ],
+    program = ":slots_listed_text.ll",
+    spec = "proof_only/slots_answered.txt",
+)
+
+property_mutants_test(
+    name = "slots_noop_mutants_test",
+    function = "_ZN8fusewire12_GLOBAL__N_16Served10AnswerNoOpEv",
+    not_found = [
+        # The order of an atomic (Served::of_), which a proof of one thread can't see.
+        "if.end 1: 0 is one more",
+    ],
+    program = ":slots_listed_text.ll",
+    spec = "proof_only/slots_noop.txt",
+)
+
+property_mutants_test(
+    name = "slots_hold_mutants_test",
+    function = "_ZN8fusewire10RingServer4Lane9HoldNoOpsERNS1_4PartEm",
+    not_found = [
+        # What SharedList's constructor writes again.
+        "entry 27: 0 is one more",
+        "entry 27: 0 is one more",
+        # The last of a list from which slots are only taken: nobody reads it.
+        "entry 35: the store is left out",
+        # A number of clang's own that says where a clean-up goes on, as above.
+        "while.end 1: 1 is one more",
+        "while.end 1: the store is left out",
+    ],
+    program = ":slots_listed_text.ll",
+    spec = "proof_only/slots_held.txt",
+)
+
+property_mutants_test(
+    name = "slots_answer_ended_mutants_test",
+    function = "_ZN8fusewire10RingServer4Lane11AnswerEndedEv",
+    not_found = [
+        # What SharedList's constructor writes again.
+        "entry 10: 0 is one more",
+        "entry 10: 0 is one more",
+        # The last of a list from which slots are only taken: nobody reads it.
+        "entry 18: the store is left out",
+    ],
+    program = ":slots_listed_text.ll",
+    spec = "proof_only/slots_waited.txt",
+)
+
+# Nor one that goes to the kernel or comes back.
+cc_library(
+    name = "slots_in_flight",
+    srcs = [
+        "proof_only/slots_in_flight.cc",
+        "proof_only/thread_slots.h",
+        "//fusewire:ring_server.h",
+    ],
+    # They read what the classes keep.
+    copts = ["-fno-access-control"],
+    textual_hdrs = ["//fusewire:ring_server.cc"],
+    deps = _RING_SERVER_DEPS,
+)
+
+program_text(
+    name = "slots_in_flight_text",
+    dep = ":slots_in_flight",
+)
+
+property_test(
+    name = "slots_fetched_test",
+    program = ":slots_in_flight_text.ll",
+    spec = "proof_only/slots_fetched.txt",
+    todo = "proof_only/slots_fetched_todo.txt",
+)
+
+property_test(
+    name = "slots_arrived_test",
+    program = ":slots_in_flight_text.ll",
+    spec = "proof_only/slots_arrived.txt",
+    todo = "proof_only/slots_arrived_todo.txt",
+)
+
+property_test(
+    name = "slots_ended_test",
+    program = ":slots_in_flight_text.ll",
+    spec = "proof_only/slots_ended.txt",
+    todo = "proof_only/slots_ended_todo.txt",
+)
+
+property_test(
+    name = "slots_sent_test",
+    program = ":slots_in_flight_text.ll",
+    spec = "proof_only/slots_sent.txt",
+    todo = "proof_only/slots_sent_todo.txt",
+)
+
+property_mutants_test(
+    name = "slots_fetch_mutants_test",
+    function = "_ZN8fusewire12_GLOBAL__N_16Served5FetchERNS0_8OfThreadE",
+    not_found = [
+        # As in slots_noop_mutants_test.
+        "entry 7: 0 is one more",
+    ],
+    program = ":slots_in_flight_text.ll",
+    spec = "proof_only/slots_fetched.txt",
+)
+
+property_mutants_test(
+    name = "slots_arrive_mutants_test",
+    function = "_ZN8fusewire12_GLOBAL__N_16Served8Arrivals7FetchedERNS_8RingSlotERKN4absl12lts_202608176StatusE",
+    not_found = [
+        # A parameter that has no name and is not read.
+        "entry 7: the store is left out",
+        # As in slots_noop_mutants_test.
+        "entry 14: 0 is one more",
+        "if.else 3: 0 is one more",
+    ],
+    program = ":slots_in_flight_text.ll",
+    spec = "proof_only/slots_arrived.txt",
+)
+
+property_mutants_test(
+    name = "slots_end_mutants_test",
+    function = "_ZN8fusewire12_GLOBAL__N_16Served8Arrivals7FetchedERNS_8RingSlotERKN4absl12lts_202608176StatusE",
+    not_found = [
+        # As in slots_arrive_mutants_test.
+        "entry 7: the store is left out",
+        "entry 14: 0 is one more",
+        "if.else 3: 0 is one more",
+        # Of a request that has come: slots_arrive_mutants_test finds both.
+        "if.then 9: the store is left out",
+        "if.then 12: the branch goes the other way",
+    ],
+    program = ":slots_in_flight_text.ll",
+    spec = "proof_only/slots_ended.txt",
+)
+
+property_mutants_test(
+    name = "slots_send_mutants_test",
+    function = "_ZN8fusewire10RingServer4Lane11SendRepliesERNS1_4PartE",
+    program = ":slots_in_flight_text.ll",
+    spec = "proof_only/slots_sent.txt",
+)
+
+# Nor one that it claims in a turn, or makes.
+cc_library(
+    name = "slots_turned",
+    srcs = [
+        "proof_only/slots_turned.cc",
+        "proof_only/thread_slots.h",
+        "//fusewire:ring_server.h",
+    ],
+    # They read what the classes keep.
+    copts = ["-fno-access-control"],
+    textual_hdrs = ["//fusewire:ring_server.cc"],
+    deps = _RING_SERVER_DEPS,
+)
+
+program_text(
+    name = "slots_turned_text",
+    dep = ":slots_turned",
+)
+
+property_test(
+    name = "slots_next_test",
+    program = ":slots_turned_text.ll",
+    spec = "proof_only/slots_next.txt",
+    todo = "proof_only/slots_next_todo.txt",
+)
+
+property_test(
+    name = "slots_started_test",
+    program = ":slots_turned_text.ll",
+    spec = "proof_only/slots_started.txt",
+    todo = "proof_only/slots_started_todo.txt",
+)
+
+property_test(
+    name = "slots_added_test",
+    program = ":slots_turned_text.ll",
+    spec = "proof_only/slots_added.txt",
+    todo = "proof_only/slots_added_todo.txt",
+)
+
+property_mutants_test(
+    name = "slots_next_of_mutants_test",
+    function = "_ZN8fusewire10RingServer4Lane6NextOfERNS0_5QueueERNS1_4PartE",
+    not_found = [
+        # A number of clang's own that says where a clean-up goes on, as above.
+        "if.then 2: 1 is one more",
+        "cleanup.cont 11: 1 is one more",
+        "cleanup.cont 11: the store is left out",
+    ],
+    program = ":slots_turned_text.ll",
+    spec = "proof_only/slots_next.txt",
+)
+
+property_mutants_test(
+    name = "slots_turn_mutants_test",
+    function = "_ZN8fusewire10RingServer4Lane8TakeTurnERNS1_4PartE",
+    not_found = [
+        # A byte more of what has 16, which nothing reads.
+        "while.body 11: 9 is one more",
+        "if.then8 6: 9 is one more",
+        # What an Ended says of `send`, which a turn does not ask.
+        "while.end 26: 0 is one more",
+        "while.end 26: the store is left out",
+        # A number of clang's own that says where a clean-up goes on, as above.
+        "if.end48 2: 1 is one more",
+        "if.end48 2: the store is left out",
+    ],
+    program = ":slots_turned_text.ll",
+    spec = "proof_only/slots_started.txt",
+)
+
+property_mutants_test(
+    name = "slots_add_mutants_test",
+    function = "_ZN8fusewire10RingServer4Lane7AddSlotERNS1_4PartERKN7bedrock14FileDescriptorEm",
+    not_found = [
+        # A byte more of what has 16, which nothing reads.
+        "entry 26: 9 is one more",
+        # A number of clang's own that says where a clean-up goes on, as above.
+        "if.then 1: 1 is one more",
+        "if.then 1: the store is left out",
+        "cond.end 23: 1 is one more",
+        "cond.end 23: the store is left out",
+    ],
+    program = ":slots_turned_text.ll",
+    spec = "proof_only/slots_added.txt",
+)

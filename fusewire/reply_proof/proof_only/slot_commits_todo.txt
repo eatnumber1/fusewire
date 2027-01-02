@@ -1,0 +1,31 @@
+# What is taken for granted (@bedrock//bedrock/equivalence:README.md).
+# shrink-only: lines
+memory TheFirstCommandRegistersTheSlot
+memory bedrock::FileDescriptor::operator*(bedrock::FdKey) const
+memory fusewire::RingSlot::PrepareEntry(co::RingEntry&)
+memory fusewire::RingSlotPeer::Buffers(fusewire::RingSlot const&)
+memory fusewire::RingSlotPeer::Payload(fusewire::RingSlot const&)
+memory fusewire::RingSlotPeer::Place(fusewire::RingSlot const&)
+memory fusewire::RingSlotPeer::Queue(fusewire::RingSlot const&)
+memory fusewire::RingSlotPeer::Registration(fusewire::RingSlot const&)
+memory std::span<char, 18446744073709551615ul>::data() const
+memory std::span<char, 18446744073709551615ul>::size() const
+memory std::span<iovec const, 2ul>::operator[](unsigned long) const
+memory std::unique_ptr<fuse_uring_req_header, std::default_delete<fuse_uring_req_header>>::get() const
+memory std::unique_ptr<fuse_uring_req_header, std::default_delete<fuse_uring_req_header>>::operator->() const
+range fusewire::RingSlot::PrepareEntry(co::RingEntry&)
+requires TheFirstCommandRegistersTheSlot IsNotRegistered
+requires TheNextCommandCommitsTheSlotsRequest IsRegisteredWith
+unset_or_null TheFirstCommandRegistersTheSlot
+unset_or_null TheNextCommandCommitsTheSlotsRequest
+unset_or_null bedrock::FdAccess::Get<bedrock::DirFd>(bedrock::DirFd const&)
+unset_or_null bedrock::FdAccess::Get<bedrock::FileDescriptor>(bedrock::FileDescriptor const&)
+unset_or_null fusewire::PrepareCommand(co::RingEntry&, bedrock::FileDescriptor const&, fuse_uring_cmd, fuse_uring_cmd_req const&)
+unset_or_null fusewire::RingSlot::PrepareEntry(co::RingEntry&)
+unset_or_null fusewire::RingSlotPeer::Buffers(fusewire::RingSlot const&)
+unset_or_null fusewire::RingSlotPeer::Payload(fusewire::RingSlot const&)
+unset_or_null fusewire::RingSlotPeer::PrepareEntry(fusewire::RingSlot&, co::RingEntry&)
+unset_or_null fusewire::RingSlotPeer::Registration(fusewire::RingSlot const&)
+unset_or_null std::span<char const, 18446744073709551615ul>::span<char, 18446744073709551615ul>(std::span<T, 18446744073709551615ul> const&)
+unset_or_null std::span<iovec const, 2ul>::operator[](unsigned long) const
+unset_or_null std::span<iovec const, 2ul>::span<iovec>(std::array<T, 2ul> const&)

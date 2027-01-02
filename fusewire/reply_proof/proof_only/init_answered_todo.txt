@@ -1,0 +1,70 @@
+# What is taken for granted (@bedrock//bedrock/equivalence:README.md).
+# shrink-only: lines
+changes_only Chosen(dcfs::InitOffer const&)
+changes_only dcfs::WriteFuseDevice(bedrock::FileDescriptor const&, std::span<iovec const, 18446744073709551615ul>)
+keeps_none Chosen(dcfs::InitOffer const&)
+keeps_none absl::StatusBuilder::StatusBuilder(absl::Status&&, std::source_location)
+keeps_none absl::StatusBuilder::StatusBuilder(absl::StatusCode, std::source_location)
+keeps_none absl::StatusBuilder::operator absl::Status() &&
+keeps_none absl::StatusBuilder::operator<<<char [59]>(char const (&) [59]) &&
+keeps_none absl::StatusBuilder::operator<<<char [8]>(char const (&) [8]) &&
+keeps_none absl::StatusBuilder::operator<<<unsigned int>(unsigned int const&) &&
+keeps_none absl::StatusBuilder::~StatusBuilder()
+keeps_none bedrock::RetCheckFail(std::basic_string_view<char, std::char_traits<char>>, std::source_location)
+keeps_none bedrock::UnforkedMemory::OfSize(unsigned long)
+keeps_none bedrock::UnforkedMemory::UnforkedMemory(bedrock::UnforkedMemory&&)
+keeps_none bedrock::UnforkedMemory::~UnforkedMemory()
+keeps_none dcfs::DecodedRequest::DecodedRequest(dcfs::DecodedRequest&&)
+keeps_none dcfs::DecodedRequest::~DecodedRequest()
+keeps_none dcfs::ReadFuseDevice(bedrock::FileDescriptor const&, bedrock::UnforkedMemory&)
+keeps_none dcfs::WriteFuseDevice(bedrock::FileDescriptor const&, std::span<iovec const, 18446744073709551615ul>)
+makes init_waits answer
+passes dcfs::WriteFuseDevice(bedrock::FileDescriptor const&, std::span<iovec const, 18446744073709551615ul>) answer
+requires AnInitIsAnsweredOrTheConnectionEnds IsADevice
+takes_none Chosen(dcfs::InitOffer const&) answer
+takes_none absl::Status::AddSourceLocationImpl(unsigned long, std::source_location) answer
+takes_none absl::Status::Unref(unsigned long) answer
+takes_none absl::StatusBuilder::StatusBuilder(absl::Status&&, std::source_location) answer
+takes_none absl::StatusBuilder::StatusBuilder(absl::StatusCode, std::source_location) answer
+takes_none absl::StatusBuilder::operator absl::Status() && answer
+takes_none absl::StatusBuilder::operator<<<char [59]>(char const (&) [59]) && answer
+takes_none absl::StatusBuilder::operator<<<char [8]>(char const (&) [8]) && answer
+takes_none absl::StatusBuilder::operator<<<unsigned int>(unsigned int const&) && answer
+takes_none absl::StatusBuilder::~StatusBuilder() answer
+takes_none bedrock::RetCheckFail(std::basic_string_view<char, std::char_traits<char>>, std::source_location) answer
+takes_none bedrock::UnforkedMemory::OfSize(unsigned long) answer
+takes_none bedrock::UnforkedMemory::UnforkedMemory(bedrock::UnforkedMemory&&) answer
+takes_none bedrock::UnforkedMemory::~UnforkedMemory() answer
+takes_none dcfs::DecodeDeviceMessage(std::span<char const, 18446744073709551615ul>, dcfs::SessionState) answer
+takes_none dcfs::DecodedRequest::DecodedRequest(dcfs::DecodedRequest&&) answer
+takes_none dcfs::DecodedRequest::~DecodedRequest() answer
+takes_none dcfs::ReadFuseDevice(bedrock::FileDescriptor const&, bedrock::UnforkedMemory&) answer
+takes_none strlen answer
+takes_none sysconf answer
+trusted Chosen(dcfs::InitOffer const&)
+trusted absl::Status::AddSourceLocationImpl(unsigned long, std::source_location)
+trusted absl::Status::Unref(unsigned long)
+trusted absl::StatusBuilder::StatusBuilder(absl::Status&&, std::source_location)
+trusted absl::StatusBuilder::StatusBuilder(absl::StatusCode, std::source_location)
+trusted absl::StatusBuilder::operator absl::Status() &&
+trusted absl::StatusBuilder::operator<<<char [59]>(char const (&) [59]) &&
+trusted absl::StatusBuilder::operator<<<char [8]>(char const (&) [8]) &&
+trusted absl::StatusBuilder::operator<<<unsigned int>(unsigned int const&) &&
+trusted absl::StatusBuilder::~StatusBuilder()
+trusted bedrock::RetCheckFail(std::basic_string_view<char, std::char_traits<char>>, std::source_location)
+trusted bedrock::UnforkedMemory::OfSize(unsigned long)
+trusted bedrock::UnforkedMemory::UnforkedMemory(bedrock::UnforkedMemory&&)
+trusted bedrock::UnforkedMemory::~UnforkedMemory()
+trusted connection_ends
+trusted dcfs::DecodeDeviceMessage(std::span<char const, 18446744073709551615ul>, dcfs::SessionState)
+trusted dcfs::DecodedRequest::DecodedRequest(dcfs::DecodedRequest&&)
+trusted dcfs::DecodedRequest::~DecodedRequest()
+trusted dcfs::ReadFuseDevice(bedrock::FileDescriptor const&, bedrock::UnforkedMemory&)
+trusted dcfs::WriteFuseDevice(bedrock::FileDescriptor const&, std::span<iovec const, 18446744073709551615ul>)
+trusted init_waits
+trusted strlen
+trusted sysconf
+unset_or_null AnInitIsAnsweredOrTheConnectionEnds
+unset_or_null absl::StatusOr<fusewire::PayloadSize>::StatusOr<absl::StatusBuilder, 0>(absl::StatusBuilder&&)
+unset_or_null fusewire::AnswerInit(bedrock::FileDescriptor const&, absl::FunctionRef<absl::StatusOr<dcfs::InitChoice> (dcfs::InitOffer const&)>)
+uses connection_ends answer
