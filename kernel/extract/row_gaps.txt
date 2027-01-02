@@ -10,7 +10,7 @@
 # the way of that would only keep it unsaid.
 # shrink-only: no
 * | G12 | what a row says of x86-64 holds for another configuration than the one that is read
-* | G23 | a later kernel that does otherwise in what the kind takes for granted, or stores in an array by the address of its first element, or in a struct by one of another type, is noticed
+* | G23 | a later kernel that does otherwise in what the kind takes for granted, or stores in an array by the address of its first element, in a struct by one of another type, or outside fs/fuse through a pointer to a const, is noticed
 awaits | G6 | an INTERRUPT comes only for a request that is not answered yet
 before | G5 | what code outside fs/fuse answers, and never calls fs/fuse for
 before | G15 | what the program gets, which is not what a function returns

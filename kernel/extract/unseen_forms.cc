@@ -3,6 +3,7 @@
 
 #include <array>
 #include <iterator>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -25,6 +26,7 @@
 #include "kernel/extract/kinds.h"
 #include "kernel/extract/path_body.h"
 #include "kernel/extract/program.h"
+#include "kernel/extract/stores.h"
 #include "kernel/extract/syntax_gate.h"
 #include "llvm/ADT/iterator_range.h"
 #include "llvm/Support/Casting.h"
@@ -88,6 +90,24 @@ constexpr auto kAddressed = std::to_array<std::string_view>({
     "file.private_data in fuse_fill_super",
     "file.private_data in fuse_dev_ioctl_sync_init",
 });
+
+// Those of kAddressed that init_flags.cc or syntax_gate.cc does ask for: a
+// store to one has to be in sight of where its address is taken (IsStoreSeen).
+constexpr auto kStoresSeen = std::to_array<std::string_view>({
+    "fuse_conn.congestion_threshold",
+    "fuse_chan.congestion_threshold",
+    "fuse_chan.initialized",
+    "fuse_conn.ring",
+    "fuse_chan.ring",
+    "fuse_ring.ready",
+    "fuse_iqueue.ops",
+});
+
+// The fields of which one bit is stored by itself (bit_ops.h). One that is not
+// here is refused, so a pass that asks who stores one of these by its name has
+// to know those functions: a test says so (FieldsOfBits).
+constexpr auto kBits =
+    std::to_array<std::string_view>({"fuse_req.flags", "fuse_inode.state"});
 
 // The fields that a function of fs/fuse stores a function in, and another
 // calls: each other one is called only where it has what a table that is a
@@ -186,12 +206,19 @@ class Forms {
   void CheckCall(const CallExpr &call);
   // The same of `call`, which is by the field `by`.
   void CheckGiven(const CallExpr &call, const MemberExpr &by);
-  void CheckAddress(const clang::UnaryOperator &e);
+  // What is done with `m`, when it is a number or a pointer, or in an array of
+  // them, is what a pass reads.
+  void CheckField(const MemberExpr &m);
+  const Expr *absl_nullable ScalarOf(const MemberExpr &m) const;
+  void CheckAddress(const clang::UnaryOperator &e,
+                    const clang::FieldDecl *absl_nonnull field);
   // `e` is of a struct that a pass asks for by its fields.
   void CheckWhole(const Expr &e);
   bool LeavesAsIs(const Expr *absl_nonnull address,
                   const Stmt *absl_nullable by) const;
   bool IsSeen(const Expr *absl_nonnull address) const;
+  bool IsStoreSeen(const Expr *absl_nonnull address) const;
+  std::vector<const Expr *> UsesAfter(const Expr *absl_nonnull address) const;
   bool IsOfHeader(clang::SourceLocation at) const;
 
   const FuseProgram &fuse_;
@@ -238,8 +265,35 @@ bool IsRead(const Expr *absl_nonnull lvalue, const Stmt *absl_nullable by) {
   return llvm::isa_and_nonnull<clang::UnaryExprOrTypeTraitExpr>(by);
 }
 
+// Whether `f` does no more with `at`, a pointer that it is given, than load
+// what is there. That it points to a const does not say so: a cast takes that
+// away.
+bool OnlyLoads(const FuseFunction &f, const clang::ParmVarDecl &at) {
+  // ParentMap takes no const, and changes nothing.
+  clang::ParentMap parents(const_cast<Stmt *>(f.decl->getBody()));
+  return absl::c_all_of(f.stmts, [&](const Stmt *absl_nonnull s) {
+    const auto *ref = llvm::dyn_cast<clang::DeclRefExpr>(s);
+    if (ref == nullptr || ref->getDecl() != &at || !parents.hasParent(s)) {
+      return true;
+    }
+    const auto *there =
+        llvm::dyn_cast_or_null<Expr>(parents.getParentIgnoreParenCasts(ref));
+    const auto *through = llvm::dyn_cast_or_null<clang::UnaryOperator>(there);
+    return there != nullptr &&
+           (llvm::isa<clang::ArraySubscriptExpr>(there) ||
+            (through != nullptr && through->getOpcode() == clang::UO_Deref)) &&
+           IsRead(there, parents.getParentIgnoreParens(there));
+  });
+}
+
+// The field that `address` is the address of; empty for none.
+std::string NameOfAddressed(const Expr *absl_nonnull address) {
+  const Expr *at = AddressedBy(address);
+  return at == nullptr ? "" : NameOfLvalue(at);
+}
+
 // Whether `by`, what has `address` of a field in it, leaves the field as it is,
-// or is a function of bits, which each pass that asks for one knows.
+// or is a function of bits, which each pass that asks for one of kBits knows.
 bool Forms::LeavesAsIs(const Expr *absl_nonnull address,
                        const Stmt *absl_nullable by) const {
   if (const auto *e = llvm::dyn_cast_or_null<clang::BinaryOperator>(by)) {
@@ -256,14 +310,18 @@ bool Forms::LeavesAsIs(const Expr *absl_nonnull address,
   if (callee == nullptr) {
     return false;
   }
-  if (BitOpOf(NameOf(callee)).has_value()) {
-    return address->getType()->getPointeeType()->isSpecificBuiltinType(
-        clang::BuiltinType::ULong);
+  if (std::optional<BitOp> op = BitOpOf(NameOf(callee)); op.has_value()) {
+    return (op->asks && !op->to.has_value()) ||
+           absl::c_linear_search(kBits, NameOfAddressed(address));
   }
   for (unsigned i = 0; i < callee->getNumParams(); ++i) {
     if (call->getArg(i)->IgnoreParenCasts() == address) {
       clang::QualType type = callee->getParamDecl(i)->getType();
-      return type->isPointerType() && type->getPointeeType().isConstQualified();
+      const FuseFunction *ours = fuse_.Ours(callee);
+      return type->isPointerType() &&
+             type->getPointeeType().isConstQualified() &&
+             (ours == nullptr ||
+              OnlyLoads(*ours, *ours->decl->getParamDecl(i)));
     }
   }
   return false;
@@ -287,20 +345,111 @@ bool Forms::IsSeen(const Expr *absl_nonnull address) const {
   }
 }
 
-void Forms::CheckAddress(const clang::UnaryOperator &e) {
-  const MemberExpr *m = MemberOf(e.getSubExpr());
-  if (e.getOpcode() != clang::UO_AddrOf || m == nullptr ||
-      !m->getType()->isScalarType()) {
+// Whether `decl` is a variable that starts with `address`.
+bool StartsWithAddress(const clang::Decl *absl_nonnull decl,
+                       const Expr *absl_nonnull address) {
+  const auto *var = llvm::dyn_cast<clang::VarDecl>(decl);
+  return var != nullptr && var->hasInit() &&
+         var->getInit()->IgnoreParenCasts() == address;
+}
+
+// Where the body names a variable that starts with `address`, but for what is
+// in a type.
+std::vector<const Expr *> Forms::UsesAfter(
+    const Expr *absl_nonnull address) const {
+  Statements all;
+  // It takes no const, and changes nothing.
+  all.TraverseStmt(const_cast<Stmt *>(body_));
+  std::vector<const Expr *> uses;
+  for (const Stmt *s : all.all) {
+    const auto *ref = llvm::dyn_cast<clang::DeclRefExpr>(s);
+    if (ref != nullptr && StartsWithAddress(ref->getDecl(), address) &&
+        parents_.hasParent(ref)) {
+      uses.push_back(ref);
+    }
+  }
+  return uses;
+}
+
+// Whether each store at `address`, one of a field, is one that stores.h reads:
+// at `*&x`, or at `*p` where `p` is a local that starts with the address, as
+// the smp_store_release of an architecture has it. init_flags.cc reads those
+// too.
+bool Forms::IsStoreSeen(const Expr *absl_nonnull address) const {
+  std::vector<const Expr *> left = {address};
+  while (!left.empty()) {
+    const Expr *one = left.back();
+    left.pop_back();
+    const Stmt *by = parents_.getParentIgnoreParenCasts(one);
+    if (llvm::isa_and_nonnull<clang::DeclStmt>(by)) {
+      absl::c_copy(UsesAfter(one), std::back_inserter(left));
+      continue;
+    }
+    const auto *through = llvm::dyn_cast_or_null<clang::UnaryOperator>(by);
+    if (through == nullptr || through->getOpcode() != clang::UO_Deref) {
+      if (!LeavesAsIs(one, by)) {
+        return false;
+      }
+      continue;
+    }
+    const Stmt *use = parents_.getParentIgnoreParens(through);
+    const auto *again = llvm::dyn_cast_or_null<clang::UnaryOperator>(use);
+    if (again != nullptr && again->getOpcode() == clang::UO_AddrOf) {
+      left.push_back(again);
+    } else if (!IsRead(through, use) && StoredBy(use).empty()) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// `m`, or the element of it where it is an array that one is taken of by its
+// index; null when that is no number and no pointer. What is done with an array
+// by its name alone is not asked (row_gaps.txt, G23).
+const Expr *absl_nullable Forms::ScalarOf(const MemberExpr &m) const {
+  const Expr *at = &m;
+  while (at->getType()->isArrayType()) {
+    const auto *element = llvm::dyn_cast_or_null<clang::ArraySubscriptExpr>(
+        parents_.getParentIgnoreParenCasts(at));
+    if (element == nullptr) {
+      return nullptr;
+    }
+    at = element;
+  }
+  return at->getType()->isScalarType() ? at : nullptr;
+}
+
+void Forms::CheckField(const MemberExpr &m) {
+  const clang::FieldDecl *field = FieldOf(&m);
+  const Expr *at = ScalarOf(m);
+  if (at == nullptr ||
+      (!IsOfFuse(field->getParent()) && fuse_.FileOf(field) != kMessages &&
+       !absl::c_linear_search(kAsked, OwnerOf(field)))) {
     return;
   }
-  const clang::FieldDecl *field = FieldOf(m);
+  // No body and no initialiser is a field as it is, so something is around it.
+  const Stmt *by = parents_.getParentIgnoreParens(at);
+  const auto *e = llvm::dyn_cast<clang::UnaryOperator>(by);
+  if (e != nullptr && e->getOpcode() == clang::UO_AddrOf) {
+    CheckAddress(*e, field);
+  } else if (!IsRead(at, by) &&
+             (llvm::isa<clang::AsmStmt>(by) || StoredBy(by).empty()) &&
+             // No pass can ask for one of a struct that has no name, as the
+             // get_user of an architecture makes one.
+             !OwnerOf(field).empty()) {
+    Refuse(*at, absl::StrCat("is ", NameOfField(field),
+                             ", and is neither loaded nor stored by its name"));
+  }
+}
+
+void Forms::CheckAddress(const clang::UnaryOperator &e,
+                         const clang::FieldDecl *absl_nonnull field) {
   std::string name = NameOfField(field);
   bool is_known =
-      absl::c_linear_search(kAddressed, name) ||
-      absl::c_linear_search(kAddressed, absl::StrCat(name, " in ", by_));
-  if ((IsOfFuse(field->getParent()) || fuse_.FileOf(field) == kMessages ||
-       absl::c_linear_search(kAsked, OwnerOf(field))) &&
-      !is_known && !IsSeen(&e)) {
+      absl::c_linear_search(kAddressed, name)
+          ? !absl::c_linear_search(kStoresSeen, name) || IsStoreSeen(&e)
+          : absl::c_linear_search(kAddressed, absl::StrCat(name, " in ", by_));
+  if (!is_known && !IsSeen(&e)) {
     Refuse(e, absl::StrCat("is the address of ", name,
                            ", and goes where a store to it has no name"));
   }
@@ -361,8 +510,8 @@ void Forms::Check(const Stmt *absl_nonnull s) {
   }
   if (const auto *call = llvm::dyn_cast<CallExpr>(s)) {
     CheckCall(*call);
-  } else if (const auto *e = llvm::dyn_cast<clang::UnaryOperator>(s)) {
-    CheckAddress(*e);
+  } else if (const auto *m = llvm::dyn_cast<MemberExpr>(s)) {
+    CheckField(*m);
   } else if (const auto *whole = llvm::dyn_cast<Expr>(s);
              whole != nullptr && IsByField(whole->getType())) {
     CheckWhole(*whole);
@@ -372,6 +521,7 @@ void Forms::Check(const Stmt *absl_nonnull s) {
 }  // namespace
 
 std::span<const std::string_view> FieldsStoredUnseen() { return kAddressed; }
+std::span<const std::string_view> FieldsOfBits() { return kBits; }
 
 std::vector<std::string> UnseenForms(std::string_view kernel,
                                      std::span<clang::ASTContext *const> units,
