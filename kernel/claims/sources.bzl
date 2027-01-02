@@ -14,6 +14,7 @@ SOURCES = {
     "ext4_file_operations": "fs/ext4/file.c",
     "ext4_getattr": "fs/ext4/inode.c",
     "ext4_ioctl": "fs/ext4/ioctl.c",
+    "ext4_xattr_get": "fs/ext4/xattr.c",
     "fstatfs": "fs/statfs.c",
     "fuse_copy_out_args": "fs/fuse/dev.c",
     "fuse_dev_do_write": "fs/fuse/dev.c",
@@ -45,6 +46,10 @@ HEADERS = {
     ],
     "ext4_getattr": ["caller_memory.h"],
     "ext4_ioctl": ["caller_memory.h"],
+    "ext4_xattr_get": [
+        "caller_memory.h",
+        "xattr_value.h",
+    ],
     "fstatfs": ["caller_memory.h"],
     "getxattr": [
         "caller_memory.h",
@@ -73,6 +78,7 @@ AT_THE_ENDS = [
     "ext4_file_operations",
     "ext4_getattr",
     "ext4_ioctl",
+    "ext4_xattr_get",
     "fstatfs",
     "getdents64",
     "getxattr",

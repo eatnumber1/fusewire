@@ -107,6 +107,7 @@ _CLAIMED = [
     "fs/ext4/inode.c",
     "fs/ext4/ioctl.c",
     "fs/ext4/namei.c",
+    "fs/ext4/xattr.c",
     "fs/nsfs.c",
     "fs/proc/base.c",
     "fs/proc/namespaces.c",

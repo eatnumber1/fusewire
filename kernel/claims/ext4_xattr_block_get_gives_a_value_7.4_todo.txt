@@ -1,0 +1,47 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment __ext4_xattr_check_block
+alignment begins
+alignment ext4_put_ea_inode
+alignment ext4_xattr_block_cache_insert
+alignment ext4_xattr_block_get
+alignment ext4_xattr_inode_get
+alignment ext4_xattr_inode_get_ref
+alignment ext4_xattr_inode_iget
+alignment ext4_xattr_inode_set_ref
+alignment inode_get_atime_sec
+alignment inode_get_ctime_sec
+alignment inode_get_mtime_sec
+changes_nothing any_inode
+changes_nothing any_memory
+frees_none any_inode
+frees_none any_memory
+frees_none check_xattrs
+frees_none elsewhere
+frees_none ext4_xattr_inode_read
+frees_none reads_size
+frees_none xattr_find_entry
+memory __ext4_xattr_check_block
+memory ext4_xattr_block_cache_insert
+memory ext4_xattr_block_get
+memory ext4_xattr_inode_get
+memory ext4_xattr_inode_iget
+memory inode_get_atime_sec
+memory inode_get_ctime_sec
+memory inode_get_mtime_sec
+requires ext4_xattr_block_get_gives_a_value ext4_xattr_block_get_first
+trusted any_inode
+trusted any_memory
+trusted check_xattrs
+trusted elsewhere
+trusted ext4_xattr_inode_read
+trusted ext4_xattr_inode_verify_hashes
+trusted reads_size
+trusted xattr_find_entry
+unset_or_null ext4_xattr_block_get
+unset_or_null ext4_xattr_block_get_gives_a_value
+unset_or_null ext4_xattr_inode_get
+unset_or_null ext4_xattr_inode_iget
+unset_or_null inode_get_atime_sec
+unset_or_null inode_get_ctime_sec
+unset_or_null inode_get_mtime_sec

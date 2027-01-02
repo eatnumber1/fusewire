@@ -1,0 +1,23 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment EXT4_SB
+alignment check_xattrs
+alignment check_xattrs_copies_nothing
+alignment ext4_has_feature_ea_inode
+alignment ext4_has_feature_metadata_csum
+alignment ext4_valid_inum
+alignment ext4_xattr_block_csum
+alignment ext4_xattr_block_csum_verify
+changes_nothing reads_name
+frees_none elsewhere
+frees_none reads_name
+memory EXT4_SB
+memory check_xattrs
+memory ext4_has_feature_ea_inode
+memory ext4_has_feature_metadata_csum
+memory ext4_valid_inum
+memory ext4_xattr_block_csum
+memory ext4_xattr_block_csum_verify
+requires check_xattrs_copies_nothing check_xattrs_first
+trusted elsewhere
+trusted reads_name
