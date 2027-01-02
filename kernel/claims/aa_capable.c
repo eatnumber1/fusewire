@@ -31,7 +31,9 @@
 
 #include "capability.c"
 
-/* Owed by who asks (kernel/capability.c): there is such a capability. */
+/* There is such a capability. Owed by who asks: apparmor_hooks.c and
+ * aa_may_ptrace.c prove it of theirs.
+ */
 bool is_a_capability(int cap);
 bool is_a_capability(int cap) { return begins() & cap_valid(cap); }
 /* What one profile answers to it. It is told of in a variable that only who

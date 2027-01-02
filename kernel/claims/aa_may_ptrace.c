@@ -2,6 +2,7 @@
 /* What AppArmor answers if a task asks to trace another: a claim for the prover
  * of bedrock.
  */
+#include <linux/capability.h>
 #include <linux/cred.h>
 #include <linux/ptrace.h>
 #include <linux/uaccess.h>
@@ -16,10 +17,14 @@
 /* After all headers of the kernel. */
 #include "apparmor_profiles.h"
 
-/* Owed by AppArmor's capability.c: it writes nothing to the caller's memory,
- * and gives 0 or an error.
+/* The claim of aa_capable.c, which has to be asked for a capability that there
+ * is.
  */
-#define aa_capable(...) any_error()
+int asks_profiles(int capability);
+int asks_profiles(int capability) { return 0; }
+GIVES_ONLY(asks_profiles, (int capability), (int capability, int returned),
+           cap_valid(capability))
+#define aa_capable(cred, label, capability, options) asks_profiles(capability)
 
 #include "task.c"
 

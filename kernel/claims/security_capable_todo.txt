@@ -1,7 +1,19 @@
 # What is left to prove (bedrock/equivalence/README.md of bedrock).
 # shrink-only: lines
-alignment any_error
 alignment security_capable_copies_nothing
 assembly_of_files
-requires security_capable_copies_nothing begins
-trusted elsewhere
+requires security_capable_copies_nothing security_capable_first
+trusted __SCT__lsm_static_call_capable_0
+trusted __SCT__lsm_static_call_capable_1
+trusted __SCT__lsm_static_call_capable_10
+trusted __SCT__lsm_static_call_capable_11
+trusted __SCT__lsm_static_call_capable_12
+trusted __SCT__lsm_static_call_capable_13
+trusted __SCT__lsm_static_call_capable_2
+trusted __SCT__lsm_static_call_capable_3
+trusted __SCT__lsm_static_call_capable_4
+trusted __SCT__lsm_static_call_capable_5
+trusted __SCT__lsm_static_call_capable_6
+trusted __SCT__lsm_static_call_capable_7
+trusted __SCT__lsm_static_call_capable_8
+trusted __SCT__lsm_static_call_capable_9

@@ -14,7 +14,7 @@ load("@bedrock//bedrock/proof:rests_on.bzl", "rests_on", "stand_in")
 load("@bedrock//tools:run_program.bzl", "run_program")
 load("@bedrock//tools:style_checks.bzl", "style_findings_here")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
-load("//kernel/rows:rows.bzl", "RELEASES")
+load("//kernel/rows:rows.bzl", "MODULES", "RELEASES")
 load(
     ":claims.bzl",
     "claimed_source",
@@ -122,7 +122,7 @@ _FIRST_AND_LAST = [
     claimed_source(
         name = "%s_%s" % (function, release),
         bundle = "//kernel/rows:%s_%s.bundle" % (
-            "modules" if source.startswith("security/") else "tree",
+            "modules" if source in MODULES else "tree",
             release,
         ),
         claims = function + ".c",
@@ -478,6 +478,17 @@ _ASKS_EACH_MODULE = [
     ]
 ]
 
+_ASKS_FOR_CAPABILITY = [
+    "requires {claim} security_capable_first",
+] + [
+    line % ("__SCT__lsm_static_call_capable_%d" % place)
+    for place in range(14)
+    for line in [
+        "requires %s security_capable_first",
+        "trusted %s security_capable_then",
+    ]
+]
+
 _ASKS_NOTHING = [
     "requires {claim} begins",
     "trusted elsewhere elsewhere_then",
@@ -570,13 +581,29 @@ COPIES_NOTHING = {
 } | {
     "security_" + hook: ("security_hooks", _ASKS_NOTHING)
     for hook in SECURITY_HOOKS
+    if hook != "capable"
 } | {
     "apparmor_" + hook: (
         "apparmor_hooks",
         _ASKS_NOTHING + gives_any("any_memory"),
     )
     for hook in APPARMOR_HOOKS
+    if hook != "capable"
 } | {
+    "apparmor_capable": (
+        "apparmor_hooks",
+        [
+            "requires {claim} is_a_capability",
+            "trusted elsewhere elsewhere_then",
+        ] + gives_any("any_memory") + gives_no_memory("asks_profiles"),
+    ),
+    "capable": (
+        "capable",
+        _ASKS_NOTHING + gives_any("any_memory") + gives_no_memory(
+            "asks_modules",
+        ),
+    ),
+    "security_capable": ("security_capable", _ASKS_FOR_CAPABILITY),
     "aa_capable": (
         "aa_capable",
         [
@@ -591,7 +618,7 @@ COPIES_NOTHING = {
             "requires {claim} begins",
             "holds aa_may_ptrace tracer_gave for.cond",
             "holds aa_may_ptrace tracee_gave for.cond8",
-        ] + _ASKS_PROFILES,
+        ] + _ASKS_PROFILES + gives_no_memory("asks_profiles"),
     ),
     "audits_caps": (
         "aa_capable",
@@ -1632,6 +1659,18 @@ WRONG = {
         "_always_fails",
         "_never_fails",
     ]
+} | {
+    # Nobody sees to it that there is such a capability.
+    function + "_of_any_number": (
+        function + "_copies_nothing",
+        COPIES_NOTHING[function][0],
+        ["requires {claim} begins"] + COPIES_NOTHING[function][1][1:],
+        asked + " is not called as the specification says",
+    )
+    for function, asked in {
+        "apparmor_capable": "asks_profiles",
+        "security_capable": "__SCT__lsm_static_call_capable_0",
+    }.items()
 } | {
     function + wrong: (
         function + wrong,

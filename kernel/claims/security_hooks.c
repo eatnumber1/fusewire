@@ -12,7 +12,8 @@
 
 /* Each place in the list of a hook asks a function of a module, or is off. Owed
  * by each such function: it writes nothing to the caller's memory, and gives 0
- * or an error. A place that is off is as one whose function gives 0.
+ * or an error. A place that is off is as one whose function gives 0. The hook
+ * `capable` asks more of who asks (security_capable.c).
  */
 #undef static_branch_unlikely
 #define static_branch_unlikely(key) 1
@@ -22,10 +23,6 @@
 
 #include "security.c"
 
-COPIES_NOTHING(security_capable,
-               (const struct cred *cred, struct user_namespace *spaces,
-                int capability, unsigned int options),
-               (cred, spaces, capability, options))
 COPIES_NOTHING(security_file_ioctl,
                (struct file * file, unsigned int command, unsigned long arg),
                (file, command, arg))

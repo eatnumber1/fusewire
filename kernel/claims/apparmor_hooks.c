@@ -2,6 +2,7 @@
 /* What AppArmor answers where the kernel asks whether something is allowed:
  * claims for the prover of bedrock.
  */
+#include <linux/capability.h>
 #include <linux/cred.h>
 #include <linux/fs.h>
 #include <linux/lsm_hooks.h>
@@ -43,16 +44,30 @@
 #define unconfined(label) (ELSEWHERE != 0)
 #undef path_mediated_fs
 #define path_mediated_fs(entry) (ELSEWHERE != 0)
-/* Owed by AppArmor's capability.c, file.c and task.c: each writes nothing to
+/* Owed by AppArmor's file.c and task.c: each writes nothing to
  * the caller's memory, and gives 0 or an error.
  */
-#define aa_capable(...) any_error()
 #define aa_file_perm(...) any_error()
 #define aa_may_ptrace(...) any_error()
 #define aa_path_perm(...) any_error()
+/* The claim of aa_capable.c, which has to be asked for a capability that there
+ * is.
+ */
+int asks_profiles(int capability);
+int asks_profiles(int capability) { return 0; }
+GIVES_ONLY(asks_profiles, (int capability), (int capability, int returned),
+           cap_valid(capability))
+#define aa_capable(cred, label, capability, options) asks_profiles(capability)
 
 #include "lsm.c"
 
+/* Owed by who asks: security_capable.c proves that it asks only for a
+ * capability that there is, if it is asked so.
+ */
+bool is_a_capability(int capability);
+bool is_a_capability(int capability) {
+  return begins() & cap_valid(capability);
+}
 COPIES_NOTHING(apparmor_capable,
                (const struct cred *cred, struct user_namespace *spaces,
                 int capability, unsigned int options),

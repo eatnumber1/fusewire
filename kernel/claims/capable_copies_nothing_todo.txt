@@ -1,0 +1,10 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment capable_copies_nothing
+alignment ns_capable_common
+assembly_of_files
+changes_nothing any_memory
+requires capable_copies_nothing begins
+trusted any_memory
+trusted asks_modules
+trusted elsewhere

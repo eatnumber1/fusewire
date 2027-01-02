@@ -122,8 +122,10 @@ def _callers(release):
     since = [int(part) for part in release.split(".")[:2]]
     return _CALLERS + (["fs/iomap/bio.c"] if since >= [6, 19] else [])
 
-# The sources of the security modules that //kernel/claims has claims about.
+# The sources of the security modules that //kernel/claims has claims about, and
+# of who asks them for a capability.
 MODULES = [
+    "kernel/capability.c",
     "security/apparmor/capability.c",
     "security/apparmor/lsm.c",
     "security/apparmor/task.c",

@@ -77,11 +77,12 @@ ssize_t gives_acl(OF_ACL) { return 0; }
 /* Owed by lib/strncpy_from_user.c: it writes nothing to the caller's memory. */
 #undef strncpy_from_user
 #define strncpy_from_user(to, from, size) ((long)any_answer())
-/* Owed by fs/namei.c, fs/bad_inode.c and kernel/capability.c: the same. */
+/* Owed by fs/namei.c and fs/bad_inode.c: the same. */
 #undef inode_permission
 #define inode_permission(idmap, inode, mask) any_error()
 #undef is_bad_inode
 #define is_bad_inode(inode) (ELSEWHERE != 0)
+/* The claim of capable.c, for any number. */
 #undef capable
 #define capable(capability) (ELSEWHERE != 0)
 /* Owed by each security module: the same, and that the second gives a length,

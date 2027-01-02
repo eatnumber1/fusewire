@@ -9,5 +9,6 @@ alignment profile_tracer_perm
 memory aa_may_ptrace
 memory profile_ptrace_perm
 requires aa_may_ptrace_copies_nothing begins
+trusted asks_profiles
 trusted audits
 trusted elsewhere

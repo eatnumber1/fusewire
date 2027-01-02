@@ -781,10 +781,13 @@ bedrock's proofs about its own calls rest on them.
   `capable`, `file_permission`, `inode_getattr` and `ptrace_access_check`, which
   are all that it has, if its `aa_file_perm` and `aa_path_perm` do. Its
   `aa_capable` and `aa_may_ptrace` are proven to, if its `aa_check_perms` and
-  `aa_audit` do and there is such a capability, which who asks has to see to. To
-  do: a claim about each of those, and about the function of each other module,
-  first of SELinux; one that the list of a hook has only those; and the same for
-  the other hooks that are come to when a name is looked up or a file is closed:
+  `aa_audit` do. For a capability each of these is proven only if it exists;
+  `capable`, `ns_capable`, `ns_capable_noaudit` and `ns_capable_setid` are
+  proven to ask for no other, whatever number they are given. To do: the same of
+  each other function that asks `security_capable`, as `ptracer_capable`; a
+  claim about each of those, and about the function of each other module, first
+  of SELinux; one that the list of a hook has only those; and the same for the
+  other hooks that are come to when a name is looked up or a file is closed:
   `inode_alloc_security`, and `d_instantiate`, `task_to_inode` and
   `file_release`, which answer nothing. Our guests' kernels are built with none
   of the modules, so the claims are about a kernel that has each
