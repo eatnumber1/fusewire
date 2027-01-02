@@ -621,5 +621,20 @@ TEST_F(DeviceMessagesTest, AWaitThatFailsEndsIt) {
   EXPECT_THAT(bedrock::StatusToErrno(without.ended()), Eq(EOPNOTSUPP));
 }
 
+// Without this nobody would read the forgets and the interrupts any more, and
+// nobody would hear of that.
+// No proof: crux-llvm runs no system call. None tried.
+TEST_F(DeviceMessagesTest, AReadThatFailsEndsIt) {
+  // A socket says ECONNRESET if the other end goes with something unread.
+  ASSERT_THAT(bedrock::BackingWrite(device_, "x", 1), IsOkAndHolds(1));
+  kernel_ = bedrock::FileDescriptor();
+  DeviceReader reader(device_, messages_, 0);
+  reader.Continue(io_);
+  io_.FinishWith(0, POLLIN);
+  reader.Continue(io_);
+  EXPECT_THAT(bedrock::StatusToErrno(reader.ended()), Eq(ECONNRESET));
+  EXPECT_FALSE(reader.in_flight());
+}
+
 }  // namespace
 }  // namespace fusewire

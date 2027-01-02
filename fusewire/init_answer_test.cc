@@ -5,12 +5,14 @@
 
 // include-cleaner attributes struct iovec to this header, not <sys/uio.h>.
 #include <bits/types/struct_iovec.h>
+#include <fcntl.h>
 #include <linux/fuse.h>
 #include <sys/socket.h>
 
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cerrno>
 #include <cstddef>
 #include <cstdint>
 #include <utility>
@@ -92,7 +94,6 @@ class AnswerInitTest : public ::testing::Test {
 
   const bedrock::FileDescriptor &device() const { return device_; }
 
- private:
   bedrock::FileDescriptor kernel_;
   bedrock::FileDescriptor device_;
 };
@@ -174,6 +175,22 @@ TEST_F(AnswerInitTest, AnswersNothingWhenTheFileSystemRefuses) {
           }),
       StatusIs(absl::StatusCode::kFailedPrecondition, "refused"));
   EXPECT_THAT(Reply(), StatusIs(absl::StatusCode::kUnavailable));
+}
+
+// The mount would wait for ever for an answer that never came.
+// No proof: crux-llvm runs no system call. None tried.
+TEST_F(AnswerInitTest, AnAnswerThatTheDeviceDoesNotTakeIsAFailure) {
+  // A file that is open for reading alone gives the message, and takes none.
+  ASSERT_OK_AND_ASSIGN(kernel_, bedrock::BackingOpenat(
+                                    bedrock::DirFd::Cwd(), ::testing::TempDir(),
+                                    O_TMPFILE | O_RDWR, S_IRUSR | S_IWUSR));
+  ASSERT_OK_AND_ASSIGN(
+      device_, bedrock::BackingOpenat(bedrock::DirFd::Cwd(),
+                                      bedrock::ProcFdPath(kernel_), O_RDONLY));
+  Offer(kMinor, kOffered);
+  EXPECT_THAT(
+      bedrock::GetErrnoFromStatus(AnswerInit(device_, ChoosePages(1)).status()),
+      IsOkAndHolds(EBADF));
 }
 
 }  // namespace
