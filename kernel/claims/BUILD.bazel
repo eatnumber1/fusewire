@@ -207,10 +207,14 @@ _COMMITS = [
     "frees_none finds",
 ]
 
-# The requests of a list are ended, and what puts them there.
+# The requests of a list are ended, and what puts them there. What is said of
+# any_node is owed: that list_del_init, list_move, list_splice_init and
+# list_splice_tail_init free nothing shows in their text, and that is to be
+# proven of each.
 _LISTS = [
-    "trusted any_node any_node_then",
+    "owed any_node any_node_then",
     "changes_nothing any_node",
+    "frees_none any_node",
     "trusted elsewhere elsewhere_then",
 ]
 
@@ -234,8 +238,10 @@ _RELEASES = _ENDED + [
 # proof that comes to a loop of which nothing is said fails.
 _ABORTS = _ENDED + [
     "requires {claim} is_aborted",
-    "trusted steps steps_then",
+    # The `next` of a walk, which is a read. Owed as any_node is.
+    "owed steps steps_then",
     "changes_nothing steps",
+    "frees_none steps",
     "holds fuse_chan_abort goes_through_a_table for.cond54 for.cond56",
     "holds fuse_chan_abort has_all_to_end while.cond",
     "holds fuse_chan_abort has_all_to_end for.cond86 for.cond88",
