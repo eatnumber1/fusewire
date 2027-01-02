@@ -401,6 +401,8 @@ class Forms {
   bool LeavesAsIs(const Expr *absl_nonnull address,
                   const Stmt *absl_nullable by) const;
   bool IsSeen(const Expr *absl_nonnull address) const;
+  bool IsUseSeen(const Expr *absl_nonnull one, clang::QualType whole,
+                 std::vector<const Expr *> &left) const;
   bool IsStoreSeen(const Expr *absl_nonnull address) const;
   std::vector<const Expr *> UsesAfter(const Expr *absl_nonnull address) const;
   bool IsOfHeader(clang::SourceLocation at) const;
@@ -469,19 +471,40 @@ bool Forms::IsOfHeader(clang::SourceLocation at) const {
              kFuse);
 }
 
-// Whether `by`, what has `lvalue` in it, only loads what is there.
-bool IsRead(const Expr *absl_nonnull lvalue, const Stmt *absl_nullable by) {
+// Whether `lvalue` itself is an output of `assembly`.
+bool IsOutput(const Expr *absl_nonnull lvalue, const clang::AsmStmt &assembly) {
+  return absl::c_any_of(
+      llvm::make_range(assembly.begin_outputs(), assembly.end_outputs()),
+      [&](const Expr *absl_nonnull one) {
+        return one->IgnoreParens() == lvalue;
+      });
+}
+
+// Whether `s` is of smp_load_acquire itself. That of arm64 is assembly that is
+// given what it loads as it is in memory.
+bool IsOfLoad(const Stmt &s, const clang::ASTContext &context) {
+  return MacroThatHas(s, context) == "smp_load_acquire";
+}
+
+// Whether `by`, what has `lvalue` in it, only loads what is there. Assembly
+// that is given it in memory, and not its value, may store there and not say
+// so, as the __put_user_goto of x86 does.
+bool IsRead(const Expr *absl_nonnull lvalue, const Stmt *absl_nullable by,
+            const clang::ASTContext &context) {
   if (const auto *cast = llvm::dyn_cast_or_null<clang::CastExpr>(by)) {
     return cast->getCastKind() == clang::CK_LValueToRValue;
   }
   if (const auto *assembly = llvm::dyn_cast_or_null<clang::AsmStmt>(by)) {
-    return absl::c_none_of(
-        llvm::make_range(assembly->begin_outputs(), assembly->end_outputs()),
-        [&](const Expr *absl_nonnull one) {
-          return one->IgnoreParens() == lvalue;
-        });
+    return !IsOutput(lvalue, *assembly) && IsOfLoad(*assembly, context);
   }
   return llvm::isa_and_nonnull<clang::UnaryExprOrTypeTraitExpr>(by);
+}
+
+// Whether `by`, what has `lvalue` in it, is a store there that stores.h reads.
+bool IsStored(const Expr *absl_nonnull lvalue, const Stmt *absl_nonnull by) {
+  const auto *assembly = llvm::dyn_cast<clang::AsmStmt>(by);
+  return assembly == nullptr ? !StoredBy(by).empty()
+                             : IsOutput(lvalue, *assembly);
 }
 
 // Whether `f` does no more with `at`, a pointer that it is given, than load
@@ -501,7 +524,8 @@ bool OnlyLoads(const FuseFunction &f, const clang::ParmVarDecl &at) {
     return there != nullptr &&
            (llvm::isa<clang::ArraySubscriptExpr>(there) ||
             (through != nullptr && through->getOpcode() == clang::UO_Deref)) &&
-           IsRead(there, parents.getParentIgnoreParens(there));
+           IsRead(there, parents.getParentIgnoreParens(there),
+                  at.getASTContext());
   });
 }
 
@@ -519,9 +543,7 @@ bool Forms::LeavesAsIs(const Expr *absl_nonnull address,
     return e->isComparisonOp();
   }
   if (const auto *declares = llvm::dyn_cast_or_null<clang::DeclStmt>(by)) {
-    return declares->isSingleDecl() &&
-           IsOfHeader(declares->getSingleDecl()->getLocation()) &&
-           MacroAround(*declares, context_) == "smp_load_acquire";
+    return IsOfLoad(*declares, context_);
   }
   const auto *call = llvm::dyn_cast_or_null<CallExpr>(by);
   const FunctionDecl *callee =
@@ -537,10 +559,12 @@ bool Forms::LeavesAsIs(const Expr *absl_nonnull address,
     if (call->getArg(i)->IgnoreParenCasts() == address) {
       clang::QualType type = callee->getParamDecl(i)->getType();
       const FuseFunction *ours = fuse_.Ours(callee);
+      // One that gives a pointer may give this one back without its const, as
+      // memchr does.
       return type->isPointerType() &&
              type->getPointeeType().isConstQualified() &&
-             (ours == nullptr ||
-              OnlyLoads(*ours, *ours->decl->getParamDecl(i)));
+             (ours == nullptr ? !callee->getReturnType()->isPointerType()
+                              : OnlyLoads(*ours, *ours->decl->getParamDecl(i)));
     }
   }
   return false;
@@ -558,7 +582,7 @@ bool Forms::IsSeen(const Expr *absl_nonnull address) const {
     const Stmt *use = parents_.getParentIgnoreParens(through);
     const auto *again = llvm::dyn_cast_or_null<clang::UnaryOperator>(use);
     if (again == nullptr || again->getOpcode() != clang::UO_AddrOf) {
-      return IsRead(through, use);
+      return IsRead(through, use, context_);
     }
     address = again;
   }
@@ -590,32 +614,43 @@ std::vector<const Expr *> Forms::UsesAfter(
   return uses;
 }
 
+// Whether what is done with `one`, the address of a field that is a `whole`, is
+// seen. Adds to `left` what else is that address then.
+bool Forms::IsUseSeen(const Expr *absl_nonnull one, clang::QualType whole,
+                      std::vector<const Expr *> &left) const {
+  const Stmt *by = parents_.getParentIgnoreParenCasts(one);
+  if (llvm::isa_and_nonnull<clang::DeclStmt>(by)) {
+    absl::c_copy(UsesAfter(one), std::back_inserter(left));
+    return CleanupsOf(*by).empty();
+  }
+  const auto *through = llvm::dyn_cast_or_null<clang::UnaryOperator>(by);
+  if (through == nullptr || through->getOpcode() != clang::UO_Deref) {
+    return LeavesAsIs(one, by);
+  }
+  if (!clang::ASTContext::hasSameUnqualifiedType(through->getType(), whole)) {
+    return false;
+  }
+  const Stmt *use = parents_.getParentIgnoreParens(through);
+  const auto *again = llvm::dyn_cast_or_null<clang::UnaryOperator>(use);
+  if (again != nullptr && again->getOpcode() == clang::UO_AddrOf) {
+    left.push_back(again);
+    return true;
+  }
+  return IsRead(through, use, context_) || IsStored(through, use);
+}
+
 // Whether each store at `address`, one of a field, is one that stores.h reads:
 // at `*&x`, or at `*p` where `p` is a local that starts with the address, as
 // the smp_store_release of an architecture has it. init_flags.cc reads those
-// too.
+// too. Each is of the whole field: one of another type may be of more, or of a
+// part. What runs as such a local goes out of scope is a store of its own.
 bool Forms::IsStoreSeen(const Expr *absl_nonnull address) const {
+  clang::QualType whole = address->getType()->getPointeeType();
   std::vector<const Expr *> left = {address};
   while (!left.empty()) {
     const Expr *one = left.back();
     left.pop_back();
-    const Stmt *by = parents_.getParentIgnoreParenCasts(one);
-    if (llvm::isa_and_nonnull<clang::DeclStmt>(by)) {
-      absl::c_copy(UsesAfter(one), std::back_inserter(left));
-      continue;
-    }
-    const auto *through = llvm::dyn_cast_or_null<clang::UnaryOperator>(by);
-    if (through == nullptr || through->getOpcode() != clang::UO_Deref) {
-      if (!LeavesAsIs(one, by)) {
-        return false;
-      }
-      continue;
-    }
-    const Stmt *use = parents_.getParentIgnoreParens(through);
-    const auto *again = llvm::dyn_cast_or_null<clang::UnaryOperator>(use);
-    if (again != nullptr && again->getOpcode() == clang::UO_AddrOf) {
-      left.push_back(again);
-    } else if (!IsRead(through, use) && StoredBy(use).empty()) {
+    if (!IsUseSeen(one, whole, left)) {
       return false;
     }
   }
@@ -651,7 +686,7 @@ void Forms::CheckField(const MemberExpr &m) {
   const auto *e = llvm::dyn_cast<clang::UnaryOperator>(by);
   if (e != nullptr && e->getOpcode() == clang::UO_AddrOf) {
     CheckAddress(*e, field);
-  } else if (!IsRead(at, by) &&
+  } else if (!IsRead(at, by, context_) &&
              (llvm::isa<clang::AsmStmt>(by) || StoredBy(by).empty()) &&
              // No pass can ask for one of a struct that has no name, as the
              // get_user of an architecture makes one.

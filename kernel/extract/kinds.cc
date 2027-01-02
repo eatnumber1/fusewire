@@ -718,10 +718,8 @@ std::string MacroAround(clang::SourceLocation at,
       .str();
 }
 
-bool IsOfGetUser(const Stmt &s, const clang::ASTContext &context) {
+std::string MacroThatHas(const Stmt &s, const clang::ASTContext &context) {
   const clang::SourceManager &sm = context.getSourceManager();
-  // The macro that has the token in its own text: none for one of an argument
-  // that the function itself writes.
   llvm::StringRef name;
   clang::SourceLocation at = s.getBeginLoc();
   while (at.isMacroID()) {
@@ -732,6 +730,11 @@ bool IsOfGetUser(const Stmt &s, const clang::ASTContext &context) {
       at = sm.getImmediateExpansionRange(at).getBegin();
     }
   }
+  return name.str();
+}
+
+bool IsOfGetUser(const Stmt &s, const clang::ASTContext &context) {
+  std::string name = MacroThatHas(s, context);
   return name == "get_user" || name == "__get_user";
 }
 
