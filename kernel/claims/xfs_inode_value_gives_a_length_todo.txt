@@ -1,0 +1,21 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment keeps_notes
+alignment xfs_attr_sf_endptr
+alignment xfs_attr_sf_findname
+alignment xfs_attr_shortform_getvalue
+alignment xfs_inode_value_gives_a_length
+call size_mul
+changes_nothing reads_name
+frees_none elsewhere
+frees_none reads_name
+memory xfs_attr_copy_value
+memory xfs_attr_sf_endptr
+memory xfs_attr_sf_entsize
+memory xfs_attr_sf_findname
+memory xfs_attr_shortform_getvalue
+memory xfs_inode_value_gives_a_length
+requires xfs_inode_value_gives_a_length is_asked
+trusted elsewhere
+trusted reads_blocks
+trusted reads_name
