@@ -39,6 +39,8 @@ constexpr std::string_view kTypes = R"(
 int get_tree(int n);
 void *alloc(void);
 int is_bad(int n);
+struct out { unsigned len; int error; };
+struct req { struct out h; };
 )";
 
 // The rows of `code`, each without its KERNEL and its file.
@@ -81,6 +83,20 @@ TEST(FailuresTest, AConditionThatReturnsAnErrorHasARow) {
                                    "if `a` is `3` to `PAGE_SIZE` | returns -9",
                                    "if `a` is no case | returns -7",
                                    "else none", "k value PAGE_SIZE | 4096"));
+  EXPECT_THAT(
+      RowsIn("switch (a) { case PAGE_SIZE ... 9000: return -9;"
+             " default: return 0; }"),
+      UnorderedElementsAre("if `a` is `PAGE_SIZE` to `9000` | returns -9",
+                           "else none", "k value PAGE_SIZE | 4096"));
+  // The names in what it asked of a struct that it then stores.
+  EXPECT_THAT(RowsIn("extern struct req *to; extern struct out own;"
+                     " if (own.error > PAGE_SIZE) return 0; to->h = own;"
+                     " if (a) return -5; return 0;"),
+              UnorderedElementsAre(
+                  "if `a` | returns -5",
+                  "else stores `error` of `own` in out.error where not "
+                  "`own.error > PAGE_SIZE`",
+                  "k value PAGE_SIZE | 4096"));
   // Of an error either way, what led there is what it is refused for.
   EXPECT_THAT(RowsIn("if (a) return b ? -5 : -7; return 0;"),
               UnorderedElementsAre("if `a` | returns -7 or -5", "else none"));
@@ -135,6 +151,10 @@ TEST(FailuresTest, AnErrorThatIsHandedOnIsOne) {
           "k fs/fuse/inode.c:h fails | else none",
           "k fs/fuse/inode.c:i fails | unless `b` | returns -5",
           "k fs/fuse/inode.c:i fails | else gives what is_bad returns"));
+  // One that an int has no other number for is none, also where it is not 0.
+  EXPECT_THAT(
+      RowsOf("int f(unsigned char a) { if (a) return a; return -5; }"),
+      UnorderedElementsAre("unless `a` | returns -5", "else gives `a`"));
 }
 
 // Each part of a condition is asked by itself: one that leads to the same
