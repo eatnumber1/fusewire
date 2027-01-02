@@ -1,6 +1,6 @@
 # Models of the ring server
 
-Four models of what the threads of a `RingServer` and the kernel do at the same
+Five models of what the threads of a `RingServer` and the kernel do at the same
 time, in TLA+. The checker TLC goes through every order of the steps, for a few
 requests, slots and threads, and tests what has to hold in each state. A test
 that runs the server sees some of those orders, and a review as many as the
@@ -11,10 +11,11 @@ reader thinks of.
 | [kernel_holds.tla](kernel_holds.tla) | The lookups of a node, which the kernel and `KernelHolds` both count, while replies go through the ring and forgets through `/dev/fuse` |
 | [ring_server.tla](ring_server.tla) | The threads, their slots and the kernel's entries for them: the slots that are added, the interrupts, and the end of a connection. [MCring_server.tla](MCring_server.tla) has the values for its constants |
 | [cpu_ring.tla](cpu_ring.tla) | The threads of one CPU that make calls that may block themselves, and steal from a list what others have not started. |
+| [ring_order.tla](ring_order.tla) | The order in which one thread starts the requests of several queues, as with `OneRingThreadHere` |
 | [uring_end.tla](uring_end.tla) | The end of a connection while the kernel copies requests to and from the ring. It is of the kernel alone |
 
-The first three describe the code as it is, against Linux 6.18.68, and the steps
-of the first two name the function that each stands for. The last describes
+The first four describe the code as it is, against Linux 6.18.68, and the steps
+of all but `cpu_ring` name the function that each stands for. The last describes
 Linux 7.3 and 6.18 so. dircachefs, whose
 [formal/README.md](https://github.com/eatnumber1/dircachefs/blob/main/formal/README.md#tla-in-five-minutes)
 explains TLA+ in five minutes, has the rule that runs TLC.
@@ -42,6 +43,7 @@ explains TLA+ in five minutes, has the rule that runs TLC.
 | `NoStaleInterrupt` | No interrupt is left once its request is answered, so none reaches the next one |
 | `Served` | A request ends or gets into a call of its own, also when no call ever returns |
 | `DeviceRead` | Each message of `/dev/fuse` is read, also when no call ever returns |
+| `StartsByArrival` | Of two requests that have come to a thread, the one whose completion came first starts first, whatever their queues are. This is `ring_order`'s |
 | `NoCopyAfterReturn` | The kernel copies no arguments of a request whose program has gone on: they were on its stack. This and the rest are `uring_end`'s |
 | `EndedOnce` | The kernel ends a request once, so it frees none that is in use |
 | `AbortEndsRequests` | After an abort each request ends, also when the server commits nothing more. It needs `ServerRuns`, below |
@@ -115,6 +117,20 @@ wait (`uring_end_server_stays_away`).
 the request, and does not send the entry. The model has that as
 `SendsCancelled`.
 
+A thread with several queues started what had come to one of them, and then what
+had come to the next. So an OPEN could start before the RELEASE of a file whose
+`close` had returned before the `open` was called, if the two were on different
+CPUs. `ring_order` has that as the mistake `start queue by queue`.
+
+`StartsByArrival` is not the order in which the kernel queued them. A request
+that finds no empty slot comes only when a reply frees one, and may then pass
+one that was queued before it at another queue, or be passed
+(`ring_order_full_queue`). With a slot for each the two orders are the same
+(`ring_order_room`), but for what the model leaves out: the kernel holds a
+request that no program waits for, as a RELEASE, though a slot is free, while
+`max_background` of them are not answered and its queue has one of those
+(`fs/fuse/dev_uring.c:fuse_uring_flush_bg`).
+
 ## Mistakes that the models find
 
 A model that finds nothing may be one that cannot. So each has mistakes that it
@@ -155,6 +171,9 @@ and `count no invalid entry` show both sides.
 - The lookup of the server's own file, which may wait for a slot itself. In the
   model the file comes at any time. If its lookup never gets a slot and `ustat`
   is refused, requests wait as in the gap above.
+- In `ring_order`: the limit on background requests, queues that several threads
+  serve, for which the server promises no order, the slots that are added, and
+  forgets, for which a request may still wait once it has started.
 - The start: `ring_server` begins when the kernel has the first slots of each
   queue. Nor a ring that fails, whose slots are leaked.
 - **The limit on the slots of a queue for zero copy**, 4095 where a buffer has 1

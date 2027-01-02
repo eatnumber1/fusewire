@@ -132,13 +132,23 @@ class SlotEnds {
 // What a thread has of a queue, and has not given to the queue's CpuShare. What
 // the constructor takes is the thread's, and outlives this.
 struct OfThread {
+  // `all` is null, or the list of what comes to the thread's queues.
   OfThread(co::Io &ring, SlotEnds &slot_ends, OwnRequests &own, OwnFile &file,
-           AfterForgets &others)
-      : io(ring), ends(slot_ends), server(own, file, others) {}
+           AfterForgets &others, size_t number, SharedList *absl_nullable all)
+      : io(ring),
+        ends(slot_ends),
+        server(own, file, others),
+        place(number),
+        of_all(all) {}
 
   co::Io &io;
   SlotEnds &ends;
   OwnFirst server;
+  // The queue's number among the thread's.
+  const size_t place;
+  // Not null if no other thread serves the queue. A slot whose request has come
+  // is then here first, and never in `in_pages`.
+  SharedList *const absl_nullable of_all;
   // The slots whose request has not started, but for those of `in_pages`.
   SharedList arrived;
   // Those of them whose data is in pages (SlotRequest::pages): the pages are in
@@ -209,6 +219,14 @@ class Served final : public SharedSlot {
     slot_.Fetch(by.io);
   }
 
+  // For one that has just left OfThread::of_all: puts it on the list of its
+  // queue. The queue's OfThread::place.
+  size_t Sort() {
+    OfThread &of = *of_.load(std::memory_order_relaxed);
+    of.arrived.Add(*this);
+    return of.place;
+  }
+
   // Whether a request of it is on its way to the thread of `mine`, or there, or
   // served there. From any thread.
   bool IsOf(const OfThread &mine) const {
@@ -231,6 +249,10 @@ class Served final : public SharedSlot {
       OfThread &of = *served_.of_.load(std::memory_order_relaxed);
       --of.fetching;
       if (status.ok()) {
+        if (of.of_all != nullptr) {
+          of.of_all->Add(served_);
+          return;
+        }
         bool in_pages = served_.slot_.pages().has_value();
         (in_pages ? of.in_pages : of.arrived).Add(served_);
       } else {
@@ -400,8 +422,9 @@ class RingServer::Lane {
     }
     for (Queue *absl_nonnull queue : place.queues) {
       ++queue->users;
+      SharedList *all = queue->shared ? nullptr : &arrived_;
       parts_.emplace_back(*queue, place.of_queue, *ring_, ends_, requests_,
-                          file_, in_order_);
+                          file_, in_order_, parts_.size(), all);
     }
     return absl::OkStatus();
   }
@@ -493,16 +516,15 @@ class RingServer::Lane {
     }
   }
 
-  // Starts the coroutine of each request that has come, the oldest of a queue
-  // first. Sends the replies to those that end at once, and AnswerEnded's. Not
-  // from a coroutine.
+  // Starts the coroutine of each request that has come, the oldest first: one
+  // queue after another would pass a RELEASE that came before an OPEN. Sends
+  // the replies to those that end at once, and AnswerEnded's. Not from a
+  // coroutine.
   void StartArrived() {
+    StartFromAll();
     for (Part &part : parts_) {
       // Other threads may have left something.
-      if (!part.queue.shared && part.mine.arrived.empty() &&
-          part.mine.in_pages.empty() && part.mine.answered.empty()) {
-        continue;
-      }
+      if (!part.queue.shared && part.mine.answered.empty()) continue;
       // It ends with the first look that finds no request, or no no-op held.
       // Each look that finds one takes a no-op, and only a call of this or
       // another thread adds one, which answers a request.
@@ -688,10 +710,13 @@ class RingServer::Lane {
 
   // A queue, and what this thread has of it.
   struct Part {
-    // OfThread's.
+    // OfThread's, but for the first two.
     Part(Queue &of, size_t thread, co::Io &io, SlotEnds &ends, OwnRequests &own,
-         OwnFile &file, AfterForgets &others)
-        : queue(of), number(thread), mine(io, ends, own, file, others) {}
+         OwnFile &file, AfterForgets &others, size_t place,
+         SharedList *absl_nullable all)
+        : queue(of),
+          number(thread),
+          mine(io, ends, own, file, others, place, all) {}
 
     Queue &queue;
     // The thread's in the queue's CpuShare.
@@ -701,6 +726,18 @@ class RingServer::Lane {
     // more, or the own file is new.
     bool take = false;
   };
+
+  // Does StartArrived's work for the queues that no other thread serves: one
+  // turn for those that came to one queue in a row.
+  void StartFromAll() {
+    std::optional<size_t> turn;
+    while (Served *slot = TakeFrom(arrived_)) {
+      size_t place = slot->Sort();
+      if (turn.has_value() && *turn != place) TakeTurn(parts_[*turn]);
+      turn = place;
+    }
+    if (turn.has_value()) TakeTurn(parts_[*turn]);
+  }
 
   // Whether the thread is to make a call itself that blocks. Then nothing can
   // come to it meanwhile, and another thread serves the rest. ComeBack has to
@@ -963,6 +1000,8 @@ class RingServer::Lane {
   // Whether AddFreeSlots has to look at the queues: one had no free slot after
   // a turn, or a slot was added.
   bool look_ = false;
+  // OfThread::of_all.
+  SharedList arrived_;
   // Each stays where it is, for its slots know it.
   std::deque<Part> parts_;
   // The last one.
