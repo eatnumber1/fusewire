@@ -59,6 +59,7 @@
 #include "kernel/extract/outside_waits.h"
 #include "kernel/extract/read_functions.h"
 #include "kernel/extract/read_request.h"
+#include "kernel/extract/refusers.h"
 #include "kernel/extract/replies.h"
 #include "kernel/extract/ring.h"
 #include "kernel/extract/survey.h"
@@ -346,6 +347,10 @@ absl::StatusOr<std::vector<std::string>> Run(const Flags &flags) {
     RETURN_IF_ERROR(WriteFile(
         absl::StrCat(flags.claims, source.substr(source.rfind('/'))), text));
   }
+  std::vector<std::string> may = replies.rows;
+  may.insert(may.end(), replies.refusals.begin(), replies.refusals.end());
+  std::vector<std::string> refusers =
+      dcfs::RefusersRows(flags.kernel, contexts, kRoot, may);
   ASSIGN_OR_RETURN(
       std::vector<std::string> before,
       dcfs::BeforeSendRows(flags.kernel, contexts, kRoot, rows, declared));
@@ -389,9 +394,10 @@ absl::StatusOr<std::vector<std::string>> Run(const Flags &flags) {
         dcfs::UnseenForms(flags.kernel, contexts, kRoot),
         dcfs::ArgumentFieldRows(flags.kernel, contexts, kRoot),
         std::move(configuration), std::move(by_hand), std::move(headers),
-        std::move(replies.rows), std::move(replies.refusals), std::move(before),
-        std::move(lookups), std::move(opens), std::move(enosys),
-        std::move(init), std::move(locks), std::move(end_once)}) {
+        std::move(replies.rows), std::move(replies.refusals),
+        std::move(refusers), std::move(before), std::move(lookups),
+        std::move(opens), std::move(enosys), std::move(init), std::move(locks),
+        std::move(end_once)}) {
     rows.insert(rows.end(), more.begin(), more.end());
   }
   std::vector<std::string> not_shown = dcfs::SendsNotShown(flags.kernel, rows);

@@ -10,9 +10,11 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "absl/base/nullability.h"
+#include "absl/container/btree_map.h"
 #include "absl/container/btree_set.h"
 #include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
@@ -246,6 +248,15 @@ class Paths {
   Run whole_;
 };
 
+// The functions that refuse an answer in one way, each FILE:FUNC.
+struct Refusers {
+  absl::btree_set<std::string> refuse = {};
+  // Whether the way is a call by a pointer, and the functions that it may call
+  // and that refuse nothing.
+  bool is_by_pointer = false;
+  absl::btree_set<std::string> do_not = {};
+};
+
 // The paths of each function of a kernel, made when they are asked for.
 class AllPaths {
  public:
@@ -268,6 +279,12 @@ class AllPaths {
   // it may do something, where one of them may.
   Marks MayByPointer(const clang::Expr &called) const;
 
+  // Who refuses, by the words of Mark::Text that say that somebody may, but for
+  // whose inode or connection it is. An abort that only who was killed comes to
+  // is there too. Of a pointer to too many, a function that only calls by the
+  // same one again refuses nothing of its own.
+  absl::btree_map<std::string, Refusers> WhoRefuses() const;
+
  private:
   using Functions = absl::flat_hash_set<const FuseFunction *>;
   // Adds to `pointed_` what `stmts` have the address of.
@@ -281,6 +298,10 @@ class AllPaths {
   Marks MayByMany(const clang::Expr &called) const;
   // What these may do.
   Marks LedTo(const Functions &from) const;
+  // Whether `one`, which a pointer of `type` is to, may refuse.
+  bool Refuses(const FuseFunction *absl_nonnull one,
+               std::string_view type) const;
+  Refusers WhoRefusesBy(const std::string &type) const;
 
   const FuseProgram &program_;
   const ErrorNames &errors_;
