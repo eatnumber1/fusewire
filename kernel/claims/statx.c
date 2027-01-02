@@ -204,6 +204,11 @@ OF_FILLS(fills_leave_the_mask, u32 mask = stat->result_mask,
          stat->result_mask == mask)
 OF_FILLS(fills_leave_what_is_set, u64 set = stat->attributes,
          stat->attributes == set)
+/* This is wrong: a file may have more bytes than 32 bits can count. */
+bool no_file_has_3_tib(struct inode *inode);
+bool no_file_has_3_tib(struct inode *inode) {
+  return i_size_read(inode) != 3LL << 40;
+}
 /* These are wrong. */
 LEAVES_A_BYTE(fdget_raw_leaves_a_byte, fdget_raw(0), false)
 LEAVES_A_BYTE(copy_leaves_a_byte, copies(NULL, 1), false)

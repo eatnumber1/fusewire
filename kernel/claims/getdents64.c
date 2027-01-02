@@ -26,10 +26,10 @@ struct listing {
 #define NOTES                                                   \
   unsigned long buffer, unsigned long count, unsigned long end, \
       unsigned int is_outside
-int meanwhile(NOTES);
-int meanwhile(NOTES) { return 0; }
-bool meanwhile_then(NOTES, int returned);
-bool meanwhile_then(NOTES, int returned) {
+u64 meanwhile(NOTES);
+u64 meanwhile(NOTES) { return 0; }
+bool meanwhile_then(NOTES, u64 returned);
+bool meanwhile_then(NOTES, u64 returned) {
   return (at.buffer == buffer) & (at.count == count) & (at.end == end) &
          (at.is_outside == is_outside);
 }

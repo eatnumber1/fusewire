@@ -66,10 +66,10 @@ static __always_inline int are_apart(const void *one, unsigned long size,
 #define KNOWN                                                 \
   struct fuse_req *found, u64 found_unique, u64 asked_unique, \
       struct fuse_req *ended, unsigned int times
-int elsewhere(KNOWN);
-int elsewhere(KNOWN) { return 0; }
-bool elsewhere_then(KNOWN, int returned);
-bool elsewhere_then(KNOWN, int returned) {
+u64 elsewhere(KNOWN);
+u64 elsewhere(KNOWN) { return 0; }
+bool elsewhere_then(KNOWN, u64 returned);
+bool elsewhere_then(KNOWN, u64 returned) {
   return (seen.found == found) & (seen.found_unique == found_unique) &
          (seen.asked_unique == asked_unique) & (seen.ended == ended) &
          (seen.times == times) & (ENTRY->queue == QUEUE);

@@ -30,18 +30,19 @@ bool leaves_then(unsigned long size, unsigned long returned) {
   return returned <= size;
 }
 /* What else is called, and what other threads do meanwhile, may change any
- * memory but the notes of a claim, which the kernel does not know.
+ * memory but the notes of a claim, which the kernel does not know. It gives any
+ * number of 64 bits, so that a cast of it to any type has each value.
  */
-int elsewhere(unsigned int times, unsigned long to, unsigned long size,
+u64 elsewhere(unsigned int times, unsigned long to, unsigned long size,
               unsigned long left, unsigned long note);
-int elsewhere(unsigned int times, unsigned long to, unsigned long size,
+u64 elsewhere(unsigned int times, unsigned long to, unsigned long size,
               unsigned long left, unsigned long note) {
   return 0;
 }
 bool elsewhere_then(unsigned int times, unsigned long to, unsigned long size,
-                    unsigned long left, unsigned long note, int returned);
+                    unsigned long left, unsigned long note, u64 returned);
 bool elsewhere_then(unsigned int times, unsigned long to, unsigned long size,
-                    unsigned long left, unsigned long note, int returned) {
+                    unsigned long left, unsigned long note, u64 returned) {
   return (copied.times == times) & (copied.to == to) & (copied.size == size) &
          (copied.left == left) & (copied.note == note);
 }
