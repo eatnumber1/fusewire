@@ -338,6 +338,29 @@ std::vector<std::pair<std::string, int64_t>> CountedCode::HoldersIn(
   return found;
 }
 
+bool CountedCode::IsPartOfHolder(clang::QualType pointer,
+                                 const clang::ASTContext &context) const {
+  const clang::RecordDecl *part =
+      pointer->isPointerType() ? pointer->getPointeeType()->getAsRecordDecl()
+                               : nullptr;
+  if (part == nullptr) {
+    return true;
+  }
+  return HoldersIn(pointer).empty() &&
+         absl::c_any_of(holders_, [&](std::string_view holder) {
+           // A unit that has no such struct cannot say.
+           return absl::c_all_of(
+               context.getTranslationUnitDecl()->lookup(
+                   &context.Idents.get(holder.substr(0, holder.find('.')))),
+               [&](const clang::NamedDecl *absl_nonnull named) {
+                 const auto *whole = llvm::dyn_cast<clang::RecordDecl>(named);
+                 return whole == nullptr ||
+                        MayHold(context.getCanonicalTagType(whole),
+                                std::string_view(part->getName()));
+               });
+         });
+}
+
 bool CountedCode::IsObject(clang::QualType pointer) const {
   return pointer->isPointerType() && IsRecord(pointer, object_);
 }
