@@ -17,6 +17,7 @@
 #include "absl/algorithm/container.h"
 #include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
+#include "absl/strings/ascii.h"
 #include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_split.h"
@@ -34,6 +35,7 @@ namespace {
 
 using ::absl_testing::IsOk;
 using ::testing::AllOf;
+using ::testing::AnyOf;
 using ::testing::AnyOfArray;
 using ::testing::Contains;
 using ::testing::Each;
@@ -49,7 +51,13 @@ typedef struct { int refs; } refcount_t;
 void refcount_set(refcount_t *r, int n);
 # 1 "/src/include/linux/other.h"
 typedef unsigned long size_t;
+struct address_space { struct inode *host; unsigned order; };
 struct inode { unsigned number; };
+struct pipe_buffer { unsigned offset, len; };
+struct folio { unsigned long flags; };
+void set_delayed_call(void *call, void (*fn)(void *), void *arg);
+struct kiocb { struct file *ki_filp; long ki_pos; };
+struct list_head { struct list_head *next, *prev; };
 struct file { unsigned f_mode; void *private_data; };
 struct iovec { void *base; size_t len; };
 void *memset(void *p, int c, size_t n), *memcpy(void *to, const void *from, size_t n);
@@ -224,6 +232,15 @@ TEST(UnseenFormsTest, AFormThatNoPassSeesIsRefused) {
             "&fc->congestion_threshold", threshold},
            {"unsigned *at = (void *)&(fc->limits.most); *at = 1;",
             "&(fc->limits.most)", address("fuse_conn.most")},
+           {"extern struct kiocb *io; struct file **at = &io->ki_filp;"
+            " *at = 0;",
+            "&io->ki_filp", address("kiocb.ki_filp")},
+           {"struct address_space pages = {.host = fc->root};",
+            "{.host = fc->root}", fills},
+           {"extern struct kiocb *io; memset(io, 0, sizeof(*io));",
+            "memset(io, 0, sizeof(*io))", clears},
+           {"extern struct pipe_buffer *to, *from; *to = *from;", "*from",
+            copies},
            {"struct inode **at = &fc->root; *at = 0;", "&fc->root",
             address("fuse_conn.root")},
            {"unsigned *at; at = &fc->minor; *at = 1;", "&fc->minor", minor},
@@ -333,6 +350,8 @@ TEST(UnseenFormsTest, AFormThatNoPassSeesIsRefused) {
             handed},
            {"puts_to_user(header);", "puts_to_user(header)", handed},
            {"sort(fc, 1);", "sort(fc, 1)", handed},
+           {"set_delayed_call(0, 0, fc);", "set_delayed_call(0, 0, fc)",
+            handed},
            {"struct fuse_args next = {.page_zeroing = 1, .opcode = 1};"
             "takes(next.opcode);",
             "{.page_zeroing = 1, .opcode = 1}", fills},
@@ -451,6 +470,19 @@ unsigned loads(struct fuse_conn *fc) {
 }
 )"),
               IsEmpty());
+  EXPECT_THAT(RowsOf(R"(
+void fuse_dev_splice_write(struct pipe_buffer *to, struct pipe_buffer *from) {
+  *to = *from;
+}
+void fuse_get_link(struct kiocb *io, struct folio *folio) {
+  long *pos = &io->ki_pos;
+  *pos = 1;
+  struct address_space mapped = {.order = 1, .host = 0};
+  struct list_head empty = {&empty, &empty};
+  set_delayed_call(0, 0, folio);
+}
+)"),
+              IsEmpty());
 }
 
 // No proof: what Clang makes of C has no model to prove against. None tried.
@@ -539,6 +571,39 @@ std::vector<std::string_view> NamedOfMessages(std::string_view source,
   return named;
 }
 
+// Each `STRUCT.FIELD` that `source` names in a literal, of a struct that has no
+// name of fs/fuse or of its messages.
+std::vector<std::string_view> NamedOutside(std::string_view source) {
+  std::vector<std::string_view> named;
+  for (std::string_view each : absl::StrSplit(source, '"')) {
+    std::string_view name = each.substr(0, each.find(' '));
+    std::vector<std::string_view> parts = absl::StrSplit(name, '.');
+    auto is_name = [](std::string_view part) {
+      return !part.empty() && absl::c_all_of(part, [](char c) {
+        return absl::ascii_isalnum(static_cast<unsigned char>(c)) || c == '_';
+      });
+    };
+    if (parts.size() == 2 && absl::c_all_of(parts, is_name) &&
+        !absl::StartsWith(name, "fuse_") &&
+        !absl::c_linear_search(
+            std::to_array<std::string_view>({"c", "cc", "h", "txt"}),
+            parts[1])) {
+      named.push_back(name);
+    }
+  }
+  return named;
+}
+
+// What NamedOutside may find in the file at `path` that is not in the gate. The
+// first is the text of a fixture. The second tells a cast that loads one, and
+// nobody asks who stores it: fdget gives the whole struct.
+std::string_view NamedBesides(std::string_view path) {
+  if (absl::EndsWith(path, "/heap_fixture.cc")) {
+    return "ap.args";
+  }
+  return absl::EndsWith(path, "/syntax_gate.cc") ? "fd.word" : "none besides";
+}
+
 // A pass that asks who stores a field is told of no store that has no name, so
 // it may name none of which UnseenForms lets one pass.
 // No proof: the text of C++ has no model to prove against. None tried.
@@ -550,6 +615,10 @@ TEST(UnseenFormsTest, NoPassNamesAFieldThatIsStoredUnseen) {
   EXPECT_THAT(
       NamedOfMessages(R"("fuse_a.b", "fuse_a", "fuse_c.d")", "struct fuse_a {"),
       ElementsAre("fuse_a.b"));
+  EXPECT_THAT(
+      NamedOutside(
+          R"("a_b.cd", "a.h", "fuse_a.b", "a b.c", "a.b c", ".", "a.-")"),
+      ElementsAre("a_b.cd", "a.b"));
   absl::StatusOr<std::string> messages =
       ReadFileToString(RequiredArgument("MESSAGES"));
   ASSERT_THAT(messages, IsOk());
@@ -575,6 +644,9 @@ TEST(UnseenFormsTest, NoPassNamesAFieldThatIsStoredUnseen) {
     EXPECT_THAT(NamedOf(FieldsUnasked(), *source), IsEmpty()) << path;
     EXPECT_THAT(NamedOfMessages(*source, *messages),
                 Each(AnyOfArray(FieldsNamed())))
+        << path;
+    EXPECT_THAT(NamedOutside(*source),
+                Each(AnyOf(NamedBesides(path), AnyOfArray(FieldsAsked()))))
         << path;
     if (!absl::StrContains(*source, "BitOpOf(")) {
       EXPECT_THAT(NamedOf(FieldsOfBits(), *source), IsEmpty()) << path;

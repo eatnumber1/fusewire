@@ -48,15 +48,47 @@ constexpr std::string_view kMessages = "include/uapi/linux/fuse.h";
 // starts with one: what the arguments of a request are in, though not those
 // (opens.cc and answers.cc read no initialiser of them), and tables of
 // functions. And fuse_io_priv: end_steady.cc asks for its `async`, and refuses
-// it in a struct that is filled at once by itself. Those of the messages are
-// let through too, but for the fields of kNamed.
+// it in a struct that is filled at once by itself. And a list, which starts
+// empty: answers.cc asks for what is next only in the list of the requests that
+// wait for an answer, which is no variable. Those of the messages are let
+// through too, but for the fields of kNamed.
 constexpr auto kRead = std::to_array<std::string_view>(
     {"fuse_args_pages", "fuse_io_args", "fuse_folio_desc",
      "fuse_fill_read_data", "fuse_fill_wb_data", "fuse_chan_param",
-     "fuse_iqueue_ops", "fuse_io_priv"});
-// Those that are not of fs/fuse, and have a field that a pass asks for.
+     "fuse_iqueue_ops", "fuse_io_priv", "file_operations",
+     "address_space_operations", "file_system_type", "fs_context_operations",
+     "list_head"});
+// Those that are not of fs/fuse, and of which each field is asked for.
 constexpr auto kAsked =
     std::to_array<std::string_view>({"fuse_forget_one", "file"});
+
+// The fields that a pass asks for by their names of the other structs that are
+// not of fs/fuse, nor of its messages: a test says so (FieldsAsked). Their
+// other fields are not asked what is done with them.
+constexpr auto kAskedFields = std::to_array<std::string_view>({
+    "address_space.a_ops",
+    "address_space.host",
+    "address_space.invalidate_lock",
+    "address_space_operations.direct_IO",
+    "address_space_operations.read_folio",
+    "dentry.d_sb",
+    "file.f_mapping",
+    "file.f_mode",
+    "file.private_data",
+    "file_operations.open",
+    "file_operations.release",
+    "file_system_type.kill_sb",
+    "folio.flags",
+    "fs_context_operations.get_tree",
+    "inode.i_rwsem",
+    "io_uring_cmd.pdu",
+    "kiocb.ki_filp",
+    "list_head.next",
+    "pipe_buffer.len",
+    "pipe_inode_info.mutex",
+    "rb_node.__rb_parent_color",
+    "super_block.s_umount",
+});
 
 // The fields of the messages that a pass asks for by its name, and may find
 // only where one is stored by an assignment, as opens.cc does for a RELEASE: a
@@ -109,6 +141,9 @@ constexpr auto kDone = std::to_array<Done>({
     // rows. The others ask who loads one, and take it for the server's.
     {.where = "fuse_out_header in fuse_dev_do_write", .what = kCopies},
     {.where = "fuse_out_header in fuse_uring_commit", .what = kCopies},
+    // copy_whole.cc asks who stores its length while a request is read by
+    // splice: this is an answer that is written so.
+    {.where = "pipe_buffer in fuse_dev_splice_write", .what = kCopies},
     // hand_built.cc reads what these start with, and refuses what it does not.
     {.where = "fuse_forget_in in fuse_read_single_forget", .what = kFills},
     {.where = "fuse_in_header in fuse_read_single_forget", .what = kFills},
@@ -128,8 +163,8 @@ constexpr auto kUnread = std::to_array<Done>({
 });
 
 // The functions outside fs/fuse that are given a struct as a `void *` and store
-// nothing in it, `STRUCT in FUNC`: each keeps the pointer, and fs/fuse gets it
-// back as one to that struct. Looked up in 6.18 to 7.4.
+// nothing in it, `STRUCT in FUNC`: each keeps the pointer, for what takes it as
+// one to that struct again. Looked up in 6.18 to 7.4.
 constexpr auto kKeepers = std::to_array<std::string_view>({
     // lib/idr.c: radix_tree_iter_replace puts it in a slot. idr_find and
     // idr_remove give it to a `struct fuse_backing *`, and idr_for_each to
@@ -142,6 +177,9 @@ constexpr auto kKeepers = std::to_array<std::string_view>({
     // io_uring/rsrc.c, 7.3 on: `imu->priv = priv`, for `imu->release`, which is
     // fuse_zero_copy_release: `struct fuse_zero_copy_bvs *zc_bvs = priv`.
     "fuse_zero_copy_bvs in io_buffer_register_bvec",
+    // include/linux/delayed_call.h: `call->arg = arg`, for `call->fn`, which is
+    // page_put_link (fs/namei.c) in fuse_get_link: `folio_put(arg)`.
+    "folio in set_delayed_call",
     // drivers/dax/super.c, fs/fuse 7.4: a cmpxchg of `dax_dev->holder_data`.
     // fuse_dax_notify_failure has it back: `fb = dax_holder(daxdev)`.
     "fuse_backing in fs_dax_get",
@@ -303,6 +341,13 @@ std::vector<std::string> GivenFunctions(const Stmt *absl_nonnull s) {
   return given;
 }
 
+// Whether `name` is of a struct that has a field of kAskedFields.
+bool IsAskedByField(std::string_view name) {
+  return absl::c_any_of(kAskedFields, [&](std::string_view field) {
+    return field.substr(0, field.find('.')) == name;
+  });
+}
+
 bool IsUnasked(const clang::FieldDecl *absl_nonnull field) {
   return absl::c_linear_search(kUnasked, NameOfField(field));
 }
@@ -420,7 +465,8 @@ const clang::RecordDecl *absl_nullable Forms::Asked(
   const clang::RecordDecl *record = type->getAsRecordDecl();
   return record != nullptr && !absl::EndsWith(fuse_.FileOf(record), kTrace) &&
                  (IsOfFuse(record) || fuse_.FileOf(record) == kMessages ||
-                  absl::c_linear_search(kAsked, NameOfRecord(*record)))
+                  absl::c_linear_search(kAsked, NameOfRecord(*record)) ||
+                  IsAskedByField(NameOfRecord(*record)))
              ? record
              : nullptr;
 }
@@ -442,8 +488,9 @@ void Forms::RefuseWhole(const Stmt &s, const clang::RecordDecl &record,
 bool Forms::IsStart(const InitListExpr &list,
                     const clang::RecordDecl &record) const {
   std::string_view name = NameOfRecord(record);
-  bool is_message = fuse_.FileOf(&record) == kMessages &&
-                    !absl::c_linear_search(kAsked, name);
+  bool is_by_field =
+      (fuse_.FileOf(&record) == kMessages || IsAskedByField(name)) &&
+      !absl::c_linear_search(kAsked, name);
   const Stmt *around = parents_.getParentIgnoreParenCasts(&list);
   if (name.empty() && llvm::isa_and_nonnull<InitListExpr>(around)) {
     return true;
@@ -456,8 +503,10 @@ bool Forms::IsStart(const InitListExpr &list,
          (name.empty() || absl::c_linear_search(kRead, name) ||
           absl::c_all_of(InitialsOf(&list), [&](const Initial &one) {
             return IsUnasked(one.field) || IsZero(one.value, context_) ||
-                   (is_message &&
-                    !absl::c_linear_search(kNamed, NameOfField(one.field)));
+                   (is_by_field &&
+                    !absl::c_linear_search(kNamed, NameOfField(one.field)) &&
+                    !absl::c_linear_search(kAskedFields,
+                                           NameOfField(one.field)));
           }));
 }
 
@@ -679,7 +728,8 @@ void Forms::CheckField(const MemberExpr &m) {
   const Expr *at = ScalarOf(m);
   if (at == nullptr ||
       (!IsOfFuse(field->getParent()) && fuse_.FileOf(field) != kMessages &&
-       !absl::c_linear_search(kAsked, OwnerOf(field)))) {
+       !absl::c_linear_search(kAsked, OwnerOf(field)) &&
+       !absl::c_linear_search(kAskedFields, NameOfField(field)))) {
     return;
   }
   // No body and no initialiser is a field as it is, so something is around it.
@@ -832,6 +882,7 @@ std::span<const std::string_view> FieldsStoredUnseen() { return kAddressed; }
 std::span<const std::string_view> FieldsOfBits() { return kBits; }
 std::span<const std::string_view> FieldsUnasked() { return kUnasked; }
 std::span<const std::string_view> FieldsNamed() { return kNamed; }
+std::span<const std::string_view> FieldsAsked() { return kAskedFields; }
 std::vector<std::string_view> WholesUnread() {
   std::vector<std::string_view> wheres;
   absl::c_transform(kUnread, std::back_inserter(wheres),

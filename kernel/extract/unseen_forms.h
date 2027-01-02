@@ -45,6 +45,11 @@ std::span<const std::string_view> FieldsUnasked();
 // that.
 std::span<const std::string_view> FieldsNamed();
 
+// The fields of structs outside fs/fuse that are asked what is done with them.
+// Each that a pass asks for by its name has to be one; unseen_forms_test.cc
+// reads the passes for that.
+std::span<const std::string_view> FieldsAsked();
+
 // `STRUCT in FUNC` where a struct is filled or copied at once and nobody has
 // looked what the passes say for it: a gap, which row_gaps.txt names.
 std::vector<std::string_view> WholesUnread();
