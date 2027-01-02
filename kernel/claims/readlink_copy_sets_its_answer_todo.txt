@@ -4,5 +4,5 @@ alignment copies
 alignment readlink_copy_sets_its_answer
 assembly_of_files
 changes_nothing leaves
-requires readlink_copy_sets_its_answer is_copied
+requires readlink_copy_sets_its_answer nothing_is_copied
 trusted leaves
