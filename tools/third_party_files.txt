@@ -3,6 +3,7 @@
 # role | provenance.
 # An inventory, checked against the tree.
 # shrink-only: no
+kernel/claims/bad_inode_readlink.c | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_copy_out_args.c, of fs
 kernel/claims/btrfs_dir_file_operations.c | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_copy_out_args.c, of fs/btrfs
 kernel/claims/btrfs_file_operations.c | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_copy_out_args.c, of fs/btrfs
 kernel/claims/btrfs_getattr.c | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_copy_out_args.c, of fs/btrfs
@@ -22,6 +23,7 @@ kernel/claims/fuse_uring_commit_fetch.c | GPL-2.0-only | test-only | ours: as ke
 kernel/claims/getdents64.c | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_copy_out_args.c, of fs
 kernel/claims/getxattr.c | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_copy_out_args.c, of fs
 kernel/claims/ioctl.c | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_copy_out_args.c, of fs
+kernel/claims/ns_get_name.c | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_copy_out_args.c, of fs
 kernel/claims/proc_ns_readlink.c | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_copy_out_args.c, of fs/proc
 kernel/claims/proc_pid_readlink.c | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_copy_out_args.c, of fs/proc
 kernel/claims/statx.c | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_copy_out_args.c, of fs

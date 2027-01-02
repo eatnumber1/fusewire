@@ -279,6 +279,17 @@ _FSTATFS = [
     "changes_nothing leaves",
 ] + gives_no_memory("fd_statfs")
 
+# The struct that fstatfs has filled is none of the notes of a claim.
+_FILLS_A_KSTATFS = [
+    "requires {claim} is_no_note",
+    "trusted elsewhere elsewhere_then",
+]
+
+_NAMES_A_NAMESPACE = [
+    "requires {claim} begins",
+    "trusted elsewhere elsewhere_then",
+] + gives_any("any_memory")
+
 _STATX = _ASKS + gives_any("any_memory") + gives_no_memory(
     "vfs_statx",
 ) + gives_no_memory("vfs_statx_fd")
@@ -366,11 +377,15 @@ _FILLS = [
     "trusted elsewhere elsewhere_then",
 ]
 
-# The functions of fs/stat.c with the three claims of COPIES_NOTHING in
-# caller_memory.h, each with what else the proofs have. They rest on the claims
-# of the functions that they call.
+# The functions of fs/stat.c and fs/statfs.c with the three claims of
+# COPIES_NOTHING in caller_memory.h, each with the program that it is in and
+# what else the proofs have. They rest on the claims of the functions that they
+# call.
 COPIES_NOTHING = {
-    function: _FILLS + lines
+    function: (
+        "statx",
+        _FILLS + lines,
+    )
     for function, lines in {
         "vfs_fstat": gives_any("any_word") + copies_nothing("vfs_getattr"),
         "vfs_fstatat": gives_any("any_memory") + copies_nothing(
@@ -387,6 +402,30 @@ COPIES_NOTHING = {
             "vfs_getattr",
         ) + ["holds vfs_statx is_apart retry"],
         "vfs_statx_fd": gives_any("any_word") + copies_nothing("vfs_getattr"),
+    }.items()
+} | {
+    function: (
+        "fstatfs",
+        _FILLS_A_KSTATFS + lines,
+    )
+    for function, lines in {
+        "fd_statfs": gives_any("any_word") + gives_no_memory("vfs_statfs"),
+        # Each flag of a mount may be set or not. The ways come together after
+        # each, so that there are few.
+        "vfs_statfs": [
+            "requires fills is_no_note",
+            "trusted fills fills_then",
+            "holds flags_by_sb begins if.end12",
+        ] + ["holds flags_by_mnt begins " + block for block in [
+            "if.end",
+            "if.end10",
+            "if.end15",
+            "if.end20",
+            "if.end25",
+            "if.end30",
+            "if.end35",
+            "if.end5",
+        ]],
     }.items()
 }
 
@@ -480,6 +519,10 @@ CLAIMS = {
     "granted_of_a_file_that_was_in_the_list": ("fuse_file_put", _GRANTED),
     "granted_of_a_file_without_an_inode": ("fuse_file_put", _GRANTED),
     "granted_of_a_release": ("fuse_file_io_release", _GRANTED),
+    "granted_of_a_whole_kstatfs": (
+        "fstatfs",
+        ["requires {claim} is_whole_kstatfs"],
+    ),
     "granted_of_a_whole_variable": (
         "statx",
         ["requires {claim} is_whole"],
@@ -499,11 +542,19 @@ CLAIMS = {
     "label_sets_at_most_255_btrfs": ("btrfs_ioctl", _ASKS_FOR_TEXT),
     "label_sets_its_text_btrfs": ("btrfs_ioctl", _ASKS_FOR_TEXT),
     "makes_ready": ("fuse_file_put", _PREPARES),
+    "namespace_has_a_name_or_none": (
+        "ns_get_name",
+        _NAMES_A_NAMESPACE,
+    ),
     "passthrough_release_leaves_args": ("fuse_file_io_release", _LEAVES),
     "readlink_copy_sets_its_answer": ("vfs_readlink", _READLINK_COPY),
     "readlink_of_a_file_sets_its_answer": (
         "proc_pid_readlink",
         _READLINK_OF_A_FILE,
+    ),
+    "readlink_of_bad_inode_copies_nothing": (
+        "bad_inode_readlink",
+        _ASKS[:1],
     ),
     "readlink_of_namespace_sets_answer": (
         "proc_ns_readlink",
@@ -529,8 +580,8 @@ CLAIMS = {
         ],
     ),
 } | {
-    function + "_copies_nothing": ("statx", lines)
-    for function, lines in COPIES_NOTHING.items()
+    function + "_copies_nothing": (program, lines)
+    for function, (program, lines) in COPIES_NOTHING.items()
 } | {
     function + "_copies_nothing": (
         program,
@@ -611,6 +662,12 @@ WRONG = {
     "fdget_leaves_a_byte": (
         "fdget_leaves_a_byte",
         "getxattr",
+        ["trusted elsewhere elsewhere_then"] + gives_any("any_word"),
+        _DIFFERS,
+    ),
+    "fdget_of_fstatfs_leaves_a_byte": (
+        "fdget_of_fstatfs_leaves_a_byte",
+        "fstatfs",
         ["trusted elsewhere elsewhere_then"] + gives_any("any_word"),
         _DIFFERS,
     ),
@@ -893,6 +950,18 @@ WRONG = {
         _PREPARES,
         _DIFFERS,
     ),
+    "namespace_has_a_name": (
+        "namespace_has_a_name",
+        "ns_get_name",
+        _NAMES_A_NAMESPACE,
+        _DIFFERS,
+    ),
+    "namespace_has_no_name": (
+        "namespace_has_no_name",
+        "ns_get_name",
+        _NAMES_A_NAMESPACE,
+        _DIFFERS,
+    ),
     "no_ioctl_of_btrfs_dir_file_operations": (
         "no_ioctl_of_btrfs_dir_file_operations",
         "btrfs_dir_file_operations",
@@ -1005,6 +1074,18 @@ WRONG = {
         "readlink_of_a_file_sets_one_less",
         "proc_pid_readlink",
         _READLINK_OF_A_FILE,
+        _DIFFERS,
+    ),
+    "readlink_of_bad_inode_copies": (
+        "readlink_of_bad_inode_copies",
+        "bad_inode_readlink",
+        _ASKS[:1],
+        _DIFFERS,
+    ),
+    "readlink_of_bad_inode_gives_an_empty_link": (
+        "readlink_of_bad_inode_gives_an_empty_link",
+        "bad_inode_readlink",
+        _ASKS[:1],
         _DIFFERS,
     ),
     "readlink_of_namespace_has_byte_left": (
@@ -1161,11 +1242,11 @@ WRONG = {
 } | {
     function + wrong: (
         function + wrong,
-        "statx",
+        program,
         lines,
         _DIFFERS,
     )
-    for function, lines in COPIES_NOTHING.items()
+    for function, (program, lines) in COPIES_NOTHING.items()
     for wrong in [
         "_always_fails",
         "_never_fails",

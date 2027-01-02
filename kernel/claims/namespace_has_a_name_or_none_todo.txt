@@ -1,0 +1,11 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment gives_length
+alignment namespace_has_a_name_or_none
+alignment ns_get_name
+assembly_of_files
+changes_nothing any_memory
+memory ns_get_name
+requires namespace_has_a_name_or_none begins
+trusted any_memory
+trusted elsewhere
