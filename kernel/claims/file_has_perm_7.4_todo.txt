@@ -1,0 +1,24 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment __file_has_perm
+alignment any_error
+alignment bpf_fd_pass
+alignment cred_sid
+alignment file_has_perm_copies_nothing
+alignment file_inode
+alignment inode_sid_has_perm
+alignment selinux_bpf_map_security
+alignment selinux_bpf_prog_security
+alignment selinux_cred
+alignment selinux_file
+memory __file_has_perm
+memory bpf_fd_pass
+memory cred_sid
+memory file_inode
+memory inode_sid_has_perm
+memory selinux_bpf_map_security
+memory selinux_bpf_prog_security
+memory selinux_cred
+memory selinux_file
+requires file_has_perm_copies_nothing begins
+trusted elsewhere

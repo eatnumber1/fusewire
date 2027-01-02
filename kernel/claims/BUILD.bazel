@@ -523,6 +523,26 @@ APPARMOR_HOOKS = [
     "ptrace_access_check",
 ]
 
+# SELinux has a function for each of SECURITY_HOOKS. To do: those about an
+# inode. Some read the label of one, which may be read anew. Which permissions
+# are asked for is any number here, so that there are few ways.
+_READS_LABEL = [
+    "requires inode_doinit_with_dentry inode_doinit_with_dentry_first",
+    "trusted inode_doinit_with_dentry inode_doinit_with_dentry_then",
+]
+
+_SELINUX_HOOKS = {
+    "capable": [],
+    "file_ioctl": gives_no_memory("file_has_perm") + gives_no_memory(
+        "ioctl_has_perm",
+    ),
+    "file_permission": _READS_LABEL + gives_any(
+        "file_mask_to_av",
+    ) + gives_no_memory("file_has_perm"),
+    "ptrace_access_check": [],
+    "sb_statfs": [],
+}
+
 # The functions of fs/stat.c, fs/statfs.c and security/ with the three claims
 # of COPIES_NOTHING in caller_memory.h, each with the program that it is in and
 # what else the proofs have. They rest on the claims of the functions that they
@@ -583,6 +603,25 @@ COPIES_NOTHING = {
     )
     for hook in APPARMOR_HOOKS
 } | {
+    "selinux_" + hook: (
+        "selinux_hooks",
+        [
+            "requires {claim} begins",
+        ] + lines + (
+            [] if hook == "capable" else gives_any("any_memory")
+        ) + (
+            [] if hook == "file_permission" else [
+                "trusted elsewhere elsewhere_then",
+            ]
+        ),
+    )
+    for hook, lines in _SELINUX_HOOKS.items()
+} | {
+    "file_has_perm": ("selinux_hooks", _ASKS_NOTHING),
+    "ioctl_has_perm": (
+        "selinux_hooks",
+        _ASKS_NOTHING + _READS_LABEL + gives_any("any_memory"),
+    ),
     "audits_what": (
         "aa_audit",
         [
@@ -1895,6 +1934,18 @@ TODO = {
         "apparmor_%s%s_todo.txt" % (hook, which)
     )
     for hook in APPARMOR_HOOKS
+    for release, which in {
+        "6.18": "",
+        "7.4": "_7.4",
+    }.items()
+} | {
+    "%s_copies_nothing_%s" % (claim, release): (
+        "%s%s_todo.txt" % (claim, which)
+    )
+    for claim in [
+        "file_has_perm",
+        "ioctl_has_perm",
+    ] + ["selinux_" + hook for hook in _SELINUX_HOOKS]
     for release, which in {
         "6.18": "",
         "7.4": "_7.4",

@@ -45,6 +45,7 @@ kernel/claims/proc_ns_readlink.c | GPL-2.0-only | test-only | ours: as kernel/cl
 kernel/claims/proc_pid_readlink.c | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_copy_out_args.c, of fs/proc
 kernel/claims/security_hooks.c | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_copy_out_args.c, of security
 kernel/claims/security_inode_getsecurity.c | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_copy_out_args.c, of security
+kernel/claims/selinux_hooks.c | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_copy_out_args.c, of security/selinux
 kernel/claims/statx.c | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_copy_out_args.c, of fs
 kernel/claims/vfs_readlink.c | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_copy_out_args.c, of fs
 kernel/claims/xattr_value.h | GPL-2.0-only | test-only | ours: as kernel/claims/caller_memory.h

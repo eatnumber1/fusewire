@@ -49,6 +49,7 @@ for a whole file that no measured program links. Write a `|` in a cell as `\|`.
 | `kernel/claims/proc_pid_readlink.c` | `(no coverage record)` | As fuse_copy_out_args.c |
 | `kernel/claims/security_hooks.c` | `(no coverage record)` | As fuse_copy_out_args.c |
 | `kernel/claims/security_inode_getsecurity.c` | `(no coverage record)` | As fuse_copy_out_args.c |
+| `kernel/claims/selinux_hooks.c` | `(no coverage record)` | As fuse_copy_out_args.c |
 | `kernel/claims/statx.c` | `(no coverage record)` | As fuse_copy_out_args.c |
 | `kernel/claims/vfs_readlink.c` | `(no coverage record)` | As fuse_copy_out_args.c |
 | `kernel/claims/xfs_attr_get.c` | `(no coverage record)` | As fuse_copy_out_args.c |
