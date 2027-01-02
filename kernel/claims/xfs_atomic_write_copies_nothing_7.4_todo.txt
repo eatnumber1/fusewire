@@ -1,0 +1,14 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment begins
+alignment xfs_get_atomic_hw_write_align
+alignment xfs_get_atomic_write_max
+alignment xfs_get_atomic_write_max_opt
+alignment xfs_get_atomic_write_min
+alignment xfs_report_atomic_write
+memory xfs_get_atomic_hw_write_align
+memory xfs_get_atomic_write_max
+memory xfs_get_atomic_write_max_opt
+memory xfs_get_atomic_write_min
+requires xfs_atomic_write_copies_nothing is_apart_there
+trusted elsewhere

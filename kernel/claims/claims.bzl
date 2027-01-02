@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 """What a proof about a kernel's source reads: claimed_source and row_spec.
 
-And lines of a specification that several have: gives_any, gives_no_memory."""
+And lines of a specification that several have: gives_any, gives_no_memory and
+copies_nothing."""
 
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("@bedrock//tools:run_program.bzl", "run_program")
@@ -67,3 +68,12 @@ def gives_no_memory(function):
 def gives_any(function):
     """That `function` may give anything, and changes nothing."""
     return ["trusted " + function, "changes_only " + function]
+
+def copies_nothing(function):
+    """What a proof takes for granted of `function`, which is given a kstat.
+
+    Its own claim of COPIES_NOTHING shows that, with the same premise."""
+    return [
+        "requires %s is_apart" % function,
+        "trusted %s %s_then" % (function, function),
+    ]

@@ -1,0 +1,23 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment EXT4_SB
+alignment any_bit
+alignment bdev_get_queue
+alignment ext4_dio_alignment
+alignment ext4_getattr
+alignment ext4_getattr_copies_nothing
+alignment ext4_inode_journal_mode
+alignment fscrypt_needs_contents_encryption
+alignment queue_dma_alignment
+alignment queue_logical_block_size
+changes_only any_memory
+memory EXT4_SB
+memory bdev_get_queue
+memory ext4_dio_alignment
+memory ext4_getattr
+memory fscrypt_needs_contents_encryption
+memory queue_dma_alignment
+memory queue_logical_block_size
+requires ext4_getattr_copies_nothing is_apart
+trusted any_memory
+trusted elsewhere

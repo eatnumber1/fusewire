@@ -1,0 +1,28 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment arch_atomic_read
+alignment fill_mg_cmtime
+alignment fills_copy_nothing
+alignment generic_fill_statx_atomic_writes
+alignment generic_fillattr
+alignment inode_get_atime_nsec
+alignment inode_get_atime_sec
+alignment inode_get_ctime_nsec
+alignment inode_get_ctime_sec
+alignment inode_get_mtime_nsec
+alignment inode_get_mtime_sec
+alignment inode_query_iversion
+alignment is_mgtime
+memory arch_atomic_read
+memory fill_mg_cmtime
+memory generic_fill_statx_atomic_writes
+memory generic_fillattr
+memory inode_get_atime_nsec
+memory inode_get_atime_sec
+memory inode_get_ctime_nsec
+memory inode_get_ctime_sec
+memory inode_get_mtime_nsec
+memory inode_get_mtime_sec
+memory is_mgtime
+requires fills_copy_nothing is_apart
+trusted elsewhere

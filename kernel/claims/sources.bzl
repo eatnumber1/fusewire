@@ -6,9 +6,11 @@
 SOURCES = {
     "btrfs_dir_file_operations": "fs/btrfs/inode.c",
     "btrfs_file_operations": "fs/btrfs/file.c",
+    "btrfs_getattr": "fs/btrfs/inode.c",
     "btrfs_ioctl": "fs/btrfs/ioctl.c",
     "ext4_dir_operations": "fs/ext4/dir.c",
     "ext4_file_operations": "fs/ext4/file.c",
+    "ext4_getattr": "fs/ext4/inode.c",
     "ext4_ioctl": "fs/ext4/ioctl.c",
     "fstatfs": "fs/statfs.c",
     "fuse_copy_out_args": "fs/fuse/dev.c",
@@ -23,11 +25,14 @@ SOURCES = {
     "vfs_readlink": "fs/namei.c",
     "xfs_file_ioctl": "fs/xfs/xfs_ioctl.c",
     "xfs_file_operations": "fs/xfs/xfs_file.c",
+    "xfs_vn_getattr": "fs/xfs/xfs_iops.c",
 }
 
 # What the claims of each of these functions include by its name.
 HEADERS = {
+    "btrfs_getattr": ["caller_memory.h"],
     "btrfs_ioctl": ["caller_memory.h"],
+    "ext4_getattr": ["caller_memory.h"],
     "ext4_ioctl": ["caller_memory.h"],
     "fstatfs": ["caller_memory.h"],
     "getxattr": ["caller_memory.h"],
@@ -35,6 +40,7 @@ HEADERS = {
     "statx": ["caller_memory.h"],
     "vfs_readlink": ["caller_memory.h"],
     "xfs_file_ioctl": ["caller_memory.h"],
+    "xfs_vn_getattr": ["caller_memory.h"],
 }
 
 # The functions whose claims are compiled and proven for the first and the last
@@ -42,9 +48,11 @@ HEADERS = {
 AT_THE_ENDS = [
     "btrfs_dir_file_operations",
     "btrfs_file_operations",
+    "btrfs_getattr",
     "btrfs_ioctl",
     "ext4_dir_operations",
     "ext4_file_operations",
+    "ext4_getattr",
     "ext4_ioctl",
     "fstatfs",
     "getxattr",
@@ -53,4 +61,5 @@ AT_THE_ENDS = [
     "vfs_readlink",
     "xfs_file_ioctl",
     "xfs_file_operations",
+    "xfs_vn_getattr",
 ]

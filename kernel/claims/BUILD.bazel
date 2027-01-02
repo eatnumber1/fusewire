@@ -18,6 +18,7 @@ load("//kernel/rows:rows.bzl", "RELEASES")
 load(
     ":claims.bzl",
     "claimed_source",
+    "copies_nothing",
     "gives_any",
     "gives_no_memory",
     "row_spec",
@@ -297,6 +298,78 @@ _GETXATTR = _ASKS + [
     "import_xattr_name",
 ) + gives_no_memory("vfs_getxattr") + gives_no_memory("gives_acl")
 
+_FILLS = [
+    "requires {claim} is_apart",
+    "trusted elsewhere elsewhere_then",
+]
+
+# The functions of fs/stat.c with the three claims of COPIES_NOTHING in
+# caller_memory.h, each with what else the proofs have. They rest on the claims
+# of the functions that they call.
+COPIES_NOTHING = {
+    function: _FILLS + lines
+    for function, lines in {
+        "vfs_fstat": gives_any("any_word") + copies_nothing("vfs_getattr"),
+        "vfs_fstatat": gives_any("any_memory") + copies_nothing(
+            "vfs_fstat",
+        ) + copies_nothing("vfs_statx"),
+        "vfs_getattr": gives_any("any_memory") + [
+            "requires generic_fillattr is_apart",
+            "trusted generic_fillattr has_filled",
+            "requires is_given is_apart",
+            "trusted is_given is_given_then",
+            "holds vfs_getattr_nosec is_apart if.end13",
+        ],
+        "vfs_statx": gives_any("any_memory") + copies_nothing(
+            "vfs_getattr",
+        ) + ["holds vfs_statx is_apart retry"],
+        "vfs_statx_fd": gives_any("any_word") + copies_nothing("vfs_getattr"),
+    }.items()
+}
+
+# A part of XFS's getattr, which has a claim of its own.
+_REPORTS = [
+    "requires {claim} is_apart_there",
+    "trusted elsewhere elsewhere_then",
+]
+
+# The functions with the claims of GETATTR_COPIES_NOTHING there, the program
+# that each is in, what the proofs have, and what the right one has beside that.
+# A wrong one without those shows that they don't hide anything.
+GETATTR = {
+    "btrfs_getattr": ("btrfs_getattr", _FILLS, []),
+    "ext4_file_getattr": (
+        "ext4_getattr",
+        _FILLS + gives_any("any_memory"),
+        copies_nothing("ext4_getattr"),
+    ),
+    # Where its ways come together, so that there are few. So with that of XFS.
+    "ext4_getattr": (
+        "ext4_getattr",
+        _FILLS + gives_any("any_memory"),
+        ["holds ext4_getattr is_apart " + block for block in [
+            "if.end",
+            "if.end27",
+            "if.end43",
+            "if.end56",
+            "if.end68",
+        ]],
+    ),
+    "xfs_vn_getattr": (
+        "xfs_vn_getattr",
+        _FILLS + gives_any("any_memory"),
+        ["holds xfs_vn_getattr is_apart " + block for block in [
+            "if.end25",
+            "if.end47",
+            "if.end56",
+            "sw.default",
+        ]] + [
+            "requires xfs_report_atomic_write is_apart",
+            "trusted xfs_report_atomic_write has_reported",
+        ],
+    ),
+}
+
 # Each claim, of what function it is, and what else its proof has.
 CLAIMS = {
     "abort_ends_each_or_was_before": ("fuse_dev_end_requests", _ABORTS),
@@ -311,6 +384,7 @@ CLAIMS = {
         "fuse_dev_end_requests",
         _ENDS,
     ),
+    "fills_copy_nothing": ("statx", _FILLS),
     "finds_no_other": ("fuse_dev_do_write", _SEARCHES_FOR_ANY),
     "finds_one_that_is_there": ("fuse_dev_do_write", _SEARCHES_FOR_ONE),
     "fstat_sets_its_struct": ("statx", _FSTAT),
@@ -329,6 +403,10 @@ CLAIMS = {
     "granted_of_a_file_that_was_in_the_list": ("fuse_file_put", _GRANTED),
     "granted_of_a_file_without_an_inode": ("fuse_file_put", _GRANTED),
     "granted_of_a_release": ("fuse_file_io_release", _GRANTED),
+    "granted_of_a_whole_variable": (
+        "statx",
+        ["requires {claim} is_whole"],
+    ),
     "granted_of_references": ("fuse_file_put", _GRANTED),
     "identity_has_at_most_16_bytes": ("ioctl", []),
     "io_release_leaves_args": ("fuse_file_io_release", _LEAVES),
@@ -356,6 +434,22 @@ CLAIMS = {
     "too_short": ("fuse_copy_out_args", _REFUSES),
     "way_asks_the_handler_alone": ("ioctl", _ASKS_THE_HANDLER),
     "wrong_length": ("fuse_copy_out_args", _REFUSES),
+    "xfs_atomic_write_copies_nothing": (
+        "xfs_vn_getattr",
+        _REPORTS + [
+            "holds xfs_get_atomic_write_max is_apart cleanup",
+            "holds xfs_get_atomic_write_min is_apart cleanup",
+        ],
+    ),
+} | {
+    function + "_copies_nothing": ("statx", lines)
+    for function, lines in COPIES_NOTHING.items()
+} | {
+    function + "_copies_nothing": (
+        program,
+        lines + more,
+    )
+    for function, (program, lines, more) in GETATTR.items()
 }
 
 _IS_CALLED = "fuse_copy_args is not called as the specification says"
@@ -423,6 +517,18 @@ WRONG = {
         "finds_none_that_is_there",
         "fuse_dev_do_write",
         _SEARCHES_FOR_ONE,
+        _DIFFERS,
+    ),
+    "fills_leave_the_mask": (
+        "fills_leave_the_mask",
+        "statx",
+        _FILLS,
+        _DIFFERS,
+    ),
+    "fills_leave_what_is_set": (
+        "fills_leave_what_is_set",
+        "statx",
+        _FILLS,
         _DIFFERS,
     ),
     "fstat_never_sets_it": (
@@ -821,6 +927,42 @@ WRONG = {
         _REFUSES,
         _IS_CALLED,
     ),
+    "xfs_writes_any_atomically": (
+        "xfs_writes_any_atomically",
+        "xfs_vn_getattr",
+        _REPORTS,
+        _DIFFERS,
+    ),
+    "xfs_writes_none_atomically": (
+        "xfs_writes_none_atomically",
+        "xfs_vn_getattr",
+        _REPORTS,
+        _DIFFERS,
+    ),
+} | {
+    function + wrong: (
+        function + wrong,
+        "statx",
+        lines,
+        _DIFFERS,
+    )
+    for function, lines in COPIES_NOTHING.items()
+    for wrong in [
+        "_always_fails",
+        "_never_fails",
+    ]
+} | {
+    function + wrong: (
+        function + wrong,
+        program,
+        lines,
+        _DIFFERS,
+    )
+    for function, (program, lines, _) in GETATTR.items()
+    for wrong in [
+        "_always_fails",
+        "_leaves_the_mask",
+    ]
 }
 
 [
@@ -927,12 +1069,18 @@ PROVEN = {
 
 # Where a release has other functions on the way than the rest.
 TODO = {
+    "ext4_getattr_copies_nothing_7.4": (
+        "ext4_getattr_copies_nothing_7.4_todo.txt"
+    ),
     "identity_has_at_most_16_bytes_7.4": (
         "identity_has_at_most_16_bytes_7.4_todo.txt"
     ),
     "makes_ready_7.4": "makes_ready_7.4_todo.txt",
     "passthrough_release_leaves_args_7.4": (
         "passthrough_release_leaves_args_7.4_todo.txt"
+    ),
+    "xfs_atomic_write_copies_nothing_7.4": (
+        "xfs_atomic_write_copies_nothing_7.4_todo.txt"
     ),
 }
 
