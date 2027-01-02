@@ -775,13 +775,17 @@ bedrock's proofs about its own calls rest on them.
   structs. To do, if a user of bedrock's calls has 32 bits: a claim about each
   of these, and about the `compat_ioctl` of ext4, XFS and btrfs.
 - **A hook of a security module gives 0 or any error**, and writes nothing to
-  the caller's memory. No claim says which error. To do: a claim about each hook
-  of AppArmor and SELinux on the way of these calls, as `inode_getattr` and
-  `file_ioctl`; then of the other modules. Our guests' kernels are built with
-  none of them, so the claims are about a kernel that has each
-  (`kernel/rows/modules.config`). **No BPF program is attached to such a hook**:
-  one that root attaches may write to the caller's memory
-  (`bpf_probe_write_user`), so of a kernel with one nothing is claimed.
+  the caller's memory. No claim says which error. `security.c`, which asks each
+  module in turn, is proven to answer so if each module does, for 11 of the
+  hooks on the way of these calls. To do: a claim about the function of each
+  module for each of them, first of AppArmor and SELinux; one that the list of a
+  hook has only those; and the same for the other hooks that are come to when a
+  name is looked up or a file is closed: `inode_alloc_security`, and
+  `d_instantiate`, `task_to_inode` and `file_release`, which answer nothing. Our
+  guests' kernels are built with none of the modules, so the claims are about a
+  kernel that has each (`kernel/rows/modules.config`). **No BPF program is
+  attached to such a hook**: one that root attaches may write to the caller's
+  memory (`bpf_probe_write_user`), so of a kernel with one nothing is claimed.
 - **A file system gives no more of an attribute than there is room for**, if it
   is asked with room or for no bytes: who is asked for some and is given no room
   may answer more, as ext4 does. `vfs_getxattr` is proven to answer so if the
@@ -800,8 +804,10 @@ bedrock's proofs about its own calls rest on them.
   one try bedrock's prover knows no object, so not the next one's either.
 - **A security module that is asked for an attribute** gives its length, with as
   many bytes if it is asked for them, or an error. This is proven of
-  `commoncap.c`, which each kernel has. To do: a claim about the hook
-  `inode_getsecurity` of SELinux and of Smack, which are all others.
+  `commoncap.c`, which each kernel has, and of `security.c`, which asks each
+  module in turn, if each does so and frees nothing that its caller has. To do:
+  a claim about the hook `inode_getsecurity` of SELinux and of Smack, which are
+  all others.
 - **`vfs_getxattr_alloc` gives an error, or as many bytes as it says.** The
   proof about `commoncap.c` rests on it. To do: a claim about it.
 - **`kvzalloc` gives nothing, or an object of its own of the size that it is
