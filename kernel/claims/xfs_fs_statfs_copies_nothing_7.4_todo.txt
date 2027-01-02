@@ -1,0 +1,18 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment xfs_fs_statfs
+alignment xfs_fs_statfs_copies_nothing
+alignment xfs_internal_log_size
+alignment xfs_statfs_data
+alignment xfs_statfs_inodes
+alignment xfs_statfs_rt
+assembly_of_files
+changes_nothing any_memory
+memory xfs_fs_statfs
+memory xfs_internal_log_size
+memory xfs_statfs_data
+memory xfs_statfs_inodes
+memory xfs_statfs_rt
+requires xfs_fs_statfs_copies_nothing is_no_note
+trusted any_memory
+trusted elsewhere

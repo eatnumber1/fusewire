@@ -1,0 +1,20 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment EXT4_SB
+alignment __le64_to_cpup
+alignment arch_atomic64_read
+alignment dqget
+alignment dqput
+alignment ext4_statfs
+alignment ext4_statfs_copies_nothing
+alignment ext4_statfs_project
+assembly_of_files
+changes_nothing any_memory
+memory EXT4_SB
+memory __le64_to_cpup
+memory arch_atomic64_read
+memory ext4_statfs
+memory ext4_statfs_project
+requires ext4_statfs_copies_nothing is_no_note
+trusted any_memory
+trusted elsewhere
