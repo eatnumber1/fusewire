@@ -786,16 +786,16 @@ bedrock's proofs about its own calls rest on them.
   there; `aa_get_buffer`, `aa_put_buffer` and its functions about labels and
   rules, as `aa_label_merge`, `aa_put_label` and `aa_dfa_match`, write nothing
   there; and who asks for a capability asks for one that there is. So are
-  SELinux's for five, `capable`, `file_ioctl`, `file_permission`,
-  `ptrace_access_check` and `sb_statfs`, if four things hold that are to do:
-  each function of its `avc.c` and `avc.h` that they call writes nothing to the
+  SELinux's functions for all 11, if five things hold that are to do: each
+  function of its `avc.c` and `avc.h` that they call writes nothing to the
   caller's memory, and gives 0 or an error where it decides;
   `inode_doinit_with_dentry` writes nothing there; `printk` writes nothing
-  there; and what SELinux knows of an inode is there, in memory that is never
-  the caller's. To do: a claim about each of those, and about the function of
-  each other module, first SELinux's about an inode; one that the list of a hook
-  has only those; and the same for the other hooks that are come to when a name
-  is looked up or a file is closed:
+  there; what SELinux knows of a task or an inode is there, in memory that is
+  never the caller's; and of the directories that a new task asked for last, the
+  place of the last is one of the list. To do: a claim about each of those, and
+  about the function of each other module, first of Smack; one that the list of
+  a hook has only those; and the same for the other hooks that are come to when
+  a name is looked up or a file is closed:
   `inode_alloc_security`, and `d_instantiate`, `task_to_inode` and
   `file_release`, which answer nothing. Our guests' kernels are built with none
   of the modules, so the claims are about a kernel that has each

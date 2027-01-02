@@ -1,0 +1,17 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment any_error
+alignment inode_security_rcu
+alignment selinux_inode_permission
+alignment selinux_inode_permission_copies_nothing
+alignment task_avdcache_reset
+alignment task_avdcache_search
+alignment task_avdcache_update
+changes_nothing any_memory
+changes_nothing file_mask_to_av
+memory selinux_inode_permission
+requires selinux_inode_permission_copies_nothing has_place
+trusted any_memory
+trusted elsewhere
+trusted file_mask_to_av
+trusted inode_doinit_with_dentry

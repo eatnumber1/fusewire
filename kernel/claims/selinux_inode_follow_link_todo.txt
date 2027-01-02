@@ -1,0 +1,11 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment any_error
+alignment inode_security_rcu
+alignment selinux_inode_follow_link_copies_nothing
+assembly_of_files
+changes_nothing any_memory
+requires selinux_inode_follow_link_copies_nothing begins
+trusted any_memory
+trusted elsewhere
+trusted inode_doinit_with_dentry

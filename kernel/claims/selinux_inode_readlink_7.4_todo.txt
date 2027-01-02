@@ -1,0 +1,18 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment any_error
+alignment cred_sid
+alignment d_backing_inode
+alignment dentry_has_perm
+alignment inode_sid_has_perm
+alignment selinux_cred
+alignment selinux_inode_readlink_copies_nothing
+changes_nothing any_memory
+memory cred_sid
+memory d_backing_inode
+memory inode_sid_has_perm
+memory selinux_cred
+requires selinux_inode_readlink_copies_nothing begins
+trusted any_memory
+trusted elsewhere
+trusted inode_doinit_with_dentry

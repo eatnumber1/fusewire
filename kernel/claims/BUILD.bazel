@@ -523,12 +523,22 @@ APPARMOR_HOOKS = [
     "ptrace_access_check",
 ]
 
-# SELinux has a function for each of SECURITY_HOOKS. To do: those about an
-# inode. Some read the label of one, which may be read anew. Which permissions
-# are asked for is any number here, so that there are few ways.
+# SELinux has a function for each of SECURITY_HOOKS. Most read the label of an
+# inode, which may be read anew. Which permissions are asked for is any number
+# here, so that there are few ways.
 _READS_LABEL = [
     "requires inode_doinit_with_dentry inode_doinit_with_dentry_first",
     "trusted inode_doinit_with_dentry inode_doinit_with_dentry_then",
+]
+
+# The place of the directory that a task asked for last is one of the list,
+# whoever is called.
+_HAS_PLACE = [
+    "requires inode_doinit_with_dentry label_with_place",
+    "trusted inode_doinit_with_dentry label_leaves_place",
+    "requires elsewhere elsewhere_with_place",
+    "trusted elsewhere elsewhere_leaves_place",
+    "holds task_avdcache_search looks_for_it do.body",
 ]
 
 _SELINUX_HOOKS = {
@@ -539,6 +549,12 @@ _SELINUX_HOOKS = {
     "file_permission": _READS_LABEL + gives_any(
         "file_mask_to_av",
     ) + gives_no_memory("file_has_perm"),
+    "inode_follow_link": _READS_LABEL,
+    "inode_get_acl": _READS_LABEL,
+    "inode_getattr": _READS_LABEL,
+    "inode_getxattr": _READS_LABEL,
+    "inode_permission": _HAS_PLACE + gives_any("file_mask_to_av"),
+    "inode_readlink": _READS_LABEL,
     "ptrace_access_check": [],
     "sb_statfs": [],
 }
@@ -606,11 +622,16 @@ COPIES_NOTHING = {
     "selinux_" + hook: (
         "selinux_hooks",
         [
-            "requires {claim} begins",
+            "requires {claim} " + (
+                "has_place" if hook == "inode_permission" else "begins"
+            ),
         ] + lines + (
             [] if hook == "capable" else gives_any("any_memory")
         ) + (
-            [] if hook == "file_permission" else [
+            [] if hook in [
+                "file_permission",
+                "inode_permission",
+            ] else [
                 "trusted elsewhere elsewhere_then",
             ]
         ),
@@ -1018,6 +1039,12 @@ _WRITES_A_PART = "writes_no_part does not hold"
 # A wrong proof: its claim, of what function that is, what else the proof has,
 # and what the solver then has a case of.
 WRONG = {
+    "selinux_inode_permission_has_the_first_place": (
+        "selinux_inode_permission_has_the_first_place",
+        "selinux_hooks",
+        COPIES_NOTHING["selinux_inode_permission"][1],
+        _DIFFERS,
+    ),
     "abort_ends_each": (
         "abort_ends_each",
         "fuse_dev_end_requests",
