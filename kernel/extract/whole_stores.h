@@ -45,7 +45,8 @@ std::vector<Paths::Side> AskedBefore(const FuseFunction &f, const Whole &whole,
 // A call that is given the address of the struct after it was stored.
 struct GivenTo {
   const clang::CallExpr *absl_nonnull call;
-  // Whether each path that stored it comes to the call, or only one may.
+  // Whether each path that stored it comes to the call, and gives it that
+  // struct, or only one may.
   bool always;
 };
 std::vector<GivenTo> GivenAfter(const FuseFunction &f, const Whole &whole);

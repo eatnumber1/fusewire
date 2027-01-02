@@ -2,6 +2,7 @@
 #include "kernel/extract/whole_stores.h"
 
 #include <cstddef>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <string>
@@ -85,6 +86,27 @@ bool IsKept(const Expr &to, const clang::ASTContext &context) {
          IsOfFuse(*record, context);
 }
 
+// The variables that `s` names, in order.
+std::vector<const VarDecl *> VariablesIn(const Stmt &s) {
+  Statements parts;
+  parts.TraverseStmt(const_cast<Stmt *>(&s));
+  std::vector<const VarDecl *> vars;
+  for (const Stmt *absl_nonnull one : parts.all) {
+    const auto *ref = llvm::dyn_cast<clang::DeclRefExpr>(one);
+    if (ref != nullptr && llvm::isa<VarDecl>(ref->getDecl())) {
+      vars.push_back(llvm::cast<VarDecl>(ref->getDecl()));
+    }
+  }
+  return vars;
+}
+
+// Whether `a` and `b` are written alike, of the same variables: one in a block
+// may have the name of another outside it.
+bool IsSame(const Expr &a, const Expr &b, const clang::ASTContext &context) {
+  return WrittenAs(a, context) == WrittenAs(b, context) &&
+         VariablesIn(a) == VariablesIn(b);
+}
+
 // Whether `condition` asks for the `field` of the struct that is at `from`.
 bool AsksFor(const Expr &condition, const clang::FieldDecl &field,
              const Expr &from, const clang::ASTContext &context) {
@@ -93,19 +115,14 @@ bool AsksFor(const Expr &condition, const clang::FieldDecl &field,
   return absl::c_any_of(parts.all, [&](const Stmt *absl_nonnull s) {
     const auto *member = llvm::dyn_cast<clang::MemberExpr>(s);
     return member != nullptr && FieldOf(member) == &field &&
-           WrittenAs(*member->getBase()->IgnoreParenImpCasts(), context) ==
-               WrittenAs(from, context);
+           IsSame(*member->getBase()->IgnoreParenImpCasts(), from, context);
   });
 }
 
 // Whether `s` has a variable of `vars` in it.
 bool Names(const Stmt &s, const absl::flat_hash_set<const VarDecl *> &vars) {
-  Statements parts;
-  parts.TraverseStmt(const_cast<Stmt *>(&s));
-  return absl::c_any_of(parts.all, [&](const Stmt *absl_nonnull one) {
-    const auto *ref = llvm::dyn_cast<clang::DeclRefExpr>(one);
-    return ref != nullptr &&
-           vars.contains(llvm::dyn_cast<VarDecl>(ref->getDecl()));
+  return absl::c_any_of(VariablesIn(s), [&](const VarDecl *absl_nonnull var) {
+    return vars.contains(var);
   });
 }
 
@@ -132,19 +149,22 @@ bool IsAddress(const Stmt &s) {
   return unary != nullptr && unary->getOpcode() == clang::UO_AddrOf;
 }
 
+// Whether `s` may give one of `vars` another value: then what is at it is
+// another struct.
+bool MayMove(const Stmt &s, const absl::flat_hash_set<const VarDecl *> &vars) {
+  auto is_one = [&](const Expr *absl_nonnull e) {
+    return vars.contains(NamedVariable(e));
+  };
+  return absl::c_any_of(TargetsIn(s), is_one) ||
+         (IsAddress(s) &&
+          is_one(llvm::cast<clang::UnaryOperator>(s).getSubExpr()));
+}
+
 // What is stored, and what may change it before that.
 class Source {
  public:
   explicit Source(const Expr &from) {
-    const VarDecl *none = nullptr;  // for a name that is of no variable
-    Statements parts;
-    parts.TraverseStmt(const_cast<Expr *>(&from));
-    for (const Stmt *absl_nonnull one : parts.all) {
-      if (const auto *ref = llvm::dyn_cast<clang::DeclRefExpr>(one)) {
-        vars_.insert(llvm::dyn_cast<VarDecl>(ref->getDecl()));
-      }
-    }
-    vars_.erase(none);
+    absl::c_copy(VariablesIn(from), std::inserter(vars_, vars_.end()));
     const VarDecl *var = NamedVariable(&from);
     is_own_ = var != nullptr && var->hasLocalStorage();
   }
@@ -259,20 +279,27 @@ class Ways {
     return answers;
   }
 
-  // Whether a path may change `source` after it had `answer` and before it
-  // comes to `at`, without being asked again.
+  // Whether a path may change `source` while it is asked for `answer`, or after
+  // that and before it comes to `at`, without being asked again.
   static bool ChangedSince(const Answer &answer, const At &at,
                            const Source &source) {
     bool again = After(at, answer.asks).contains(at.block);
-    return absl::c_any_of(
-        From(*answer.next, answer.asks),
-        [&](const CFGBlock *absl_nonnull block) {
-          return block != answer.asks &&
-                 From(*block, answer.asks).contains(at.block) &&
-                 Changes(*block,
-                         block == at.block && !again ? at.index : block->size(),
-                         source);
-        });
+    Statements parts;
+    parts.TraverseStmt(const_cast<Expr *>(answer.side.condition));
+    return absl::c_any_of(parts.all,
+                          [&](const Stmt *absl_nonnull s) {
+                            return source.MayChange(*s);
+                          }) ||
+           absl::c_any_of(
+               From(*answer.next, answer.asks),
+               [&](const CFGBlock *absl_nonnull block) {
+                 return block != answer.asks &&
+                        From(*block, answer.asks).contains(at.block) &&
+                        Changes(*block,
+                                block == at.block && !again ? at.index
+                                                            : block->size(),
+                                source);
+               });
   }
 
  private:
@@ -326,8 +353,7 @@ bool IsGiven(const clang::CallExpr &call, const Expr &to,
              const clang::ASTContext &context) {
   return absl::c_any_of(call.arguments(), [&](const Expr *absl_nonnull one) {
     const Expr *given = AddressedBy(one->IgnoreParenCasts());
-    return given != nullptr &&
-           WrittenAs(*given, context) == WrittenAs(to, context);
+    return given != nullptr && IsSame(*given, to, context);
   });
 }
 
@@ -382,14 +408,24 @@ std::vector<Paths::Side> AskedBefore(const FuseFunction &f, const Whole &whole,
 std::vector<GivenTo> GivenAfter(const FuseFunction &f, const Whole &whole) {
   Ways ways(f);
   const Ways::At &stored = ways.Of(*whole.by);
+  std::vector<const VarDecl *> named = VariablesIn(*whole.to);
+  absl::flat_hash_set<const VarDecl *> vars(named.begin(), named.end());
+  auto may_move_before = [&](const Ways::At &call) {
+    return absl::c_any_of(f.stmts, [&](const Stmt *absl_nonnull s) {
+      return ways.IsRun(*s) && MayMove(*s, vars) &&
+             Ways::MayCome(stored, ways.Of(*s)) &&
+             Ways::MayCome(ways.Of(*s), call);
+    });
+  };
   std::vector<GivenTo> given;
   for (const Stmt *absl_nonnull s : f.stmts) {
     const auto *call = llvm::dyn_cast<clang::CallExpr>(s);
     if (call != nullptr && call != whole.by && ways.IsRun(*call) &&
         IsGiven(*call, *whole.to, f.decl->getASTContext()) &&
         Ways::MayCome(stored, ways.Of(*call))) {
-      given.push_back(
-          {.call = call, .always = ways.Comes(stored, ways.Of(*call))});
+      given.push_back({.call = call,
+                       .always = ways.Comes(stored, ways.Of(*call)) &&
+                                 !may_move_before(ways.Of(*call))});
     }
   }
   return given;
