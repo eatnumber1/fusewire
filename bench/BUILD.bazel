@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-# Benchmarks of a whole file system server, against libfuse's.
+# Benchmarks of a whole file system server: against libfuse's, and with more
+# CPUs.
 load("@bedrock//tools:style_checks.bzl", "style_findings_here")
-load("@rules_cc//cc:defs.bzl", "cc_binary")
+load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
 
 package(default_testonly = 1)
 
@@ -43,10 +44,69 @@ cc_binary(
     ],
 )
 
+cc_library(
+    name = "parallel_bench",
+    srcs = ["parallel_bench.cc"],
+    hdrs = ["parallel_bench.h"],
+    visibility = ["//visibility:public"],
+    deps = [
+        "//fusewire:connection",
+        "//fusewire:file_system",
+        "//fusewire:file_system_server",
+        "//fusewire:fuse_mount",
+        "//fusewire:fuse_wire",
+        "//fusewire:init_choice",
+        "//fusewire:kernel_ring",
+        "//fusewire:linux_uapi_fuse",
+        "//fusewire:node_ref",
+        "//fusewire:ring_threads",
+        "@absl//absl/base:core_headers",
+        "@absl//absl/base:nullability",
+        "@absl//absl/cleanup",
+        "@absl//absl/container:fixed_array",
+        "@absl//absl/functional:any_invocable",
+        "@absl//absl/functional:function_ref",
+        "@absl//absl/memory",
+        "@absl//absl/status",
+        "@absl//absl/status:status_macros",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@absl//absl/strings:str_format",
+        "@absl//absl/synchronization",
+        "@absl//absl/time",
+        "@bedrock//bedrock:backing_syscalls",
+        "@bedrock//bedrock:blocking_pool",
+        "@bedrock//bedrock:cpu_set",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+        "@bedrock//bedrock:syscalls_process",
+        "@bedrock//bedrock:thread",
+        "@ringwork//ringwork:co",
+        "@ringwork//ringwork:status_macros",
+    ],
+)
+
+cc_binary(
+    name = "parallel_bench_empty",
+    srcs = ["parallel_bench_main.cc"],
+    deps = [
+        ":parallel_bench",
+        "@absl//absl/base:nullability",
+        "@absl//absl/status",
+        "@absl//absl/strings",
+        "@absl//absl/strings:str_format",
+        "@absl//absl/time",
+        "@bedrock//bedrock:init",
+    ],
+)
+
 # Every C++ source of this package, for //fusewire:no_resend_test.
 filegroup(
     name = "all_cxx_sources",
-    srcs = glob(["*.cc"]),
+    srcs = glob([
+        "*.cc",
+        "*.h",
+    ]),
     visibility = ["//fusewire:__pkg__"],
 )
 
