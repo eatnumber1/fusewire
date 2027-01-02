@@ -14,6 +14,7 @@ kernel/claims/ext4_dir_operations.c | GPL-2.0-only | test-only | ours: as kernel
 kernel/claims/ext4_file_operations.c | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_copy_out_args.c, of fs/ext4
 kernel/claims/ext4_getattr.c | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_copy_out_args.c, of fs/ext4
 kernel/claims/ext4_ioctl.c | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_copy_out_args.c, of fs/ext4
+kernel/claims/ext4_xattr_get.c | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_copy_out_args.c, of fs/ext4
 kernel/claims/fstatfs.c | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_copy_out_args.c, of fs
 kernel/claims/fuse_copy_out_args.c | GPL-2.0-only | test-only | ours: compiled as a file of the kernel's fs/fuse, which it includes, for the proofs of kernel/claims alone
 kernel/claims/fuse_dev_do_write.c | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_copy_out_args.c

@@ -2,7 +2,7 @@
 """What a proof about a kernel's source reads: claimed_source and row_spec.
 
 And lines of a specification that several have: gives_any, gives_and_keeps,
-gives_no_memory and copies_nothing."""
+gives_no_memory, gives_no_memory_and_keeps and copies_nothing."""
 
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("@bedrock//tools:run_program.bzl", "run_program")
@@ -72,6 +72,10 @@ def gives_any(function):
 def gives_and_keeps(function):
     """gives_any, and that `function` ends no object that a proof knows of."""
     return gives_any(function) + ["frees_none " + function]
+
+def gives_no_memory_and_keeps(function):
+    """gives_no_memory, and that `function` ends no object, as above."""
+    return gives_no_memory(function) + ["frees_none " + function]
 
 def copies_nothing(function):
     """What a proof takes for granted of `function`, which is given a kstat.
