@@ -27,6 +27,7 @@
 namespace fusewire {
 
 class RingSlot;
+class SlotRequest;
 
 // What answers the requests that slots get.
 class SlotServer {
@@ -49,7 +50,7 @@ class SlotServer {
   // change that is made has to be answered as made, so what follows it is
   // co::Shielded. Linux v6.18 says nothing of a signal from before the request
   // is sent, so a program may still wait for the whole of it.
-  virtual co::Co<absl::StatusOr<size_t>> Serve(RingSlot &slot) = 0;
+  virtual co::Co<absl::StatusOr<size_t>> Serve(SlotRequest &slot) = 0;
 };
 
 // Whom a slot tells what happens to it. It is called on the slot's thread,
@@ -76,7 +77,7 @@ class RequestServer : public SlotServer {
   // Declared again so that a call of it can't lead to AfterForgets, which is
   // no RequestServer. The proof that coroutines do bounded work
   // (@bedrock//tools/bounded) would see one in another without end.
-  co::Co<absl::StatusOr<size_t>> Serve(RingSlot &slot) override = 0;
+  co::Co<absl::StatusOr<size_t>> Serve(SlotRequest &slot) override = 0;
 
   // The kernel has dropped `forgets`: it no longer counts these lookups of
   // these nodes. It may say so before the coroutine that replied with the
@@ -94,7 +95,7 @@ class RequestServer : public SlotServer {
   // kernel queued before it. They come another way, so it may pass them. Asked
   // on the request's thread before Serve. One that is cancelled meanwhile is
   // served at once.
-  virtual bool ForgetsFirst(const RingSlot &slot) const;
+  virtual bool ForgetsFirst(const SlotRequest &slot) const;
 
   // What the server does beside its requests. Called once, on one of the
   // threads, when the kernel can send requests, unless the connection has ended
@@ -104,12 +105,73 @@ class RequestServer : public SlotServer {
   virtual co::Co<absl::Status> Work();
 
   // Whether it can serve a request whose data is in the pages of a program
-  // (RingSlot::pages). The queues are then made for that where the kernel does
-  // it: Linux 7.3 and CAP_SYS_ADMIN. Each has then at most as many slots as
-  // PayloadPool has buffers, 4095 of 1 MiB, and no request more is served until
-  // one is answered. Data is copied as before where AnswerInit's size is not
-  // exact.
+  // (SlotRequest::pages). The queues are then made for that where the kernel
+  // does it: Linux 7.3 and CAP_SYS_ADMIN. Each has then at most as many slots
+  // as PayloadPool has buffers, 4095 of 1 MiB, and no request more is served
+  // until one is answered. Data is copied as before where AnswerInit's size is
+  // not exact.
   virtual bool zero_copy() const { return false; }
+};
+
+// The request in a RingSlot, for the server that answers it: from
+// SlotOwner::Fetched until its reply. A server can't change whose the slot is,
+// or whether its request is answered: that is RingSlot's alone.
+class SlotRequest {
+ public:
+  SlotRequest(const SlotRequest &) = delete;
+  SlotRequest &operator=(const SlotRequest &) = delete;
+  SlotRequest(SlotRequest &&) = delete;
+  SlotRequest &operator=(SlotRequest &&) = delete;
+
+  // The request, until its reply. The parts that /dev/fuse gives as one message
+  // are apart here.
+  const fuse_in_header &header() const { return header_; }
+  // The struct of the opcode. The kernel leaves an older request's bytes here
+  // when the opcode has none, as FUSE_LOOKUP.
+  std::span<const char> op_header() const { return buffers_->op_in; }
+  // All that follows it: names, or the data of a write. Nothing for a write
+  // whose data is in `pages()`.
+  std::span<const char> payload() const {
+    return payload_.first(zero_copy() ? 0
+                                      : buffers_->ring_ent_in_out.payload_sz);
+  }
+
+  // The request, decoded, or why it can't be (dcfs::DecodeRingRequest). It
+  // views the memory of this, and lasts until the next call or request.
+  const absl::StatusOr<dcfs::DecodedRequest> &Decode();
+
+  // Where to write the reply. It is the memory of `payload()`. Nothing for a
+  // read into `pages()`. In a queue that has a pool, a request that has no
+  // payload and gets none in its reply, such as an FSYNC, must leave this
+  // alone: it may be another request's.
+  std::span<char> reply_payload() { return payload_; }
+
+  // The pages of the program, or of the kernel's cache, that a FUSE_READ is to
+  // fill or that have the data of a FUSE_WRITE, until the reply. Only for this
+  // thread's ring. Empty if the request's payload is copied, as each is that is
+  // no read or write of a file opened with FOPEN_IO_URING_ZERO_COPY.
+  std::optional<co::syscalls::RegisteredBuffer> pages() const;
+
+ private:
+  friend class RingSlot;  // It fills this, and nobody else makes one.
+  explicit SlotRequest(uint16_t place);
+  ~SlotRequest() = default;
+
+  // Whether the kernel has not copied the data of the request.
+  bool zero_copy() const {
+    return (buffers_->ring_ent_in_out.flags & FUSE_URING_ENT_ZERO_COPY) != 0;
+  }
+
+  // The kernel copies these through the page tables, so a fork takes nothing
+  // from them (fs/fuse/dev_uring.c:copy_header_to_ring, Linux v6.18 and v7.3).
+  const std::unique_ptr<fuse_uring_req_header> buffers_;
+  // RingSlot's `place`. 0 without a pool.
+  const uint16_t place_;
+  // The memory for the payloads of the request and its reply.
+  std::span<char> payload_;
+  fuse_in_header header_ = {};
+  // What the last Decode made.
+  std::optional<absl::StatusOr<dcfs::DecodedRequest>> decoded_;
 };
 
 // Memory that the kernel puts one request at a time into and takes its reply
@@ -122,7 +184,7 @@ class RequestServer : public SlotServer {
 // The kernel writes to it between Fetch and Fetched, and io_uring cannot cancel
 // that: it ends with a request, or with ENOTCONN or ECONNABORTED once the
 // connection has ended.
-class RingSlot {
+class RingSlot : public SlotRequest {
  public:
   // For the kernel's queue `queue`, which is that of the CPU of this number.
   // `device` is the FUSE device and outlives this. The kernel refuses a
@@ -173,36 +235,6 @@ class RingSlot {
   // kernel sends the interrupt of a request only once it is here
   // (fs/fuse/dev_uring.c:fuse_uring_prepare_send, Linux v6.18).
   bool Has(uint64_t unique) const;
-  // This and what follows only once Fetched has given a request.
-  //
-  // The request, until its reply. The parts that /dev/fuse gives as one message
-  // are apart here.
-  const fuse_in_header &header() const { return header_; }
-  // The struct of the opcode. The kernel leaves an older request's bytes here
-  // when the opcode has none, as FUSE_LOOKUP.
-  std::span<const char> op_header() const { return buffers_->op_in; }
-  // All that follows it: names, or the data of a write. Nothing for a write
-  // whose data is in `pages()`.
-  std::span<const char> payload() const {
-    return payload_.first(zero_copy() ? 0
-                                      : buffers_->ring_ent_in_out.payload_sz);
-  }
-
-  // The request, decoded, or why it can't be (dcfs::DecodeRingRequest). It
-  // views the memory of this, and lasts until the next call or request.
-  const absl::StatusOr<dcfs::DecodedRequest> &Decode();
-
-  // Where to write the reply. It is the memory of `payload()`. Nothing for a
-  // read into `pages()`. In a queue that has a pool, a request that has no
-  // payload and gets none in its reply, such as an FSYNC, must leave this
-  // alone: it may be another request's.
-  std::span<char> reply_payload() { return payload_; }
-
-  // The pages of the program, or of the kernel's cache, that a FUSE_READ is to
-  // fill or that have the data of a FUSE_WRITE, until the reply. Only for this
-  // thread's ring. Empty if the request's payload is copied, as each is that is
-  // no read or write of a file opened with FOPEN_IO_URING_ZERO_COPY.
-  std::optional<co::syscalls::RegisteredBuffer> pages() const;
 
  private:
   // Writes the entry of the command that Fetch submits. It may be called more
@@ -233,24 +265,13 @@ class RingSlot {
 
     co::Request<absl::StatusOr<size_t>> request;
   };
-  // Whether the kernel has not copied the data of the request.
-  bool zero_copy() const {
-    return (buffers_->ring_ent_in_out.flags & FUSE_URING_ENT_ZERO_COPY) != 0;
-  }
 
   const bedrock::FileDescriptor &device_;
   const uint16_t queue_;
-  // The kernel copies these through the page tables, so a fork takes nothing
-  // from them (fs/fuse/dev_uring.c:copy_header_to_ring, Linux v6.18 and v7.3).
-  const std::unique_ptr<fuse_uring_req_header> buffers_;
   // Its size is of address space, and memory comes with its use. Fetch gives
   // the failure to make it. None with a pool.
   absl::StatusOr<bedrock::UnforkedMemory> own_payload_;
   PayloadPool *absl_nullable pool_ = nullptr;
-  uint16_t place_ = 0;
-  // The memory for the payloads of the request and its reply.
-  std::span<char> payload_;
-  fuse_in_header header_ = {};
   // Those of the registration, which the kernel reads when the entry is
   // submitted.
   std::array<iovec, 2> registration_ = {};
@@ -261,8 +282,6 @@ class RingSlot {
   bool registered_ = false;
   // The command that is in flight. Made anew for each: an Io takes one once.
   std::optional<co::FunctionOperation> command_;
-  // What the last Decode made.
-  std::optional<absl::StatusOr<dcfs::DecodedRequest>> decoded_;
   // Whether a request is here whose reply is not made.
   bool unanswered_ = false;
   // Whether that request was interrupted.

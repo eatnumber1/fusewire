@@ -43,13 +43,16 @@ int NoRing() { return -EOPNOTSUPP; }
 SlotServer::~SlotServer() = default;
 SlotOwner::~SlotOwner() = default;
 co::Co<absl::Status> RequestServer::Work() { co_return absl::OkStatus(); }
-bool RequestServer::ForgetsFirst(const RingSlot &) const { return false; }
+bool RequestServer::ForgetsFirst(const SlotRequest &) const { return false; }
+
+SlotRequest::SlotRequest(uint16_t place)
+    : buffers_(std::make_unique<fuse_uring_req_header>()), place_(place) {}
 
 RingSlot::RingSlot(const bedrock::FileDescriptor &device, uint16_t queue,
                    size_t payload_size, SlotOwner &owner)
-    : device_(device),
+    : SlotRequest(0),
+      device_(device),
       queue_(queue),
-      buffers_(std::make_unique<fuse_uring_req_header>()),
       own_payload_(bedrock::UnforkedMemory::OfSize(payload_size)),
       owner_(owner) {
   if (own_payload_.ok()) payload_ = own_payload_->bytes();
@@ -57,12 +60,11 @@ RingSlot::RingSlot(const bedrock::FileDescriptor &device, uint16_t queue,
 
 RingSlot::RingSlot(const bedrock::FileDescriptor &device, uint16_t queue,
                    PayloadPool &pool, uint16_t place, SlotOwner &owner)
-    : device_(device),
+    : SlotRequest(place),
+      device_(device),
       queue_(queue),
-      buffers_(std::make_unique<fuse_uring_req_header>()),
       own_payload_(bedrock::UnforkedMemory()),
       pool_(&pool),
-      place_(place),
       owner_(owner) {}
 
 void RingSlot::Fetch(co::Io &io) {
@@ -93,10 +95,10 @@ void RingSlot::PrepareEntry(co::RingEntry &entry) {
 
 void RingSlot::Finished(int result) {
   if (result < 0) {
-    owner_.Fetched(*this, bedrock::ErrnoToStatus(
-                              -result, registered_
-                                           ? "FUSE_IO_URING_CMD_COMMIT_AND_FETCH"
-                                           : "FUSE_IO_URING_CMD_REGISTER"));
+    owner_.Fetched(
+        *this, bedrock::ErrnoToStatus(
+                   -result, registered_ ? "FUSE_IO_URING_CMD_COMMIT_AND_FETCH"
+                                        : "FUSE_IO_URING_CMD_REGISTER"));
     return;
   }
   registered_ = true;
@@ -178,14 +180,14 @@ void RingSlot::TakeRequest() {
   interrupted_ = false;
 }
 
-const absl::StatusOr<dcfs::DecodedRequest> &RingSlot::Decode() {
+const absl::StatusOr<dcfs::DecodedRequest> &SlotRequest::Decode() {
   auto header =
       std::bit_cast<std::array<char, sizeof(fuse_in_header)>>(header_);
   return decoded_.emplace(
       dcfs::DecodeRingRequest(header, op_header(), payload()));
 }
 
-std::optional<co::syscalls::RegisteredBuffer> RingSlot::pages() const {
+std::optional<co::syscalls::RegisteredBuffer> SlotRequest::pages() const {
   if (!zero_copy()) return std::nullopt;
   // The read says how much it wants (fuse_read_in), and its pages have as much.
   return co::syscalls::RegisteredBuffer{

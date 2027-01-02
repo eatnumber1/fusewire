@@ -101,7 +101,7 @@ class CpuSet {
 // Records the CPU of each request, and replies with nothing.
 class CpuRecorder final : public RequestServer {
  public:
-  co::Co<absl::StatusOr<size_t>> Serve(RingSlot &) override {
+  co::Co<absl::StatusOr<size_t>> Serve(SlotRequest &) override {
     served_.Record();
     co_return size_t{0};
   }
@@ -183,7 +183,7 @@ TEST_F(RingServerTest, EachThreadServesOnItsCpuAndReportsItsFailure) {
 // Has each request wait, and records the CPU of each that is cancelled.
 class InterruptRecorder final : public RequestServer {
  public:
-  co::Co<absl::StatusOr<size_t>> Serve(RingSlot &) override {
+  co::Co<absl::StatusOr<size_t>> Serve(SlotRequest &) override {
     absl::Status waited = co_await go_on_.Wait();
     if (!waited.ok()) {
       cancelled_.Record();
@@ -227,7 +227,7 @@ TEST_F(RingServerTest, AnInterruptReachesEachThread) {
 // and counts those that were cancelled before they began.
 class LastRuns final : public RequestServer {
  public:
-  co::Co<absl::StatusOr<size_t>> Serve(RingSlot &) override
+  co::Co<absl::StatusOr<size_t>> Serve(SlotRequest &) override
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
     if (BlocksThread()) co_return size_t{0};
     absl::Status waited = co_await go_on_.Wait();
@@ -343,7 +343,7 @@ TEST_F(RingServerTest, AnInterruptGoesWithTheRequestToAnotherThread) {
 // Has each request wait, and counts them.
 class Holder final : public RequestServer {
  public:
-  co::Co<absl::StatusOr<size_t>> Serve(RingSlot &) override
+  co::Co<absl::StatusOr<size_t>> Serve(SlotRequest &) override
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
     Count();
     absl::Status waited = co_await go_on_.Wait();
@@ -395,7 +395,7 @@ TEST_F(RingServerTest, AQueueGetsASlotWhenAllOfItsOwnServe) {
 // Answers each request at once, and records the slot that got it.
 class SlotRecorder final : public RequestServer {
  public:
-  co::Co<absl::StatusOr<size_t>> Serve(RingSlot &slot) override
+  co::Co<absl::StatusOr<size_t>> Serve(SlotRequest &slot) override
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
     Record(slot);
     co_return size_t{0};
@@ -415,7 +415,7 @@ class SlotRecorder final : public RequestServer {
   }
 
  private:
-  void Record(const RingSlot &slot) ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
+  void Record(const SlotRequest &slot) ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
     absl::MutexLock lock(mutex_);
     ++count_;
     slots_.insert(&slot);
@@ -423,7 +423,7 @@ class SlotRecorder final : public RequestServer {
 
   absl::Mutex mutex_;
   size_t count_ ABSL_GUARDED_BY(mutex_) = 0;
-  absl::btree_set<const RingSlot *> slots_ ABSL_GUARDED_BY(mutex_);
+  absl::btree_set<const SlotRequest *> slots_ ABSL_GUARDED_BY(mutex_);
 };
 
 // No proof tried: crux-llvm runs no coroutine and no kernel.
@@ -449,7 +449,7 @@ class MovingServer final : public RequestServer {
  public:
   explicit MovingServer(int elsewhere) : elsewhere_(elsewhere) {}
 
-  co::Co<absl::StatusOr<size_t>> Serve(RingSlot &) override
+  co::Co<absl::StatusOr<size_t>> Serve(SlotRequest &) override
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
     Count();
     co_return size_t{0};
@@ -547,13 +547,13 @@ TEST_F(RingServerTest, AThreadWhoseRingFailsReportsItAndEnds) {
 // Holds one request, once it is told to, and has it served after the forgets.
 class RequestHolder final : public RequestServer {
  public:
-  bool ForgetsFirst(const RingSlot &) const override {
+  bool ForgetsFirst(const SlotRequest &) const override {
     if (!hold_.exchange(false)) return false;
     held_.Notify();
     go_on_.WaitForNotification();
     return true;
   }
-  co::Co<absl::StatusOr<size_t>> Serve(RingSlot &) override {
+  co::Co<absl::StatusOr<size_t>> Serve(SlotRequest &) override {
     co_return size_t{0};
   }
   co::Co<absl::Status> Forget(std::span<const dcfs::ForgetOne>) override {
