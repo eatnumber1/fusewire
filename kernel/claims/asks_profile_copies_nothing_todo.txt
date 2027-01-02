@@ -1,0 +1,18 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment __aa_path_perm
+alignment aa_lookup_condperms
+alignment aa_str_perms
+alignment asks_profile_copies_nothing
+alignment profile_path_perm
+memory __aa_path_perm
+memory aa_lookup_condperms
+memory aa_str_perms
+memory asks_profile
+memory profile_path_perm
+requires asks_profile_copies_nothing begins
+trusted aa_audit_file
+trusted elsewhere
+trusted path_name
+unset_or_null __aa_path_perm
+unset_or_null aa_lookup_condperms

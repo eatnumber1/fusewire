@@ -1,0 +1,11 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment any_error
+alignment names_path_copies_nothing
+alignment path_name
+changes_nothing any_memory
+memory path_name
+requires names_path_copies_nothing begins
+trusted aa_audit_file
+trusted any_memory
+trusted elsewhere

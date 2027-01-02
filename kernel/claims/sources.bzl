@@ -8,6 +8,7 @@ SOURCES = {
     "aa_capable": "security/apparmor/capability.c",
     "aa_check_perms": "security/apparmor/lib.c",
     "aa_may_ptrace": "security/apparmor/task.c",
+    "aa_path_perm": "security/apparmor/file.c",
     "apparmor_hooks": "security/apparmor/lsm.c",
     "bad_inode_readlink": "fs/bad_inode.c",
     "btrfs_dir_file_operations": "fs/btrfs/inode.c",
@@ -64,6 +65,10 @@ HEADERS = {
     ],
     "aa_check_perms": ["caller_memory.h"],
     "aa_may_ptrace": [
+        "apparmor_profiles.h",
+        "caller_memory.h",
+    ],
+    "aa_path_perm": [
         "apparmor_profiles.h",
         "caller_memory.h",
     ],
@@ -155,6 +160,7 @@ AT_THE_ENDS = [
     "aa_capable",
     "aa_check_perms",
     "aa_may_ptrace",
+    "aa_path_perm",
     "apparmor_hooks",
     "bad_inode_readlink",
     "btrfs_dir_file_operations",

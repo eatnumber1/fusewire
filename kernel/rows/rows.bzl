@@ -126,6 +126,7 @@ def _callers(release):
 MODULES = [
     "security/apparmor/audit.c",
     "security/apparmor/capability.c",
+    "security/apparmor/file.c",
     "security/apparmor/lib.c",
     "security/apparmor/lsm.c",
     "security/apparmor/task.c",

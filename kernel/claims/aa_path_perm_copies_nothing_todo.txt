@@ -1,0 +1,10 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment aa_path_perm
+alignment aa_path_perm_copies_nothing
+changes_nothing any_memory
+memory aa_path_perm
+requires aa_path_perm_copies_nothing begins
+trusted any_memory
+trusted elsewhere
+trusted profile_path_perm
