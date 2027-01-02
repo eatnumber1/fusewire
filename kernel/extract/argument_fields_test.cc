@@ -5,12 +5,14 @@
 // a time.
 #include "kernel/extract/argument_fields.h"
 
+#include <array>
 #include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include "absl/status/statusor.h"
+#include "absl/strings/str_cat.h"
 #include "absl/strings/str_replace.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/Frontend/ASTUnit.h"
@@ -414,6 +416,79 @@ constexpr Change kChanges[] = {
      .from = kFile,
      .to = "\n# 1 \"fs/fuse/file.c\"\nint f(void) { return 0; }\n",
      .row = "k field not derived: none is sent"},
+    // Memory that is not 0, and a struct that is no part of one that was made.
+    {.name = "LessThanIsMade",
+     .from = kMade,
+     .to = "got = (char *)kmalloc_noprof(sizeof(*ia), 0) - 0;",
+     .row = ":io_alloc: a struct may be made, not as 0, by"},
+    {.name = "LessInABlock",
+     .from = "ia = same;",
+     .to = "ia = ({ void *m = (char *)same + 8; "
+           "(struct fuse_io_args *)(m - 8); });",
+     .row = ":io_alloc: a struct may be made, not as 0, by `m - 8`"},
+    // What is sent in another way than by `value = &STRUCT`.
+    {.name = "SentAtFirst",
+     .from = kDone,
+     .to = "int more(void) { struct fuse_rename2_in in; struct fuse_args args ="
+           " {.in_args = {{.value = &in}}}; return send(&args); } void done(",
+     .row = ":more: `in` is not made 0 first"},
+    {.name = "OneThatNoOtherSends",
+     .from = kDone,
+     .to = "struct fuse_more_in { u64 fh; }; int more(void) {"
+           " struct fuse_more_in in; struct fuse_args args ="
+           " {.in_args = {{.value = &in}}}; return send(&args); } void done(",
+     .row = ":more: `in` is not made 0 first"},
+    {.name = "SentAsAnother",
+     .from = kDone,
+     .to = "struct fuse_more_in { u64 fh; }; int more(void) {"
+           " struct fuse_more_in in; struct fuse_args args = {};"
+           " void *at = &in; args.in_args[0].value = at;"
+           " return send(&args); } void done(",
+     .row = ":more: `in` is not made 0 first"},
+    // What is sent from a pointer that does not say what it points to.
+    {.name = "SentFromACall",
+     .from = kDone,
+     .to = "void *pick(void); int more(void) {"
+           " struct fuse_args args = {}; void *at = pick();"
+           " args.in_args[0].value = at;"
+           " return send(&args); } void done(",
+     .row = ":more: it is not known what is sent from `pick()`"},
+    {.name = "SentFromAField",
+     .from = kDone,
+     .to = "struct kept { void *buf; }; int more(struct kept *k) {"
+           " struct fuse_args args = {}; args.in_args[0].value = k->buf;"
+           " return send(&args); } void done(",
+     .row = ":more: it is not known what is sent from `k->buf`"},
+    {.name = "SentFromWhatIsSetByItsAddress",
+     .from = kDone,
+     .to = "int more(void) {"
+           " struct fuse_args args = {}; void *at = 0; take(&at);"
+           " args.in_args[0].value = at;"
+           " return send(&args); } void done(",
+     .row = ":more: it is not known what is sent from `at`"},
+    {.name = "SentFromANumber",
+     .from = kDone,
+     .to = "int more(u64 *n) {"
+           " struct fuse_args args = {}; args.in_args[0].value = (void *)n[1];"
+           " return send(&args); } void done(",
+     .row = ":more: it is not known what is sent from `n[1]`"},
+    {.name = "SentFromNewMemory",
+     .from = kDone,
+     .to = "int more(void) {"
+           " struct fuse_args args = {}; void *at = kzalloc_noprof(8, 0);"
+           " args.in_args[0].value = at;"
+           " return send(&args); } void done(",
+     .row = ":more: it is not known what is sent from `at`"},
+    {.name = "WhatIsSentIsRead",
+     .from = kPolled,
+     .to = "ask.events = args.in_args[0].value != 0;\n"
+           "args.in_args[0].value = &ask;\n",
+     .row = ":poll stores fuse_poll_in.events as "
+            "`args.in_args[0].value != 0`"},
+    {.name = "SentByAPointer",
+     .from = kPolled,
+     .to = "const void **to = &args.in_args[0].value; *to = &ask;\n",
+     .row = ":poll: what is sent is said by `&args.in_args[0].value`"},
     {.name = "AtFileScope",
      .from = "int send(",
      .to = "struct fuse_lk_in of_all; int send(",
@@ -511,6 +586,32 @@ TEST(ArgumentFieldsTest, AChangeGivesTheRow) {
     EXPECT_THAT(rows, Not(Contains(HasSubstr(change.row))));
     EXPECT_THAT(RowsOf(absl::StrReplaceAll(kFile, {{change.from, change.to}})),
                 Contains(HasSubstr(change.row)));
+  }
+}
+
+// What row_gaps.txt names, and a pointer that is to no struct.
+//
+// No proof: what the analysis makes of C has no model to prove against. None
+// tried.
+TEST(ArgumentFieldsTest, WhatIsLeftOrIsNoStructMovesNoRow) {
+  constexpr std::array<std::string_view, 7> kLeft = {
+      "args.in_args[0].value = given;",
+      "void *at = given; args.in_args[0].value = at;",
+      "args.in_args[0].value = krealloc_noprof(given, 8, 0);",
+      "args.in_args[0].value = (void *)fuse_get_user_addr(given);",
+      "char *at = name(); args.in_args[0].value = at;",
+      "args.in_args[0].value = name();",
+      "void *none = name(); args.in_args[0].value = none;",
+  };
+  std::vector<std::string> rows = RowsOf(kFile);
+  for (std::string_view left : kLeft) {
+    SCOPED_TRACE(left);
+    std::string more = absl::StrCat(
+        "char *name(void); u64 fuse_get_user_addr(void *of);"
+        " void *krealloc_noprof(void *p, u64 size, unsigned flags);"
+        " int more(void *given) { struct fuse_args args = {}; ",
+        left, " return send(&args); } ", kDone);
+    EXPECT_EQ(RowsOf(absl::StrReplaceAll(kFile, {{kDone, more}})), rows);
   }
 }
 
