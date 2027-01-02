@@ -593,6 +593,34 @@ COPIES_NOTHING = {
             "trusted elsewhere elsewhere_then",
         ] + gives_any("any_memory") + gives_no_memory("audit_caps"),
     ),
+    "aa_path_perm": (
+        "aa_path_perm",
+        [
+            "requires {claim} begins",
+            "holds aa_path_perm profiles_gave for.cond",
+            "trusted elsewhere elsewhere_then",
+        ] + gives_any("any_memory") + gives_no_memory("profile_path_perm"),
+    ),
+    "asks_profile": (
+        "aa_path_perm",
+        _ASKS_NOTHING + gives_no_memory("aa_audit_file") + gives_no_memory(
+            "path_name",
+        ),
+    ),
+    "audits_file": (
+        "aa_path_perm",
+        [
+            "requires {claim} aa_audit_file_first",
+        ] + gives_no_memory("audits"),
+    ),
+    "names_path": (
+        "aa_path_perm",
+        [
+            "requires {claim} begins",
+            "holds path_name has_no_name for.cond",
+            "trusted elsewhere elsewhere_then",
+        ] + gives_any("any_memory") + gives_no_memory("aa_audit_file"),
+    ),
     "aa_may_ptrace": (
         "aa_may_ptrace",
         [
@@ -1850,6 +1878,7 @@ TODO = {
         "7.4": "_7.4",
     }.items()
 } | {
+    "audits_file_copies_nothing_7.4": "audits_file_7.4_todo.txt",
     "capability_gives_its_bytes_7.4": (
         "capability_gives_its_bytes_7.4_todo.txt"
     ),

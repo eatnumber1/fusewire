@@ -1,0 +1,10 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment AUDIT_MODE
+alignment aa_audit_file
+alignment audits_file_copies_nothing
+memory AUDIT_MODE
+memory aa_audit_file
+memory audits_file
+requires audits_file_copies_nothing aa_audit_file_first
+trusted audits
