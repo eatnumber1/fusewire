@@ -35,7 +35,7 @@ end | G25 | the memory of kzalloc is new and all 0
 enosys | G16 | a bit of the connection that no function sets is 0
 fails | G5 | what code outside fs/fuse refuses, where it is not what it returns
 fails | G15 | what the program gets, which is not what a function returns
-fails | G30 | an error that is no number below 0, as a null pointer, a false or a VM_FAULT_SIGBUS, or that a function returns as a number without a sign or through what it is given; an error in a value without a sign that a function then returns with one or as a pointer, as __fuse_get_dev does with an address: it has no row; and that a submount never has SB_MANDLOCK
+fails | G30 | an error that is no number below 0, as a null pointer, a false or a VM_FAULT_SIGBUS, or that a function returns as a number without a sign or through what it is given; and that a submount never has SB_MANDLOCK
 field | G9 | the field does not change while the server reads it
 field | G24 | which request has the struct, where several have one
 field | G24 | what a struct that `has no rows` holds

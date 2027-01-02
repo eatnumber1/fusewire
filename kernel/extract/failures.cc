@@ -10,8 +10,6 @@
 #include "absl/strings/str_cat.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/Decl.h"
-#include "clang/AST/Expr.h"
-#include "clang/AST/Stmt.h"
 #include "clang/AST/Type.h"
 #include "kernel/extract/outcomes.h"
 #include "kernel/extract/program.h"
@@ -47,12 +45,7 @@ void AddRows(std::string_view head, const FuseFunction &f, const Paths &paths,
   for (GivenUp &side : errors.sides) {
     NameOnes(side);
     rows.insert(absl::StrCat(head, SideText(side, context, paths.errors())));
-    if (side.asks != nullptr) {
-      AddValues(*side.asks, context, values);
-    }
-    if (side.of != nullptr) {
-      AddValues(*side.of->getLHS(), context, values);
-    }
+    AddSideValues(side, context, values);
   }
   Refusals rest = RefusalsBut(f, paths, errors.but);
   NameOnes(rest);

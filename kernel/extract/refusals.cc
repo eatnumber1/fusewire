@@ -52,6 +52,9 @@ struct Source {
   std::string text = {};  // of a number, only that it is -EPERM
   bool no_error = false;
   bool never_below_0 = false;
+  // Whether the last type that made another number of it has a sign; none where
+  // it is as it was.
+  std::optional<bool> made_signed = {};
   // Or a path found only that it is not 0, of a number.
   bool is_error = false;
   bool is_errno = false;  // IS_ERR said so: an int has it too
@@ -59,6 +62,12 @@ struct Source {
   auto operator<=>(const Source &other) const = default;
 };
 using Sources = absl::btree_set<Source>;
+
+// Whether `one`, which is no number that is known, may be below 0 as it is made
+// now: a large number without a sign is, as one with a sign or as a pointer.
+bool CanBeBelow0(const Source &one) {
+  return one.made_signed.value_or(!one.never_below_0);
+}
 
 // A block, and the one that a path goes on to.
 using Edge = std::pair<const CFGBlock *, const CFGBlock *>;
@@ -182,6 +191,9 @@ bool HasEachErrno(clang::QualType type) {
 Source MadeEach(Source one, const std::vector<clang::QualType> &types,
                 const clang::ASTContext &context) {
   one.no_error = one.no_error && types.empty();
+  if (!types.empty()) {
+    one.made_signed = !types.front()->isUnsignedIntegerType();
+  }
   one.is_error =
       one.is_error &&
       (one.is_errno ? absl::c_all_of(types, HasEachErrno) : types.empty());
@@ -230,7 +242,7 @@ Question AskedBy(const Expr *absl_nonnull condition,
 // where it is known to be none. A pointer that is not 0 says nothing.
 Source Errored(Source one, const Question &asked) {
   bool is_pointer = asked.of->getType()->isPointerType();
-  one.is_error = one.is_error || (!one.no_error && !one.never_below_0 &&
+  one.is_error = one.is_error || (!one.no_error && CanBeBelow0(one) &&
                                   (asked.of_error || !is_pointer));
   one.is_errno = asked.of_error && is_pointer;
   return one;
@@ -249,7 +261,8 @@ Sources Left(const Sources &all, const Question &asked, bool yes) {
     } else if (!yes) {
       left.insert({.text = one.text,
                    .no_error = true,
-                   .never_below_0 = one.never_below_0});
+                   .never_below_0 = one.never_below_0,
+                   .made_signed = one.made_signed});
     } else if (!one.no_error) {
       left.insert(Errored(one, asked));
     }
@@ -357,7 +370,7 @@ class Walk {
   }
   static bool MayBeBelow0(const Source &one) {
     return one.number.has_value() ? *one.number < 0
-                                  : !one.no_error && !one.never_below_0;
+                                  : !one.no_error && CanBeBelow0(one);
   }
 
   // What is known where a path comes to each block.
@@ -731,7 +744,8 @@ class Walk {
 
   // Whether a field that is a `type` has an error once it has `one`: any number
   // below 0, or a pointer that a function gave. A `long long` is a position, a
-  // size or a time.
+  // size or a time. That one without a sign is stored with one is not asked
+  // (row_gaps.txt, G4).
   static bool MayBeAnError(const Source &one, clang::QualType type) {
     if (one.number.has_value()) {
       return *one.number < 0;
@@ -756,7 +770,8 @@ class Walk {
     }
     for (const Source &one : ValueOf(*assign->getRHS(), known)) {
       if (MayBeAnError(one, assign->getLHS()->getType())) {
-        found.stores[field].insert(TextOf(one));
+        // Of a number, only that it is -EPERM.
+        found.stores[field].insert(one.text.empty() ? TextOf(one) : one.text);
       }
     }
   }
@@ -848,6 +863,9 @@ std::string SideText(const GivenUp &side, const clang::ASTContext &context,
                     side.of == nullptr
                         ? "no case"
                         : WrittenAs(*side.of->getLHS(), context));
+    if (side.of != nullptr && side.of->getRHS() != nullptr) {
+      absl::StrAppend(&when, " to ", WrittenAs(*side.of->getRHS(), context));
+    }
   }
   std::vector<std::string> values;
   for (int64_t n : side.returns) {
@@ -857,6 +875,17 @@ std::string SideText(const GivenUp &side, const clang::ASTContext &context,
   return absl::StrCat(
       when, " | returns ",
       values.empty() ? "nothing" : absl::StrJoin(values, " or "));
+}
+
+void AddSideValues(const GivenUp &side, const clang::ASTContext &context,
+                   Values &values) {
+  for (const Expr *absl_nullable each :
+       {side.asks, side.of == nullptr ? nullptr : side.of->getLHS(),
+        side.of == nullptr ? nullptr : side.of->getRHS()}) {
+    if (each != nullptr) {
+      AddValues(*each, context, values);
+    }
+  }
 }
 
 std::vector<GivenUp> GivenUpBefore(

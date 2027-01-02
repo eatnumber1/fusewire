@@ -297,12 +297,7 @@ class BeforeSend {
       const ASTContext &context = f->decl->getASTContext();
       for (const GivenUp &side : GivenUpBefore(*f, paths_.Of(*f), at)) {
         sides_[{f->where, SideText(side, context, errors_)}].emplace(opcode);
-        if (side.asks != nullptr) {
-          AddValues(*side.asks, context, values_);
-        }
-        if (side.of != nullptr) {
-          AddValues(*side.of->getLHS(), context, values_);
-        }
+        AddSideValues(side, context, values_);
       }
     }
   }
