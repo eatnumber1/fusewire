@@ -5,6 +5,7 @@
 // time.
 #include "kernel/extract/copy_whole.h"
 
+#include <array>
 #include <memory>
 #include <optional>
 #include <string>
@@ -55,6 +56,8 @@ static inline _Bool folio_test_highmem(struct folio *folio) { return 0; }
 size_t folio_size(struct folio *folio);
 void folio_get(struct folio *folio);
 void folio_zero_range(struct folio *folio, size_t start, size_t length);
+void folio_zero_segments(struct folio *folio, size_t start1, size_t end1,
+                         size_t start2, size_t end2);
 struct fuse_args { unsigned opcode; _Bool user_pages; };
 struct fuse_folio_desc { unsigned length; unsigned offset; };
 struct fuse_args_pages {
@@ -305,6 +308,64 @@ TEST(CopyWholeTest, APageMayBeClearedWhereItIsCopied) {
           kOneRow,
           absl::StrCat("k whole fs/fuse/dev.c:fuse_copy_folio", kPageSays),
           absl::StrCat("k whole fs/fuse/dev.c:fuse_copy_folios", kPagesSays)));
+}
+
+// v7.3's leaves out a page that has its bytes, and clears what is around them.
+// No proof: what the analysis makes of C has no model to prove against. None
+// tried.
+TEST(CopyWholeTest, AroundAPageThatIsLeftOutMayBeCleared) {
+  std::string code =
+      With(kCopies,
+           "                    unsigned offset, unsigned count) "
+           "{\n"
+           "  int err;\n"
+           "  struct folio *folio = *foliop;\n",
+           R"(  unsigned offset, unsigned count, int zeroing) {
+  int err;
+  struct folio *folio = *foliop;
+  size_t size;
+  if (folio) {
+    size = folio_size(folio);
+    if (zeroing && count < size) {
+      if (cs->skip_folio_copy)
+        folio_zero_segments(folio, 0, offset, offset + count, size);
+      else
+        folio_zero_range(folio, 0, size);
+    }
+  }
+)");
+  code = With(code, "&ap->folios[i], offset, count)",
+              "&ap->folios[i], offset, count, zeroing)");
+  code =
+      With(code,
+           "    if (folio && zeroing && count < length)\n"
+           "      folio_zero_range(folio, offset + count, length - count);\n",
+           "");
+  EXPECT_THAT(Found(code).rows,
+              ElementsAre(kOneRow,
+                          absl::StrCat("k whole fs/fuse/dev.c:fuse_copy_folio",
+                                       kPageSays, "; skip_folio_copy: none"),
+                          absl::StrCat("k whole fs/fuse/dev.c:fuse_copy_folios",
+                                       kPagesSays)));
+  constexpr std::string_view kParts =
+      "(folio, 0, offset, offset + count, size)";
+  for (const auto &[from, to] :
+       std::to_array<std::pair<std::string_view, std::string_view>>(
+           {{"if (cs->skip_folio_copy)", "if (0)"},
+            {"if (cs->skip_folio_copy)", "if (1)"},
+            {"if (zeroing && count",
+             "if ((zeroing || cs->skip_folio_copy) && count"},
+            {kParts, "(0, 0, offset, offset + count, size)"},
+            {kParts, "(folio, offset, offset, offset + count, size)"},
+            {kParts, "(folio, 0, count, offset + count, size)"},
+            {kParts, "(folio, 0, offset, offset, size)"},
+            {kParts, "(folio, 0, offset, offset + size, size)"},
+            {"folio_zero_range(folio, 0, size)",
+             "folio_zero_range(0, 0, size)"}})) {
+    EXPECT_THAT(Found(With(code, from, to)).rows,
+                Contains(HasSubstr("which may change what it is given")))
+        << from << " -> " << to;
+  }
 }
 
 // v6.12 has pages, and folios beside them, and gives a page by a variable.
@@ -719,6 +780,24 @@ TEST(CopyWholeTest, AFunctionThatIsNotAsItWasKnownIsRefused) {
                     "{ return -5; }")
                   .rows,
               ElementsAre(HasSubstr("it copies nothing")));
+}
+
+// What is given to fuse_copy_folio is the state that it has, and what does not
+// write is asked where the state leaves the pages out too.
+// No proof: what the analysis makes of C has no model to prove against. None
+// tried.
+TEST(CopyWholeTest, AnotherStateIsRefused) {
+  ExpectRefused(
+      "fuse_copy_folios",
+      {{"    err = fuse_copy_folio(cs, &ap->folios[i], offset, count);",
+        "    struct fuse_copy_state dummy = {0};\n"
+        "    err = fuse_copy_folio(&dummy, &ap->folios[i], offset, count);",
+        "it copies to another state than its own"}});
+  ExpectRefused("fuse_copy_folio",
+                {{"  while (!cs->skip_folio_copy && count) {",
+                  "  if (!cs->write && cs->skip_folio_copy) return 42;\n"
+                  "  while (!cs->skip_folio_copy && count) {",
+                  ""}});
 }
 
 }  // namespace

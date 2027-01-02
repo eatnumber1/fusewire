@@ -3,11 +3,8 @@
 
 #include <array>
 #include <cstddef>
-#include <cstdint>
-#include <deque>
 #include <iterator>
 #include <memory>
-#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -34,6 +31,7 @@
 #include "clang/AST/ParentMap.h"
 #include "clang/AST/Stmt.h"
 #include "clang/AST/Type.h"
+#include "kernel/extract/copy_ways.h"
 #include "kernel/extract/kinds.h"
 #include "kernel/extract/program.h"
 #include "kernel/extract/read_functions.h"
@@ -49,15 +47,8 @@ using clang::Stmt;
 using clang::VarDecl;
 using Function = FuseFunction;
 
-constexpr std::string_view kState = "fuse_copy_state";
 constexpr std::string_view kRequest = "fuse_req";
 constexpr std::string_view kRingEntry = "fuse_ring_ent";
-
-// Which way bytes go, as a set.
-constexpr unsigned kIn = 1;
-constexpr unsigned kOut = 2;
-// Beside those: the state is all zero, which is in where nothing else is said.
-constexpr unsigned kCleared = 4;
 
 // The fields of a copy state by which its pages are reached.
 constexpr auto kInsides = std::to_array<std::string_view>(
@@ -115,34 +106,6 @@ struct Site {
   const clang::CallExpr *absl_nullable call = nullptr;  // of `given`
 };
 
-// A call and the calls that lead to it, for the values of its parameters.
-struct Frame {
-  const clang::CallExpr *absl_nonnull call;
-  const Function *absl_nonnull caller;
-  const Frame *absl_nullable outer = nullptr;
-};
-
-// An expression, and the call its function was run by.
-struct Place {
-  const Expr *absl_nonnull e;
-  const Function *absl_nonnull in;
-  const Frame *absl_nullable frame = nullptr;
-};
-
-// The variable that is, or leads to, the state a function is given.
-struct Setting {
-  const Function *absl_nonnull in;
-  const VarDecl *absl_nonnull state;
-  const Frame *absl_nullable frame = nullptr;
-};
-
-// The values a local variable is given in its function; and whether they are
-// all of what it may have.
-struct Values {
-  std::vector<const Expr *> of = {};
-  bool whole = true;
-};
-
 // Whether `s` stores nothing and runs no code but what it is made of.
 bool OnlyReads(const Stmt *absl_nonnull s) {
   if (const auto *unary = llvm::dyn_cast<clang::UnaryOperator>(s)) {
@@ -184,24 +147,6 @@ bool CopiesNothing(const FunctionDecl *absl_nonnull f) {
     }
   }
   return true;
-}
-
-const Expr *absl_nonnull Bare(const Expr *absl_nonnull e) {
-  for (;;) {
-    e = e->IgnoreParenCasts();
-    const auto *unary = llvm::dyn_cast<clang::UnaryOperator>(e);
-    if (unary == nullptr || (unary->getOpcode() != clang::UO_AddrOf &&
-                             unary->getOpcode() != clang::UO_Deref)) {
-      return e;
-    }
-    e = unary->getSubExpr();
-  }
-}
-
-// The variable `e` is, or is the address of; null when it is a part of one.
-const VarDecl *absl_nullable VariableOf(const Expr *absl_nonnull e) {
-  const auto *ref = llvm::dyn_cast<clang::DeclRefExpr>(Bare(e));
-  return ref == nullptr ? nullptr : llvm::dyn_cast<VarDecl>(ref->getDecl());
 }
 
 // The expressions that one leads to, each once and bare.
@@ -288,48 +233,6 @@ bool PutsAt(const Stmt *absl_nonnull s, std::string_view place) {
     return address != nullptr && address->getOpcode() == clang::UO_AddrOf &&
            IsAt(address->getSubExpr(), place);
   });
-}
-
-// Adds to `values` what `assign` stores in `var`, or in a part of it.
-void AddStore(const clang::BinaryOperator &assign,
-              const VarDecl *absl_nonnull var, Values &values) {
-  const Expr *left = assign.getLHS()->IgnoreParens();
-  const auto *ref = llvm::dyn_cast<clang::DeclRefExpr>(left);
-  if (ref != nullptr && ref->getDecl() == var) {
-    values.of.push_back(assign.getRHS());
-    return;
-  }
-  const auto *member = llvm::dyn_cast<clang::MemberExpr>(left);
-  while (member != nullptr && !member->isArrow()) {
-    left = member->getBase()->IgnoreParens();
-    member = llvm::dyn_cast<clang::MemberExpr>(left);
-  }
-  ref = llvm::dyn_cast<clang::DeclRefExpr>(left);
-  if (ref != nullptr && ref->getDecl() == var) {
-    values.whole = false;
-  }
-}
-
-// Whether `s` may change `var`, a scalar, by no assignment: assembly's output,
-// a count, or one that has its address and is not of `known`.
-bool ChangesOtherwise(const Stmt *absl_nonnull s,
-                      const VarDecl *absl_nonnull var,
-                      const absl::flat_hash_set<const Expr *> &known) {
-  if (const auto *assembly = llvm::dyn_cast<clang::GCCAsmStmt>(s)) {
-    return absl::c_any_of(assembly->outputs(), [&](const Expr *absl_nonnull e) {
-      return VariableOf(e) == var;
-    });
-  }
-  const auto *unary = llvm::dyn_cast<clang::UnaryOperator>(s);
-  if (unary == nullptr || VariableOf(unary->getSubExpr()) != var ||
-      !var->getType()->isScalarType()) {
-    return false;
-  }
-  // A pointer that is counted is in what it was in.
-  return unary->getOpcode() == clang::UO_AddrOf
-             ? !known.contains(unary)
-             : unary->isIncrementDecrementOp() &&
-                   !var->getType()->isPointerType();
 }
 
 // Whether `f` has an entry of the daemon's ring: the memory it has is the
@@ -462,13 +365,12 @@ class Copies {
         units_(units),
         program_(units, root),
         hand_built_(hand_built),
-        known_(read) {}
+        known_(read),
+        ways_(program_) {}
 
   absl::StatusOr<std::vector<std::string>> Rows();
 
  private:
-  void CollectCalls(const Function &f);
-  void CollectTaken(const std::vector<const Stmt *> &stmts);
   bool Does(const FunctionDecl *absl_nullable f, ReadFunction::Does does) const;
   unsigned BytesRead(const FunctionDecl *absl_nonnull f) const;
 
@@ -481,21 +383,6 @@ class Copies {
                                          const Function &f) const;
   absl::btree_set<std::string> PutBy(std::string_view place) const;
 
-  Place GivenBy(Place at) const;
-  std::optional<bool> IsSet(Place at) const;
-  unsigned WayStored(const clang::BinaryOperator &assign,
-                     const Setting &setting) const;
-  unsigned WaysGiven(const clang::CallExpr &call, const Setting &setting,
-                     std::deque<Frame> &frames,
-                     std::vector<Setting> &work) const;
-  unsigned WaysHere(const Setting &setting, std::deque<Frame> &frames,
-                    std::vector<Setting> &work) const;
-  unsigned WaysSet(const Function &f, const VarDecl *absl_nonnull state) const;
-  unsigned WaysOf(const Expr *absl_nonnull state, const Function &f);
-  bool SettleWay(const Function &f, const clang::ParmVarDecl *absl_nonnull p);
-  void SettleWays();
-
-  bool CalledPlainly(const Function &f) const;
   absl::btree_map<unsigned, bool> BytesGiven(
       const FunctionDecl *absl_nullable f) const;
   bool GoesIn(const clang::CallExpr &call, const Function &f);
@@ -528,50 +415,17 @@ class Copies {
   FuseProgram program_;
   const absl::btree_set<std::string> &hand_built_;
   const ReadFunctions &known_;
+  CopyWays ways_;
 
   // The parameters whose bytes a function copies, and which of them go to the
   // pages of a copy state it is given, whose way they go.
   absl::flat_hash_map<const Function *, absl::btree_map<unsigned, bool>>
       copies_;
   absl::flat_hash_map<const Function *, std::vector<Site>> sites_;
-  // Each call of each function, with the function that makes it; and those
-  // whose address is taken somewhere.
-  absl::flat_hash_map<
-      const Function *,
-      std::vector<std::pair<const clang::CallExpr *, const Function *>>>
-      calls_;
-  absl::btree_set<std::string> taken_;
-  // The ways of the state a parameter leads to.
-  absl::flat_hash_map<const VarDecl *, unsigned> ways_;
   // What /dev/fuse's operations reach, and those by which it is read.
   absl::flat_hash_set<const Function *> reached_;
   absl::flat_hash_set<const Function *> read_;
 };
-
-void Copies::CollectCalls(const Function &f) {
-  for (const Stmt *s : f.stmts) {
-    if (const Function *callee = program_.Ours(CalleeOf(s))) {
-      calls_[callee].emplace_back(llvm::cast<clang::CallExpr>(s), &f);
-    }
-  }
-}
-
-// The functions whose address `stmts` take: named, and not by a call.
-void Copies::CollectTaken(const std::vector<const Stmt *> &stmts) {
-  absl::flat_hash_set<const Expr *> called;
-  for (const Stmt *s : stmts) {
-    if (const auto *call = llvm::dyn_cast<clang::CallExpr>(s)) {
-      called.insert(call->getCallee()->IgnoreParenImpCasts());
-    }
-  }
-  for (const Stmt *s : stmts) {
-    const auto *ref = llvm::dyn_cast<clang::DeclRefExpr>(s);
-    if (ref != nullptr && llvm::isa<FunctionDecl>(ref->getDecl()) &&
-        !called.contains(ref)) {
-      taken_.insert(ref->getDecl()->getNameAsString());
-    }
-  }
-}
 
 // Whether a person read that `f` does `does`.
 bool Copies::Does(const FunctionDecl *absl_nullable f,
@@ -592,10 +446,6 @@ unsigned Copies::BytesRead(const FunctionDecl *absl_nonnull f) const {
 // a copier puts there, for a state that is read into, a page the daemon gave.
 Values Copies::ValuesOf(const VarDecl *absl_nonnull var,
                         const Function &f) const {
-  Values values = {.whole = var->hasLocalStorage()};
-  if (var->hasInit()) {
-    values.of.push_back(var->getInit());
-  }
   absl::flat_hash_set<const Expr *> to_copiers;
   for (const Stmt *s : f.stmts) {
     if (Does(CalleeOf(s), ReadFunction::Does::kCopier)) {
@@ -604,16 +454,7 @@ Values Copies::ValuesOf(const VarDecl *absl_nonnull var,
       }
     }
   }
-  for (const Stmt *s : f.stmts) {
-    const auto *assign = llvm::dyn_cast<clang::BinaryOperator>(s);
-    if (assign != nullptr && assign->isAssignmentOp()) {
-      AddStore(*assign, var, values);
-    }
-    if (ChangesOtherwise(s, var, to_copiers)) {
-      values.whole = false;
-    }
-  }
-  return values;
+  return GivenIn(f, var, to_copiers);
 }
 
 // Adds what `at`, no part of anything, is: each value of a local variable, to
@@ -709,237 +550,6 @@ absl::btree_set<std::string> Copies::PutBy(std::string_view place) const {
   return functions;
 }
 
-// ---- Which way a copy state goes ----
-
-std::optional<int64_t> Int(const Place &at) {
-  Expr::EvalResult result;
-  return at.e->EvaluateAsInt(result, at.in->decl->getASTContext())
-             ? result.Val.getInt().tryExtValue()
-             : std::nullopt;
-}
-
-// What the callers gave for `at`, where it is a parameter that is only read.
-Place Copies::GivenBy(Place at) const {
-  for (;;) {
-    const auto *ref =
-        llvm::dyn_cast<clang::DeclRefExpr>(at.e->IgnoreParenImpCasts());
-    const auto *param =
-        ref == nullptr ? nullptr
-                       : llvm::dyn_cast<clang::ParmVarDecl>(ref->getDecl());
-    const Frame *frame = at.frame;
-    if (param == nullptr || frame == nullptr) {
-      return at;
-    }
-    Values values = ValuesOf(param, *at.in);
-    if (!values.of.empty() || !values.whole) {
-      return at;
-    }
-    at = {.e = frame->call->getArg(param->getFunctionScopeIndex()),
-          .in = frame->caller,
-          .frame = frame->outer};
-  }
-}
-
-// Whether `at` is not zero, where the calls it is run by say so: by a constant,
-// or two that are compared.
-std::optional<bool> Copies::IsSet(Place at) const {
-  at = GivenBy(at);
-  if (std::optional<int64_t> n = Int(at)) {
-    return *n != 0;
-  }
-  const auto *compare =
-      llvm::dyn_cast<clang::BinaryOperator>(at.e->IgnoreParenImpCasts());
-  if (compare == nullptr || !compare->isEqualityOp()) {
-    return std::nullopt;
-  }
-  auto side = [&](const Expr *absl_nonnull e) {
-    return Int(GivenBy({.e = e, .in = at.in, .frame = at.frame}));
-  };
-  std::optional<int64_t> left = side(compare->getLHS());
-  std::optional<int64_t> right = side(compare->getRHS());
-  if (!left.has_value() || !right.has_value()) {
-    return std::nullopt;
-  }
-  return (*left == *right) == (compare->getOpcode() == clang::BO_EQ);
-}
-
-// The ways `assign` makes the state go: by its `write`, or as another one. None
-// when it stores in no state of that name.
-unsigned Copies::WayStored(const clang::BinaryOperator &assign,
-                           const Setting &setting) const {
-  if (VariableOf(assign.getLHS()) == setting.state) {
-    return kIn | kOut;
-  }
-  const auto *member =
-      llvm::dyn_cast<clang::MemberExpr>(assign.getLHS()->IgnoreParens());
-  if (member == nullptr || VariableOf(member->getBase()) != setting.state ||
-      FieldOf(member)->getName() != "write") {
-    return 0;
-  }
-  std::optional<bool> set = assign.getOpcode() == clang::BO_Assign
-                                ? IsSet({.e = assign.getRHS(),
-                                         .in = setting.in,
-                                         .frame = setting.frame})
-                                : std::nullopt;
-  if (!set.has_value()) {
-    return kIn | kOut;
-  }
-  return *set ? kOut : kIn;
-}
-
-// Whether `call`, of `f`, is memset(STATE, 0, sizeof(struct fuse_copy_state)).
-bool Clears(const clang::CallExpr &call, const Function &f) {
-  const FunctionDecl *callee = call.getDirectCallee();
-  if (callee == nullptr || NameOf(callee) != "memset") {
-    return false;
-  }
-  const ASTContext &context = f.decl->getASTContext();
-  int64_t size = context
-                     .getTypeSizeInChars(call.getArg(0)
-                                             ->IgnoreParenImpCasts()
-                                             ->getType()
-                                             ->getPointeeType())
-                     .getQuantity();
-  return Int({.e = call.getArg(1), .in = &f}) == 0 &&
-         Int({.e = call.getArg(2), .in = &f}) == size;
-}
-
-// Where `f` names the variable `state` but to use a field of what it is or
-// leads to, to give it to a call, which `calls` has, or to ask its size.
-bool IsUsedOtherwise(const Function &f, const VarDecl *absl_nonnull state) {
-  absl::flat_hash_set<const Stmt *> known;
-  for (const Stmt *s : f.stmts) {
-    if (const auto *member = llvm::dyn_cast<clang::MemberExpr>(s)) {
-      known.insert(Bare(member->getBase()));
-    } else if (const auto *call = llvm::dyn_cast<clang::CallExpr>(s)) {
-      for (const Expr *argument : call->arguments()) {
-        known.insert(Bare(argument));
-      }
-    } else if (const auto *size =
-                   llvm::dyn_cast<clang::UnaryExprOrTypeTraitExpr>(s);
-               size != nullptr && !size->isArgumentType()) {
-      known.insert(Bare(size->getArgumentExpr()));
-    }
-  }
-  return absl::c_any_of(f.stmts, [&](const Stmt *absl_nonnull s) {
-    const auto *ref = llvm::dyn_cast<clang::DeclRefExpr>(s);
-    return ref != nullptr && ref->getDecl() == state && !known.contains(ref);
-  });
-}
-
-// The ways that `call`, of the setting's function, makes the state go that it
-// is given: what is in fs/fuse is added to `work`, and what anything else but
-// Clears does with it is not known.
-unsigned Copies::WaysGiven(const clang::CallExpr &call, const Setting &setting,
-                           std::deque<Frame> &frames,
-                           std::vector<Setting> &work) const {
-  unsigned ways = 0;
-  const Function *callee = program_.Ours(call.getDirectCallee());
-  for (unsigned i = 0; i < call.getNumArgs(); ++i) {
-    if (VariableOf(call.getArg(i)) != setting.state) {
-      continue;
-    }
-    if (callee == nullptr || i >= callee->decl->getNumParams()) {
-      ways |= Clears(call, *setting.in) ? kCleared : kIn | kOut;
-      continue;
-    }
-    const Frame *outer = setting.frame;
-    frames.push_back({.call = &call, .caller = setting.in, .outer = outer});
-    work.push_back({.in = callee,
-                    .state = callee->decl->getParamDecl(i),
-                    .frame = &frames.back()});
-  }
-  return ways;
-}
-
-// The ways that one function makes a state go by its own stores, and WaysGiven.
-// Where it clears the state and stores no way, that is in.
-unsigned Copies::WaysHere(const Setting &setting, std::deque<Frame> &frames,
-                          std::vector<Setting> &work) const {
-  unsigned ways = IsUsedOtherwise(*setting.in, setting.state) ? kIn | kOut : 0;
-  for (const Stmt *s : setting.in->stmts) {
-    const auto *assign = llvm::dyn_cast<clang::BinaryOperator>(s);
-    if (assign != nullptr && assign->isAssignmentOp()) {
-      ways |= WayStored(*assign, setting);
-    }
-    if (const auto *call = llvm::dyn_cast<clang::CallExpr>(s)) {
-      ways |= WaysGiven(*call, setting, frames, work);
-    }
-  }
-  return ways == kCleared ? kIn : ways & (kIn | kOut);
-}
-
-// The ways that `f`, and those it gives it to, make the state go that the
-// variable `state` is or leads to.
-unsigned Copies::WaysSet(const Function &f,
-                         const VarDecl *absl_nonnull state) const {
-  // The calls of no kernel come near; those of a recursion have no end.
-  constexpr size_t kMostCalls = 10000;
-  std::deque<Frame> frames;  // a frame's address holds as more are added
-  std::vector<Setting> work = {{.in = &f, .state = state}};
-  unsigned ways = 0;
-  while (!work.empty()) {
-    if (frames.size() > kMostCalls) {
-      return kIn | kOut;
-    }
-    Setting setting = work.back();
-    work.pop_back();
-    ways |= WaysHere(setting, frames, work);
-  }
-  return ways;
-}
-
-// The ways of the state that `state`, an argument of a call in `f`, leads to:
-// what its function's callers give, for a parameter, and what the function and
-// those it calls make of it. Either, for one that is read from memory, has an
-// initialiser, or is not made anywhere.
-unsigned Copies::WaysOf(const Expr *absl_nonnull state, const Function &f) {
-  const VarDecl *var = VariableOf(state);
-  if (var == nullptr || !IsRecord(var->getType(), kState)) {
-    return kIn | kOut;
-  }
-  if (llvm::isa<clang::ParmVarDecl>(var)) {
-    return ways_[var];
-  }
-  unsigned ways = WaysSet(f, var);
-  return ways == 0 || var->hasInit() || !var->hasLocalStorage() ||
-                 var->getType()->isPointerType()
-             ? kIn | kOut
-             : ways;
-}
-
-bool Copies::CalledPlainly(const Function &f) const {
-  return !taken_.contains(f.decl->getName().str()) && calls_.contains(&f);
-}
-
-// Adds to the ways of `p`, a state that `f` is given, those that each caller
-// gives; whether there was one that was not known.
-bool Copies::SettleWay(const Function &f,
-                       const clang::ParmVarDecl *absl_nonnull p) {
-  unsigned ways = CalledPlainly(f) ? 0 : kIn | kOut;
-  for (const auto &[call, caller] : calls_[&f]) {
-    ways |= WaysOf(call->getArg(p->getFunctionScopeIndex()), *caller);
-  }
-  unsigned &known = ways_[p];
-  bool more = (known | ways) != known;
-  known |= ways;
-  return more;
-}
-
-void Copies::SettleWays() {
-  bool changed = true;
-  while (changed) {
-    changed = false;
-    for (const auto &f : program_.functions()) {
-      for (const clang::ParmVarDecl *param : f->decl->parameters()) {
-        if (IsRecord(param->getType(), kState) && SettleWay(*f, param)) {
-          changed = true;
-        }
-      }
-    }
-  }
-}
-
 // ---- What is copied out ----
 
 // The arguments of a call to `f` that have bytes it copies, each with whether
@@ -961,9 +571,9 @@ absl::btree_map<unsigned, bool> Copies::BytesGiven(
 bool Copies::GoesIn(const clang::CallExpr &call, const Function &f) {
   auto arguments = call.arguments();
   auto state = absl::c_find_if(arguments, [](const Expr *absl_nonnull e) {
-    return IsRecord(e->getType(), kState);
+    return IsRecord(e->getType(), kCopyState);
   });
-  return state != arguments.end() && WaysOf(*state, f) == kIn;
+  return state != arguments.end() && ways_.Of(*state, f) == CopyWays::kIn;
 }
 
 // Adds `call`, which copies the bytes of its argument `index`, to the sites of
@@ -982,7 +592,7 @@ bool Copies::AddSite(const Function &f, const clang::CallExpr &call,
   }
   bool grew = false;
   for (Origin &origin : OriginsOf(call.getArg(index), f)) {
-    if (origin.kind != Origin::Kind::kParameter || !CalledPlainly(f)) {
+    if (origin.kind != Origin::Kind::kParameter || !ways_.CalledPlainly(f)) {
       site.origins.push_back(std::move(origin));
     } else {
       // One that is copied by itself too goes where the state does not say.
@@ -1055,7 +665,7 @@ void Copies::AddOtherSites(const Function &f) {
   if (!Does(f.decl, ReadFunction::Does::kInside) &&
       absl::c_any_of(f.stmts, [](const Stmt *absl_nonnull s) {
         const auto *member = llvm::dyn_cast<clang::MemberExpr>(s);
-        return member != nullptr && OwnerOf(FieldOf(member)) == kState &&
+        return member != nullptr && OwnerOf(FieldOf(member)) == kCopyState &&
                absl::c_contains(kInsides,
                                 std::string_view(FieldOf(member)->getName()));
       })) {
@@ -1155,8 +765,7 @@ std::vector<const FunctionDecl *> Copies::RunBy(
   std::string type = TypeName(call.getCallee()->getType()->getPointeeType());
   std::vector<const FunctionDecl *> run;
   for (const auto &f : program_.functions()) {
-    if (taken_.contains(f->decl->getName().str()) &&
-        TypeName(f->decl->getType()) == type) {
+    if (ways_.IsTaken(*f) && TypeName(f->decl->getType()) == type) {
       run.push_back(f->decl);
     }
   }
@@ -1374,15 +983,6 @@ void Copies::AddRows(const Function &f,
 }
 
 absl::StatusOr<std::vector<std::string>> Copies::Rows() {
-  for (const auto &f : program_.functions()) {
-    CollectCalls(*f);
-    CollectTaken(f->stmts);
-  }
-  for (const VarDecl *var : program_.variables()) {
-    Statements statements;
-    statements.TraverseDecl(var);
-    CollectTaken(statements.all);
-  }
   if (!absl::c_any_of(units_, HasUserPointers)) {
     return NotFoundErrorBuilder()
            << kernel_
@@ -1391,7 +991,6 @@ absl::StatusOr<std::vector<std::string>> Copies::Rows() {
   }
   RETURN_IF_ERROR(FindDevice());
   RETURN_IF_ERROR(CheckOutside());
-  SettleWays();
   SettleCopies();
   absl::btree_set<std::string> rows;
   for (const auto &f : program_.functions()) {
