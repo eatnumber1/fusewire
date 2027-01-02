@@ -1,0 +1,24 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment keeps_notes
+alignment xfs_attr3_leaf_entryp
+alignment xfs_attr3_leaf_firstused_from_disk
+alignment xfs_attr3_leaf_getvalue
+alignment xfs_attr3_leaf_hdr_from_disk
+alignment xfs_attr3_leaf_name
+alignment xfs_attr_copy_value
+alignment xfs_leaf_value_gives_a_small_length
+changes_nothing length_on_disk
+frees_none elsewhere
+frees_none length_on_disk
+memory xfs_attr3_leaf_entryp
+memory xfs_attr3_leaf_firstused_from_disk
+memory xfs_attr3_leaf_getvalue
+memory xfs_attr3_leaf_hdr_from_disk
+memory xfs_attr3_leaf_name
+memory xfs_attr_copy_value
+memory xfs_leaf_value_gives_a_small_length
+requires xfs_leaf_value_gives_a_small_length is_found
+trusted elsewhere
+trusted length_on_disk
+trusted reads_blocks

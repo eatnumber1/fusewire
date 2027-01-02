@@ -39,9 +39,12 @@ SOURCES = {
     "security_inode_getsecurity": "security/security.c",
     "statx": "fs/stat.c",
     "vfs_readlink": "fs/namei.c",
+    "xfs_attr_get": "fs/xfs/libxfs/xfs_attr.c",
+    "xfs_attr_getvalue": "fs/xfs/libxfs/xfs_attr_leaf.c",
     "xfs_file_ioctl": "fs/xfs/xfs_ioctl.c",
     "xfs_file_operations": "fs/xfs/xfs_file.c",
     "xfs_vn_getattr": "fs/xfs/xfs_iops.c",
+    "xfs_xattr_get": "fs/xfs/xfs_xattr.c",
 }
 
 # What the claims of each of these functions include by its name.
@@ -107,8 +110,23 @@ HEADERS = {
     ],
     "statx": ["caller_memory.h"],
     "vfs_readlink": ["caller_memory.h"],
+    "xfs_attr_get": [
+        "caller_memory.h",
+        "xattr_value.h",
+        "xfs_value.h",
+    ],
+    "xfs_attr_getvalue": [
+        "caller_memory.h",
+        "xattr_value.h",
+        "xfs_value.h",
+    ],
     "xfs_file_ioctl": ["caller_memory.h"],
     "xfs_vn_getattr": ["caller_memory.h"],
+    "xfs_xattr_get": [
+        "caller_memory.h",
+        "xattr_value.h",
+        "xfs_value.h",
+    ],
 }
 
 # The functions whose claims are compiled and proven for the first and the last
@@ -143,7 +161,10 @@ AT_THE_ENDS = [
     "security_inode_getsecurity",
     "statx",
     "vfs_readlink",
+    "xfs_attr_get",
+    "xfs_attr_getvalue",
     "xfs_file_ioctl",
     "xfs_file_operations",
     "xfs_vn_getattr",
+    "xfs_xattr_get",
 ]

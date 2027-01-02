@@ -41,6 +41,10 @@ kernel/claims/security_inode_getsecurity.c | GPL-2.0-only | test-only | ours: as
 kernel/claims/statx.c | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_copy_out_args.c, of fs
 kernel/claims/vfs_readlink.c | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_copy_out_args.c, of fs
 kernel/claims/xattr_value.h | GPL-2.0-only | test-only | ours: as kernel/claims/caller_memory.h
+kernel/claims/xfs_attr_get.c | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_copy_out_args.c, of fs/xfs
+kernel/claims/xfs_attr_getvalue.c | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_copy_out_args.c, of fs/xfs
 kernel/claims/xfs_file_ioctl.c | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_copy_out_args.c, of fs/xfs
 kernel/claims/xfs_file_operations.c | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_copy_out_args.c, of fs/xfs
+kernel/claims/xfs_value.h | GPL-2.0-only | test-only | ours: as kernel/claims/caller_memory.h
 kernel/claims/xfs_vn_getattr.c | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_copy_out_args.c, of fs/xfs
+kernel/claims/xfs_xattr_get.c | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_copy_out_args.c, of fs/xfs
