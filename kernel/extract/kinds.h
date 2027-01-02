@@ -78,6 +78,12 @@ std::string MacroAround(const clang::Stmt &s, const clang::ASTContext &context);
 std::string MacroAround(clang::SourceLocation at,
                         const clang::ASTContext &context);
 
+// The macro, as the code that is analysed writes it, that has `s` in its own
+// text, or in that of one that it is written with; empty for what is in an
+// argument that the code gives one.
+std::string MacroThatHas(const clang::Stmt &s,
+                         const clang::ASTContext &context);
+
 // Whether `s` is of get_user or __get_user themselves, and not of what they are
 // given. Each architecture writes them for itself, by assembly, functions and
 // casts of its own; that they read user memory, store what is there in their
