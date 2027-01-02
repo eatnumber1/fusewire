@@ -2,9 +2,7 @@
 /* That who takes a request from the table of a device, and is not its answer,
  * ends it: claims for the prover of bedrock about fuse_dev_end_requests, and
  * the two that give it what is in the tables, fuse_dev_release and the abort of
- * a connection. This is compiled as a file of the kernel's fs/fuse and is in no
- * program of fusewire.
- *
+ * a connection. A file of the kernel's fs/fuse, in no program of fusewire.
  * With kernel/claims/fuse_dev_do_write.c this says: a request that an answer
  * finds no more is ended, or about to be. What else takes one from a table is a
  * RESEND, which puts it in the queue again, and which fusewire never sends. A
