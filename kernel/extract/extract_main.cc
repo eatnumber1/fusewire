@@ -41,6 +41,7 @@
 #include "kernel/extract/before_send.h"
 #include "kernel/extract/bundle.h"
 #include "kernel/extract/caller_locks.h"
+#include "kernel/extract/configuration.h"
 #include "kernel/extract/copies.h"
 #include "kernel/extract/copy_whole.h"
 #include "kernel/extract/counts.h"
@@ -375,6 +376,8 @@ absl::StatusOr<std::vector<std::string>> Run(const Flags &flags) {
   std::vector<std::string> end_once =
       dcfs::EndOnceRows(flags.kernel, contexts, kRoot, rows, callers.contexts,
                         bodies.contexts, unproved);
+  ASSIGN_OR_RETURN(std::vector<std::string> configuration,
+                   dcfs::ConfigurationRows(flags.kernel, tree.files));
   std::vector<std::string> headers =
       dcfs::HeaderRows(flags.kernel, contexts, kRoot);
   headers.insert(headers.end(), copies.begin(), copies.end());
@@ -385,10 +388,10 @@ absl::StatusOr<std::vector<std::string>> Run(const Flags &flags) {
         dcfs::ReadRequestRows(flags.kernel, contexts, kRoot),
         dcfs::UnseenForms(flags.kernel, contexts, kRoot),
         dcfs::ArgumentFieldRows(flags.kernel, contexts, kRoot),
-        std::move(by_hand), std::move(headers), std::move(replies.rows),
-        std::move(replies.refusals), std::move(before), std::move(lookups),
-        std::move(opens), std::move(enosys), std::move(init), std::move(locks),
-        std::move(end_once)}) {
+        std::move(configuration), std::move(by_hand), std::move(headers),
+        std::move(replies.rows), std::move(replies.refusals), std::move(before),
+        std::move(lookups), std::move(opens), std::move(enosys),
+        std::move(init), std::move(locks), std::move(end_once)}) {
     rows.insert(rows.end(), more.begin(), more.end());
   }
   std::vector<std::string> not_shown = dcfs::SendsNotShown(flags.kernel, rows);

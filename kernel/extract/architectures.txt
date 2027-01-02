@@ -20,6 +20,8 @@
 # What the kernels say, not a list of what is let by.
 # shrink-only: no
 6.18 arm64
++ 6.18 config CONFIG_PM_SLEEP | is 1
+- 6.18 config CONFIG_PM_SLEEP | is not set
 - 6.18 locks fs/fuse/./fuse_trace.h:__bpf_trace_fuse_request_end | may wait in bpf_trace_run1
 - 6.18 locks fs/fuse/./fuse_trace.h:__bpf_trace_fuse_request_send | may wait in bpf_trace_run1
 - 6.18 locks fs/fuse/./fuse_trace.h:__traceiter_fuse_request_end | may call what is not known
@@ -746,6 +748,8 @@
 + 6.18 outside writeback_iter | may wait for folio.flags | may wait in folio_wait_writeback | may call address_space_operations.dirty_folio | may come to what is not read | named in iomap_writepages
 - 6.18 outside writeback_iter | may wait for folio.flags | may wait in folio_wait_writeback | may call address_space_operations.dirty_folio, what is not known | may come to what is not read | named in iomap_writepages
 6.18 mips
+- 6.18 config CONFIG_COMPAT | is 1
++ 6.18 config CONFIG_COMPAT | is not set
 - 6.18 fs/fuse/dev.c:__fuse_request_send before any | if `BUG_ON(test_bit(FR_BACKGROUND, &req->flags))` | returns nothing
 - 6.18 fs/fuse/dir.c:__fuse_release_nowrite before FUSE_RELEASE,FUSE_RELEASEDIR,FUSE_WRITE | if `BUG_ON(fi->writectr != FUSE_NOWRITE)` | returns nothing
 - 6.18 fs/fuse/dir.c:__fuse_release_nowrite refusals | by=- | else what fuse_args.end calls may refuse too
@@ -1602,6 +1606,8 @@
 + 6.18 value PAGE_SIZE | 16384
 - 6.18 value PAGE_SIZE | 4096
 7.4 arm64
++ 7.4 config CONFIG_PM_SLEEP | is 1
+- 7.4 config CONFIG_PM_SLEEP | is not set
 + 7.4 init asked fuse_chan.ring | by=fs/fuse/dev_uring.c:fuse_uring_add_bufpool,fs/fuse/dev_uring.c:fuse_uring_add_queue,fs/fuse/dev_uring.c:fuse_uring_commit_fetch,fs/fuse/dev_uring.c:fuse_uring_create,fs/fuse/dev_uring.c:fuse_uring_destruct,fs/fuse/dev_uring.c:fuse_uring_queue_bq_req,fs/fuse/dev_uring.c:fuse_uring_queue_fuse_req,fs/fuse/dev_uring.c:fuse_uring_register,fs/fuse/dev_uring.c:fuse_uring_request_expired,fs/fuse/dev_uring_i.h:fuse_uring_abort,fs/fuse/dev_uring_i.h:fuse_uring_ready,fs/fuse/dev_uring_i.h:fuse_uring_wait_stopped_queues
 + 7.4 init sets fs/fuse/inode.c:process_init_reply | fuse_chan.ring=kzalloc_obj(*ring, GFP_KERNEL_ACCOUNT) | if FUSE_INIT_EXT && FUSE_OVER_IO_URING && enable_uring && fuse_chan.connected && fuse_init_out.minor >= 6 && kzalloc_obj(*ring, GFP_KERNEL_ACCOUNT) && kzalloc_objs(struct fuse_ring_queue *, nr_queues, GFP_KERNEL_ACCOUNT)
 - 7.4 locks fs/fuse/./fuse_trace.h:__bpf_trace_fuse_request_end | may wait in bpf_trace_run1
@@ -2352,6 +2358,8 @@
 + 7.4 outside writeback_iter | may wait for folio.flags | may wait in folio_wait_writeback | may call address_space_operations.dirty_folio | may come to what is not read | named in iomap_writepages
 - 7.4 outside writeback_iter | may wait for folio.flags | may wait in folio_wait_writeback | may call address_space_operations.dirty_folio, what is not known | may come to what is not read | named in iomap_writepages
 7.4 mips
+- 7.4 config CONFIG_COMPAT | is 1
++ 7.4 config CONFIG_COMPAT | is not set
 - 7.4 fs/fuse/dev.c:__fuse_request_send before any | if `BUG_ON(test_bit(FR_BACKGROUND, &req->flags))` | returns nothing
 - 7.4 fs/fuse/dir.c:__fuse_release_nowrite before FUSE_RELEASE,FUSE_RELEASEDIR,FUSE_WRITE | if `BUG_ON(fi->writectr != FUSE_NOWRITE)` | returns nothing
 - 7.4 fs/fuse/dir.c:__fuse_release_nowrite refusals | by=- | else what fuse_args.end calls may refuse too
