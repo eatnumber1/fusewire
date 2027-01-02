@@ -36,9 +36,9 @@ bool is_room(size_t size, void *returned) {
   return bedrock_is_object(returned, size);
 }
 /* As elsewhere, which ends no object that a claim knows of. This one may. */
-int ends(unsigned int times, unsigned long to, unsigned long size,
+u64 ends(unsigned int times, unsigned long to, unsigned long size,
          unsigned long left, unsigned long note);
-int ends(unsigned int times, unsigned long to, unsigned long size,
+u64 ends(unsigned int times, unsigned long to, unsigned long size,
          unsigned long left, unsigned long note) {
   return 0;
 }

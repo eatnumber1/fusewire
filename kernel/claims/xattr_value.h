@@ -38,9 +38,9 @@ static __always_inline int any_answer(void) {
 
   return answer >= -MAX_ERRNO ? answer : 0;
 }
-/* What only reads a name. */
-int reads_name(void);
-int reads_name(void) { return 0; }
+/* What only reads a name. It gives any number, as elsewhere does. */
+u64 reads_name(void);
+u64 reads_name(void) { return 0; }
 
 /* What is taken for granted of `name`, which has a `value` and its `size` among
  * its parameters.

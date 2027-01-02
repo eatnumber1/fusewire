@@ -388,8 +388,8 @@ EXT4_LOOPS = {
     "check_xattrs": _KEEPS_ALL + gives_and_keeps("reads_name") + [
         "holds check_xattrs begins while.cond",
         # The second loop of 6.18, and that of 7.4.
+        "holds check_xattrs begins while.cond38",
         "holds check_xattrs begins while.cond39",
-        "holds check_xattrs begins while.cond40",
     ],
     "ext4_xattr_inode_read": _KEEPS_ALL + gives_and_keeps("any_memory") + [
         "requires reads_blocks begins",
@@ -1106,6 +1106,12 @@ WRONG = {
         "namespace_has_no_name",
         "ns_get_name",
         _NAMES_A_NAMESPACE,
+        _DIFFERS,
+    ),
+    "no_file_has_3_tib": (
+        "no_file_has_3_tib",
+        "statx",
+        ["trusted elsewhere elsewhere_then"],
         _DIFFERS,
     ),
     "no_ioctl_of_btrfs_dir_file_operations": (

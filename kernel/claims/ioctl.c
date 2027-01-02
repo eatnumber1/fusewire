@@ -44,10 +44,10 @@ static const struct file_operations the_table = {.unlocked_ioctl = handles};
   unsigned int copies, unsigned long to, unsigned long size,           \
       unsigned long left, unsigned int times, const struct file *file, \
       unsigned int command, unsigned long arg, long answer
-int meanwhile(OF_MEANWHILE);
-int meanwhile(OF_MEANWHILE) { return 0; }
-bool meanwhile_then(OF_MEANWHILE, int returned);
-bool meanwhile_then(OF_MEANWHILE, int returned) {
+u64 meanwhile(OF_MEANWHILE);
+u64 meanwhile(OF_MEANWHILE) { return 0; }
+bool meanwhile_then(OF_MEANWHILE, u64 returned);
+bool meanwhile_then(OF_MEANWHILE, u64 returned) {
   return (copied.times == copies) & (copied.to == to) & (copied.size == size) &
          (copied.left == left) & (asked.times == times) & (asked.file == file) &
          (asked.command == command) & (asked.arg == arg) &

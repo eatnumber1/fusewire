@@ -80,18 +80,18 @@ static __always_inline int are_apart(const void *one, unsigned long size,
  * may change any memory but what the claims know, which is in no memory of a
  * kernel's. What it returns may be anything.
  */
-int elsewhere(struct fuse_req *found, u64 found_unique, struct fuse_req *ended,
+u64 elsewhere(struct fuse_req *found, u64 found_unique, struct fuse_req *ended,
               unsigned int times, unsigned int is_asked, unsigned int is_over);
-int elsewhere(struct fuse_req *found, u64 found_unique, struct fuse_req *ended,
+u64 elsewhere(struct fuse_req *found, u64 found_unique, struct fuse_req *ended,
               unsigned int times, unsigned int is_asked, unsigned int is_over) {
   return 0;
 }
 bool elsewhere_then(struct fuse_req *found, u64 found_unique,
                     struct fuse_req *ended, unsigned int times,
-                    unsigned int is_asked, unsigned int is_over, int returned);
+                    unsigned int is_asked, unsigned int is_over, u64 returned);
 bool elsewhere_then(struct fuse_req *found, u64 found_unique,
                     struct fuse_req *ended, unsigned int times,
-                    unsigned int is_asked, unsigned int is_over, int returned) {
+                    unsigned int is_asked, unsigned int is_over, u64 returned) {
   return (seen.found == found) & (seen.found_unique == found_unique) &
          (seen.ended == ended) & (seen.times == times) &
          (seen.is_asked == is_asked) & (seen.is_over == is_over);
