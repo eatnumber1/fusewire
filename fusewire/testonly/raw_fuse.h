@@ -318,6 +318,9 @@ class RawFuse {
   // From now on every copy is answered EOPNOTSUPP.
   void DeclineCopies() { decline_copies_ = true; }
 
+  // The flags that the INIT reply had, as the kernel read them: 0 before it.
+  uint32_t InitFlags() const { return init_flags_; }
+
   // Calls `act` when the next request of one of `opcodes` is to be answered,
   // once: true if it has answered it (Send, Fail), false for the server's own
   // answer.
@@ -393,9 +396,9 @@ class RawFuse {
 
   // Reads one message, waiting for it: poll, then a read that may find none
   // (a request that left the device meanwhile). Empty once the connection is
-  // aborted.
+  // aborted, or ended by a refused reply (Write).
   std::optional<std::string> Next() {
-    while (true) {
+    while (device_.valid()) {
       auto ready = syscalls::poll(device_, POLLIN, -1);
       if (!ready.ok()) {
         ADD_FAILURE() << ready.status();
@@ -413,6 +416,7 @@ class RawFuse {
         return std::nullopt;
       }
     }
+    return std::nullopt;
   }
 
   // Keeps `message` as read, and answers it as Serve does.
@@ -467,12 +471,17 @@ class RawFuse {
     WireBytes<kFuseOutHeaderSize> header = EncodeErrorReply(unique, error);
     Write(std::string(header.data(), header.size()));
   }
+  // Writes a reply as it is. One that the kernel refuses may leave its request
+  // waiting (fs/fuse/dev.c:fuse_dev_do_write), and the caller with it: it ends
+  // the connection, as Die does, so that the caller returns with an error. A
+  // test that wants a refusal writes to device() itself.
   void Write(const std::string &bytes) {
     absl::StatusOr<size_t> written =
         BackingWrite(device_, bytes.data(), bytes.size());
     // ENOENT: the request was interrupted or aborted meanwhile.
     if (!written.ok() && StatusToErrno(written.status()) != ENOENT) {
       ADD_FAILURE() << "reply failed: " << written.status();
+      if (device_.valid()) EXPECT_THAT(device_.Close(), ::absl_testing::IsOk());
     }
   }
 
@@ -668,15 +677,16 @@ class RawFuse {
       InitRepliesSent &sent = ObservedInitReplies();
       sent.lowest_minor = std::min(sent.lowest_minor, kFuseProtocolMinor);
       sent.granted_flags |= grants.flags();
-      s.Send(h.unique,
-             EncodeInit(grants,
-                        {.max_readahead = r.offer.max_readahead,
-                         .max_background = s.options_.max_background,
-                         .max_write = kMaxWrite,
-                         .time_gran = 1,
-                         .max_stack_depth = s.options_.passthrough
-                                                ? s.options_.max_stack_depth
-                                                : 0u}));
+      WireBytes<kFuseInitOutSize> reply = EncodeInit(
+          grants,
+          {.max_readahead = r.offer.max_readahead,
+           .max_background = s.options_.max_background,
+           .max_write = kMaxWrite,
+           .time_gran = 1,
+           .max_stack_depth =
+               s.options_.passthrough ? s.options_.max_stack_depth : 0u});
+      s.init_flags_ = Load<fuse_init_out>(std::span<const char>(reply)).flags;
+      s.Send(h.unique, reply);
     }
     void operator()(const DestroyRequest &) { s.Send(h.unique, ""); }
     void operator()(const LookupRequest &r) {
@@ -964,6 +974,7 @@ class RawFuse {
   bool decline_copies_ = false;
   bool invalidate_during_getxattr_ = false;
   pid_t caller_thread_ = 0;
+  uint32_t init_flags_ = 0;
   SessionState state_ = SessionState::kAwaitingInit;
   absl::btree_map<uint64_t, Node> nodes_;
   absl::btree_map<std::pair<uint64_t, std::string>, uint64_t> names_;
