@@ -152,6 +152,12 @@ mount also wait for each other: the kernel lets 12 be under way at once
 each write on libfuse's mount the kernel also asks for an extended attribute.
 fusewire's example takes setuid away from a file itself
 (`FUSE_HANDLE_KILLPRIV_V2`), so that it need not.
+
+[`//bench:parallel_bench`](/bench/parallel_bench.h) is a library that measures
+how a server gains from more CPUs, and how long its readers wait while another
+program writes. What answers the requests is given to it, so it compares ways to
+do that. `//bench:parallel_bench_empty` measures with nothing behind the server.
+
 `//bench/guest` tests that the benchmarks run. It says nothing of how fast.
 
 ## Using it
