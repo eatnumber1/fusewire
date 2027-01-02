@@ -9,6 +9,13 @@
 #ifndef CLAIMS_CALLER_MEMORY_H
 #define CLAIMS_CALLER_MEMORY_H
 
+/* All of this is claimed of a kernel with CONFIG_INIT_STACK_ALL_ZERO, as those
+ * of our guests are. There the compiler (-ftrivial-auto-var-init=zero) sets
+ * each variable of a function that its source leaves unset. So a byte that is
+ * copied though nobody set it is a 0 here, and no claim sees that. Of a kernel
+ * without this option nothing is claimed.
+ */
+
 struct copied {
   unsigned int times; /* as often was copied */
   unsigned long to;   /* where, the last time */
