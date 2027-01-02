@@ -75,11 +75,12 @@ TEST(FailuresTest, AConditionThatReturnsAnErrorHasARow) {
                      " err = 0; out: return err;"),
               UnorderedElementsAre("if `!a` | returns -5",
                                    "if `b` | returns -7", "else none"));
-  EXPECT_THAT(
-      RowsIn("switch (a) { case 1: return 0; case 2: return -5;"
-             " default: return -7; }"),
-      UnorderedElementsAre("if `a` is `2` | returns -5",
-                           "if `a` is no case | returns -7", "else none"));
+  EXPECT_THAT(RowsIn("switch (a) { case 1: return 0; case 2: return -5;"
+                     " case 3 ... PAGE_SIZE: return -9; default: return -7; }"),
+              UnorderedElementsAre("if `a` is `2` | returns -5",
+                                   "if `a` is `3` to `PAGE_SIZE` | returns -9",
+                                   "if `a` is no case | returns -7",
+                                   "else none", "k value PAGE_SIZE | 4096"));
   // Of an error either way, what led there is what it is refused for.
   EXPECT_THAT(RowsIn("if (a) return b ? -5 : -7; return 0;"),
               UnorderedElementsAre("if `a` | returns -7 or -5", "else none"));
@@ -91,6 +92,9 @@ TEST(FailuresTest, AConditionThatReturnsAnErrorHasARow) {
                            "if `a > 1` | returns -1", "if `b > 1` | returns -1",
                            "else none"));
   EXPECT_THAT(RowsIn("return -EPERM;"), ElementsAre("else gives -EPERM"));
+  EXPECT_THAT(
+      RowsIn("extern int *kept; *kept = -EPERM; *kept = -1; return -5;"),
+      ElementsAre("else returns -5 | else stores -1 or -EPERM in `*kept`"));
   // No path goes a side that what is known denies, nor one that Clang denies.
   EXPECT_THAT(RowsIn("err = 0; if (err) return -5;"
                      " if (sizeof(a) < 2) return -7;"
@@ -117,6 +121,20 @@ TEST(FailuresTest, AnErrorThatIsHandedOnIsOne) {
               ElementsAre("else gives what get_tree returns"));
   EXPECT_THAT(RowsIn("err = get_tree(a); if (err < 0) return 0; return err;"),
               IsEmpty());
+  // A number without a sign is no error, and may be one once it has a sign, or
+  // is a pointer: dev.h's __fuse_get_dev clears a bit of an address so.
+  EXPECT_THAT(
+      RowsOf("int f(unsigned a) { if (a) return a; return -5; }"
+             "void *g(unsigned long a) { return (void *)(a & ~1ul); }"
+             "int h(unsigned a) { int n = a; if (n < 0) return n; return 0; }"
+             "int i(int a) { _Bool b = is_bad(a); return b ? b : -5; }"),
+      UnorderedElementsAre(
+          "unless `a` | returns -5", "else gives `a`",
+          "k fs/fuse/inode.c:g fails | else gives `a & ~1ul`",
+          "k fs/fuse/inode.c:h fails | if `n < 0` | returns `a`",
+          "k fs/fuse/inode.c:h fails | else none",
+          "k fs/fuse/inode.c:i fails | unless `b` | returns -5",
+          "k fs/fuse/inode.c:i fails | else gives what is_bad returns"));
 }
 
 // Each part of a condition is asked by itself: one that leads to the same
@@ -139,7 +157,7 @@ TEST(FailuresTest, WhatMayReturnNoErrorHasNoRow) {
   EXPECT_THAT(RowsOf("void f(int a) { if (a) return; is_bad(a); }"
                      "_Bool g(int a) { return is_bad(a); }"
                      "unsigned h(int a) { if (a) return 1; return is_bad(a); }"
-                     "int i(unsigned a) { if (a > 5) return 1; return a; }"
+                     "int i(unsigned char a) { if (a > 5) return 1; return a; }"
                      "static inline int j(int a) { return a ? -5 : 0; }"),
               IsEmpty());
 }

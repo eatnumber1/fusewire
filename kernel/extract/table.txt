@@ -912,6 +912,7 @@ releases 7.4
 7.4- fs/fuse/backing.c:fuse_backing_open_file reply#3 if `!fc->passthrough || !capable(CAP_SYS_ADMIN)`, which is `!fc->passthrough || !capable(21)` | then returns -1 | else returns -ELOOP or 0 | for=fuse_dev_operations.unlocked_ioctl
 7.4- fs/fuse/backing.c:fuse_backing_open_file reply#4 if `inode->i_sb->s_stack_depth >= fc->max_stack_depth` | then returns -ELOOP | else returns 0 | for=fuse_dev_operations.unlocked_ioctl
 6.18- fs/fuse/backing.c:fuse_backing_put refusals | by=- | else none
+6.18- fs/fuse/control.c:fuse_conn_abort_write fails | else gives `count` | else the connection may be aborted | else what fuse_args.end calls may refuse too
 6.18- fs/fuse/control.c:fuse_conn_abort_write refusals | by=- | else gives `count` | else the connection may be aborted | else what fuse_args.end calls may refuse too | at least these
 6.18- fs/fuse/control.c:fuse_conn_congestion_threshold_read fails | else returns 0 | else gives what fuse_conn_limit_read returns
 6.18- fs/fuse/control.c:fuse_conn_congestion_threshold_read refusals | by=- | else returns 0 | else gives what fuse_conn_limit_read returns | at least these
@@ -1019,6 +1020,7 @@ releases 7.4
 6.18-7.1.13 fs/fuse/dev.c:fuse_check_timeout reply#6 if `fuse_uring_request_expired(fc)` where not `!atomic_read(&fc->num_waiting)` | then goes on, and the connection is aborted, and what fuse_args.end calls may refuse too | else goes on | for=FUSE_INIT
 6.18- fs/fuse/dev.c:fuse_copy_args fails | else none
 6.18- fs/fuse/dev.c:fuse_copy_args fails | unless `!err` | returns what fuse_copy_folios returns or what fuse_copy_one returns
+6.18- fs/fuse/dev.c:fuse_copy_do fails | else gives `min(*size, cs->len)`
 6.18- fs/fuse/dev.c:fuse_copy_do refusals | by=- | else gives `min(*size, cs->len)`
 6.18- fs/fuse/dev.c:fuse_copy_fill fails | else gives what lock_request returns
 6.18.61-6.18.71,7.3.2- fs/fuse/dev.c:fuse_copy_fill fails | if `!err` | returns -EIO
@@ -2435,6 +2437,7 @@ releases 7.4
 6.18- fs/fuse/file.c:fuse_aio_complete refusals | by=- | else stores `pos` in fuse_io_priv.bytes | else stores `err` or `io->err` in fuse_io_priv.err
 6.18- fs/fuse/file.c:fuse_aio_complete_req refusals | by=reply#1 | else none
 6.18- fs/fuse/file.c:fuse_aio_complete_req reply#1 if `ia->write.out.size > ia->write.in.size` | then goes on, and fuse_aio_complete is given -EIO | else goes on | for=FUSE_READ, FUSE_WRITE
+6.18- fs/fuse/file.c:fuse_async_req_send fails | else gives `num_bytes` | else what fuse_args.end calls may refuse too
 6.18- fs/fuse/file.c:fuse_bmap before FUSE_BMAP | if `!inode->i_sb->s_bdev` | returns 0
 6.18- fs/fuse/file.c:fuse_bmap before FUSE_BMAP | if `fm->fc->no_bmap` | returns 0
 6.18- fs/fuse/file.c:fuse_bmap refusals | by=- | else returns 0 | else gives `outarg.block` | else what fuse_args.end calls may refuse too
@@ -3036,6 +3039,7 @@ releases 7.4
 6.18- fs/fuse/file.c:fuse_writepages reply#1 if `fuse_is_bad(inode)` | then returns -EIO | else goes on | for=fuse_file_aops.writepages
 6.18-7.1.13 fs/fuse/file.c:fuse_writepages reply#2 if `wbc->sync_mode == WB_SYNC_NONE && fc->num_background >= fc->congestion_threshold` | then returns 0 | else goes on | for=fuse_file_aops.writepages
 7.2- fs/fuse/file.c:fuse_writepages reply#2 if `wbc->sync_mode == WB_SYNC_NONE && fuse_chan_num_background(fc->chan) >= fc->congestion_threshold` | then returns 0 | else goes on | for=fuse_file_aops.writepages
+6.18-7.0.14 fs/fuse/fuse_dev_i.h:__fuse_get_dev fails | else gives `(unsigned long) fud & FUSE_DEV_PTR_MASK`, which is `(unsigned long)fud & (~1UL)`
 7.1- fs/fuse/fuse_dev_i.h:__fuse_get_dev fails | else returns 0 | else gives what fuse_file_to_fud returns
 7.2- fs/fuse/fuse_dev_i.h:fuse_dev_chan_get fails | else gives `smp_load_acquire(&fud->chan)`
 7.1-7.1.13 fs/fuse/fuse_dev_i.h:fuse_dev_fc_get fails | else gives `smp_load_acquire(&fud->fc)`
