@@ -92,6 +92,8 @@ TEST(UnseenFormsTest, AFormThatNoPassSeesIsRefused) {
     return absl::StrCat("is the address of ", field,
                         ", and goes where a store to it has no name");
   };
+  std::string stored =
+      "is a call of what a function stored in fuse_iqueue_ops.send";
   std::string minor = address("fuse_conn.minor");
   std::string fills = "fills a struct at once";
   std::string copies = "copies a struct at once";
@@ -105,6 +107,23 @@ TEST(UnseenFormsTest, AFormThatNoPassSeesIsRefused) {
            {"struct { struct fuse_iqueue_ops ops; } next = {{0}};"
             "next.ops.send = takes; next.ops.send(1);",
             "next.ops.send(1)", call},
+           {"struct fuse_iqueue_ops ops = {0}, *p = &ops; p->send = takes;"
+            "p->send(1);",
+            "p->send(1)", stored},
+           {"struct fuse_iqueue_ops ops = {0}; ops.send = takes;"
+            "(&ops)->send(1);",
+            "(&ops)->send(1)", stored},
+           {"struct fuse_iqueue_ops ops[1] = {{0}}; ops[0].send = takes;"
+            "ops[0].send(1);",
+            "ops[0].send(1)", stored},
+           {"static struct fuse_iqueue_ops ops; ops.send = takes; ops.send(1);",
+            "ops.send(1)", stored},
+           {"struct fuse_iqueue_ops ops = {.send = takes}, *p = &ops;"
+            "(*p->send)(1);",
+            "(*p->send)(1)", stored},
+           {"struct { void (*send)(int); } ops = {0}, *p = &ops;"
+            "p->send = takes; p->send(1);",
+            "p->send(1)", "is a call of what a function stored in .send"},
            {"unsigned *at = &fc->minor; *at = 1;", "&fc->minor", minor},
            {"unsigned *at = (void *)&(fc->limits.most); *at = 1;",
             "&(fc->limits.most)", address("fuse_conn.most")},
@@ -198,6 +217,11 @@ int sees(struct fuse_conn *fc, struct fuse_args *args, struct iovec *vec,
          smp_load_acquire(&fc->minor) + (&fc->minor == at) + none.opcode +
          zero.minor + same.minor + **to + (*from)->users[1] + -local;
 }
+)"),
+              IsEmpty());
+  EXPECT_THAT(RowsOf(R"(
+void finishes(struct fuse_args *args) {}
+void gives(struct fuse_args *args) { args->end = finishes; args->end(args); }
 )"),
               IsEmpty());
 }

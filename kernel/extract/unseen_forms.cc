@@ -89,6 +89,17 @@ constexpr auto kAddressed = std::to_array<std::string_view>({
     "file.private_data in fuse_dev_ioctl_sync_init",
 });
 
+// The fields that a function of fs/fuse stores a function in, and another
+// calls: each other one is called only where it has what a table that is a
+// variable of a file starts with, which is who the passes take it to be.
+constexpr auto kFollowed = std::to_array<std::string_view>({
+    // end_once.h is about this one.
+    "fuse_args.end",
+    // It has fuse_free_conn, which frees a connection that nobody has: no row
+    // is about that.
+    "fuse_conn.release",
+});
+
 // Whether all that `e` says is 0.
 bool IsZero(const Expr *absl_nonnull e, const clang::ASTContext &context) {
   std::vector<const Expr *> left = {e};
@@ -119,13 +130,40 @@ const clang::VarDecl *absl_nullable VariableAround(
   return nullptr;
 }
 
+// The fields of a pointer to a function that `s`, of a function, stores in, or
+// that a struct which it makes starts with.
+std::vector<std::string> GivenFunctions(const Stmt *absl_nonnull s) {
+  std::vector<std::string> given;
+  auto add = [&](const clang::FieldDecl *absl_nonnull field) {
+    if (field->getType()->isFunctionPointerType()) {
+      given.push_back(NameOfField(field));
+    }
+  };
+  const auto *assign = llvm::dyn_cast<clang::BinaryOperator>(s);
+  const MemberExpr *to = assign == nullptr || !assign->isAssignmentOp()
+                             ? nullptr
+                             : MemberOf(assign->getLHS());
+  if (to != nullptr) {
+    add(FieldOf(to));
+  }
+  const auto *list = llvm::dyn_cast<InitListExpr>(s);
+  const clang::RecordDecl *made =
+      list == nullptr ? nullptr : list->getType()->getAsRecordDecl();
+  if (made != nullptr && !IsZero(list, made->getASTContext())) {
+    absl::c_for_each(made->fields(), add);
+  }
+  return given;
+}
+
 // Finds the forms in one body, or one initialiser.
 class Forms {
  public:
-  // `body` is that of `by`, a function or a variable.
-  Forms(const FuseProgram &fuse, const clang::NamedDecl &by,
-        const Stmt *absl_nonnull body)
+  // `body` is that of `by`, a function or a variable, and `given` are the
+  // GivenFunctions of each function.
+  Forms(const FuseProgram &fuse, const absl::btree_set<std::string> &given,
+        const clang::NamedDecl &by, const Stmt *absl_nonnull body)
       : fuse_(fuse),
+        given_(given),
         context_(by.getASTContext()),
         by_(by.getName()),
         body_(body),
@@ -146,6 +184,8 @@ class Forms {
   // struct.
   bool IsByField(clang::QualType type) const;
   void CheckCall(const CallExpr &call);
+  // The same of `call`, which is by the field `by`.
+  void CheckGiven(const CallExpr &call, const MemberExpr &by);
   void CheckAddress(const clang::UnaryOperator &e);
   // `e` is of a struct that a pass asks for by its fields.
   void CheckWhole(const Expr &e);
@@ -155,6 +195,7 @@ class Forms {
   bool IsOfHeader(clang::SourceLocation at) const;
 
   const FuseProgram &fuse_;
+  const absl::btree_set<std::string> &given_;
   const clang::ASTContext &context_;
   std::string by_;
   const Stmt *absl_nonnull body_;
@@ -290,6 +331,16 @@ void Forms::CheckCall(const CallExpr &call) {
       (m == nullptr || (in != nullptr && in->hasLocalStorage()))) {
     Refuse(call,
            "is a call by a pointer that is in no field, or in a variable");
+  } else if (m != nullptr) {
+    CheckGiven(call, *m);
+  }
+}
+
+void Forms::CheckGiven(const CallExpr &call, const MemberExpr &by) {
+  std::string field = NameOfField(FieldOf(&by));
+  if (given_.contains(field) && !absl::c_linear_search(kFollowed, field)) {
+    Refuse(call,
+           absl::StrCat("is a call of what a function stored in ", field));
   }
 }
 
@@ -333,8 +384,14 @@ std::vector<std::string> UnseenForms(std::string_view kernel,
           kernel, " ", where, " not derived: what it stores and calls: ", why));
     }
   };
+  absl::btree_set<std::string> given;
   for (const auto &f : fuse.functions()) {
-    Forms forms(fuse, *f->decl, f->decl->getBody());
+    for (const Stmt *s : f->stmts) {
+      absl::c_move(GivenFunctions(s), std::inserter(given, given.end()));
+    }
+  }
+  for (const auto &f : fuse.functions()) {
+    Forms forms(fuse, given, *f->decl, f->decl->getBody());
     absl::c_for_each(f->stmts,
                      [&](const Stmt *absl_nonnull s) { forms.Check(s); });
     add(f->where, forms);
@@ -347,7 +404,7 @@ std::vector<std::string> UnseenForms(std::string_view kernel,
     }
     Statements statements;
     statements.TraverseStmt(init);
-    Forms forms(fuse, *var, init);
+    Forms forms(fuse, given, *var, init);
     absl::c_for_each(statements.all,
                      [&](const Stmt *absl_nonnull s) { forms.Check(s); });
     add(absl::StrCat(file, ":", std::string_view(var->getName())), forms);
