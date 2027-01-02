@@ -6,6 +6,7 @@
 SOURCES = {
     "fuse_copy_out_args": "fs/fuse/dev.c",
     "fuse_dev_do_write": "fs/fuse/dev.c",
+    "fuse_dev_end_requests": "fs/fuse/dev.c",
     "fuse_file_io_release": "fs/fuse/iomode.c",
     "fuse_file_put": "fs/fuse/file.c",
     "fuse_uring_commit_fetch": "fs/fuse/dev_uring.c",

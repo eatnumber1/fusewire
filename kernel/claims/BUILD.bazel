@@ -181,14 +181,57 @@ _COMMITS = [
     "changes_only finds",
 ]
 
+# The requests of a list are ended, and what puts them there.
+_LISTS = [
+    "trusted any_node any_node_then",
+    "changes_only any_node",
+    "trusted elsewhere elsewhere_then",
+]
+
+_ENDS = _LISTS + [
+    "requires {claim} has_it_in_the_list",
+    "holds fuse_dev_end_requests ends_one_by_one while.cond",
+]
+
+# What end_requests_ends_each shows.
+_ENDED = _LISTS + [
+    "requires fuse_dev_end_requests has_it_in_the_list",
+    "trusted fuse_dev_end_requests end_requests_then",
+]
+
+_RELEASES = _ENDED + [
+    "requires {claim} is_released",
+    "holds fuse_dev_release goes_through_its_table for.cond",
+]
+
+# The loops of the abort have one name up to Linux 7.1 and another from 7.2. A
+# proof that comes to a loop of which nothing is said fails.
+_ABORTS = _ENDED + [
+    "requires {claim} is_aborted",
+    "trusted steps steps_then",
+    "changes_only steps",
+    "holds fuse_chan_abort goes_through_a_table for.cond54 for.cond56",
+    "holds fuse_chan_abort has_all_to_end while.cond",
+    "holds fuse_chan_abort has_all_to_end for.cond86 for.cond88",
+    "holds fuse_chan_abort walks_the_devices for.cond",
+    "holds fuse_chan_abort walks_what_is_copied for.cond30 for.cond32",
+    "holds fuse_chan_abort walks_requests for.cond30 for.cond32",
+    "holds fuse_chan_abort walks_requests for.cond86 for.cond88",
+]
+
 # Each claim, of what function it is, and what else its proof has.
 CLAIMS = {
+    "abort_ends_each_or_was_before": ("fuse_dev_end_requests", _ABORTS),
     "answer_ends_no_other": ("fuse_dev_do_write", _WRITES),
     "answer_ends_what_it_finds": ("fuse_dev_do_write", _WRITES),
     "answer_to_none_ended_it_or_finds_none": ("fuse_dev_do_write", _WRITES),
     "commit_tells_if_its_request_has_ended": (
         "fuse_uring_commit_fetch",
         _COMMITS,
+    ),
+    "end_requests_ends_each": (
+        "fuse_dev_end_requests",
+        _ENDS,
     ),
     "finds_no_other": ("fuse_dev_do_write", _SEARCHES_FOR_ANY),
     "finds_one_that_is_there": ("fuse_dev_do_write", _SEARCHES_FOR_ONE),
@@ -204,6 +247,7 @@ CLAIMS = {
     "io_release_leaves_args": ("fuse_file_io_release", _LEAVES),
     "makes_ready": ("fuse_file_put", _PREPARES),
     "passthrough_release_leaves_args": ("fuse_file_io_release", _LEAVES),
+    "release_ends_each": ("fuse_dev_end_requests", _RELEASES),
     "sends_what_is_ready": (
         "fuse_file_put",
         _PUTS + ["requires sends sends_first"],
@@ -226,6 +270,18 @@ _DIFFERS = "the results differ"
 # A wrong proof: its claim, of what function that is, what else the proof has,
 # and what the solver then has a case of.
 WRONG = {
+    "abort_ends_each": (
+        "abort_ends_each",
+        "fuse_dev_end_requests",
+        _ABORTS,
+        _DIFFERS,
+    ),
+    "abort_leaves_each": (
+        "abort_leaves_each",
+        "fuse_dev_end_requests",
+        _ABORTS,
+        _DIFFERS,
+    ),
     "answer_to_none_finds_none": (
         "answer_to_none_finds_none",
         "fuse_dev_do_write",
@@ -242,6 +298,18 @@ WRONG = {
         "commit_has_ended_its_request",
         "fuse_uring_commit_fetch",
         _COMMITS,
+        _DIFFERS,
+    ),
+    "end_requests_ends_each_twice": (
+        "end_requests_ends_each_twice",
+        "fuse_dev_end_requests",
+        _ENDS,
+        _DIFFERS,
+    ),
+    "end_requests_leaves_each": (
+        "end_requests_leaves_each",
+        "fuse_dev_end_requests",
+        _ENDS,
         _DIFFERS,
     ),
     "finds_always_one": (
@@ -319,6 +387,18 @@ WRONG = {
         "refused_commit_has_ended_none",
         "fuse_uring_commit_fetch",
         _COMMITS,
+        _DIFFERS,
+    ),
+    "release_ends_each_twice": (
+        "release_ends_each_twice",
+        "fuse_dev_end_requests",
+        _RELEASES,
+        _DIFFERS,
+    ),
+    "release_leaves_each": (
+        "release_leaves_each",
+        "fuse_dev_end_requests",
+        _RELEASES,
         _DIFFERS,
     ),
     # As if the last reference could be dropped before fuse_prepare_release.
@@ -420,6 +500,14 @@ PROVEN = {
         "7.2",
         "7.3",
         "7.3.8",
+        "7.4",
+    ],
+    "fuse_dev_end_requests": [
+        "6.18",
+        "6.19",
+        "7.1",
+        "7.2",
+        "7.3",
         "7.4",
     ],
     "fuse_file_io_release": [

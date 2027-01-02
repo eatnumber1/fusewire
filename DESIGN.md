@@ -716,6 +716,8 @@ functions of the kernel. Each is a claim to write.
 - **An entry of the ring keeps its queue** once it has one, each request in the
   table of a queue has an entry there, and the lock of the queue keeps it so
   until a commit has read it.
+- **The table of a device stays** until the device is freed, and who moves a
+  request from list to list holds the lock of the device.
 
 ## 12. The order of the work
 
