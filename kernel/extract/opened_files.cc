@@ -21,6 +21,7 @@
 #include "clang/AST/Decl.h"
 #include "clang/AST/Expr.h"
 #include "clang/AST/OperationKinds.h"
+#include "clang/AST/ParentMap.h"
 #include "clang/AST/Stmt.h"
 #include "kernel/extract/path_body.h"
 #include "kernel/extract/path_runner.h"
@@ -97,8 +98,32 @@ bool OnlyLoadsAndAssigns(std::span<const clang::Stmt *const> all) {
   return others == 0;
 }
 
-constexpr std::string_view kGivesRelease =
-    "it gives release to what is not followed";
+// Whether `in`, a part of a function whose parents are `parents`, leaves the
+// release of a file where it is: only whether there is one is asked, and it is
+// called. Who has it by another name may call it later.
+bool LeavesRelease(const clang::Stmt *absl_nonnull in,
+                   const clang::ParentMap &parents) {
+  const auto *e = llvm::dyn_cast<Expr>(in);
+  if (e != nullptr && e->isPRValue() && !llvm::isa<clang::InitListExpr>(e) &&
+      IsRecord(e->getType(), "file_operations") &&
+      !e->getType()->isPointerType()) {
+    return false;  // all of them are copied
+  }
+  const auto *member = llvm::dyn_cast<clang::MemberExpr>(in);
+  if (member == nullptr || NameOfLvalue(member) != kRelease) {
+    return true;
+  }
+  const clang::Stmt *load = parents.getParentIgnoreParens(member);
+  const clang::Stmt *use = parents.getParentIgnoreParens(load);
+  const auto *call = llvm::dyn_cast_or_null<CallExpr>(use);
+  const auto *denies = llvm::dyn_cast_or_null<clang::UnaryOperator>(use);
+  const auto *both = llvm::dyn_cast_or_null<BinaryOperator>(use);
+  return llvm::isa_and_nonnull<clang::ImplicitCastExpr>(load) &&
+         (llvm::isa_and_nonnull<clang::IfStmt>(use) ||
+          (call != nullptr && call->getCallee()->IgnoreParens() == load) ||
+          (denies != nullptr && denies->getOpcode() == clang::UO_LNot) ||
+          (both != nullptr && both->isLogicalOp()));
+}
 
 // Follows the bits of the f_mode of a file through a function of the VFS.
 class ModeRunner : private PathRunner {
@@ -154,6 +179,12 @@ class ModeRunner : private PathRunner {
     if (!OnlyLoadsAndAssigns(in.all)) {
       Refuse("it uses the mode of a file in a way that is not followed");
     }
+    clang::ParentMap parents(f->getBody());
+    if (!absl::c_all_of(in.all, [&](const clang::Stmt *absl_nonnull one) {
+          return LeavesRelease(one, parents);
+        })) {
+      Refuse("it gives release to what is not followed");
+    }
     return Run(f, given, std::move(s));
   }
   std::optional<bool> IsOpened(const State &s) const {
@@ -184,10 +215,6 @@ class ModeRunner : private PathRunner {
   // that is followed.
   static std::optional<PathCell> ModeOf(const State &s, const Val &v) {
     return v.kind == Kind::kPointer ? s.bases.at(v.base).from : std::nullopt;
-  }
-  // Whether `v` is the release of some file.
-  static bool IsRelease(const State &s, const Val &v) {
-    return v.kind == Kind::kPointer && s.bases.at(v.base).field == kRelease;
   }
   // The bit `number` of the mode at `at`.
   static Val BitOf(State &s, PathCell at, int64_t number);
@@ -221,9 +248,6 @@ Val ModeRunner::Load(State &s, const Val &address,
   }
   if (absl::c_linear_search(kHas, name)) {
     return s.New({.nonzero = true});
-  }
-  if (name == kRelease) {
-    return s.New({.field = name});
   }
   return is_followed && s.IsLocal(address.base)
              ? s.Held({address.base, address.n}, WidthOf(lvalue, Context()))
@@ -265,9 +289,6 @@ void ModeRunner::Store(State &s, const Val &address, Val v,
     return;
   }
   if (address.base < 0 || !s.IsLocal(address.base)) {
-    if (IsRelease(s, v)) {
-      Refuse(kGivesRelease);
-    }
     return;
   }
   if (address.kind == Kind::kWithin) {
@@ -331,9 +352,6 @@ ModeRunner::Outcomes ModeRunner::Call(State s, const CallExpr *absl_nonnull e) {
       callee == nullptr ? nullptr : callee->getDefinition();
   if (body != nullptr && absl::c_linear_search(kFollowed, name)) {
     return Follow(body, given, std::move(s));
-  }
-  if (absl::c_any_of(given, [&](const Val &v) { return IsRelease(s, v); })) {
-    Refuse(kGivesRelease);
   }
   std::string by = NameOfLvalue(e->getCallee()->IgnoreParenImpCasts());
   if (puts_ && callee == nullptr && by.empty()) {
