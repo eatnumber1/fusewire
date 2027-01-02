@@ -34,24 +34,14 @@ queue_rules:
     checks_timeout: 6 h
     # No fork: the queue tests a pull request on a branch of this repository,
     # where the fork's code could read the secret BUILDBUDDY_API_KEY.
-    # For the change-over only, the `or`: a pull request up to 322 whose last
-    # push is from before own_mistakes.yml never reports //:own_mistakes, and
-    # its own //:presubmit ran own_mistakes. Its batch does report it, so there
-    # it must pass. Not caught, as no condition tells a push from a new base: one
-    # of them that was pushed after this and only then based on main. It has no
-    # //:own_mistakes, and if it is on top of main there is no batch. The plain
-    # condition comes back once no open pull request is numbered 322 or less.
+    # Never an `or` of two checks: while one of them has not reported, Mergify
+    # goes on waiting though the other failed.
     queue_conditions:
       - base = main
       - -draft
       - -from-fork
       - check-success = //:presubmit
-      - or:
-          - check-success = //:own_mistakes
-          - and:
-              - number <= 322
-              - -check-pending = //:own_mistakes
-              - -check-failure = //:own_mistakes
+      - check-success = //:own_mistakes
     # What has to pass where the queue tested the pull request, before it is
     # submitted. It equals queue_conditions, so a pull request that is already on
     # top of main is submitted at once. With two different lists it would be
@@ -61,9 +51,4 @@ queue_rules:
       - -draft
       - -from-fork
       - check-success = //:presubmit
-      - or:
-          - check-success = //:own_mistakes
-          - and:
-              - number <= 322
-              - -check-pending = //:own_mistakes
-              - -check-failure = //:own_mistakes
+      - check-success = //:own_mistakes
