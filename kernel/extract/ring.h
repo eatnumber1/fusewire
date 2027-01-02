@@ -17,7 +17,8 @@
 //   is refused;
 // - fuse_copy_one, fuse_copy_pages and fuse_copy_folios copy what they are
 //   given to the payload, one after the other, or fail, as the `whole` rows
-//   have it (copy_whole.h).
+//   have it (copy_whole.h). That they copy to the ring, and not from it, is
+//   asked; that the iterator is the payload's is not (row_gaps.txt).
 //
 // Which bytes the registered buffer has is not derived.
 #ifndef KERNEL_EXTRACT_RING_H_

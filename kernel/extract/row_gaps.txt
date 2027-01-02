@@ -67,6 +67,7 @@ reply | G14 | with for=?, whose answer it is about
 reply | G15 | what the program gets, which is not what a function returns
 reply | G49 | a function whose `refusals` row has `at least these` has no other condition on what the daemon wrote
 ring | G9 | the request does not change while it is copied
+ring | G37 | the iterator that the arguments are copied by is that of the entry's payload
 rule | G5 | what code outside fs/fuse refuses: a person read it
 stores | G24 | a condition of the path to the store that is not of an `if` around it
 unfollowed | G49 | what asks for what is stored there
