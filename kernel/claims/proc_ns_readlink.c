@@ -47,15 +47,13 @@ int copies_link(char __user *buffer, int count) { return 0; }
 
 #define OF_COPY char __user *buffer, int count
 bool copies_link_first(OF_COPY);
-bool copies_link_first(OF_COPY) { return !copied.times & (count > 0); }
+bool copies_link_first(OF_COPY) { return nothing_is_copied(); }
 bool copies_link_then(OF_COPY, int returned);
 bool copies_link_then(OF_COPY, int returned) {
   return SETS_ITS_ANSWER(returned, (unsigned long)buffer, (unsigned long)count);
 }
 
 #define OF_LINK struct dentry *dentry, char __user *buffer, int count
-bool has_room(OF_LINK);
-bool has_room(OF_LINK) { return !copied.times & (count > 0); }
 #define LINK proc_ns_readlink(dentry, buffer, count)
 OF_ANSWER(readlink_of_namespace_sets_answer, LINK, (OF_LINK),
           SETS_ITS_ANSWER(answer, (unsigned long)buffer, (unsigned long)count))
@@ -63,4 +61,5 @@ OF_ANSWER(readlink_of_namespace_sets_answer, LINK, (OF_LINK),
 OF_ANSWER(readlink_of_namespace_sets_one_less, LINK, (OF_LINK),
           (answer <= 0) |
               IS_SET((unsigned long)buffer, (unsigned long)answer - 1))
-OF_ANSWER(readlink_of_namespace_has_byte_left, LINK, (OF_LINK), answer < count)
+OF_ANSWER(readlink_of_namespace_has_byte_left, LINK, (OF_LINK),
+          (answer < count) | (count <= 0))
