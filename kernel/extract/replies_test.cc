@@ -7,6 +7,7 @@
 
 #include <linux/fuse.h>
 
+#include <array>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -39,11 +40,14 @@ namespace {
 using ::absl_testing::IsOk;
 using ::absl_testing::IsOkAndHolds;
 using ::absl_testing::StatusIs;
+using ::testing::AllOf;
 using ::testing::AnyOf;
 using ::testing::Contains;
 using ::testing::ElementsAre;
+using ::testing::EndsWith;
 using ::testing::HasSubstr;
 using ::testing::IsEmpty;
+using ::testing::IsSupersetOf;
 using ::testing::Not;
 
 constexpr std::string_view kKernel = R"(
@@ -129,11 +133,11 @@ constexpr std::string_view kIncludes = R"(
 #include </include/linux/bitops.h>
 )";
 
-// The rows of `code`, whole.
-absl::StatusOr<std::vector<std::string>> WholeRowsOf(
-    std::string_view code, const ReadFunctions &read,
-    const std::vector<std::string> &requests,
-    const Architecture &architecture = kX86) {
+// What ReplyRows makes of `code`.
+absl::StatusOr<Replies> RepliesOf(std::string_view code,
+                                  const ReadFunctions &read,
+                                  const std::vector<std::string> &requests,
+                                  const Architecture &architecture = kX86) {
   absl::StatusOr<std::unique_ptr<clang::ASTUnit>> unit =
       ParseUnit(absl::StrCat(kIncludes, kKernel, code), {"-std=gnu11"},
                 "fs/fuse/dir.c", FilesOf(architecture));
@@ -141,9 +145,23 @@ absl::StatusOr<std::vector<std::string>> WholeRowsOf(
   std::vector<clang::ASTContext *> contexts = {&(*unit)->getASTContext()};
   std::vector<Opcode> opcodes = {
       {.name = "FUSE_GETATTR", .value = FUSE_GETATTR}};
+  return ReplyRows("k", contexts, "", read, requests, opcodes);
+}
+
+// The rows of `code`, whole.
+absl::StatusOr<std::vector<std::string>> WholeRowsOf(
+    std::string_view code, const ReadFunctions &read,
+    const std::vector<std::string> &requests,
+    const Architecture &architecture = kX86) {
   ASSIGN_OR_RETURN(Replies replies,
-                   ReplyRows("k", contexts, "", read, requests, opcodes));
+                   RepliesOf(code, read, requests, architecture));
   return std::move(replies.rows);
+}
+
+// The rows of what refuses, and of what is not followed.
+absl::StatusOr<std::vector<std::string>> AllRefusalsOf(std::string_view code) {
+  ASSIGN_OR_RETURN(Replies replies, RepliesOf(code, {}, {}));
+  return std::move(replies.refusals);
 }
 
 // The same without the values of an architecture, and whose answer each is
@@ -1179,6 +1197,18 @@ constexpr std::string_view kKept =
     " return made(o); }"
     "static struct inode *full(struct fuse_entry_out *o) {"
     " return ERR_PTR(-12); }"
+    "static int is_such(struct fuse_entry_out *o) {"
+    " if (o->nodeid > 7) return 1; return 0; }"
+    "struct param { int : 3; int what; struct inode *of; };"
+    "union both { long more; int what; };"
+    "void set_it(int *at);"
+    "static void take(struct param *p) { if (p->what) conn->no_open = 1; }"
+    "static void tell(struct fuse_entry_out *o, int *at) {"
+    " if (o->nodeid > 7) *at = 1; }"
+    "static void pass(struct fuse_entry_out *o, int *at) { tell(o, at); }"
+    "static void count(struct fuse_entry_out *o, int *at) {"
+    " if (o->nodeid > 7) ++*at; }"
+    "static void clear(int *at) { *at = 0; }"
     "static void note(void) { conn->no_open = 1; }"
     "static void note_in(void) { conn->no_open = 1; }"
     "static void note_deep(void) { note_in(); }"
@@ -1192,6 +1222,12 @@ constexpr std::string_view kKept =
 // file.c's `fc->no_open = 1` after an ENOSYS, and fuse_conn's fields that INIT
 // sets.
 TEST(RepliesTest, WhatIsKeptOfAnAnswerIsFollowed) {
+  constexpr std::string_view kOwn =
+      "static void own(struct fuse_entry_out *o, int n) {"
+      " tell(o, &n); if (n) conn->no_open = 1; }"
+      "int next(void) { if (conn->no_open) return -5; return 0; }";
+  constexpr std::string_view kNext =
+      "int next(void) { if (conn->no_open) return -5; return 0; }";
   for (std::string_view keeps :
        {"if (o->nodeid == 3) conn->no_open = 1;", "conn->no_open = o->nodeid;",
         "conn->no_open |= o->nodeid == 3;",
@@ -1199,9 +1235,31 @@ TEST(RepliesTest, WhatIsKeptOfAnAnswerIsFollowed) {
         "if (o->nodeid == 3) { int *at = &conn->no_open; *at = 1; }",
         R"(if (o->nodeid == 3) asm("" : "=m"(conn->no_open));)",
         "if (o->nodeid == 3) *&conn->no_open = 1;",
+        "if (o->nodeid == 3) set_it(&conn->no_open);",
         "if (o->nodeid == 3) note();", "if (o->nodeid == 3) note_deep();",
         "if (raw() && o->nodeid == 3) { if (raw()) conn->no_open = 1; }",
         "if (o->nodeid) conn->also = 1; if (conn->also) conn->no_open = 1;",
+        // inode.c's process_init_reply, until and since FUSE_ALLOW_IDMAP.
+        "_Bool ok = 1; if (o->nodeid > 7) ok = 0; if (!ok) conn->no_open = 1;",
+        "int ok; if (o->nodeid > 7) ok = 0; else ok = 1; if (!ok) note();",
+        "int n = 0; if (o->nodeid > 7) n++; if (n) conn->no_open = 1;",
+        "int n = 0; if (o->nodeid > 7) n |= 4; if (n) conn->no_open = 1;",
+        "if (is_such(o)) conn->no_open = 1;",
+        // v7.2's `struct fuse_chan_param cp = {.max_write = ...}`.
+        "struct param p = {.what = o->nodeid}; take(&p);",
+        "int n = 0; tell(o, &n); if (n) conn->no_open = 1;",
+        "struct conn *c = conn; if (o->nodeid == 3) c->no_open |= 2;",
+        "int n = 0, *p = &n; *p = o->nodeid; if (n) conn->no_open = 1;",
+        "int *at; at = &conn->no_open; *at = o->nodeid; if (*at) note();",
+        // Each way to a place that a pointer leads to.
+        "if (o->nodeid == 3) { int *at = &conn->no_open; at[0] = 1; }",
+        "if (o->nodeid == 3) { int *at = &conn->no_open; *(at + 0) = 1; }",
+        "if (o->nodeid == 3) { int *at = &conn->no_open; *(0 + at) = 1; }",
+        "if (o->nodeid == 3) { int *at = &conn->no_open; *at++ = 1; }",
+        "tell(o, &conn->no_open);", "count(o, &conn->no_open);",
+        "int n = 0; if (raw()) n = o->attr.mode; if (n) note();",
+        "int n = 0; pass(o, &n); if (n) note();", "own(o, 0);",
+        "union both b = {.what = o->nodeid}; if (b.what) note();",
         // Where that side only refuses: xattr.c's no_removexattr.
         "if (o->nodeid == 3) { conn->no_open = 1; return -95; }",
         "int e = o->nodeid; if (e) { conn->no_open = 1; e = -95; } return e;",
@@ -1209,9 +1267,7 @@ TEST(RepliesTest, WhatIsKeptOfAnAnswerIsFollowed) {
         "if (PTR_ERR(made(o)) == -38) conn->no_open = 1;",
         "if (PTR_ERR(again(o)) == -38) conn->no_open = 1;"}) {
     EXPECT_THAT(
-        RowsIn(absl::StrCat(kKept,
-                            "int next(void) { if (conn->no_open)"
-                            " return -5; return 0; }"),
+        RowsIn(absl::StrCat(kKept, keeps.starts_with("own(") ? kOwn : kNext),
                keeps),
         IsOkAndHolds(Contains(HasSubstr(
             ":next reply#1 if `conn->no_open` | then returns -EIO | else "
@@ -1265,7 +1321,18 @@ TEST(RepliesTest, WhatIsKeptOfNoAnswerIsNotFollowed) {
         "if (o->nodeid == 3) note_any();", "if (o->nodeid == 3) note_later();",
         "if (o->nodeid == 3) { struct conn own; own.no_open = 1; }",
         "if (o->nodeid == 3) conn->root = 0;",
-        "if (PTR_ERR(full(o)) == -38) conn->no_open = 1;",
+        "if (PTR_ERR(full(o)) == -38) conn->no_open = 1;", "conn->no_open++;",
+        "clear(&conn->no_open);",
+        "extern int **all; if (o->nodeid == 3) { int *at = *all; *at = 1; }",
+        "struct param p = {.of = conn->root}; take(&p);",
+        "struct fuse_write_out w = {.size = o->nodeid};",
+        // What is no place of a name, and the daemon's own record.
+        "tell(o, 0);", "tell(o, (int *)~0ul);", "tell(o, (int *)(2ul * 8));",
+        "tell(o, (int *)(8ul + 8));", "tell(o, (int *)&o->attr.mode);",
+        // A flag that says nothing of the daemon, and an error, which is its
+        // caller's business.
+        "int ok = 1; if (raw()) ok = 0; raw(o->nodeid); if (!ok) note();",
+        "int e = 0; if (o->nodeid > 7) e = -5; if (e) conn->no_open = 1;",
         "extern int *at; if (o->nodeid == 3) *at = 1;",
         "raw(sizeof(({ if (o->nodeid == 3) conn->no_open = 1; 1; })));",
         "if (o->nodeid == 3) { int n = 0; int *at = &n; *at = 1; }"}) {
@@ -1296,6 +1363,87 @@ TEST(RepliesTest, WhatIsKeptForOneRequestIsNot) {
              "int next(void) { if (whole->more) return -5; return 0; }",
              "if (o->nodeid == 3) whole->more = 1;"),
       IsOkAndHolds(Not(Contains(HasSubstr(":next ")))));
+}
+
+// A store that is not followed has a row, by what it looks like, and a function
+// that asks what was stored there says that it may ask more.
+// No proof: what the analysis makes of C has no model to prove against. None
+// tried.
+TEST(RepliesTest, AStoreThatIsNotFollowedIsSaid) {
+  constexpr std::string_view kOthers =
+      "\n# 1 \"include/linux/fs.h\"\n"
+      "struct file { unsigned f_mode; }; extern struct file *file;"
+      "void set_it(int *at);"
+      "struct inode { struct conn *ops; }; extern struct inode *of;\n"
+      "# 1 \"fs/fuse/dir.c\"\n"
+      "struct part { int done; }; extern struct part *part;"
+      "int one(void) { struct part p = {0}; return p.done; }"
+      "struct conn { unsigned long bits; struct inode *root; };"
+      "extern struct conn *conn;"
+      "int next(void) { if ($0) return -5; return 0; }";
+  for (auto [store, asks, row] : std::vector<std::array<std::string_view, 3>>{
+           {"part->done = 1;", "part->done",
+            "a field of one request | part.done"},
+           {"file->f_mode |= 1;", "file->f_mode & 1",
+            "a field that is not of fs/fuse | file.f_mode"},
+           {"conn->root = 0;", "conn->root",
+            "a field that is given no flag | conn.root"},
+           {"of->ops = 0;", "of->ops",
+            "a field that is given no flag | inode.ops"},
+           {"set_it(&part->done);", "part->done",
+            "a field whose address is handed out | part.done"}}) {
+    EXPECT_THAT(
+        AllRefusalsOf(absl::StrCat(absl::Substitute(kOthers, asks),
+                                   "int f(struct fuse_entry_out *o) {"
+                                   " if (o->nodeid == 3) ",
+                                   store, " return 0; }")),
+        IsOkAndHolds(IsSupersetOf(
+            {absl::StrCat("k unfollowed ", row),
+             std::string(
+                 "k fs/fuse/dir.c:next refusals | by=- | else returns -EIO"
+                 " | at least these")})))
+        << store;
+  }
+  // One that says whether something holds.
+  EXPECT_THAT(
+      AllRefusalsOf(absl::StrCat(absl::Substitute(kOthers, "part->done"),
+                                 "_Bool says(void) { return part->done == 1; }"
+                                 "int f(struct fuse_entry_out *o) {"
+                                 " if (o->nodeid == 3) part->done = 1;"
+                                 " return 0; }")),
+      IsOkAndHolds(Contains(AllOf(HasSubstr(":says refusals | "),
+                                  EndsWith(" | at least these")))));
+  // Of a local, its type.
+  EXPECT_THAT(AllRefusalsOf("extern struct inode *held;"
+                            "int f(struct fuse_entry_out *o) { int e = 0;"
+                            " struct inode *i = 0;"
+                            " if (o->nodeid == 3) { e = -5; i = held; }"
+                            " if (i) return -22; return e; }"),
+              IsOkAndHolds(ElementsAre(
+                  "k fs/fuse/dir.c:f refusals | by=reply#1 | at least these",
+                  "k unfollowed a local that may have an error | int",
+                  "k unfollowed a local that points | struct inode *")));
+  // What an error in a local leads to: `next` may ask more, and `f`, which only
+  // asks whether there was one, may not.
+  EXPECT_THAT(
+      AllRefusalsOf(absl::StrCat(absl::Substitute(kOthers, "conn->bits"),
+                                 "int f(struct fuse_entry_out *o) { int e = 0;"
+                                 " if (o->nodeid > 7) e = -5;"
+                                 " if (e) conn->bits = 1; return 0; }")),
+      IsOkAndHolds(AllOf(
+          Contains("k unfollowed a local that may have an error | int"),
+          Contains("k fs/fuse/dir.c:next refusals | by=- | else returns -EIO"
+                   " | at least these"),
+          Not(Contains(
+              AllOf(HasSubstr(":f refusals"), HasSubstr("at least these")))))));
+  // Nothing of what the daemon says decides it, or it is followed.
+  EXPECT_THAT(
+      AllRefusalsOf(absl::StrCat(absl::Substitute(kOthers, "conn->bits"),
+                                 "int f(struct fuse_entry_out *o) {"
+                                 " if (o->nodeid == 3) conn->bits = 1;"
+                                 " if (raw()) file->f_mode = 1; return 0; }")),
+      IsOkAndHolds(Not(Contains(
+          AnyOf(HasSubstr("unfollowed"), HasSubstr("at least these"))))));
 }
 
 // A condition on what was kept, or on what the kernel has of its own, says
@@ -1472,16 +1620,20 @@ TEST(RepliesTest, ANumberOfAnIoctlIsTheDaemons) {
 // kernel's own is made for a call.
 TEST(RepliesTest, WhatIsKeptInAnObjectOfTheVfsIsFollowed) {
   for (std::string_view object : {"inode", "dentry", "super_block"}) {
-    EXPECT_THAT(
-        RowsIn(absl::Substitute(
-                   "\n# 1 \"include/linux/fs.h\"\n"
-                   "struct $0 { unsigned kept; }; extern struct $0 *at;\n"
-                   "# 1 \"fs/fuse/inode.c\"\n"
-                   "int next(void) { return at->kept != 3 ? -5 : 0; }",
-                   object),
-               "at->kept = o->nodeid;"),
-        IsOkAndHolds(Contains(HasSubstr(":next reply#1 if `at->kept != 3`"))))
-        << object;
+    // super_block.s_iflags, which FUSE_ALLOW_IDMAP takes SB_I_NOIDMAP from.
+    for (std::string_view stores :
+         {"at->kept = o->nodeid;", "if (o->nodeid & 4) at->kept &= ~2;"}) {
+      EXPECT_THAT(
+          RowsIn(absl::Substitute(
+                     "\n# 1 \"include/linux/fs.h\"\n"
+                     "struct $0 { unsigned kept; }; extern struct $0 *at;\n"
+                     "# 1 \"fs/fuse/inode.c\"\n"
+                     "int next(void) { return at->kept != 3 ? -5 : 0; }",
+                     object),
+                 stores),
+          IsOkAndHolds(Contains(HasSubstr(":next reply#1 if `at->kept != 3`"))))
+          << object << stores;
+    }
   }
   EXPECT_THAT(RowsIn("\n# 1 \"include/linux/fs.h\"\n"
                      "struct kiocb { unsigned kept; };"
@@ -1506,8 +1658,6 @@ TEST(RepliesTest, TheLimitsOfWhatIsFollowed) {
            "kept->node = 0; if (kept->node->mode) return -5;",
            // A helper outside fs/fuse that refuses.
            "return vfs_setpos(o->nodeid);",
-           // A value stored through a pointer.
-           "unsigned long n = 0, *p = &n; *p = o->nodeid; if (n) return -5;",
            // What is found by a value.
            "if (is_old(ilookup5(o->nodeid, 0))) return -5;",
            // A mask or a clamp that drops what the daemon said.
@@ -1802,12 +1952,12 @@ TEST(RepliesTest, AFunctionWithNoValueRefusesByWhatItDoes) {
                  "_Bool ok = 1; if (o->nodeid > 7) ok = 0;"
                  " if (o->attr.size) raw(); if (!ok) fc->conn_error = 1;"
                  " raw();"),
-      IsOkAndHolds("by=reply#1 | else none"));
+      IsOkAndHolds("by=reply#1,reply#2 | else none"));
   EXPECT_THAT(
       RefusalsIn("void",
                  "_Bool ok = 1; if (is_old(inode)) ok = 0;"
-                 " if (o->nodeid > 7) ok = 0; if (!ok) fc->conn_error = 1;"
-                 " raw();"),
+                 " if (!ok) fc->conn_error = 1;"
+                 " if (o->nodeid > 7) fc->conn_error = 1; raw();"),
       IsOkAndHolds("by=reply#1 | else the connection may have an error"));
   // An abort of what was killed refuses no answer.
   EXPECT_THAT(RefusalsIn("void",

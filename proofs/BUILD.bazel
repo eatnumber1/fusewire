@@ -652,6 +652,7 @@ kernel_fact(
         "G12": "one configuration of x86-64",
         "G15": "a row says what its function returns, not what the write does",
         "G23": "a later kernel that does otherwise is noticed",
+        "G49": "a function with `at least these` asks nothing more",
     },
     deps = ["//fusewire:linux_uapi_fuse"],
 )
@@ -679,6 +680,7 @@ kernel_fact(
         "G12": "one configuration of x86-64",
         "G16": "nobody outside fs/fuse sets a connection's bit",
         "G23": "a later kernel that does otherwise is noticed",
+        "G49": "a function with `at least these` asks nothing more",
         "S4": "what a limit then does to requests",
     },
     deps = ["//fusewire:linux_uapi_fuse"],
@@ -697,6 +699,7 @@ kernel_fact(
         "G12": "one configuration of x86-64",
         "G15": "a row says what its function returns, not what readdir(2) does",
         "G23": "a later kernel that does otherwise is noticed",
+        "G49": "a function with `at least these` asks nothing more",
     },
     deps = ["@absl//absl/strings"],
 )
@@ -778,6 +781,7 @@ model_fact(
         "G12": "one configuration of x86-64",
         "G16": "a bit of the connection that no function sets is 0",
         "G23": "a later kernel that does otherwise is noticed",
+        "G49": "a function with `at least these` asks nothing more",
         "O1": "each lookup that is counted comes back once, over all functions",
         "O2": "when an inode is let go of, and SB_ACTIVE at an unmount",
         "O9": "no FORGET while a request names the node",

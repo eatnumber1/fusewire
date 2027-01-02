@@ -22,6 +22,7 @@
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_join.h"
+#include "absl/strings/strip.h"
 #include "bedrock/status.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/Decl.h"
@@ -454,25 +455,44 @@ bool IsPredicate(const Stmt *absl_nonnull s, const FuseProgram &program) {
 // something holds.
 constexpr auto kGiveNumbers = std::to_array<std::string_view>({
     "__builtin_clzll",
+    "__builtin_expect",
     "_printk",
+    "add_to_pipe",
     "alloc_pages_bulk_noprof",
+    "backing_file_mmap",
+    "backing_file_read_iter",
+    "backing_file_splice_read",
+    "backing_file_splice_write",
+    "backing_file_write_iter",
     "copy_folio_from_iter_atomic",
+    "copy_splice_read",
     "direct_write_fallback",
     "div64_u64",
+    "filemap_splice_read",
     "filemap_write_and_wait_range",
     "from_kgid",
+    "from_kgid_munged",
+    "from_kuid",
+    "from_kuid_munged",
     "full_name_hash",
+    "idr_alloc_cyclic",
     "import_ubuf",
     "invalidate_inode_pages2_range",
     "io_buffer_register_bvec",
     "io_buffer_unregister",
+    "io_uring_cmd_import_fixed",
     "iov_iter_extract_pages",
     "iov_iter_npages",
+    "iter_file_splice_write",
+    "prepare_to_wait_event",
     "security_dentry_init_security",
     "simple_read_from_buffer",
     "sprintf",
+    "strlen",
     "strnlen",
+    "super_setup_bdi_name",
     "timespec64_to_jiffies",
+    "vfs_fadvise",
     "vfs_setpos",
 });
 
@@ -589,6 +609,9 @@ void AddRuled(const Stmt &s, const Paths &paths, size_t number, Ruled &by) {
   }
 }
 
+// How a `refusals` row ends where nothing else refuses.
+constexpr std::string_view kNone = " | else none";
+
 // The row that `head` begins: what `f` refuses by but `by`.
 std::string RefusalsRow(std::string_view head, const FuseFunction &f,
                         const Paths &paths, const Ruled &by) {
@@ -614,16 +637,68 @@ std::string RefusalsRow(std::string_view head, const FuseFunction &f,
   for (const Mark &mark : found.does) {
     absl::StrAppend(&row, " | else ", mark.Text(/*may=*/true));
   }
-  return row.size() == by_rules ? absl::StrCat(row, " | else none") : row;
+  return row.size() == by_rules ? absl::StrCat(row, kNone) : row;
+}
+
+// How a `refusals` row goes on where the function asks more of the daemon's
+// answer than its `reply` rows, or may.
+constexpr std::string_view kAtLeast = " | at least these";
+
+// What the functions have rows of.
+struct Found {
+  absl::btree_set<std::string> rows = {};
+  Values values = {};
+  absl::btree_set<std::string> unknown = {};  // KeptConditions
+  absl::btree_set<std::string> unfollowed = {};
+  absl::btree_map<std::string, std::string> refusals = {};  // by function
+  absl::btree_set<std::string> may_ask_more = {};  // AddAtLeast, by function
+  // The conditions, and the `return`s of a predicate, that have a row, or that
+  // need none, as they only ask whether somebody refused (AsksForAnError).
+  absl::flat_hash_set<const Stmt *> are_said = {};
+};
+
+// Adds a row for each store of `f` that is not followed, and notes its
+// conditions that need none.
+void AddUnfollowed(std::string_view kernel, const FuseFunction &f, Said &said,
+                   Found &found) {
+  for (const Stmt *s : f.stmts) {
+    const Expr *condition = ConditionOf(s);
+    if (condition != nullptr && AsksForAnError(condition, f, said)) {
+      found.are_said.insert(s);
+    }
+    for (std::string_view store : said.Unfollowed(s, f)) {
+      found.unfollowed.insert(absl::StrCat(kernel, " unfollowed ", store));
+    }
+  }
+}
+
+// Says of `f` that it may ask more, where it does when each store is followed,
+// as `said` has it by now.
+void AddAtLeast(std::string_view kernel, const FuseFunction &f, Said &said,
+                Found &found) {
+  const Paths &paths = said.PathsOf(f);
+  bool more = absl::c_any_of(f.stmts, [&](const Stmt *absl_nonnull s) {
+    if (found.are_said.contains(s)) {
+      return false;
+    }
+    std::optional<Condition> condition = ConditionOn(s, f, said, paths);
+    return PredicateOf(s, f, said) != nullptr ||
+           (condition.has_value() && !condition->ends.empty());
+  });
+  if (more) {
+    std::string head = absl::StrCat(kernel, " ", f.where);
+    found.refusals.try_emplace(head, RefusalsRow(head, f, paths, Ruled()));
+    found.may_ask_more.insert(std::move(head));
+  }
 }
 
 // Adds the rows of `f`, and its claims: once, as each unit has a function that
 // a header has.
 void AddRows(std::string_view kernel, const FuseFunction &f, Said &said,
-             const Askers &askers, std::string_view root,
-             absl::btree_set<std::string> &rows, Values &values, Claims &claims,
-             absl::btree_set<std::string> &unknown,
-             absl::btree_set<std::string> &refusals) {
+             const Askers &askers, std::string_view root, Found &found,
+             Claims &claims) {
+  auto &[rows, values, unknown, unfollowed, refusals, may_ask_more, are_said] =
+      found;
   std::string head = absl::StrCat(kernel, " ", f.where);
   std::string tail =
       absl::StrCat(" | for=", absl::StrJoin(askers.For(f.where), ", "));
@@ -634,6 +709,7 @@ void AddRows(std::string_view kernel, const FuseFunction &f, Said &said,
   bool asks = false;
   for (const Stmt *s : f.stmts) {
     if (const Expr *value = PredicateOf(s, f, said)) {
+      are_said.insert(s);
       AddValues(*value, f.decl->getASTContext(), values);
       const auto *end = llvm::cast<clang::ReturnStmt>(s);
       std::string text =
@@ -656,6 +732,7 @@ void AddRows(std::string_view kernel, const FuseFunction &f, Said &said,
       Ask(condition->text, *ConditionOf(s), condition->both, f, asked);
       continue;
     }
+    are_said.insert(s);
     if (rows.insert(absl::StrCat(head, " reply#", ++rules, " if ",
                                  condition->text, condition->ends, tail))
             .second) {
@@ -670,7 +747,7 @@ void AddRows(std::string_view kernel, const FuseFunction &f, Said &said,
   }
   AddAsked(head, asked, rows);
   if (asks) {
-    refusals.insert(RefusalsRow(head, f, paths, by));
+    refusals.emplace(head, RefusalsRow(head, f, paths, by));
   }
 }
 
@@ -688,26 +765,34 @@ absl::StatusOr<Replies> ReplyRows(std::string_view kernel,
                    SaidRecords(kernel, units, program));
   ErrorNames errors(units);
   Said said(program, std::move(records), errors);
-  absl::btree_set<std::string> rows;
-  Values values;
   Replies replies;
-  absl::btree_set<std::string> unknown;
-  absl::btree_set<std::string> refusals;
+  Found found;
   for (const auto &f : program.functions()) {
-    AddRows(kernel, *f, said, askers, root, rows, values, replies.claims,
-            unknown, refusals);
+    AddRows(kernel, *f, said, askers, root, found, replies.claims);
+    AddUnfollowed(kernel, *f, said, found);
   }
-  if (!unknown.empty()) {
+  said.FollowAll();
+  for (const auto &f : program.functions()) {
+    AddAtLeast(kernel, *f, said, found);
+  }
+  auto &rows = found.rows;
+  absl::btree_set<std::string> refusals = std::move(found.unfollowed);
+  for (const auto &[function, row] : found.refusals) {
+    refusals.insert(found.may_ask_more.contains(function)
+                        ? absl::StrCat(absl::StripSuffix(row, kNone), kAtLeast)
+                        : row);
+  }
+  if (!found.unknown.empty()) {
     return FailedPreconditionErrorBuilder()
            << kernel << ": what fs/fuse makes of the daemon's answer with "
-           << absl::StrJoin(unknown, ", ")
+           << absl::StrJoin(found.unknown, ", ")
            << " may be a condition: read whether each returns a number or an "
               "error, and add it to kGiveNumbers (replies.cc), or whether it "
               "says that something holds, which needs a row";
   }
-  errors.AddNamed(rows, values);
-  errors.AddNamed(refusals, values);
-  for (const auto &[name, value] : values) {
+  errors.AddNamed(rows, found.values);
+  errors.AddNamed(refusals, found.values);
+  for (const auto &[name, value] : found.values) {
     rows.insert(absl::StrCat(kernel, " value ", name, " | ", value));
   }
   for (const auto &[name, rule] : read) {
