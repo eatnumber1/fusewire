@@ -32,7 +32,6 @@ bool bedrock_has_object(const void *place, size_t size);
  * and a last one where it may be shorter. Nothing else is taken for granted but
  * that bytes_left is no part of them, and that the copy state and the args are
  * there. Owed by its callers, fuse_dev_do_write and fuse_uring_copy_from_ring.
- *
  * Also taken for granted: the args outlive the copy. That is false
  * - after a RESEND, before 6.18.51 and 7.2.3: //fusewire:no_resend_test.
  * - if a mounter is killed in FUSE_DEV_IOC_SYNC_INIT, in 6.18.25 to 6.18.49,
