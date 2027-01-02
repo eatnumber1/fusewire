@@ -4,10 +4,10 @@
 // field, or calls another, asks for a name. C can do both without one, and
 // then the pass finds nothing and says what it says of code that does nothing.
 // So what has no name is refused here, for all of them: a call by a pointer
-// that is in no field, or in one of a variable; an address of a number or a
-// pointer in a struct of fs/fuse that goes where somebody may store there; and
-// a struct that is filled or copied at once, but for those whose initialisers
-// the passes read.
+// that is in no field, or in one of a variable; what is done with a number or a
+// pointer in a struct of fs/fuse but to load it and to store in it by its name,
+// where somebody may store there; and a struct that is filled or copied at
+// once, but for those whose initialisers the passes read.
 #ifndef KERNEL_EXTRACT_UNSEEN_FORMS_H_
 #define KERNEL_EXTRACT_UNSEEN_FORMS_H_
 
@@ -30,6 +30,10 @@ std::vector<std::string> UnseenForms(std::string_view kernel,
 // and which are not refused: `FIELD in FUNC` where only that one does. No pass
 // may ask who stores one; unseen_forms_test.cc reads the passes for that.
 std::span<const std::string_view> FieldsStoredUnseen();
+
+// The fields of which a function of bit_ops.h stores one bit. Only a pass that
+// knows those may ask who stores one.
+std::span<const std::string_view> FieldsOfBits();
 
 }  // namespace dcfs
 

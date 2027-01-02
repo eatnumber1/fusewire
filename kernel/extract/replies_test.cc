@@ -1285,6 +1285,7 @@ TEST(RepliesTest, WhatIsKeptOfAnAnswerIsFollowed) {
 TEST(RepliesTest, AnExchangeIsKeptAndAStoreIsNotOnEachArchitecture) {
   constexpr std::string_view kMacros = R"(
 #define xchg(ptr, v) ({ __typeof__(ptr) __ai_ptr = (ptr); CHANGE(v); })
+#define xchg_none() struct inode **__ai_ptr
 #define smp_store_release(p, v) do { __typeof__(p) __p = (p); STORE(v); } while (0)
 extern struct node { struct inode *root; } *node;
 long arch_xchg(unsigned long v, void *at);
@@ -1309,9 +1310,9 @@ int next(void) { if (node->root) return -5; return 0; }
         << how;
     // What is like an exchange of the field, and is none.
     for (std::string_view none :
-         {"struct inode **__ai_ptr;", "struct inode **__ai_ptr = &node->root;",
+         {"xchg_none();", "struct inode **__ai_ptr = &node->root;",
           "struct inode **at = 0; xchg(at, 0);",
-          "extern struct inode ***all; xchg(*all, 0);"}) {
+          "xchg(*(struct inode ***)node->root, 0);"}) {
       EXPECT_THAT(
           RowsIn(others, absl::StrCat("if (o->nodeid == 3) { ", none, " }")),
           IsOkAndHolds(Not(Contains(HasSubstr(":next ")))))
