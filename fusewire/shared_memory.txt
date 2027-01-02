@@ -7,11 +7,8 @@ getattr+getattr_of_one_file fusewire::(anonymous namespace)::Served.server.holds
 getattr+getattr_of_one_file std::__1::__shared_ptr_emplace<fusewire::(anonymous namespace)::Numbered, std::__1::allocator<fusewire::(anonymous namespace)::Numbered>>.__shared_owners_
 getattr+lookup_of_one_file fusewire::(anonymous namespace)::Served.server.holds_.nodes_.shards_[].mutex
 getattr+lookup_of_one_file std::__1::__shared_ptr_emplace<fusewire::(anonymous namespace)::Numbered, std::__1::allocator<fusewire::(anonymous namespace)::Numbered>>.__shared_owners_
-getattr+lookup_of_one_file table of absl::container_internal::map_slot_type<unsigned long, fusewire::KernelHolds<fusewire::(anonymous namespace)::Numbered, fusewire::(anonymous namespace)::OpenNumbered>::HeldNode>.node
 lookup+lookup_of_one_file fusewire::(anonymous namespace)::Served.server.holds_.nodes_.shards_[].mutex
 lookup+lookup_of_one_file std::__1::__shared_ptr_emplace<fusewire::(anonymous namespace)::Numbered, std::__1::allocator<fusewire::(anonymous namespace)::Numbered>>.__shared_owners_
 lookup+lookup_of_one_file table of absl::container_internal::map_slot_type<unsigned long, fusewire::KernelHolds<fusewire::(anonymous namespace)::Numbered, fusewire::(anonymous namespace)::OpenNumbered>::HeldNode>.lookups
-lookup+lookup_of_one_file table of absl::container_internal::map_slot_type<unsigned long, fusewire::KernelHolds<fusewire::(anonymous namespace)::Numbered, fusewire::(anonymous namespace)::OpenNumbered>::HeldNode>.node
-lookup+lookup_of_one_file table of absl::container_internal::map_slot_type<unsigned long, fusewire::KernelHolds<fusewire::(anonymous namespace)::Numbered, fusewire::(anonymous namespace)::OpenNumbered>::HeldNode>.type
 open+open_of_one_file fusewire::(anonymous namespace)::Served.server.holds_.nodes_.shards_[].mutex
 open+open_of_one_file std::__1::__shared_ptr_emplace<fusewire::(anonymous namespace)::Numbered, std::__1::allocator<fusewire::(anonymous namespace)::Numbered>>.__shared_owners_

@@ -120,10 +120,12 @@ void KernelHolds<Node, OpenFile>::AddLookup(uint64_t id, mode_t type,
   auto &shard = nodes_.Of(id);
   absl::MutexLock lock(shard.mutex);
   HeldNode &held = shard.value[id];
-  // The one before goes with the argument, after the lock.
-  held.node.swap(node);
+  // Most LOOKUPs give the node that is there. What is not written stays with
+  // the other CPUs, whose requests read it. The one before goes with the
+  // argument, after the lock.
+  if (held.node != node) held.node.swap(node);
   ++held.lookups;
-  held.type = type;
+  if (held.type != type) held.type = type;
 }
 
 template <typename Node, typename OpenFile>
