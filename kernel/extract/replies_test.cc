@@ -271,6 +271,35 @@ int refuses(struct fuse_entry_out *o, int err) {
                   "PAGE_MASK | 18446744073709535232", "PAGE_SIZE | 16384"});
 }
 
+// dev.c's fuse_block_alloc since v7.2.3, and ext_map.c's fuse_ext_map_is_dax
+// (v7.4): what returned before is no part of what the last `return` says, so
+// the row says when that one is run.
+// No proof: what the analysis makes of C has no model to prove against. None
+// tried.
+TEST(RepliesTest, APredicateAfterAnotherReturnSaysWhere) {
+  for (auto [before, where] :
+       std::vector<std::pair<std::string_view, std::string_view>>{
+           {"", ""},
+           {"raw();", ""},
+           {"if (!ready) return 1;", " where not `!ready`"},
+           {"if (ready)", " where `ready`"},
+           {"if (!ready) return 1; if (o->attr.size && raw()) return 1;",
+            " where not `!ready`, more that it asked"},
+           {"if (o->attr.size) return 1;", " where not `o->attr.size`"},
+           {"if (ready || raw()) return 1;", " where not `raw()`, not `ready`"},
+           {"if (ready && raw()) return 1;", " where more that it asked"},
+           {"switch (ready) { case 1: return 1; case 2: return 0; }",
+            " where more that it asked"},
+       }) {
+    EXPECT_THAT(
+        RowsOf(absl::StrCat("_Bool f(struct fuse_entry_out *o, int ready) { ",
+                            before, " return o->nodeid > 3; return 0; }")),
+        IsOkAndHolds(Contains(testing::EndsWith(
+            absl::StrCat(" holds if `o->nodeid > 3`", where)))))
+        << before;
+  }
+}
+
 // What says how much there is, and not whether, is no predicate.
 TEST(RepliesTest, AFunctionThatSaysWhetherIsAPredicate) {
   EXPECT_THAT(
