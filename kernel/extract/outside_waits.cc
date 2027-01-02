@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #include "kernel/extract/outside_waits.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <iterator>
@@ -61,16 +62,69 @@ constexpr std::string_view kIn = "in ";
 // What a call is of that names neither a function nor a pointer.
 constexpr std::string_view kNotKnown = "what is not known";
 
-// The instructions of each architecture that go on elsewhere, and may come
-// back: x86-64, arm64 and MIPS.
+// The instructions of x86-64, arm64 and MIPS that may go on elsewhere, where
+// their last operand says, and may come back. What is in none of the next lists
+// may do anything. No name has two meanings that differ in that.
 constexpr auto kGoesTo = std::to_array<std::string_view>(
-    {"b", "bl", "blr", "br", "call", "j", "jal", "jalr", "jmp", "jr"});
+    {"b", "beqz", "bl", "blr", "bne", "bnez", "br", "call", "callq", "cbnz",
+     "cbz", "j", "jal", "jalr", "jmp", "jmpq", "jr"});
+// Those that go on with the next one: what moves, counts and compares, what
+// orders memory, and what lets interrupts come or not.
+constexpr auto kGoesOn = std::to_array<std::string_view>(
+    {"add",    "addb",    "addiu",    "addl",     "addq",     "addu",
+     "addw",   "adr",     "and",      "andb",     "andi",     "bic",
+     "bsfl",   "bsrl",    "bsrq",     "btq",      "btrq",     "btsq",
+     "cas",    "casal",   "casalb",   "casalh",   "casb",     "cash",
+     "cli",    "clz",     "cmpxchgb", "cmpxchgl", "cmpxchgq", "cmpxchgw",
+     "dclz",   "decb",    "decl",     "decq",     "decw",     "di",
+     "dmb",    "ei",      "eor",      "ext",      "incb",     "incl",
+     "incq",   "incw",    "ins",      "lb",       "ldadd",    "ldaddal",
+     "ldaddb", "ldaddh",  "ldaddl",   "ldar",     "ldarb",    "ldarh",
+     "ldaxr",  "ldclral", "ldclrl",   "ldeorl",   "ldr",      "ldrb",
+     "ldrh",   "ldseta",  "ldsetal",  "ldtr",     "ldtrb",    "ldtrh",
+     "ldxr",   "ldxrb",   "ldxrh",    "lea",      "lh",       "li",
+     "ll",     "lld",     "lsr",      "lw",       "mov",      "movb",
+     "move",   "movk",    "movl",     "movq",     "movw",     "movz",
+     "mrs",    "msr",     "nop",      "or",       "orb",      "orr",
+     "pause",  "pop",     "popcntl",  "popcntq",  "prfm",     "pushf",
+     "sc",     "scd",     "shrl",     "shrq",     "sll",      "sltu",
+     "srl",    "stadd",   "stclr",    "sti",      "stlr",     "stlrb",
+     "stlrh",  "stlxr",   "stlxrb",   "stlxrh",   "stosb",    "stosq",
+     "str",    "strb",    "strh",     "stset",    "stxr",     "stxrb",
+     "stxrh",  "sub",     "subl",     "subq",     "subu",     "swpal",
+     "swpalb", "swpalh",  "sync",     "tzcnt",    "xaddb",    "xaddl",
+     "xaddq",  "xaddw",   "xchgb",    "xchgl",    "xchgq",    "xchgw",
+     "xor",    "xorb",    "yield"});
+// Those that trap. Only a BUG, which does not go on, and a WARN, which does
+// with the next one, have them.
+constexpr auto kTraps =
+    std::to_array<std::string_view>({"break", "brk", "tne", "ud2"});
+// What is said to the assembler, and puts nothing where the code is, or what
+// goes on. What is between two of them is read as if it was there once.
+constexpr auto kDirectives =
+    std::to_array<std::string_view>({".align",      ".arch_extension",
+                                     ".balign",     ".else",
+                                     ".endif",      ".endm",
+                                     ".endr",       ".equ",
+                                     ".error",      ".if",
+                                     ".insn",       ".irp",
+                                     ".macro",      ".org",
+                                     ".popsection", ".previous",
+                                     ".purgem",     ".pushsection",
+                                     ".rept",       ".section",
+                                     ".set",        ".subsection"});
+// What puts there what it says, which is no instruction outside of code.
+constexpr auto kData = std::to_array<std::string_view>(
+    {".4byte", ".byte", ".hword", ".inst", ".long", ".quad", ".short", ".skip",
+     ".string", ".word"});
+// What is before an instruction of x86-64, and a part of it.
+constexpr auto kPrefixes =
+    std::to_array<std::string_view>({"lock", "rep", "repe", "repne"});
 // The section that says where an address may have no page: the kernel then runs
 // what handles that.
 constexpr std::string_view kFaults = "__ex_table";
-// What only a BUG or a WARN has: its section, and the instructions of MIPS.
-constexpr auto kOfBug =
-    std::to_array<std::string_view>({"__bug_table", "break", "tne"});
+// The section that says where a BUG or a WARN is. MIPS has none for its traps.
+constexpr std::string_view kBugs = "__bug_table";
 
 // What one function does itself.
 struct Itself {
@@ -142,19 +196,97 @@ bool IsNoMore(std::string_view name) {
          does->does != Does::kTakesAndGives;
 }
 
-// What the assembly of `words` goes to, each as it is written there.
-std::vector<std::string_view> GoalsOf(
-    const std::vector<std::string_view> &words) {
-  std::vector<std::string_view> goals;
-  for (size_t at = 1; at < words.size(); ++at) {
-    // A label is a number, or `%l` and its name.
-    if (absl::c_linear_search(kGoesTo, words[at - 1]) &&
-        !absl::ascii_isdigit(static_cast<unsigned char>(words[at].front())) &&
-        !absl::StartsWith(words[at], "%l")) {
-      goals.push_back(words[at]);
+// An instruction, or what is said to the assembler, and its operands.
+struct Line {
+  std::vector<std::string_view> words;
+  bool is_code = true;  // whether what it puts somewhere is run
+};
+
+// The words of `text`, one line, but for labels and what is before an
+// instruction.
+std::vector<std::string_view> WordsOf(std::string_view text) {
+  std::vector<std::string_view> words =
+      absl::StrSplit(text, absl::ByAnyChar(" \t,\"()"), absl::SkipEmpty());
+  while (!words.empty()) {
+    std::string_view &first = words.front();
+    size_t label = first.find(':');
+    if (label != std::string_view::npos) {
+      first.remove_prefix(label + 1);
     }
+    if (!first.empty() && !absl::c_linear_search(kPrefixes, first)) {
+      break;
+    }
+    words.erase(words.begin());
   }
-  return goals;
+  return words;
+}
+
+// Whether the section that `words` go to has code: its name or its flags say
+// so, and where there are none it may.
+bool IsOfCode(std::span<const std::string_view> words) {
+  std::string_view name = words.size() > 1 ? words[1] : ".text";
+  std::string_view flags = words.size() > 2 ? words[2] : "";
+  return absl::StrContains(name, "text") || absl::StrContains(flags, "x");
+}
+
+// `line` up to its comment. On arm64 a `#` is also before a number, so only one
+// that is first, or has a space after it, starts a comment.
+std::string_view WithNoComment(std::string_view line) {
+  line = absl::StripAsciiWhitespace(line);
+  if (absl::StartsWith(line, "#")) {
+    return "";
+  }
+  return line.substr(0, std::min(line.find("//"), line.find("# ")));
+}
+
+// Each that `text` has, with no label and no comment.
+std::vector<Line> LinesOf(std::string_view text) {
+  std::vector<Line> lines;
+  std::vector<bool> code = {true};  // each section that is gone back to
+  for (std::string_view one : absl::StrSplit(text, absl::ByAnyChar("\n;"))) {
+    std::vector<std::string_view> words = WordsOf(WithNoComment(one));
+    if (words.empty()) {
+      continue;
+    }
+    bool goes_back = words[0] == ".popsection" || words[0] == ".previous";
+    if (words[0] == ".pushsection" || words[0] == ".section") {
+      code.push_back(IsOfCode(words));
+    } else if (goes_back && code.size() > 1) {
+      code.pop_back();
+    }
+    lines.push_back({.words = std::move(words), .is_code = code.back()});
+  }
+  return lines;
+}
+
+// Whether `line` is the `ud2` of x86-64, as a BUG or a WARN writes it.
+bool IsUd2(const Line &line) {
+  return line.words == std::vector<std::string_view>{".byte", "0x0f", "0x0b"};
+}
+
+// Whether `line`, which goes to no other, goes on with the next one: an
+// instruction that does or traps, one of the macros `defined`, whose lines are
+// read too, and what is no code. Of what is code by its number that is `nop` of
+// x86-64, and on arm64 what moves a register of the system. On arm64 `.req`
+// gives a register one more name, which is before it.
+bool GoesOn(const Line &line, std::span<const std::string_view> defined) {
+  std::string_view does = line.words.front();
+  std::string_view last = line.words.back();
+  return absl::c_linear_search(kGoesOn, does) ||
+         absl::c_linear_search(kTraps, does) ||
+         absl::c_linear_search(kDirectives, does) ||
+         absl::c_linear_search(defined, does) ||
+         (absl::c_linear_search(kData, does) && !line.is_code) ||
+         (does == ".skip" && last == "0x90") || IsUd2(line) ||
+         (line.words.size() > 1 && line.words[1] == ".req") ||
+         absl::StartsWith(absl::StrJoin(line.words, " "), ".inst 0xd5");
+}
+
+// Whether `goal` is a label of the same assembly, or of its function: a number,
+// or `%l` and its name.
+bool IsLabel(std::string_view goal) {
+  return absl::ascii_isdigit(static_cast<unsigned char>(goal.front())) ||
+         absl::StartsWith(goal, "%l");
 }
 
 // Whether `goal`, as `%c[name]` or `%P2`, is an operand of `assembly` that is a
@@ -276,27 +408,43 @@ class Outsides {
     }
   }
 
-  // Adds what `assembly` goes to.
+  // Adds `goal`, which `assembly` goes to, as it is written there.
+  void AddGoal(const clang::GCCAsmStmt &assembly, std::string_view goal,
+               Itself &itself) const {
+    if (IsLabel(goal)) {
+      return;
+    }
+    if (auto it = bodies_.find(goal); it != bodies_.end()) {
+      itself.names.push_back(it->second);
+    } else if (absl::ascii_isalpha(static_cast<unsigned char>(goal[0])) ||
+               goal[0] == '_') {
+      itself.symbols.emplace(goal);
+    } else if (!IsOfFunction(assembly, goal)) {
+      itself.calls.insert(std::string(kNotKnown));
+    }
+  }
+
+  // Adds what `assembly` goes to, and each instruction that may go anywhere.
   void AddAssembly(const clang::GCCAsmStmt &assembly, Itself &itself) {
     std::string text = assembly.getAsmString();
-    std::vector<std::string_view> words =
-        absl::StrSplit(text, absl::ByAnyChar(" \t\n;,\"()"), absl::SkipEmpty());
-    for (std::string_view goal : GoalsOf(words)) {
-      if (auto it = bodies_.find(goal); it != bodies_.end()) {
-        itself.names.push_back(it->second);
-      } else if (absl::ascii_isalpha(static_cast<unsigned char>(goal[0])) ||
-                 goal[0] == '_') {
-        itself.symbols.emplace(goal);
-      } else if (!IsOfFunction(assembly, goal)) {
-        itself.calls.insert(std::string(kNotKnown));
+    std::vector<std::string_view> macros;
+    for (const Line &line : LinesOf(text)) {
+      std::string_view does = line.words.front();
+      if (does == ".macro" && line.words.size() > 1) {
+        macros.push_back(line.words[1]);
       }
+      if (absl::c_linear_search(kGoesTo, does)) {
+        AddGoal(assembly, line.words.back(), itself);
+      } else if (!GoesOn(line, macros)) {
+        itself.calls.insert(
+            absl::StrCat("what `", absl::StrJoin(line.words, " "), "` does"));
+      }
+      has_bug_ = has_bug_ || absl::c_linear_search(kTraps, does) || IsUd2(line);
     }
-    if (absl::c_linear_search(words, kFaults)) {
+    if (absl::StrContains(text, kFaults)) {
       itself.calls.insert("what handles a fault");
     }
-    has_bug_ = has_bug_ || absl::c_any_of(kOfBug, [&](std::string_view one) {
-                 return absl::c_linear_search(words, one);
-               });
+    has_bug_ |= absl::StrContains(text, kBugs);
   }
 
   // Adds what `does` does to `reach`, and whom it names to `work`.
