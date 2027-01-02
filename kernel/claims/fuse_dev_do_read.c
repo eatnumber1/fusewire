@@ -125,7 +125,6 @@ bool is_true(bool holds) { return holds; }
  * they leave alone the request that it took, until it hands it over
  * (GIVES_AWAY), and only the sender of a request gives it up. Of a request that
  * is neither this says nothing, as it may be sent again, or freed.
- *
  * Owed, by the list of who stores these members: each other function that does
  * keeps this. Owed, by claims about each: so do those that the reader calls and
  * that CALL(others) is here in place of, which are fuse_copy_one,
