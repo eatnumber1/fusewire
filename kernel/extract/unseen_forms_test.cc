@@ -55,6 +55,8 @@ struct iovec { void *base; size_t len; };
 void *memset(void *p, int c, size_t n), *memcpy(void *to, const void *from, size_t n);
 void prints(const char *how, ...), looks(const unsigned *at), changes(unsigned *at), takes(int n);
 unsigned long copy_from_user(void *to, const void *from, size_t n);
+unsigned *gives_back(const unsigned *at);
+void cleans(unsigned **at);
 int idr_alloc_cyclic(void *kept), finds(void *given, ...);
 void fput(struct file *file), old();
 void kmem_cache_free(void *p), kmem_cache_shrink(void *p), kvfree_call_rcu(void *head, void *p);
@@ -63,8 +65,14 @@ void iomap_file_buffered_write(void *kept), sort(void *all, size_t n);
 void set_bit(long nr, unsigned long *at), counts(unsigned long at);
 _Bool test_bit(long nr, const unsigned long *at);
 _Bool test_and_set_bit(long nr, unsigned long *at);
-#define smp_load_acquire(p) ({ typeof(p) __p = (p); typeof(*p) __v; \
-  asm("ldar %0, %1" : "=r"(__v) : "Q"(*__p)); __v; })
+#define __smp_load_acquire(p) ({ \
+  union { typeof(*p) __val; char __c[1]; } __u; typeof(p) __p = (p); \
+  asm("ldar %0, %1" : "=r"(*(typeof(*p) *)__u.__c) : "m"(*__p) : "memory"); \
+  __u.__val; })
+#define smp_load_acquire(p) __smp_load_acquire(p)
+#define unlikely(x) __builtin_expect(!!(x), 0)
+#define IN_MEMORY(at) asm("" : : "m"(at))
+#define SETS_BIT(to, at) asm("btsl $1,%1" : "=r"(to) : "m"(at))
 #define smp_store_release(p, v) ({ typeof(p) __p = (p); looks(__p); \
   asm("stlr %1, %0" : "=Q"(*__p) : "r"(v)); })
 #define xchg(p, v) ({ typeof(p) __ai_ptr = (p); __ai_ptr; })
@@ -177,6 +185,12 @@ TEST(UnseenFormsTest, AFormThatNoPassSeesIsRefused) {
            {"test_and_set_bit(1, &fc->state);", "&fc->state",
             address("fuse_conn.state")},
            {"takes(__extension__ fc->minor);", "fc->minor", unread("minor")},
+           {R"(asm("" : : "m"(fc->minor));)", "fc->minor", unread("minor")},
+           {"IN_MEMORY(*&fc->minor);", "IN_MEMORY(*&fc->minor)", minor},
+           {"smp_load_acquire(({ IN_MEMORY(fc->minor); (unsigned *)0; }));",
+            "smp_load_acquire(({ IN_MEMORY(fc->minor); (unsigned *)0; }))",
+            unread("minor")},
+           {"*gives_back(&fc->minor) = 1;", "&fc->minor", minor},
            {"sneaks(&fc->minor);", "&fc->minor", minor},
            {"hands_on(&fc->minor);", "&fc->minor", minor},
            {"keeps(&fc->minor);", "&fc->minor", minor},
@@ -190,6 +204,14 @@ TEST(UnseenFormsTest, AFormThatNoPassSeesIsRefused) {
             "&fc->congestion_threshold", threshold},
            {"(&fc->congestion_threshold)[0] = 1;", "&fc->congestion_threshold",
             threshold},
+           {"union { unsigned got; } u;"
+            " SETS_BIT(u.got, *&fc->congestion_threshold);",
+            "SETS_BIT(u.got, *&fc->congestion_threshold)", threshold},
+           {"*(unsigned long *)&fc->congestion_threshold = 1;",
+            "&fc->congestion_threshold", threshold},
+           {"unsigned *at __attribute__((cleanup(cleans))) ="
+            " &fc->congestion_threshold;",
+            "&fc->congestion_threshold", threshold},
            {"unsigned *at = &*&fc->congestion_threshold; at++; *at = 1;",
             "&fc->congestion_threshold", threshold},
            {"unsigned *at = &fc->congestion_threshold, *to = at; *to = 1;",
@@ -388,7 +410,7 @@ int sees(struct fuse_conn *fc, struct fuse_args *args, struct iovec *vec,
   prints("%p", state);
   memcpy(vec, &fc->vec, sizeof(*vec));
   fc->vec = *vec;
-  asm volatile("" : : "m"(*&fc->minor));
+  asm volatile("" : : "r"(*&fc->minor));
   union { unsigned got; } unnamed;
   asm("" : "=r"(unnamed.got));
   set_bit(1, &req->flags);
@@ -417,6 +439,13 @@ int sees(struct fuse_conn *fc, struct fuse_args *args, struct iovec *vec,
   EXPECT_THAT(RowsOf(R"(
 void finishes(struct fuse_args *args) {}
 void gives(struct fuse_args *args) { args->end = finishes; args->end(args); }
+)"),
+              IsEmpty());
+  EXPECT_THAT(RowsOf(R"(
+unsigned loads(struct fuse_conn *fc) {
+  asm("" : : "r"(fc->minor));
+  return unlikely(!smp_load_acquire(&fc->congestion_threshold));
+}
 )"),
               IsEmpty());
 }
