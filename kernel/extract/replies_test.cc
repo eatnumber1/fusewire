@@ -1376,7 +1376,11 @@ TEST(RepliesTest, AStoreThatIsNotFollowedIsSaid) {
       "void set_it(int *at);"
       "struct inode { struct conn *ops; }; extern struct inode *of;\n"
       "# 1 \"fs/fuse/dir.c\"\n"
-      "struct part { int done; }; extern struct part *part;"
+      "struct part { int done; int all[2]; int led; };"
+      "extern struct part *part, *other; extern int *at; int *find_it(void);"
+      "void take(struct part *of); void *memset(void *, int, unsigned long);"
+      "void lead(void) { at = &part->led; }"
+      "static void store(int *to) { *to = 1; }"
       "int one(void) { struct part p = {0}; return p.done; }"
       "struct conn { unsigned long bits; struct inode *root; };"
       "extern struct conn *conn;"
@@ -1391,7 +1395,21 @@ TEST(RepliesTest, AStoreThatIsNotFollowedIsSaid) {
            {"of->ops = 0;", "of->ops",
             "a field that is given no flag | inode.ops"},
            {"set_it(&part->done);", "part->done",
-            "a field whose address is handed out | part.done"}}) {
+            "a field whose address is handed out | part.done"},
+           {"set_it(part->all);", "part->all[1]",
+            "a field whose address is handed out | part.all"},
+           {"{ struct part p = {.done = 1}; take(&p); }", "part->done",
+            "a struct that is stored at once | struct part"},
+           {"*other = *part;", "part->done",
+            "a struct that is stored at once | struct part"},
+           {"memset(part, 0, sizeof *part);", "part->done",
+            "a struct that is stored at once | struct part"},
+           {"*at = 1;", "part->led", "what a pointer leads to | int"},
+           {"*find_it() = 1;", "part->led", "what a pointer leads to | int"},
+           {"store(at);", "part->led", "what a pointer leads to | int"},
+           {"set_it(at);", "part->led", "what a pointer leads to | int"},
+           {"memset(at, 0, 4);", "part->led",
+            "what a pointer leads to | int"}}) {
     EXPECT_THAT(
         AllRefusalsOf(absl::StrCat(absl::Substitute(kOthers, asks),
                                    "int f(struct fuse_entry_out *o) {"

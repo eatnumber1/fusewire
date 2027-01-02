@@ -1651,6 +1651,7 @@ cc_library(
         ":kinds_lib",
         ":outcomes_lib",
         ":program_lib",
+        ":syntax_gate_lib",
         ":written_lib",
         "//third_party/clang:analysis",
         "@absl//absl/algorithm:container",

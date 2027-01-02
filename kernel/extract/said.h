@@ -132,6 +132,16 @@ class Said {
   bool Chooses(const clang::Stmt *absl_nonnull s, const FuseFunction &f);
   bool IsChosen(const clang::Stmt *absl_nonnull s, const clang::VarDecl &to,
                 const FuseFunction &f);
+  const clang::RecordDecl *absl_nullable WholeUnfollowed(
+      const clang::Stmt *absl_nonnull s, const FuseFunction &f);
+  bool IsNameless(const Place &place, const FuseFunction &f) const;
+  std::vector<clang::QualType> LedTo(const clang::Stmt *absl_nonnull s,
+                                     const FuseFunction &f);
+  std::optional<clang::QualType> GivenAway(const clang::CallExpr &call,
+                                           const clang::Expr &argument,
+                                           const FuseFunction &f);
+  bool KeepNameless(const clang::Stmt *absl_nonnull s, const FuseFunction &f);
+  void NoteAddress(const clang::Stmt &s);
   bool Keep(const clang::Stmt *absl_nonnull s, const FuseFunction &f);
   bool GivePlace(const Place &place);
   bool NoteCallees();
@@ -169,6 +179,10 @@ class Said {
   absl::flat_hash_map<const FuseFunction *, std::vector<Call>> calls_;
   AllPaths paths_;
   bool all_ = false;  // FollowAll
+  // The fields whose addresses fs/fuse takes, by their types, and the types of
+  // what it stores by a pointer that is not followed back (KeepNameless).
+  absl::flat_hash_map<std::string, absl::btree_set<std::string>> pointed_;
+  absl::flat_hash_set<std::string> led_to_;
   absl::flat_hash_map<const clang::Stmt *, std::vector<const clang::Expr *>>
       deciding_;
 };
