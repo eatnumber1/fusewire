@@ -1659,6 +1659,23 @@ cc_library(
     ],
 )
 
+# What a statement stores in (stores.h). replies_test asks it.
+cc_library(
+    name = "stores_lib",
+    srcs = ["stores.cc"],
+    hdrs = ["stores.h"],
+    tags = ["clang_libraries"],
+    visibility = ["//visibility:private"],
+    deps = [
+        ":kinds_lib",
+        ":program_lib",
+        "//third_party/clang:analysis",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/base:nullability",
+        "@absl//absl/strings",
+    ],
+)
+
 # Which values are made of what the daemon wrote (said.h).
 cc_library(
     name = "said_lib",
@@ -1670,6 +1687,7 @@ cc_library(
         ":kinds_lib",
         ":outcomes_lib",
         ":program_lib",
+        ":stores_lib",
         ":written_lib",
         "//third_party/clang:analysis",
         "@absl//absl/algorithm:container",

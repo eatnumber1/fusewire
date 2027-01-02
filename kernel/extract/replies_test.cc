@@ -1307,6 +1307,16 @@ int next(void) { if (node->root) return -5; return 0; }
                "if (o->nodeid == 3) smp_store_release(&node->root, 0);"),
         IsOkAndHolds(Not(Contains(HasSubstr(":next ")))))
         << how;
+    // What is like an exchange of the field, and is none.
+    for (std::string_view none :
+         {"struct inode **__ai_ptr;", "struct inode **__ai_ptr = &node->root;",
+          "struct inode **at = 0; xchg(at, 0);",
+          "extern struct inode ***all; xchg(*all, 0);"}) {
+      EXPECT_THAT(
+          RowsIn(others, absl::StrCat("if (o->nodeid == 3) { ", none, " }")),
+          IsOkAndHolds(Not(Contains(HasSubstr(":next ")))))
+          << how << none;
+    }
   }
 }
 
