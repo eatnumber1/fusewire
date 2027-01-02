@@ -531,11 +531,15 @@ struct ReaddirRequest {
   uint64_t fh = 0;
   uint64_t offset = 0;
   uint32_t size = 0;
+  // The directory's open flags at the time of the read.
+  uint32_t flags = 0;
 };
 struct ReaddirplusRequest {
   uint64_t fh = 0;
   uint64_t offset = 0;
   uint32_t size = 0;
+  // The directory's open flags at the time of the read.
+  uint32_t flags = 0;
 };
 struct WriteRequest {
   uint64_t fh = 0;

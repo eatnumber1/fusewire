@@ -646,13 +646,17 @@ absl::StatusOr<RequestBody> DecodeBody(ArgReader &reader, uint32_t opcode) {
     }
     case FUSE_READDIR: {
       ASSIGN_OR_RETURN(auto in, reader.LastStruct<fuse_read_in>());
-      return RequestBody(
-          ReaddirRequest{.fh = in.fh, .offset = in.offset, .size = in.size});
+      return RequestBody(ReaddirRequest{.fh = in.fh,
+                                        .offset = in.offset,
+                                        .size = in.size,
+                                        .flags = in.flags});
     }
     case FUSE_READDIRPLUS: {
       ASSIGN_OR_RETURN(auto in, reader.LastStruct<fuse_read_in>());
-      return RequestBody(ReaddirplusRequest{
-          .fh = in.fh, .offset = in.offset, .size = in.size});
+      return RequestBody(ReaddirplusRequest{.fh = in.fh,
+                                            .offset = in.offset,
+                                            .size = in.size,
+                                            .flags = in.flags});
     }
     case FUSE_WRITE:
       return DecodeWrite(reader);
