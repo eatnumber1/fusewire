@@ -83,12 +83,14 @@ class OutsideSlots {
     FollowParameters(ours, reached);
     for (const FuseFunction *f : reached) {
       where_ = f->where;
-      ctx_ = &f->decl->getASTContext();
-      ParentCollector parents;
-      parents.TraverseStmt(f->decl->getBody());
-      parent_ = std::move(parents.parent);
-      for (const Stmt *s : f->stmts) {
-        Check(s);
+      CheckAll(f->decl->getBody(), f->stmts, f->decl->getASTContext());
+    }
+    for (const VarDecl *var : outside_.variables()) {
+      if (var->getInit() != nullptr) {
+        where_ = absl::StrCat(outside_.FileOf(var), ":", var->getName().str());
+        Statements in;
+        in.TraverseStmt(var->getInit());
+        CheckAll(var->getInit(), in.all, var->getASTContext());
       }
     }
     RefuseMixedUp();
@@ -96,6 +98,19 @@ class OutsideSlots {
   }
 
  private:
+  // Checks the statements `all` of `code`, which is of the unit `ctx`.
+  void CheckAll(const Stmt *absl_nonnull code,
+                const std::vector<const Stmt *> &all,
+                const clang::ASTContext &ctx) {
+    ctx_ = &ctx;
+    ParentCollector parents;
+    parents.TraverseStmt(code);
+    parent_ = std::move(parents.parent);
+    for (const Stmt *s : all) {
+      Check(s);
+    }
+  }
+
   void Refuse(const Stmt *absl_nonnull s, std::string_view why) {
     refused_.insert(absl::StrCat(where_, ": ", why, LocationText(s, *ctx_)));
   }
@@ -604,6 +619,14 @@ class OutsideSlots {
                                                      to->getPointeeType());
   }
 
+  // Whether `cast` makes a pointer of a number that is then only compared, as
+  // is_signed_type does for a field of a trace event.
+  bool IsComparedNumber(const CastExpr *absl_nonnull cast) const {
+    const auto *in = llvm::dyn_cast<BinaryOperator>(ParentPast(cast, parent_));
+    return cast->getCastKind() == clang::CK_IntegralToPointer &&
+           in != nullptr && in->isComparisonOp();
+  }
+
   void CheckCast(const CastExpr *absl_nonnull cast) {
     if (const MemberExpr *m = MemberOf(cast->getSubExpr()->IgnoreParens());
         m != nullptr && IsPart(m->getBase()->getType()) &&
@@ -616,7 +639,8 @@ class OutsideSlots {
     if (of.empty()) {
       of = PartOf(cast->getType());
     }
-    if (of.empty() || IsZeroedWhole(cast) || OnlyQualifies(cast)) {
+    if (of.empty() || IsZeroedWhole(cast) || OnlyQualifies(cast) ||
+        IsComparedNumber(cast)) {
       return;
     }
     switch (cast->getCastKind()) {
@@ -747,8 +771,8 @@ class OutsideSlots {
   absl::flat_hash_map<std::string, std::vector<const Expr *>> initializers_;
   absl::btree_set<std::string> refused_;
 
-  // Of the function that is asked.
-  std::string_view where_;
+  // Of the function or variable that is asked.
+  std::string where_;
   const clang::ASTContext *absl_nonnull ctx_ = nullptr;
   ParentMap parent_;
 };

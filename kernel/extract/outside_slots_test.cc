@@ -532,6 +532,31 @@ int never(struct ctx *c) { return anything(c->slot); }
                          "}",
                 .refused = {"fs/iomap/b.c:run: lets writes_over write over a "
                             "struct with a slot:14"}},
+        Outside{.name = "GlobalStartsWithMoreThanWasGiven",
+                .iomap = "static int junk;"
+                         "static struct ctx bad = { .slot = &junk };"
+                         "static struct ctx good = { .n = 1 };"
+                         "int run(struct ctx *c, void *p) {"
+                         "  return read_here(&bad) + read_here(&good);"
+                         "}",
+                .refused = {"fs/iomap/b.c:bad: fills ctx.slot:14"}},
+        Outside{.name = "GlobalComparesANumberAsAPointer",
+                .iomap = "static int is_signed ="
+                         "    ((struct ctx *)(-1)) < (struct ctx *)1;"
+                         "int run(struct ctx *c, void *p) { return is_signed; }",
+                .refused = {}},
+        Outside{.name = "GlobalAddsToANumberAsAPointer",
+                .iomap = "static long bad = (long)((struct ctx *)64 + 1);"
+                         "int run(struct ctx *c, void *p) { return bad; }",
+                .refused = {"fs/iomap/b.c:bad: casts or copies a struct "
+                            "ctx:14",
+                            "fs/iomap/b.c:bad: steps from a struct with a "
+                            "slot to another:14"}},
+        Outside{.name = "GlobalStartsWithANumberAsAPointer",
+                .iomap = "static struct ctx *bad = (struct ctx *)64;"
+                         "int run(struct ctx *c, void *p) { return bad == c; }",
+                .refused = {"fs/iomap/b.c:bad: casts or copies a struct "
+                            "ctx:14"}},
         Outside{.name = "GivenByFuseToOneUnread",
                 .iomap = "int run(struct ctx *c, void *p) { return 0; }",
                 .refused = {"fs/fuse/a.c:go: gives a struct with a slot to "

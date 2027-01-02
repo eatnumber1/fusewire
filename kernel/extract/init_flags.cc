@@ -932,15 +932,18 @@ void InitTable::AddOffered(const FuseFunction &f) {
     return;
   }
   std::vector<std::pair<uint64_t, PathLog>> paths;
+  uint64_t nameless = 0;
   for (PathLog &log : logs) {
     std::optional<uint64_t> flags = OfferedBy(log);
     if (!flags.has_value()) {
       Refuse(f, kOffered, "it stores what is not known");
       return;
     }
+    nameless |= *flags;
     paths.emplace_back(*flags, std::move(log));
   }
   for (const auto &[bit, name] : FlagsOf(f)) {
+    nameless &= ~static_cast<uint64_t>(bit);
     std::vector<PathLog> with;
     std::vector<PathLog> without;
     for (const auto &[flags, log] : paths) {
@@ -957,6 +960,9 @@ void InitTable::AddOffered(const FuseFunction &f) {
       continue;
     }
     Add("offers", f, absl::StrCat(name, " | ", TextOf(*when)));
+  }
+  if (nameless != 0) {
+    Refuse(f, kOffered, "it offers a flag that it gives no name of FUSE_");
   }
 }
 

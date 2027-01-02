@@ -411,6 +411,17 @@ TEST(LookupsTest, ALookupThatItsCallDoesNotSayIsRefused) {
                          "count, which counts one that no `nodeid` says")));
 }
 
+// No proof: what the analysis makes of C has no model to prove against. None
+// tried.
+TEST(LookupsTest, TwoLookupsOfAFunctionAreRefused) {
+  EXPECT_THAT(
+      RowsWith(kOthers, "  memset(&attr, 0, sizeof(attr));\n",
+               "  memset(&attr, 0, sizeof(attr));\n"
+               "  if (attr.mode) return fuse_iget(fc, 99, &attr);\n"),
+      Contains(HasSubstr("fuse_get_root_inode not derived: which lookups it "
+                         "counts: it looks up more than one node: `99`, `1`")));
+}
+
 // What the kernel writes another way is the same.
 TEST(LookupsTest, AnotherWayToWriteItIsTheSame) {
   for (const auto &[code, from, to] :
