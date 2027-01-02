@@ -787,17 +787,18 @@ bedrock's proofs about its own calls rest on them.
   attached to such a hook**: one that root attaches may write to the caller's
   memory (`bpf_probe_write_user`), so of a kernel with one nothing is claimed.
 - **A file system gives no more of an attribute than there is room for**, if it
-  is asked with room or for no bytes: who is asked for some and is given no room
-  may answer more, as ext4 does. `vfs_getxattr` is proven to answer so if the
-  handler does, and to ask it only so. `do_get_acl` is proven to answer so if
-  `__get_acl` gives a list of less than 2^31 entries that is no part of the
-  room. So are ext4's handlers, for any disk. To do: a claim about `__get_acl`,
-  and one about each other handler with a `get`. First those of XFS and btrfs,
-  on 6.18 and 7.4. Then they are of 9p, AFS, bpffs, Ceph, eCryptfs, EROFS, ext2,
-  F2FS, FUSE, GFS2, HFS, HFS+, JFFS2, JFS, kernfs, NFS, both NTFS, OCFS2,
-  OrangeFS, overlayfs, pidfs, SMB, sockfs, SquashFS, tmpfs and UBIFS. The XFS of
-  6.18 before 6.18.61 does not keep this for a disk that says that a value has
-  2^31 bytes or more: upstream's 0643549ffeca and 15ccd92a782a look for that.
+  is asked with room, which may be a part of more, or for no bytes: who is asked
+  for some and is given no room may answer more, as ext4 does. `vfs_getxattr` is
+  proven to answer so if the handler does, and to ask it only so. `do_get_acl`
+  is proven to answer so if `__get_acl` gives a list of less than 2^31 entries
+  that is no part of the room. So are ext4's handlers, for any disk. To do: a
+  claim about `__get_acl`, and one about each other handler with a `get`. First
+  those of XFS and btrfs, on 6.18 and 7.4. Then they are of 9p, AFS, bpffs,
+  Ceph, eCryptfs, EROFS, ext2, F2FS, FUSE, GFS2, HFS, HFS+, JFFS2, JFS, kernfs,
+  NFS, both NTFS, OCFS2, OrangeFS, overlayfs, pidfs, SMB, sockfs, SquashFS,
+  tmpfs and UBIFS. The XFS of 6.18 before 6.18.61 does not keep this for a disk
+  that says that a value has 2^31 bytes or more: upstream's 0643549ffeca and
+  15ccd92a782a look for that.
 - **`getxattr` of a name asks `vfs_getxattr` and `do_get_acl` only with room, or
   for no bytes**, as `fgetxattr` of an open file is proven to. To do: the same
   for `filename_getxattr`, which asks again after ESTALE. After the `kvfree` of
