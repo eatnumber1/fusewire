@@ -577,6 +577,14 @@ COPIES_NOTHING = {
     )
     for hook in APPARMOR_HOOKS
 } | {
+    "audits_what": (
+        "aa_audit",
+        [
+            "requires {claim} is_told_of_an_error",
+            "trusted elsewhere elsewhere_then",
+        ],
+    ),
+    "checks_perms": ("aa_check_perms", _ASKS_NOTHING),
     "aa_capable": (
         "aa_capable",
         [

@@ -34,8 +34,9 @@
   struct apparmor_audit_data name = {            \
       .class = (which), .op = (what), .common.type = (of)}
 
-/* Owed by AppArmor's lib.c and audit.c: each writes nothing to the caller's
- * memory, and gives 0 or an error; the second if it is told of 0 or an error.
+/* The claims of aa_check_perms.c and aa_audit.c: each writes nothing to the
+ * caller's memory, and gives 0 or an error; the second if it is told of 0 or an
+ * error.
  */
 #define aa_check_perms(...) any_error()
 int audits(int error);

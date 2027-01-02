@@ -780,11 +780,14 @@ bedrock's proofs about its own calls rest on them.
   hooks on the way of these calls. So are AppArmor's functions for four of them,
   `capable`, `file_permission`, `inode_getattr` and `ptrace_access_check`, which
   are all that it has, if its `aa_file_perm` and `aa_path_perm` do. Its
-  `aa_capable` and `aa_may_ptrace` are proven to, if its `aa_check_perms` and
-  `aa_audit` do and there is such a capability, which who asks has to see to. To
-  do: a claim about each of those, and about the function of each other module,
-  first of SELinux; one that the list of a hook has only those; and the same for
-  the other hooks that are come to when a name is looked up or a file is closed:
+  `aa_capable` and `aa_may_ptrace` are proven to, as its `aa_check_perms` and
+  `aa_audit` are, if there is such a capability, which who asks has to see to,
+  and if what writes the log (`common_lsm_audit`, and the functions of AppArmor
+  that it calls) writes nothing to the caller's memory and changes nothing of
+  what it is told of. To do: a claim about `aa_file_perm`, `aa_path_perm` and
+  what writes the log, and about the function of each other module, first of
+  SELinux; one that the list of a hook has only those; and the same for the
+  other hooks that are come to when a name is looked up or a file is closed:
   `inode_alloc_security`, and `d_instantiate`, `task_to_inode` and
   `file_release`, which answer nothing. Our guests' kernels are built with none
   of the modules, so the claims are about a kernel that has each
