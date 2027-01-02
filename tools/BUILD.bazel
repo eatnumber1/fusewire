@@ -49,6 +49,7 @@ style_checks_test(
         "//kernel/layouts:style_findings",
         "//kernel/observed:style_findings",
         "//kernel/rows:style_findings",
+        "//kernel/stores:style_findings",
         "//proofs:style_findings",
         "//tools:style_findings",
     ],

@@ -1,0 +1,4 @@
+# The file operations of an inode, struct.inode's i_fop.
+# Each function here is one more whose store has to be proven.
+# shrink-only: lines
+stores struct.inode 43 __ext4_iget alloc_inode destroy_inode ext4_create ext4_mkdir ext4_tmpfile ext4_xattr_inode_create init_special_inode inode_init_always_gfp

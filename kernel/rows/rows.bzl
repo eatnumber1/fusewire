@@ -95,23 +95,15 @@ _OUTSIDE = [
 
 # The other sources that //kernel/claims has claims about, or is to have: what a
 # system call writes to its caller's memory. Most are of ext4, XFS, btrfs and
-# /proc. The analysis does not read them. The claims are about x86_64, and other
-# architectures are configured without some of these.
+# /proc. And all of ext4, for who stores the operations of a file
+# (//kernel/stores). The analysis does not read them. The claims are about
+# x86_64, and other architectures are configured without some of these.
 _CLAIMED = [
     "fs/bad_inode.c",
     "fs/btrfs/file.c",
     "fs/btrfs/inode.c",
     "fs/btrfs/ioctl.c",
-    "fs/ext4/dir.c",
-    "fs/ext4/file.c",
-    "fs/ext4/inode.c",
-    "fs/ext4/ioctl.c",
-    "fs/ext4/namei.c",
-    "fs/ext4/xattr.c",
-    "fs/ext4/xattr_hurd.c",
-    "fs/ext4/xattr_security.c",
-    "fs/ext4/xattr_trusted.c",
-    "fs/ext4/xattr_user.c",
+    "fs/ext4/",
     "fs/nsfs.c",
     "fs/proc/base.c",
     "fs/proc/namespaces.c",
@@ -158,7 +150,7 @@ def kernel_bundle(
             "{work}/compile.log",
         ] + (WANTED if sources == None else []),
         compile_files = ([] if sources else ["fs/fuse/"]) + [
-            c.removesuffix(".c") + ".o"
+            c if c.endswith("/") else c.removesuffix(".c") + ".o"
             for c in sources or _callers(release) + _BODIES + _OUTSIDE +
                                 (_CLAIMED if arch == "x86_64" else [])
         ],
