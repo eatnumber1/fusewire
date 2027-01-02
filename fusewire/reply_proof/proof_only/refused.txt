@@ -1,0 +1,33 @@
+# Of refused.cc: a refused request is answered, or the connection ends.
+# shrink-only: no
+true ARefusedRequestIsAnsweredOrTheConnectionEnds
+requires ARefusedRequestIsAnsweredOrTheConnectionEnds AreThere
+right answer must
+trusted request_comes
+makes answer request_comes 0
+trusted connection_ends
+uses answer connection_ends 0
+trusted dcfs::WriteFuseDevice(...)
+passes answer dcfs::WriteFuseDevice(...) 1 unless MayStillWait
+# It reads what it is given to write. It sets the status, and errno, which
+# nobody here reads.
+changes_only dcfs::WriteFuseDevice(...) 0
+trusted bedrock::StatusToErrno(...) SaysEnoent
+takes_none bedrock::StatusToErrno(...) answer
+changes_only bedrock::StatusToErrno(...)
+trusted absl::Status::Unref(unsigned long)
+takes_none absl::Status::Unref(unsigned long) answer
+trusted "absl::log_internal::LogMessage::LogMessage(char const*, int, absl::log_internal::LogMessage::ErrorTag)"
+takes_none "absl::log_internal::LogMessage::LogMessage(char const*, int, absl::log_internal::LogMessage::ErrorTag)" answer
+trusted absl::log_internal::LogMessage::~LogMessage()
+takes_none absl::log_internal::LogMessage::~LogMessage() answer
+trusted "absl::log_internal::LogMessage::operator<<<36>(char const (&) [36])" ReturnsItsLog
+takes_none "absl::log_internal::LogMessage::operator<<<36>(char const (&) [36])" answer
+trusted "absl::log_internal::LogMessage::operator<<<47>(char const (&) [47])" ReturnsItsLog
+takes_none "absl::log_internal::LogMessage::operator<<<47>(char const (&) [47])" answer
+trusted "absl::log_internal::LogMessage::operator<<<unsigned int>(unsigned int const&)" ReturnsItsLog
+takes_none "absl::log_internal::LogMessage::operator<<<unsigned int>(unsigned int const&)" answer
+trusted "absl::log_internal::LogMessage::operator<<<absl::Status>(absl::Status const&)" ReturnsItsLog
+takes_none "absl::log_internal::LogMessage::operator<<<absl::Status>(absl::Status const&)" answer
+trusted "absl::log_internal::Voidify::operator&&<absl::log_internal::LogMessage&>(absl::log_internal::LogMessage&) const &&"
+takes_none "absl::log_internal::Voidify::operator&&<absl::log_internal::LogMessage&>(absl::log_internal::LogMessage&) const &&" answer

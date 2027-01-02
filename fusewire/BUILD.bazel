@@ -467,6 +467,22 @@ cc_library(
 )
 
 cc_library(
+    name = "refusal",
+    srcs = ["refusal.cc"],
+    hdrs = ["refusal.h"],
+    visibility = ["//fusewire:__subpackages__"],
+    deps = [
+        ":fuse_device",
+        ":fuse_wire",
+        "@absl//absl/functional:any_invocable",
+        "@absl//absl/log",
+        "@absl//absl/status",
+        "@bedrock//bedrock:status",
+        "@bedrock//bedrock:syscalls",
+    ],
+)
+
+cc_library(
     name = "ring_slot",
     srcs = ["ring_slot.cc"],
     hdrs = ["ring_slot.h"],
@@ -828,6 +844,7 @@ cc_library(
         ":fuse_device",
         ":fuse_wire",
         ":own_file",
+        ":refusal",
         ":ring_slot",
         "@absl//absl/base:core_headers",
         "@absl//absl/base:nullability",
@@ -1316,6 +1333,7 @@ _SOURCES = [
     "//fusewire:all_cxx_sources",
     "//fusewire/guest:all_cxx_sources",
     "//fusewire/proof:all_cxx_sources",
+    "//fusewire/reply_proof:all_cxx_sources",
     "//fusewire/testonly:all_cxx_sources",
 ]
 

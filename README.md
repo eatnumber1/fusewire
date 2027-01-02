@@ -81,7 +81,10 @@ fusewire decodes has neither a proof nor a reason in
 [unproved.txt](proofs/unproved.txt). What a proof takes for granted of a kernel
 is made from the table where a row says it ([facts.bzl](proofs/facts.bzl)), and
 `NAME_rests_on.txt` beside it says what is still owed. `//fusewire/proof` has
-tests that are proofs as well.
+tests that are proofs as well. `//fusewire/reply_proof` has proofs by
+bedrock's own prover
+([equivalence](https://github.com/eatnumber1/bedrock/blob/main/bedrock/equivalence/README.md))
+about the one reply of each request.
 
 ## Models
 

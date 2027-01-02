@@ -5,3 +5,4 @@
 fusewire/ lines 97.47 branches 94.24
 # What no test measures: only the proofs run it.
 unmeasured fusewire/proof/proof_only/
+unmeasured fusewire/reply_proof/proof_only/
