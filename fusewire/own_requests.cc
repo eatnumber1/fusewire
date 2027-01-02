@@ -66,7 +66,7 @@ bool OwnRequests::IsOurs(const fuse_in_header &request) {
   });
 }
 
-co::Co<absl::StatusOr<size_t>> OwnRequests::Answer(RingSlot &slot) {
+co::Co<absl::StatusOr<size_t>> OwnRequests::Answer(SlotRequest &slot) {
   // Nobody reads it.
   bedrock::Store(slot.reply_payload(), fuse_statfs_out{});
   co_return sizeof(fuse_statfs_out);

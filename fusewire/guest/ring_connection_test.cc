@@ -166,7 +166,7 @@ mode_t TypeOf(uint64_t node) {
 // nothing but of kKept and kPages.
 class TestFiles final : public RequestServer {
  public:
-  co::Co<absl::StatusOr<size_t>> Serve(RingSlot &slot) override
+  co::Co<absl::StatusOr<size_t>> Serve(SlotRequest &slot) override
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
     Record(slot.header());
     if (slot.header().opcode == FUSE_LOOKUP) co_return (co_await Lookup(slot));
@@ -219,7 +219,9 @@ class TestFiles final : public RequestServer {
     co_return co_await forgets_go_on_.Wait();
   }
 
-  bool ForgetsFirst(const RingSlot &) const override { return !holds_forgets_; }
+  bool ForgetsFirst(const SlotRequest &) const override {
+    return !holds_forgets_;
+  }
   // Has each forget from then on wait, and no request wait for it.
   void HoldForgets() { holds_forgets_ = true; }
   void ReleaseForgets() {
@@ -405,7 +407,7 @@ class TestFiles final : public RequestServer {
   }
 
  private:
-  co::Co<absl::StatusOr<size_t>> Read(RingSlot &slot)
+  co::Co<absl::StatusOr<size_t>> Read(SlotRequest &slot)
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
     auto read = bedrock::Load<fuse_read_in>(slot.op_header());
     auto offset = static_cast<off_t>(read.offset);
@@ -421,7 +423,7 @@ class TestFiles final : public RequestServer {
     co_return (co_await co::syscalls::pread(
         pages_file, slot.reply_payload().data(), read.size, offset));
   }
-  co::Co<absl::StatusOr<size_t>> Write(RingSlot &slot)
+  co::Co<absl::StatusOr<size_t>> Write(SlotRequest &slot)
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
     auto write = bedrock::Load<fuse_write_in>(slot.op_header());
     auto offset = static_cast<off_t>(write.offset);
@@ -440,7 +442,7 @@ class TestFiles final : public RequestServer {
     bedrock::Store(slot.reply_payload(), written);
     co_return sizeof(written);
   }
-  co::Co<absl::StatusOr<size_t>> Lookup(RingSlot &slot)
+  co::Co<absl::StatusOr<size_t>> Lookup(SlotRequest &slot)
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(!mutex_) {
     // The name ends in a NUL.
     std::string_view name = slot.payload().data();

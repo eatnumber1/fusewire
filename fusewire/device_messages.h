@@ -197,10 +197,10 @@ class AfterForgets final : public SlotServer {
   ~AfterForgets() override = default;
 
   [[clang::coro_wrapper]] co::Co<absl::StatusOr<size_t>> Serve(
-      RingSlot &slot) override;
+      SlotRequest &slot) override;
 
  private:
-  co::Co<absl::StatusOr<size_t>> ServeAfter(RingSlot &slot);
+  co::Co<absl::StatusOr<size_t>> ServeAfter(SlotRequest &slot);
 
   RequestServer &server_;
   DeviceMessages &messages_;

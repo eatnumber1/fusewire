@@ -67,6 +67,24 @@ constexpr size_t kPayloadSize = 8192;
 constexpr uint64_t kUnique = 42;
 constexpr uint64_t kCommitId = FakeQueue::kCommitId;
 
+// What changes whose a slot is, or whether its request is answered.
+template <typename Slot>
+concept Fetches = requires(Slot &slot, co::Io &io) { slot.Fetch(io); };
+template <typename Slot>
+concept Starts = requires(Slot &slot, co::Io &io, SlotServer &server) {
+  slot.Start(io, server);
+};
+template <typename Slot>
+concept TakesReplies = requires(Slot &slot) { slot.TakeReply(); };
+template <typename Slot>
+concept Interrupts = requires(Slot &slot) { slot.Interrupt(kUnique); };
+
+// A server can do none of it with what it gets.
+static_assert(!Fetches<SlotRequest> && !Starts<SlotRequest> &&
+              !TakesReplies<SlotRequest> && !Interrupts<SlotRequest>);
+static_assert(Fetches<RingSlot> && Starts<RingSlot> && TakesReplies<RingSlot> &&
+              Interrupts<RingSlot>);
+
 // A status with the errno `error`.
 auto Errno(int error) {
   return ::testing::ResultOf(&bedrock::GetErrnoFromStatus, IsOkAndHolds(error));
@@ -247,7 +265,7 @@ class ReadlinkServer final : public RequestServer {
  public:
   static constexpr std::string_view kTarget = "target";
 
-  co::Co<absl::StatusOr<size_t>> Serve(RingSlot &slot) override {
+  co::Co<absl::StatusOr<size_t>> Serve(SlotRequest &slot) override {
     payload_ = std::string(slot.payload().data(), slot.payload().size());
     if (slot.header().opcode != FUSE_READLINK) {
       co_return bedrock::ErrnoToStatus(ENOENT, "served");
@@ -298,7 +316,7 @@ TEST_F(RingSlotTest, ServeRepliesToEachRequestUntilTheConnectionEnds) {
 // Waits for an event before each reply.
 class WaitingServer final : public RequestServer {
  public:
-  co::Co<absl::StatusOr<size_t>> Serve(RingSlot &) override {
+  co::Co<absl::StatusOr<size_t>> Serve(SlotRequest &) override {
     absl::Status waited = co_await go_on_.Wait();
     if (!waited.ok()) co_return waited;
     co_return size_t{0};
