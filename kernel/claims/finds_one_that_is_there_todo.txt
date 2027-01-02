@@ -4,6 +4,7 @@ alignment finds_one_that_is_there
 alignment fuse_request_find
 assembly_of_files
 changes_nothing steps
+frees_none steps
 memory finds_one_that_is_there
 memory fuse_request_find
 range goes_on

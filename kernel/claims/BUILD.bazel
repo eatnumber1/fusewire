@@ -178,12 +178,14 @@ _WRITES = [
     "trusted elsewhere elsewhere_then",
     "trusted finds finds_then",
     "changes_nothing finds",
+    "frees_none finds",
 ]
 
 # A search for a request: at each turn, and where one is in the list.
 _SEARCHES = [
     "trusted steps steps_then",
     "changes_nothing steps",
+    "frees_none steps",
     "holds fuse_request_find searches for.cond",
 ]
 
@@ -201,6 +203,7 @@ _COMMITS = [
     "trusted elsewhere elsewhere_then",
     "trusted finds finds_then",
     "changes_nothing finds",
+    "frees_none finds",
 ]
 
 # The requests of a list are ended, and what puts them there.
