@@ -15,6 +15,7 @@ awaits | G6 | an INTERRUPT comes only for a request that is not answered yet
 before | G5 | what code outside fs/fuse answers, and never calls fs/fuse for
 before | G15 | what the program gets, which is not what a function returns
 compat | - | no gap but those of `*` is known
+config | G12 | fs/fuse is the same by an option that it does not name, and that a header it includes asks for
 consumer | - | no gap but those of `*` is known
 copy | - | no gap but those of `*` is known
 counted | G8 | the VFS releases each handle once, and makes a file that fs/fuse opens without FMODE_OPENED, which nobody else changes

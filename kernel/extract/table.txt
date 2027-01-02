@@ -115,6 +115,14 @@
 # number of arguments that a request can have: N is the size of the header, and
 # the arguments are those of the same request (header_fields.h). A header that
 # is used in another way, so that a store may be missed, is an error.
+#   RELEASES config OPTION | is VALUE
+#   RELEASES config OPTION | is a module: 1 to IS_ENABLED and ...
+#   RELEASES config OPTION | is not set
+# which build of a kernel the rows are of: each option of its configuration that
+# the sources of fs/fuse name, and what the build that was read has of it
+# (configuration.h). What another value of it adds to fs/fuse, or leaves out, is
+# in no row: with CONFIG_DEV_DAX_FSDEV, 7.4 takes a character device as a
+# backing file, and offers FUSE_HAS_INODE_DAX, which is of DAX.
 #   RELEASES field STRUCT.FIELD is 0
 #   RELEASES field STRUCT.FIELD is 0 or stored | by=FILE:FUNC, FILE:FUNC |
 #       as=STRUCT.FIELD, STRUCT.FIELD
@@ -513,6 +521,19 @@ releases 7.4
 6.18- awaits fs/fuse/dev.c:fuse_dev_do_read | reply=yes
 6.18- awaits fs/fuse/dev_uring.c:fuse_uring_add_to_pq | reply=yes,no
 6.18- awaits fs/fuse/dev_uring.c:fuse_uring_prepare_send | reply=yes,no
+6.18- config CONFIG_BLOCK | is 1
+6.18- config CONFIG_COMPAT | is 1
+7.4- config CONFIG_DEV_DAX_FSDEV | is not set
+7.4- config CONFIG_FS_DAX | is not set
+6.18-7.3.11 config CONFIG_FUSE_DAX | is not set
+6.18- config CONFIG_FUSE_IO_URING | is 1
+6.18- config CONFIG_FUSE_PASSTHROUGH | is 1
+7.4- config CONFIG_FUSE_VDAX | is not set
+6.18- config CONFIG_PM_SLEEP | is not set
+6.18- config CONFIG_PROC_FS | is 1
+6.18- config CONFIG_SYSCTL | is 1
+6.18- config CONFIG_VIRTIO_FS | is not set
+6.18- config CONFIG_X86_X32_ABI | is not set
 6.18- counted fs/fuse/file.c:fuse_file_put | count=fuse_file.count | held in=fuse_io_args.ff
 6.18-7.1.13 end fs/fuse/dev.c:__fuse_simple_request | at most once; may run when it returns an error
 7.2- end fs/fuse/dev.c:fuse_chan_send | at most once; may run when it returns an error
