@@ -10,6 +10,7 @@ SOURCES = {
     "ext4_dir_operations": "fs/ext4/dir.c",
     "ext4_file_operations": "fs/ext4/file.c",
     "ext4_ioctl": "fs/ext4/ioctl.c",
+    "fstatfs": "fs/statfs.c",
     "fuse_copy_out_args": "fs/fuse/dev.c",
     "fuse_dev_do_write": "fs/fuse/dev.c",
     "fuse_dev_end_requests": "fs/fuse/dev.c",
@@ -17,6 +18,7 @@ SOURCES = {
     "fuse_file_put": "fs/fuse/file.c",
     "fuse_uring_commit_fetch": "fs/fuse/dev_uring.c",
     "ioctl": "fs/ioctl.c",
+    "statx": "fs/stat.c",
     "xfs_file_ioctl": "fs/xfs/xfs_ioctl.c",
     "xfs_file_operations": "fs/xfs/xfs_file.c",
 }
@@ -25,7 +27,9 @@ SOURCES = {
 HEADERS = {
     "btrfs_ioctl": ["caller_memory.h"],
     "ext4_ioctl": ["caller_memory.h"],
+    "fstatfs": ["caller_memory.h"],
     "ioctl": ["caller_memory.h"],
+    "statx": ["caller_memory.h"],
     "xfs_file_ioctl": ["caller_memory.h"],
 }
 
@@ -38,7 +42,9 @@ AT_THE_ENDS = [
     "ext4_dir_operations",
     "ext4_file_operations",
     "ext4_ioctl",
+    "fstatfs",
     "ioctl",
+    "statx",
     "xfs_file_ioctl",
     "xfs_file_operations",
 ]

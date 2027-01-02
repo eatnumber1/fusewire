@@ -78,6 +78,23 @@ bool begins(void);
 bool begins(void) { return !copied.times & !copied.note; }
 
 #define IS_ERROR(answer) (((answer) < 0) & ((answer) >= -MAX_ERRNO))
+/* 0 or an error, as what is called answers that only may refuse. */
+static __always_inline int any_error(void) {
+  int error = ELSEWHERE;
+
+  return IS_ERROR(error) ? error : 0;
+}
+/* A function that is not given the caller's memory writes nothing there. It
+ * comes before all that is copied. Owed by each such function: that, and that
+ * it returns 0 or an error.
+ */
+#define GIVES_NO_MEMORY(name, parameters, and_returned)       \
+  bool name##_first parameters;                               \
+  bool name##_first parameters { return begins(); }           \
+  bool name##_then and_returned;                              \
+  bool name##_then and_returned {                             \
+    return begins() & ((returned == 0) | IS_ERROR(returned)); \
+  }
 /* No byte outside of `count` at `at` was written, and EFAULT is the only error
  * after which one within may be.
  */
@@ -92,6 +109,36 @@ bool begins(void) { return !copied.times & !copied.note; }
 #define SETS(answer, at, count)            \
   ((((answer) == 0) & IS_SET(at, count)) | \
    (IS_ERROR(answer) & WRITES_WITHIN(answer, at, count)))
+/* A claim `name` about the `answer` of a call. */
+#define OF_ANSWER(name, call, parameters, holds) \
+  bool name parameters;                          \
+  bool name parameters {                         \
+    long answer = call;                          \
+                                                 \
+    return holds;                                \
+  }
+void *any_memory(void);
+void *any_memory(void) { return NULL; }
+/* For a source whose calls take a name: it is found, or not. */
+#define NAMES_ARE_FOUND                                                   \
+  struct filename *getname_flags(const char __user *name, int flags) {    \
+    (void)ELSEWHERE;                                                      \
+    return any_memory();                                                  \
+  }                                                                       \
+  struct filename *__getname_maybe_null(const char __user *name) {        \
+    (void)ELSEWHERE;                                                      \
+    return any_memory();                                                  \
+  }                                                                       \
+  void putname(struct filename *name) { (void)ELSEWHERE; }                \
+  int filename_lookup(int dfd, struct filename *name, unsigned int flags, \
+                      struct path *path, const struct path *root);        \
+  int filename_lookup(int dfd, struct filename *name, unsigned int flags, \
+                      struct path *path, const struct path *root) {       \
+    path->mnt = any_memory();                                             \
+    path->dentry = any_memory();                                          \
+    return any_error();                                                   \
+  }                                                                       \
+  void path_put(const struct path *path) { (void)ELSEWHERE; }
 /* A claim about one command of a file system's ioctl. */
 #define OF_IOCTL(name, handler, command, holds)     \
   bool name(struct file *file, unsigned long arg);  \

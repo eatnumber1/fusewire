@@ -10,6 +10,7 @@ kernel/claims/caller_memory.h | GPL-2.0-only | test-only | ours: compiled as a p
 kernel/claims/ext4_dir_operations.c | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_copy_out_args.c, of fs/ext4
 kernel/claims/ext4_file_operations.c | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_copy_out_args.c, of fs/ext4
 kernel/claims/ext4_ioctl.c | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_copy_out_args.c, of fs/ext4
+kernel/claims/fstatfs.c | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_copy_out_args.c, of fs
 kernel/claims/fuse_copy_out_args.c | GPL-2.0-only | test-only | ours: compiled as a file of the kernel's fs/fuse, which it includes, for the proofs of kernel/claims alone
 kernel/claims/fuse_dev_do_write.c | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_copy_out_args.c
 kernel/claims/fuse_dev_end_requests.c | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_copy_out_args.c
@@ -17,5 +18,6 @@ kernel/claims/fuse_file_io_release.c | GPL-2.0-only | test-only | ours: as kerne
 kernel/claims/fuse_file_put.c | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_copy_out_args.c
 kernel/claims/fuse_uring_commit_fetch.c | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_copy_out_args.c
 kernel/claims/ioctl.c | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_copy_out_args.c, of fs
+kernel/claims/statx.c | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_copy_out_args.c, of fs
 kernel/claims/xfs_file_ioctl.c | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_copy_out_args.c, of fs/xfs
 kernel/claims/xfs_file_operations.c | GPL-2.0-only | test-only | ours: as kernel/claims/fuse_copy_out_args.c, of fs/xfs

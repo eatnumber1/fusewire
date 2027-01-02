@@ -1,0 +1,17 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment __do_sys_ioctl
+alignment copies
+alignment file_inode
+alignment fput
+alignment getfsuuid_sets_its_struct
+alignment ioctl_getfsuuid
+changes_only any_word
+changes_only leaves
+memory __do_sys_ioctl
+memory file_inode
+memory ioctl_getfsuuid
+requires getfsuuid_sets_its_struct asks_for_the_uuid
+trusted any_word
+trusted leaves
+trusted meanwhile

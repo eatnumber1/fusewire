@@ -84,13 +84,19 @@ void fput(struct file *file) { (void)MEANWHILE; }
     int refuses = MEANWHILE;                      \
                                                   \
     (opened)->f_op = &the_table;                  \
-    refuses;                                      \
+    IS_ERROR(refuses) ? refuses : 0;              \
   })
 /* A call through a pointer calls the function that the pointer is equal to. So
  * this is the same call, in a form in which the prover sees which one it is.
  */
 #define unlocked_ioctl(file, command, arg) \
   unlocked_ioctl == handles ? handles(file, command, arg) : (long)MEANWHILE
+
+/* Owed by super_set_uuid: an identity is no longer than 16 bytes, so its copy
+ * stays in the struct that is given to the caller.
+ */
+#undef memcpy
+#define memcpy(to, from, size) ((void)MEANWHILE)
 
 #include "ioctl.c"
 #undef unlocked_ioctl
@@ -128,3 +134,13 @@ OF_CALL(way_asks_nobody, (answer != 0) | !asked.times)
 OF_CALL(way_gives_the_answer_as_it_is,
         !asked.times | (answer == (int)asked.answer))
 OF_CALL(way_always_asks, asked.times == 1)
+
+/* A command that the kernel answers for each file system. */
+bool asks_for_the_uuid(OF_WAY);
+bool asks_for_the_uuid(OF_WAY) {
+  return !copied.times && !asked.times && command == FS_IOC_GETFSUUID;
+}
+OF_CALL(getfsuuid_sets_its_struct, SETS(answer, arg, 17))
+/* Each a little wrong, to see that the prover finds it. */
+OF_CALL(getfsuuid_sets_one_byte_less, SETS(answer, arg, 16))
+OF_CALL(getfsuuid_never_sets_it, answer != 0)
