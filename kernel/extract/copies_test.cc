@@ -490,6 +490,7 @@ TEST(CopiesTest, AStateNobodyIsSeenToSetIsTakenForOut) {
         "struct fuse_copy_state cs; memcpy(&cs, state_of(), sizeof(cs));",
         "struct fuse_copy_state cs; memset(&cs, 0, sizeof(cs));"
         " struct fuse_copy_state *p = &cs; p->write = 1;",
+        "struct fuse_copy_state cs; memset(&cs, 0, sizeof(cs)); cs.write++;",
         "struct fuse_copy_state cs; memset(&cs, 0, sizeof(cs)); set(&cs);",
         "struct fuse_copy_state cs; memset(&cs, 0, sizeof(cs)); any(0, &cs);",
         "struct fuse_copy_state cs = {}; memset(&cs, 0, sizeof(cs));",
