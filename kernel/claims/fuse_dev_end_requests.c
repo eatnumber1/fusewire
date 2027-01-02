@@ -95,17 +95,17 @@ static __always_inline int are_apart(const void *one, unsigned long size,
 #define KNOWN                                                            \
   const struct list_head *in, unsigned int times, unsigned int is_ahead, \
       unsigned int is_over
-int elsewhere(KNOWN);
-int elsewhere(KNOWN) { return 0; }
-bool elsewhere_then(KNOWN, int returned);
-bool elsewhere_then(KNOWN, int returned) {
+u64 elsewhere(KNOWN);
+u64 elsewhere(KNOWN) { return 0; }
+bool elsewhere_then(KNOWN, u64 returned);
+bool elsewhere_then(KNOWN, u64 returned) {
   return (w.in == in) & (w.times == times) & (w.is_ahead == is_ahead) &
          (w.is_over == is_over) & (DEVICE->pq.processing == TABLE);
 }
 /* Nobody else has part in the list that is ended: it is a thread's own. */
-static __always_inline int others(void) {
+static __always_inline u64 others(void) {
   struct list_head *next = to_end.next;
-  int returned = elsewhere(w.in, w.times, w.is_ahead, w.is_over);
+  u64 returned = elsewhere(w.in, w.times, w.is_ahead, w.is_over);
 
   to_end.next = next;
   return returned;
