@@ -20,6 +20,7 @@ for a whole file that no measured program links. Write a `|` in a cell as `\|`.
 | `kernel/claims/ext4_file_operations.c` | `(no coverage record)` | As fuse_copy_out_args.c |
 | `kernel/claims/ext4_getattr.c` | `(no coverage record)` | As fuse_copy_out_args.c |
 | `kernel/claims/ext4_ioctl.c` | `(no coverage record)` | As fuse_copy_out_args.c |
+| `kernel/claims/ext4_xattr_get.c` | `(no coverage record)` | As fuse_copy_out_args.c |
 | `kernel/claims/fstatfs.c` | `(no coverage record)` | As fuse_copy_out_args.c |
 | `kernel/claims/fuse_copy_out_args.c` | `(no coverage record)` | The kernel's clang compiles it, for proofs. No program of ours has it, so none can measure it |
 | `kernel/claims/fuse_dev_do_write.c` | `(no coverage record)` | As fuse_copy_out_args.c |

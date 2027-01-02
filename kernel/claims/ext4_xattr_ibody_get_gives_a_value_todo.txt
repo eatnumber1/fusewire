@@ -1,0 +1,39 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment EXT4_SB
+alignment any_error
+alignment begins
+alignment ext4_raw_inode
+alignment ext4_xattr_ibody_get
+alignment ext4_xattr_inode_get
+alignment ext4_xattr_inode_iget
+alignment ext4_xattr_inode_set_ref
+alignment inode_get_atime_sec
+alignment inode_get_mtime_sec
+changes_nothing any_inode
+changes_nothing any_memory
+frees_none any_inode
+frees_none any_memory
+frees_none elsewhere
+frees_none ext4_xattr_inode_read
+frees_none reads_size
+frees_none xattr_find_entry
+memory EXT4_SB
+memory ext4_raw_inode
+memory ext4_xattr_ibody_get
+memory ext4_xattr_inode_get
+memory ext4_xattr_inode_iget
+memory inode_get_atime_sec
+memory inode_get_mtime_sec
+requires ext4_xattr_ibody_get_gives_a_value ext4_xattr_ibody_get_first
+trusted any_inode
+trusted any_memory
+trusted elsewhere
+trusted ext4_xattr_inode_read
+trusted ext4_xattr_inode_verify_hashes
+trusted reads_size
+trusted xattr_find_entry
+unset_or_null ext4_xattr_ibody_get
+unset_or_null ext4_xattr_ibody_get_gives_a_value
+unset_or_null ext4_xattr_inode_get
+unset_or_null ext4_xattr_inode_iget

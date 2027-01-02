@@ -22,6 +22,7 @@ load(
     "gives_and_keeps",
     "gives_any",
     "gives_no_memory",
+    "gives_no_memory_and_keeps",
     "row_spec",
 )
 load(":sources.bzl", "AT_THE_ENDS", "HEADERS", "SOURCES")
@@ -375,6 +376,59 @@ _DO_GET_ACL = [
     "holds vfs_posix_acl_to_xattr is_at_entry for.cond",
 ] + _KEEPS_ROOM + gives_and_keeps("any_id")
 
+_KEEPS_ALL = [
+    "trusted elsewhere elsewhere_then",
+    "frees_none elsewhere",
+]
+
+EXT4_LOOPS = {
+    "check_xattrs": _KEEPS_ALL + gives_and_keeps("reads_name") + [
+        "holds check_xattrs begins while.cond",
+        # The second loop of 6.18, and that of 7.4.
+        "holds check_xattrs begins while.cond39",
+        "holds check_xattrs begins while.cond40",
+    ],
+    "ext4_xattr_inode_read": _KEEPS_ALL + gives_and_keeps("any_memory") + [
+        "requires reads_blocks begins",
+        "trusted reads_blocks reads_blocks_then",
+        "frees_none reads_blocks",
+        "holds ext4_xattr_inode_read begins for.cond",
+        "holds ext4_xattr_inode_read is_at_block for.cond",
+        "holds ext4_xattr_inode_read has_read for.cond33",
+    ],
+    "ext4_xattr_inode_verify_hashes": _KEEPS_ALL + [
+        "holds ext4_xattr_hash_entry begins while.cond",
+        "holds ext4_xattr_hash_entry begins while.cond2",
+        "holds ext4_xattr_hash_entry_signed begins while.cond",
+        "holds ext4_xattr_hash_entry_signed begins while.cond2",
+    ],
+    "xattr_find_entry": _KEEPS_ALL + gives_and_keeps("reads_name") + [
+        "holds xattr_find_entry begins for.cond",
+    ],
+}
+
+# One of the two places where ext4 has attributes.
+_EXT4_PLACE = [
+    "trusted elsewhere elsewhere_then",
+    "trusted any_inode is_an_inode",
+    "changes_nothing any_inode",
+    "frees_none any_inode",
+    "requires reads_size begins",
+    "trusted reads_size reads_size_then",
+    "frees_none reads_size",
+    "frees_none elsewhere",
+] + gives_and_keeps("any_memory") + gives_no_memory_and_keeps(
+    "ext4_xattr_inode_read",
+) + gives_no_memory(
+    "ext4_xattr_inode_verify_hashes",
+) + gives_no_memory_and_keeps("xattr_find_entry")
+
+_EXT4_XATTR_GET = _KEEPS_ALL + gives_and_keeps(
+    "reads_name",
+) + gives_no_memory(
+    "ext4_xattr_block_get",
+) + gives_no_memory_and_keeps("ext4_xattr_ibody_get")
+
 _ASKS_NOTHING = [
     "requires {claim} begins",
     "trusted elsewhere elsewhere_then",
@@ -443,6 +497,21 @@ COPIES_NOTHING = {
 # or for no bytes, but for the getxattr of a name (_GETXATTR).
 VALUES = {
     "do_get_acl": ("do_get_acl", _DO_GET_ACL, "the results differ"),
+    "ext4_xattr_block_get": (
+        "ext4_xattr_get",
+        _EXT4_PLACE + gives_no_memory_and_keeps("check_xattrs"),
+        "the results differ",
+    ),
+    "ext4_xattr_get": (
+        "ext4_xattr_get",
+        _EXT4_XATTR_GET,
+        "ext4_xattr_ibody_get is not called as the specification says",
+    ),
+    "ext4_xattr_ibody_get": (
+        "ext4_xattr_get",
+        _EXT4_PLACE,
+        "the results differ",
+    ),
     "vfs_getxattr": (
         "getxattr",
         _VFS_GETXATTR,
@@ -603,6 +672,12 @@ CLAIMS = {
         ["requires {claim} %s_first" % function] + lines,
     )
     for function, (program, lines, _) in VALUES.items()
+} | {
+    function + "_copies_nothing": (
+        "ext4_xattr_get",
+        ["requires {claim} %s_first" % function] + lines,
+    )
+    for function, lines in EXT4_LOOPS.items()
 }
 
 _IS_CALLED = "fuse_copy_args is not called as the specification says"
@@ -1292,6 +1367,18 @@ WRONG = {
         check,
     )
     for function, (program, lines, check) in VALUES.items()
+} | {
+    function + wrong: (
+        function + wrong,
+        "ext4_xattr_get",
+        ["requires {claim} %s_first" % function] + lines,
+        _DIFFERS,
+    )
+    for function, lines in EXT4_LOOPS.items()
+    for wrong in [
+        "_always_fails",
+        "_never_fails",
+    ]
 }
 
 # What the proof of a claim has in one release alone, beside its own lines.
@@ -1416,6 +1503,19 @@ PROVEN = {
 TODO = {
     "ext4_getattr_copies_nothing_7.4": (
         "ext4_getattr_copies_nothing_7.4_todo.txt"
+    ),
+    "ext4_xattr_block_get_gives_a_value_7.4": (
+        "ext4_xattr_block_get_gives_a_value_7.4_todo.txt"
+    ),
+    "ext4_xattr_ibody_get_gives_a_value_7.4": (
+        "ext4_xattr_ibody_get_gives_a_value_7.4_todo.txt"
+    ),
+    # With the claim's name a commit's line about the list is too long.
+    "ext4_xattr_inode_verify_hashes_copies_nothing_6.18": (
+        "ext4_verify_hashes_copies_nothing_todo.txt"
+    ),
+    "ext4_xattr_inode_verify_hashes_copies_nothing_7.4": (
+        "ext4_verify_hashes_copies_nothing_todo.txt"
     ),
     "getxattr_of_a_file_sets_its_answer_7.4": (
         "getxattr_of_a_file_sets_its_answer_7.4_todo.txt"

@@ -1,0 +1,13 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment begins
+alignment ext4_xattr_get
+changes_nothing reads_name
+frees_none elsewhere
+frees_none ext4_xattr_ibody_get
+frees_none reads_name
+requires ext4_xattr_get_gives_a_value ext4_xattr_get_first
+trusted elsewhere
+trusted ext4_xattr_block_get
+trusted ext4_xattr_ibody_get
+trusted reads_name
