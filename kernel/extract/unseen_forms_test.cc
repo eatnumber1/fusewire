@@ -11,6 +11,7 @@
 #include <string>
 #include <string_view>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 #include "absl/algorithm/container.h"
@@ -26,12 +27,15 @@
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "kernel/extract/analysis.h"
+#include "kernel/extract/row_gaps.h"
 
 namespace dcfs {
 namespace {
 
 using ::absl_testing::IsOk;
 using ::testing::AllOf;
+using ::testing::AnyOfArray;
+using ::testing::Contains;
 using ::testing::Each;
 using ::testing::ElementsAre;
 using ::testing::HasSubstr;
@@ -50,6 +54,12 @@ struct file { unsigned f_mode; void *private_data; };
 struct iovec { void *base; size_t len; };
 void *memset(void *p, int c, size_t n), *memcpy(void *to, const void *from, size_t n);
 void prints(const char *how, ...), looks(const unsigned *at), changes(unsigned *at), takes(int n);
+unsigned long copy_from_user(void *to, const void *from, size_t n);
+int idr_alloc_cyclic(void *kept), finds(void *given, ...);
+void fput(struct file *file), old();
+void kmem_cache_free(void *p), kmem_cache_shrink(void *p), kvfree_call_rcu(void *head, void *p);
+void copy_to_user(void *to, const void *from, size_t n), puts_to_user(void *to);
+void iomap_file_buffered_write(void *kept), sort(void *all, size_t n);
 void set_bit(long nr, unsigned long *at), counts(unsigned long at);
 _Bool test_bit(long nr, const unsigned long *at);
 _Bool test_and_set_bit(long nr, unsigned long *at);
@@ -65,9 +75,11 @@ _Bool test_and_set_bit(long nr, unsigned long *at);
 struct fuse_forget_in { unsigned nlookup; };
 struct fuse_forget_one { unsigned nodeid, nlookup; };
 struct fuse_in_header { unsigned len; };
+struct fuse_poll_in { unsigned fh, kh; };
+struct fuse_release_in { unsigned fh, flags; };
 # 1 "/src/fs/fuse/fuse_i.h"
 struct fuse_iqueue_ops { void (*send)(int); };
-struct fuse_args { int opcode; void (*end)(struct fuse_args *);
+struct fuse_args { int opcode; _Bool out_pages, page_zeroing; void (*end)(struct fuse_args *);
                    struct fuse_iqueue_ops ops; };
 struct fuse_conn { unsigned minor, no_access; refcount_t count; struct inode *root;
                    const struct fuse_iqueue_ops *ops; struct { unsigned most; } limits;
@@ -75,7 +87,12 @@ struct fuse_conn { unsigned minor, no_access; refcount_t count; struct inode *ro
                    unsigned congestion_threshold; };
 struct fuse_req { unsigned long flags; };
 struct fuse_dev { struct fuse_conn *fc; };
+struct fuse_folio_desc { unsigned length; };
+struct fuse_args_pages { struct fuse_args args; struct { unsigned n; }; };
 struct fuse_hooks { void (*all[2])(int); };
+struct fuse_iext { unsigned start, end; void *backing; unsigned backing_offset; };
+struct fuse_backing { int count; };
+struct fuse_makers { struct fuse_conn (*made)(void); void (*fill)(void *), (*ends)(struct fuse_conn *); };
 struct fuse_copy_state { _Bool write, skip_folio_copy; struct fuse_conn *fc; };
 void sneaks(const unsigned *at) { *(unsigned *)at = 1; }
 void hands_on(const unsigned *at) { looks(at); }
@@ -113,6 +130,8 @@ TEST(UnseenFormsTest, AFormThatNoPassSeesIsRefused) {
   std::string minor = address("fuse_conn.minor");
   std::string threshold = address("fuse_conn.congestion_threshold");
   std::string fills = "fills a struct at once";
+  std::string clears = "clears a struct that may be in use";
+  std::string handed = "hands out a struct as a `void *`";
   std::string copies = "copies a struct at once";
   std::string bytes = "copies or fills a struct by its bytes";
   for (const auto &[code, form, why] :
@@ -218,10 +237,83 @@ TEST(UnseenFormsTest, AFormThatNoPassSeesIsRefused) {
             "{.nlookup = 9}", fills},
            {"*state = (struct fuse_copy_state){.skip_folio_copy = 1};",
             "{.skip_folio_copy = 1}", fills},
+           {"struct fuse_args next = {.opcode = 1}; takes(next.opcode);",
+            "{.opcode = 1}", fills},
+           {"struct fuse_args_pages next = {.args = {.opcode = 1}};"
+            "takes(next.n);",
+            "{.opcode = 1}", fills},
+           {"extern struct fuse_folio_desc *desc;"
+            "*desc = (struct fuse_folio_desc){.length = 1};",
+            "{.length = 1}", fills},
+           {"fc->limits = (typeof(fc->limits)){.most = 1};", "{.most = 1}",
+            fills},
+           {"*fc = (struct fuse_conn){0};", "*fc = (struct fuse_conn){0}",
+            clears},
+           {"memset(fc, 0, sizeof(*fc));", "memset(fc, 0, sizeof(*fc))",
+            clears},
+           {"memset(&fc->limits, 0, sizeof(fc->limits));",
+            "memset(&fc->limits, 0, sizeof(fc->limits))", clears},
+           {"struct fuse_conn made(void); *fc = made();", "made()",
+            "gives a struct at once"},
            {"*fc = *other;", "*other", copies},
+           {"*(struct fuse_conn *)file = *(struct fuse_conn *)header;",
+            "*(struct fuse_conn *)header", copies},
+           {"extern struct fuse_in_header *from; *header = *from;", "*from",
+            copies},
+           {"extern struct fuse_folio_desc *from; struct fuse_folio_desc next ="
+            " *from; takes(next.length);",
+            "*from", copies},
+           {"fc->limits = other->limits;", "other->limits", copies},
+           {"struct { struct fuse_conn fc; } a = {{0}}, b = {{0}}; a = b;", "b",
+            copies},
            {"struct fuse_conn next = *fc; takes(next.minor);", "*fc", copies},
            {"memcpy(fc, other, sizeof(*fc));", "memcpy(fc, other, sizeof(*fc))",
             bytes},
+           {"memcpy(header, file, sizeof(*header));",
+            "memcpy(header, file, sizeof(*header))", bytes},
+           {"copy_from_user(fc, 0, sizeof(*fc));",
+            "copy_from_user(fc, 0, sizeof(*fc))", handed},
+           {"finds(header);", "finds(header)", handed},
+           {"finds((char *)fc + 8);", "finds((char *)fc + 8)", handed},
+           {"finds((void *)(8 + (unsigned long)fc));",
+            "finds((void *)(8 + (unsigned long)fc))", handed},
+           {"finds((void *)((unsigned long)fc + 8 + 8));",
+            "finds((void *)((unsigned long)fc + 8 + 8))", handed},
+           {"finds((void *)((unsigned long)fc & ~7ul));",
+            "finds((void *)((unsigned long)fc & ~7ul))", handed},
+           {"finds(header ? (void *)fc : 0);", "finds(header ? (void *)fc : 0)",
+            handed},
+           {"finds(header ? 0 : (void *)fc);", "finds(header ? 0 : (void *)fc)",
+            handed},
+           {"finds((void *)fc ?: 0);", "finds((void *)fc ?: 0)", handed},
+           {"struct fuse_conn own; memset(header ? fc : &own, 0, 8);",
+            "memset(header ? fc : &own, 0, 8)", clears},
+           {"struct fuse_conn own; memset(header ? &own : fc, 0, 8);",
+            "memset(header ? &own : fc, 0, 8)", clears},
+           {"old(fc);", "old(fc)", handed},
+           {"extern struct fuse_makers *by; by->fill(fc);", "by->fill(fc)",
+            handed},
+           {"extern struct fuse_makers *by; *fc = by->made();", "by->made()",
+            "gives a struct at once"},
+           {"*fc = ({ (struct fuse_conn){0}; });",
+            "*fc = ({ (struct fuse_conn){0}; })", clears},
+           {"struct fuse_release_in in = {.flags = 1, .fh = 9};"
+            "takes(in.flags);",
+            "{.flags = 1, .fh = 9}", fills},
+           {"memset((void *)fc + 8, 0, 1);", "memset((void *)fc + 8, 0, 1)",
+            clears},
+           {"kmem_cache_shrink(fc);", "kmem_cache_shrink(fc)", handed},
+           {"idr_alloc_cyclic(fc);", "idr_alloc_cyclic(fc)", handed},
+           {"iomap_file_buffered_write(fc);", "iomap_file_buffered_write(fc)",
+            handed},
+           {"puts_to_user(header);", "puts_to_user(header)", handed},
+           {"sort(fc, 1);", "sort(fc, 1)", handed},
+           {"struct fuse_args next = {.page_zeroing = 1, .opcode = 1};"
+            "takes(next.opcode);",
+            "{.page_zeroing = 1, .opcode = 1}", fills},
+           {"extern struct fuse_args *args;"
+            "*args = (struct fuse_args){.page_zeroing = 1};",
+            "{.page_zeroing = 1}", fills},
            {"memset(state, 1, sizeof(*state));",
             "memset(state, 1, sizeof(*state))", bytes},
        }) {
@@ -244,6 +336,9 @@ TEST(UnseenFormsTest, WhatAPassSeesIsNone) {
   EXPECT_THAT(RowsOf(R"(
 struct fuse_iqueue_ops table = {.send = takes};
 void fuse_fill_super(struct file *file) { void **at = &file->private_data; *at = 0; }
+void fuse_copy_init(struct fuse_copy_state *cs) {
+  memset(cs, 0, sizeof(*cs));
+}
 struct inode first = {.number = 1};
 unsigned reads(const unsigned *at) {
   typeof(*at) first = *at;
@@ -251,8 +346,12 @@ unsigned reads(const unsigned *at) {
 }
 int sees(struct fuse_conn *fc, struct fuse_args *args, struct iovec *vec,
          struct fuse_copy_state *state, struct fuse_req *req) {
-  struct fuse_args none = {.opcode = 1};
-  struct fuse_forget_in in = {.nlookup = 9};
+  struct fuse_folio_desc none = {.length = 1};
+  struct fuse_args_pages pages = {.n = 1};
+  struct { int n; } plain = {1};
+  struct fuse_copy_state own;
+  struct fuse_poll_in in = {.fh = 9};
+  struct fuse_release_in release = {.flags = 1, .fh = 0};
   struct fuse_conn zero = {0}, same = {.limits = {0}};
   unsigned local = 1, *at = &local, **to = &at;
   struct fuse_conn **from = &fc;
@@ -265,7 +364,28 @@ int sees(struct fuse_conn *fc, struct fuse_args *args, struct iovec *vec,
   changes(&fc->root->number);
   refcount_set(&fc->count, 1);
   looks(&fc->minor);
-  memset(state, 0, sizeof(*state));
+  memset(&own, 0, sizeof(own));
+  copy_from_user(&in, vec, sizeof(in));
+  extern struct fuse_backing *backing;
+  idr_alloc_cyclic(backing);
+  extern struct file *file;
+  iomap_file_buffered_write(file);
+  fput(file);
+  kmem_cache_free(fc);
+  (void)__builtin_constant_p(fc);
+  kvfree_call_rcu(0, backing);
+  copy_to_user(state, fc, sizeof(*fc));
+  extern struct fuse_iext *extents;
+  sort(extents, 2);
+  struct fuse_args_pages read = {.args = {.out_pages = 1, .page_zeroing = 1}};
+  takes(read.n);
+  finds(vec, state, state = state);
+  counts((char *)fc - (char *)state);
+  finds(vec + 1);
+  extern struct fuse_makers *by;
+  by->fill(vec);
+  by->ends(fc);
+  prints("%p", state);
   memcpy(vec, &fc->vec, sizeof(*vec));
   fc->vec = *vec;
   asm volatile("" : : "m"(*&fc->minor));
@@ -288,8 +408,8 @@ int sees(struct fuse_conn *fc, struct fuse_args *args, struct iovec *vec,
   struct fuse_conn **where = &dev->fc;
   *where = fc;
   HOOKED(fc);
-  return reads(&fc->minor) + READ_ONCE(fc->minor) + *&fc->minor + in.nlookup +
-         smp_load_acquire(&fc->minor) + (&fc->minor == at) + none.opcode +
+  return reads(&fc->minor) + READ_ONCE(fc->minor) + *&fc->minor + in.fh + release.flags +
+         smp_load_acquire(&fc->minor) + (&fc->minor == at) + none.length +
          zero.minor + same.minor + **to + (*from)->users[1] + -local;
 }
 )"),
@@ -311,6 +431,50 @@ TEST(UnseenFormsTest, AVariableOfAFileIsAskedToo) {
                         HasSubstr("fills a struct at once"))));
 }
 
+// What is known of one function is so of one struct there, and of what it does
+// with that; and a struct of the tracer's file is the tracer's.
+// No proof: what Clang makes of C has no model to prove against. None tried.
+TEST(UnseenFormsTest, WhatIsKnownOfAPlaceIsOfOneFormThere) {
+  for (const auto &[code, why] :
+       std::vector<std::pair<std::string_view, std::string_view>>{
+           {"void fuse_conn_init(struct fuse_conn *fc) {"
+            "  memset(fc, 0, sizeof(*fc)); }",
+            ""},
+           {"void fuse_conn_init(struct fuse_conn *fc, struct fuse_conn *of) {"
+            "  *fc = *of; }",
+            "copies a struct at once"},
+           {"void fuse_conn_init(struct fuse_iqueue_ops *ops) {"
+            "  memset(ops, 0, sizeof(*ops)); }",
+            "clears a struct that may be in use"},
+           {"void fuse_read_single_forget(void) {"
+            "  struct fuse_forget_in arg = {.nlookup = 1}; takes(arg.nlookup);"
+            "}",
+            ""},
+           {"void fuse_uring_copy_to_ring(struct fuse_in_header *header) {"
+            "  struct fuse_in_header in = *header; takes(in.len); }",
+            ""},
+           {"void fuse_uring_copy_to_ring(struct fuse_in_header *header) {"
+            "  memset(header, 0, sizeof(*header)); }",
+            "clears a struct that may be in use"},
+           {"\n# 1 \"/src/fs/fuse/./fuse_trace.h\"\n"
+            "struct trace_event_raw { unsigned len; };"
+            "void traces(struct trace_event_raw *entry, struct fuse_req *req) {"
+            "  *entry = (struct trace_event_raw){.len = 1}; finds(entry); }",
+            ""},
+           {"\n# 1 \"/src/fs/fuse/./fuse_trace.h\"\n"
+            "void traces(struct fuse_req *req) {"
+            "  *req = (struct fuse_req){.flags = 1}; }",
+            "fills a struct at once"},
+       }) {
+    std::vector<std::string> rows = RowsOf(code);
+    if (why.empty()) {
+      EXPECT_THAT(rows, IsEmpty()) << code;
+    } else {
+      EXPECT_THAT(rows, ElementsAre(HasSubstr(why))) << code;
+    }
+  }
+}
+
 // Those of `fields` that `source`, of a pass, names in a literal.
 std::vector<std::string_view> NamedOf(std::span<const std::string_view> fields,
                                       std::string_view source) {
@@ -328,6 +492,21 @@ std::vector<std::string_view> NamedUnseen(std::string_view source) {
   return NamedOf(FieldsStoredUnseen(), source);
 }
 
+// Each `STRUCT.FIELD` that `source` names in a literal, of a struct that
+// `header` declares.
+std::vector<std::string_view> NamedOfMessages(std::string_view source,
+                                              std::string_view header) {
+  std::vector<std::string_view> named;
+  for (std::string_view each : absl::StrSplit(source, '"')) {
+    std::string_view record = each.substr(0, each.find('.'));
+    if (record != each &&
+        absl::StrContains(header, absl::StrCat("struct ", record, " {"))) {
+      named.push_back(each);
+    }
+  }
+  return named;
+}
+
 // A pass that asks who stores a field is told of no store that has no name, so
 // it may name none of which UnseenForms lets one pass.
 // No proof: the text of C++ has no model to prove against. None tried.
@@ -336,6 +515,12 @@ TEST(UnseenFormsTest, NoPassNamesAFieldThatIsStoredUnseen) {
               ElementsAre("fuse_conn.ring"));
   EXPECT_THAT(NamedUnseen(R"(name == "fuse_conn.ring_of"; // fuse_conn.ring)"),
               IsEmpty());
+  EXPECT_THAT(
+      NamedOfMessages(R"("fuse_a.b", "fuse_a", "fuse_c.d")", "struct fuse_a {"),
+      ElementsAre("fuse_a.b"));
+  absl::StatusOr<std::string> messages =
+      ReadFileToString(RequiredArgument("MESSAGES"));
+  ASSERT_THAT(messages, IsOk());
   std::string sources = RequiredArgument("SOURCES");
   EXPECT_THAT(sources, HasSubstr("/lookups.cc"));
   for (std::string_view path :
@@ -355,9 +540,32 @@ TEST(UnseenFormsTest, NoPassNamesAFieldThatIsStoredUnseen) {
                 Each(of_files ? StartsWith("file.private_data in ")
                               : StartsWith("none may be named")))
         << path;
+    EXPECT_THAT(NamedOf(FieldsUnasked(), *source), IsEmpty()) << path;
+    EXPECT_THAT(NamedOfMessages(*source, *messages),
+                Each(AnyOfArray(FieldsNamed())))
+        << path;
     if (!absl::StrContains(*source, "BitOpOf(")) {
       EXPECT_THAT(NamedOf(FieldsOfBits(), *source), IsEmpty()) << path;
     }
+  }
+}
+
+// No proof: the texts of two files have no model to prove against. None tried.
+TEST(UnseenFormsTest, EachPlaceThatNobodyReadIsAGap) {
+  absl::StatusOr<std::string> file = ReadFileToString(RequiredArgument("GAPS"));
+  ASSERT_THAT(file, IsOk());
+  absl::StatusOr<std::vector<RowGap>> gaps = ReadRowGaps(*file);
+  ASSERT_THAT(gaps, IsOk());
+  std::string said;
+  for (const RowGap &gap : *gaps) {
+    if (gap.kind == kEveryKind) {
+      absl::StrAppend(&said, " ", gap.words);
+    }
+  }
+  std::vector<std::string_view> words =
+      absl::StrSplit(said, absl::ByAnyChar(" ,"));
+  for (std::string_view place : WholesUnread()) {
+    EXPECT_THAT(words, Contains(place.substr(place.rfind(' ') + 1)));
   }
 }
 

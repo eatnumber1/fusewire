@@ -6,8 +6,9 @@
 // So what has no name is refused here, for all of them: a call by a pointer
 // that is in no field, or in one of a variable; what is done with a number or a
 // pointer in a struct of fs/fuse but to load it and to store in it by its name,
-// where somebody may store there; and a struct that is filled or copied at
-// once, but for those whose initialisers the passes read.
+// where somebody may store there; and a struct that is filled, cleared or
+// copied at once, or goes as its bytes to who may do so, but for what a
+// variable starts with, where the passes read that.
 #ifndef KERNEL_EXTRACT_UNSEEN_FORMS_H_
 #define KERNEL_EXTRACT_UNSEEN_FORMS_H_
 
@@ -34,6 +35,19 @@ std::span<const std::string_view> FieldsStoredUnseen();
 // The fields of which a function of bit_ops.h stores one bit. Only a pass that
 // knows those may ask who stores one.
 std::span<const std::string_view> FieldsOfBits();
+
+// The fields that a struct may have from where no pass looks. No pass may ask
+// for one by its name; unseen_forms_test.cc reads the passes for that.
+std::span<const std::string_view> FieldsUnasked();
+
+// The fields of the messages that no variable may start with. Each that a pass
+// asks for by its name has to be one; unseen_forms_test.cc reads the passes for
+// that.
+std::span<const std::string_view> FieldsNamed();
+
+// `STRUCT in FUNC` where a struct is filled or copied at once and nobody has
+// looked what the passes say for it: a gap, which row_gaps.txt names.
+std::vector<std::string_view> WholesUnread();
 
 }  // namespace dcfs
 
