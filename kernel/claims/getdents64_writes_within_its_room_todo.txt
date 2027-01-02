@@ -1,0 +1,16 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment __f_unlock_pos
+alignment any_error
+alignment begins_record
+alignment fails
+alignment file_inode
+alignment fput
+alignment getdents64_writes_within_its_room
+alignment iterate_dir
+alignment iterates
+changes_only any_number
+memory iterate_dir
+requires getdents64_writes_within_its_room is_given
+trusted any_number
+trusted meanwhile

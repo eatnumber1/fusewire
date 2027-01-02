@@ -722,13 +722,19 @@ functions of the kernel. Each is a claim to write.
 The claims about what a system call writes to its caller's memory take these for
 granted. They are of `FS_IOC_GETVERSION` and `FS_IOC_GETFSLABEL` on ext4, XFS
 and btrfs, and of `FS_IOC_GETFSUUID`, `statx`, `fstat`, `fstatat`, `fstatfs`,
-`readlinkat`, `getxattr` and `fgetxattr` on any file system. bedrock's proofs
-about its own calls rest on them.
+`readlinkat`, `getxattr`, `fgetxattr` and `getdents64` on any file system.
+bedrock's proofs about its own calls rest on them.
 
-- **What `getdents64` writes** is not claimed yet: that each byte of its answer
-  is set, but for the padding after a name. The solver has no answer for one
-  step of its loop, that a further name leaves each byte of the records before
-  it as it was. To do: a claim about each store of `filldir64` alone.
+- **Which bytes `getdents64` sets** is not claimed: only that it writes within
+  the caller's buffer, and gives an error or at most how much there is. Nobody
+  needs more yet. That each byte of its answer is set, but for the padding after
+  a name, has no proof: the solver has no answer for one step of its loop, that
+  a further name leaves each byte of the records before it as it was. To do when
+  somebody needs it: a claim about each store of `filldir64` alone.
+- **A file system that lists a directory** gives names only to the function that
+  it is given, changes nothing else of its context but the position, and gives 0
+  or an error. To do: a claim about `iterate_shared` of ext4, XFS and btrfs, on
+  6.18 and 7.4; then the others.
 - **Each release between 6.18 and 7.4.** Those two are proven. Between them the
   handler of ext4 has 43 other programs and that of btrfs 58, as each has all
   its commands, and each release may add one. To do: a program of the two

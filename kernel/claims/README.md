@@ -11,6 +11,7 @@ proves that they do. `BUILD.bazel` has a table of each kind of proof:
 | Table | What a row is |
 | --- | --- |
 | `CLAIMS` | A claim, the function that it is about, and the lines of its specification |
+| `MORE` | Lines that the specification of a claim has in one release alone |
 | `WRONG` | A wrong claim, or a right one with a wrong line, and the check that the solver has a case against |
 | `PROVEN` | The releases that the proofs of a function are of. `same_program_test` shows that each other release has the program of one of these |
 
