@@ -309,6 +309,14 @@ _READLINK_OF_NAMESPACE = [
     "trusted elsewhere elsewhere_then",
 ] + gives_any("any_memory") + gives_no_memory("copies_link")
 
+_GETDENTS64 = [
+    "requires {claim} is_given",
+    "trusted meanwhile meanwhile_then",
+    "holds iterates has_an_error_or_none while.cond",
+    "holds iterates is_of_the_caller while.cond",
+    "holds iterates stays_within while.cond",
+] + gives_any("any_number")
+
 _GETXATTR = _ASKS + [
     "holds filename_getxattr tries_anew retry",
 ] + gives_any("any_memory") + gives_any("any_word") + gives_no_memory(
@@ -407,6 +415,7 @@ CLAIMS = {
     "fstat_sets_its_struct": ("statx", _FSTAT),
     "fstatat_sets_its_struct": ("statx", _FSTATAT),
     "fstatfs_sets_its_struct": ("fstatfs", _FSTATFS),
+    "getdents64_writes_within_its_room": ("getdents64", _GETDENTS64),
     "getfsuuid_sets_its_struct": ("ioctl", _ASKS_FOR_THE_UUID),
     "getversion_sets_an_int_btrfs": ("btrfs_ioctl", _ASKS_FOR_TEXT),
     "getversion_sets_an_int_ext4": ("ext4_ioctl", _ASKS),
@@ -487,6 +496,8 @@ _IS_READY = "of_inode is not called as the specification says"
 _IS_SENT = "sends is not called as the specification says"
 
 _DIFFERS = "the results differ"
+
+_WRITES_A_PART = "writes_no_part does not hold"
 
 # A wrong proof: its claim, of what function that is, what else the proof has,
 # and what the solver then has a case of.
@@ -592,6 +603,18 @@ WRONG = {
         "fstatfs",
         _FSTATFS,
         _DIFFERS,
+    ),
+    "getdents64_answers_less_than_count": (
+        "getdents64_answers_less_than_count",
+        "getdents64",
+        _GETDENTS64,
+        _DIFFERS,
+    ),
+    "getdents64_writes_within_its_answer": (
+        "getdents64_writes_within_its_answer",
+        "getdents64",
+        _GETDENTS64 + ["holds iterates writes_no_part while.cond"],
+        _WRITES_A_PART,
     ),
     "getfsuuid_never_sets_it": (
         "getfsuuid_never_sets_it",
@@ -1027,6 +1050,15 @@ WRONG = {
     ]
 }
 
+# What the proof of a claim has in one release alone, beside its own lines.
+MORE = {
+    # Its iterate_dir has a variable that the others have not.
+    "getdents64_writes_within_its_room_7.4": (
+        "getdents64_writes_within_its_room",
+        ["holds iterates is_a_flag while.cond"],
+    ),
+}
+
 [
     row_spec(
         name = name + "_spec",
@@ -1039,6 +1071,13 @@ WRONG = {
     ] + [
         (name, claim, lines)
         for name, (claim, _, lines, _) in WRONG.items()
+    ] + [
+        (
+            name,
+            claim,
+            CLAIMS[claim][1] + lines,
+        )
+        for name, (claim, lines) in MORE.items()
     ]
 ]
 
@@ -1154,17 +1193,18 @@ TODO = {
 
 [
     property_test(
-        name = "%s_%s_test" % (claim, release),
+        name = proof + "_test",
         claim = claim,
         program = ":%s_%s.ll" % (function, release),
-        spec = ":%s_spec.txt" % claim,
+        spec = ":%s_spec.txt" % (proof if proof in MORE else claim),
         todo = TODO.get(
-            "%s_%s" % (claim, release),
+            proof,
             claim + "_todo.txt",
         ),
     )
     for claim, (function, _) in CLAIMS.items()
     for release in PROVEN[function]
+    for proof in ["%s_%s" % (claim, release)]
 ]
 
 [
