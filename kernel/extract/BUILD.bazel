@@ -2210,6 +2210,24 @@ cc_test(
     ],
 )
 
+# Which way a copy state copies (copy_ways.h). copies_test asks it.
+cc_library(
+    name = "copy_ways_lib",
+    srcs = ["copy_ways.cc"],
+    hdrs = ["copy_ways.h"],
+    tags = ["clang_libraries"],
+    visibility = ["//visibility:private"],
+    deps = [
+        ":program_lib",
+        "//third_party/clang:analysis",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/base:nullability",
+        "@absl//absl/container:btree",
+        "@absl//absl/container:flat_hash_map",
+        "@absl//absl/container:flat_hash_set",
+    ],
+)
+
 # Every copy of fs/fuse's to user memory, and what it hands over (copies.h).
 cc_library(
     name = "copies_lib",
@@ -2218,6 +2236,7 @@ cc_library(
     tags = ["clang_libraries"],
     visibility = ["//visibility:private"],
     deps = [
+        ":copy_ways_lib",
         ":kinds_lib",
         ":program_lib",
         ":read_functions_lib",
