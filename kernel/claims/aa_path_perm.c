@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
-/* What AppArmor answers if it is asked for a path: claims for the prover of
- * bedrock.
+/* What AppArmor answers if it is asked for a path or an open file: claims for
+ * the prover of bedrock.
  */
 #include <linux/cred.h>
 #include <linux/fdtable.h>
@@ -39,6 +39,39 @@
  */
 #define aa_path_name(path, flags, buffer, name, info, disconnected) \
   (*(name) = any_memory(), *(info) = any_memory(), any_error())
+
+/* What AppArmor knows of a file is in memory of AppArmor's own, and never the
+ * notes of a claim. ELSEWHERE may change it, as other threads may.
+ */
+struct aa_file_ctx its_context;
+#undef file_ctx
+#define file_ctx(file) (&its_context)
+/* A store. That what is stored before it is seen before it concerns only other
+ * threads.
+ */
+#undef rcu_assign_pointer
+#define rcu_assign_pointer(to, label) ((void)((to) = (label)))
+#undef rcu_read_lock
+#define rcu_read_lock() ((void)ELSEWHERE)
+#undef rcu_read_unlock
+#define rcu_read_unlock() ((void)ELSEWHERE)
+/* What labels are and whether one has another is anything. */
+#undef path_mediated_fs
+#define path_mediated_fs(entry) (ELSEWHERE != 0)
+#undef __aa_subj_label_is_cached
+#define __aa_subj_label_is_cached(subject, object) (ELSEWHERE != 0)
+#define aa_label_is_subset(set, part) (ELSEWHERE != 0)
+#define aa_label_merge(one, other, flags) ((struct aa_label *)any_memory())
+#undef aa_get_newest_label
+#define aa_get_newest_label(label) ((struct aa_label *)any_memory())
+#undef aa_put_label
+#define aa_put_label(label) ((void)ELSEWHERE)
+#define __aa_label_next_not_in_set(place, set, part) \
+  ((void)ELSEWHERE, (struct aa_profile *)any_memory())
+/* Owed by AppArmor's net.c: it writes nothing to the caller's memory, and gives
+ * 0 or an error.
+ */
+#define aa_sock_file_perm(...) any_error()
 
 #include "file.c"
 
@@ -110,3 +143,24 @@ COPIES_NOTHING(aa_path_perm,
                 struct aa_label *label, const struct path *path, int flags,
                 u32 request, struct path_cond *cond),
                (op, subj_cred, label, path, flags, request, cond))
+
+/* An open file is asked for by its path. */
+#define OF_FILE_PATH                                                       \
+  const char *op, const struct cred *subj_cred, struct aa_label *label,    \
+      struct aa_label *flabel, struct file *file, u32 request, u32 denied, \
+      bool in_atomic
+GIVES_NO_MEMORY(__file_path_perm, (OF_FILE_PATH), (OF_FILE_PATH, int returned))
+/* While the profiles of the task are asked, and then those of the file: all, or
+ * those that the task has not.
+ */
+bool each_gave(int __E32);
+bool each_gave(int __E32) { return begins() & IS_ERROR_OR_0(__E32); }
+bool others_gave(int __E50);
+bool others_gave(int __E50) { return begins() & IS_ERROR_OR_0(__E50); }
+COPIES_NOTHING(__file_path_perm, (OF_FILE_PATH),
+               (op, subj_cred, label, flabel, file, request, denied, in_atomic))
+COPIES_NOTHING(aa_file_perm,
+               (const char *op, const struct cred *subj_cred,
+                struct aa_label *label, struct file *file, u32 request,
+                bool in_atomic),
+               (op, subj_cred, label, file, request, in_atomic))

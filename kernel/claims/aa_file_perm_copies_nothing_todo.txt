@@ -1,0 +1,20 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment __file_is_delegated
+alignment __file_sock_perm
+alignment __unix_needs_revalidation
+alignment aa_file_perm
+alignment aa_file_perm_copies_nothing
+alignment aa_sock
+alignment any_error
+alignment file_inode
+alignment update_file_ctx
+changes_nothing any_memory
+memory __unix_needs_revalidation
+memory aa_file_perm
+memory aa_sock
+memory file_inode
+requires aa_file_perm_copies_nothing begins
+trusted __file_path_perm
+trusted any_memory
+trusted elsewhere

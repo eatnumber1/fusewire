@@ -779,17 +779,16 @@ bedrock's proofs about its own calls rest on them.
   module in turn, is proven to answer so if each module does, for 11 of the
   hooks on the way of these calls. So are AppArmor's functions for four of them,
   `capable`, `file_permission`, `inode_getattr` and `ptrace_access_check`, which
-  are all that it has, if its `aa_file_perm` does. Its `aa_path_perm`,
-  `aa_capable`, `aa_may_ptrace`, `aa_check_perms` and `aa_audit` are proven to,
-  if what writes the log (`common_lsm_audit`, and the functions of AppArmor that
-  it calls) writes nothing to the caller's memory and changes nothing of what it
-  is told of. The first also needs that `aa_path_name` gives 0 or an error and
-  that it, `aa_get_buffer` and `aa_put_buffer` write nothing there, and the
-  second that there is such a capability, which who asks has to see to. To do: a
-  claim about `aa_file_perm`, `aa_path_name`, the two about buffers and what
-  writes the log, and about the function of each other module, first of SELinux;
-  one that the list of a hook has only those; and the same for the other hooks
-  that are come to when a name is looked up or a file is closed:
+  are all that it has, if four things hold that are to do: what writes the log
+  (`common_lsm_audit`, and the functions of AppArmor that it calls) writes
+  nothing to the caller's memory and changes nothing of what it is told of;
+  `aa_path_name` and `aa_sock_file_perm` give 0 or an error and write nothing
+  there; `aa_get_buffer`, `aa_put_buffer` and its functions about labels and
+  rules, as `aa_label_merge`, `aa_put_label` and `aa_dfa_match`, write nothing
+  there; and who asks for a capability asks for one that there is. To do: a
+  claim about each of those, and about the function of each other module, first
+  of SELinux; one that the list of a hook has only those; and the same for the
+  other hooks that are come to when a name is looked up or a file is closed:
   `inode_alloc_security`, and `d_instantiate`, `task_to_inode` and
   `file_release`, which answer nothing. Our guests' kernels are built with none
   of the modules, so the claims are about a kernel that has each
