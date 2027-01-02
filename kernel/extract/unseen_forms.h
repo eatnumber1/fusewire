@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+//
+// What no pass over fs/fuse would see. A pass that asks which function sets a
+// field, or calls another, asks for a name. C can do both without one, and
+// then the pass finds nothing and says what it says of code that does nothing.
+// So what has no name is refused here, for all of them: a call by a pointer
+// that is in no field, or in one of a variable; an address of a number or a
+// pointer in a struct of fs/fuse that goes where somebody may store there; and
+// a struct that is filled or copied at once, but for those whose initialisers
+// the passes read.
+#ifndef KERNEL_EXTRACT_UNSEEN_FORMS_H_
+#define KERNEL_EXTRACT_UNSEEN_FORMS_H_
+
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "clang/AST/ASTContext.h"
+
+namespace dcfs {
+
+// `KERNEL FILE:FUNC not derived: what it stores and calls: WHY` for each
+// function of fs/fuse, or variable of a file there, that has such a form.
+std::vector<std::string> UnseenForms(std::string_view kernel,
+                                     std::span<clang::ASTContext *const> units,
+                                     std::string_view root);
+
+}  // namespace dcfs
+
+#endif  // KERNEL_EXTRACT_UNSEEN_FORMS_H_

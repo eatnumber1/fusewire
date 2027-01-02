@@ -62,6 +62,7 @@
 #include "kernel/extract/ring.h"
 #include "kernel/extract/survey.h"
 #include "kernel/extract/table.h"
+#include "kernel/extract/unseen_forms.h"
 #include "llvm/ADT/IntrusiveRefCntPtr.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/Support/Casting.h"
@@ -382,6 +383,7 @@ absl::StatusOr<std::vector<std::string>> Run(const Flags &flags) {
         dcfs::CompatRows(flags.kernel, contexts, kRoot, kCompatStage),
         dcfs::RingRows(flags.kernel, contexts, kRoot), std::move(whole.rows),
         dcfs::ReadRequestRows(flags.kernel, contexts, kRoot),
+        dcfs::UnseenForms(flags.kernel, contexts, kRoot),
         dcfs::ArgumentFieldRows(flags.kernel, contexts, kRoot),
         std::move(by_hand), std::move(headers), std::move(replies.rows),
         std::move(replies.refusals), std::move(before), std::move(lookups),

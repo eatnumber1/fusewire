@@ -1,0 +1,207 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+//
+// Which forms of C are refused as no pass sees what they do (unseen_forms.h),
+// each in a function of its own, beside what the kernels do that is like it.
+// No proof: what Clang makes of C has no model to prove against. None tried.
+#include "kernel/extract/unseen_forms.h"
+
+#include <memory>
+#include <string>
+#include <string_view>
+#include <tuple>
+#include <vector>
+
+#include "absl/status/statusor.h"
+#include "absl/strings/str_cat.h"
+#include "clang/AST/ASTContext.h"
+#include "clang/Frontend/ASTUnit.h"
+#include "gmock/gmock.h"
+#include "gtest/gtest.h"
+#include "kernel/extract/analysis.h"
+
+namespace dcfs {
+namespace {
+
+using ::testing::AllOf;
+using ::testing::ElementsAre;
+using ::testing::HasSubstr;
+using ::testing::IsEmpty;
+using ::testing::StartsWith;
+
+// smp_load_acquire is as arm64 has it.
+constexpr std::string_view kTypes = R"(
+# 1 "/src/include/linux/refcount.h"
+typedef struct { int refs; } refcount_t;
+void refcount_set(refcount_t *r, int n);
+# 1 "/src/include/linux/other.h"
+typedef unsigned long size_t;
+struct inode { unsigned number; };
+struct file { unsigned f_mode; void *private_data; };
+struct iovec { void *base; size_t len; };
+void *memset(void *p, int c, size_t n), *memcpy(void *to, const void *from, size_t n);
+void prints(const char *how, ...), looks(const unsigned *at), changes(unsigned *at), takes(int n);
+void set_bit(long nr, unsigned long *at), counts(unsigned long at);
+#define smp_load_acquire(p) ({ typeof(p) __p = (p); typeof(*p) __v; \
+  asm("ldar %0, %1" : "=r"(__v) : "Q"(*__p)); __v; })
+#define xchg(p, v) ({ typeof(p) __ai_ptr = (p); __ai_ptr; })
+#define READ_ONCE(x) (sizeof(x), *(const volatile typeof(x) *)&(x))
+#define WRITE_ONCE(x, v) (*(volatile typeof(x) *)&(x) = (v))
+#define HOOKED(...) ({ void (*it_func)(int) = takes; it_func(1); })
+# 1 "/src/include/uapi/linux/fuse.h"
+struct fuse_forget_in { unsigned nlookup; };
+struct fuse_forget_one { unsigned nodeid, nlookup; };
+struct fuse_in_header { unsigned len; };
+# 1 "/src/fs/fuse/fuse_i.h"
+struct fuse_iqueue_ops { void (*send)(int); };
+struct fuse_args { int opcode; void (*end)(struct fuse_args *);
+                   struct fuse_iqueue_ops ops; };
+struct fuse_conn { unsigned minor, no_access; refcount_t count; struct inode *root;
+                   const struct fuse_iqueue_ops *ops; struct { unsigned most; } limits;
+                   struct iovec vec; int users[2]; unsigned long state;
+                   unsigned congestion_threshold; };
+struct fuse_copy_state { _Bool write, skip_folio_copy; struct fuse_conn *fc; };
+#define LATER(p) ({ typeof(p) at = (p); *at; })
+# 1 "/src/fs/fuse/dir.c"
+)";
+
+std::vector<std::string> RowsOf(std::string_view code) {
+  absl::StatusOr<std::unique_ptr<clang::ASTUnit>> unit = ParseUnit(
+      absl::StrCat(kTypes, code), {"-std=gnu11", "--target=x86_64-linux-gnu"},
+      "/src/fs/fuse/dir.c");
+  if (!unit.ok()) {
+    return {unit.status().ToString()};
+  }
+  std::vector<clang::ASTContext *> units = {&(*unit)->getASTContext()};
+  return UnseenForms("k", units, "/src");
+}
+
+// No proof: what Clang makes of C has no model to prove against. None tried.
+TEST(UnseenFormsTest, AFormThatNoPassSeesIsRefused) {
+  std::string call =
+      "is a call by a pointer that is in no field, or in a variable";
+  auto address = [](std::string_view field) {
+    return absl::StrCat("is the address of ", field,
+                        ", and goes where a store to it has no name");
+  };
+  std::string minor = address("fuse_conn.minor");
+  std::string fills = "fills a struct at once";
+  std::string copies = "copies a struct at once";
+  std::string bytes = "copies or fills a struct by its bytes";
+  for (const auto &[code, form, why] :
+       std::vector<std::tuple<std::string_view, std::string_view, std::string>>{
+           {"void (*fn)(int) = takes; fn(1);", "fn(1)", call},
+           {"void (*fn)(int) = takes; (*fn)(1);", "(*fn)(1)", call},
+           {"struct fuse_iqueue_ops ops = {0}; ops.send = takes; ops.send(1);",
+            "ops.send(1)", call},
+           {"struct { struct fuse_iqueue_ops ops; } next = {{0}};"
+            "next.ops.send = takes; next.ops.send(1);",
+            "next.ops.send(1)", call},
+           {"unsigned *at = &fc->minor; *at = 1;", "&fc->minor", minor},
+           {"unsigned *at = (void *)&(fc->limits.most); *at = 1;",
+            "&(fc->limits.most)", address("fuse_conn.most")},
+           {"struct inode **at = &fc->root; *at = 0;", "&fc->root",
+            address("fuse_conn.root")},
+           {"unsigned *at; at = &fc->minor; *at = 1;", "&fc->minor", minor},
+           {"unsigned *at = &file->f_mode; *at = 1;", "&file->f_mode",
+            address("file.f_mode")},
+           {"LATER(&fc->minor);", "LATER(&fc->minor)", minor},
+           {"unsigned *at = &fc->minor, *to = at; *to = 1;", "&fc->minor",
+            minor},
+           {"changes(&fc->minor);", "&fc->minor", minor},
+           {"prints(\"%p\", &fc->minor);", "&fc->minor", minor},
+           {"takes(!&fc->minor);", "&fc->minor", minor},
+           {"writes(&fc->minor);", "&fc->minor", minor},
+           {"fc->ops->send(&fc->minor == 0);"
+            "((void (*)(unsigned *))fc->ops->send)(&fc->minor);",
+            "&fc->minor", minor},
+           {"(&fc->minor)[0] = 1;", "&fc->minor", minor},
+           {"(*&fc->minor)++;", "&fc->minor", minor},
+           {"unsigned *at = &*&fc->minor; *at = 1;", "&fc->minor", minor},
+           {"WRITE_ONCE(fc->minor, 1);", "WRITE_ONCE(fc->minor, 1)", minor},
+           {"xchg(&fc->minor, 1);", "xchg(&fc->minor, 1)", minor},
+           {R"(asm("" : "=m"(*&fc->minor));)", "&fc->minor", minor},
+           {"set_bit(1, (unsigned long *)&fc->minor);", "&fc->minor", minor},
+           {"counts((unsigned long)&fc->minor);", "&fc->minor", minor},
+           {"changes(&header->len);", "&header->len",
+            address("fuse_in_header.len")},
+           {"void **at = &file->private_data; *at = 0;", "&file->private_data",
+            address("file.private_data")},
+           {"struct fuse_conn next = {.no_access = 1}; takes(next.minor);",
+            "{.no_access = 1}", fills},
+           {"struct fuse_conn next = {.limits = {1}}; takes(next.minor);",
+            "{.limits = {1}}", fills},
+           {"struct fuse_forget_one one = {.nlookup = 9}; takes(one.nodeid);",
+            "{.nlookup = 9}", fills},
+           {"*state = (struct fuse_copy_state){.skip_folio_copy = 1};",
+            "{.skip_folio_copy = 1}", fills},
+           {"*fc = *other;", "*other", copies},
+           {"struct fuse_conn next = *fc; takes(next.minor);", "*fc", copies},
+           {"memcpy(fc, other, sizeof(*fc));", "memcpy(fc, other, sizeof(*fc))",
+            bytes},
+           {"memset(state, 1, sizeof(*state));",
+            "memset(state, 1, sizeof(*state))", bytes},
+       }) {
+    EXPECT_THAT(
+        RowsOf(absl::StrCat(
+            "void writes(unsigned *at) { *at = 1; }"
+            "void form(struct fuse_conn *fc, struct fuse_conn *other,"
+            " struct file *file, struct fuse_copy_state *state,"
+            " struct fuse_in_header *header) {",
+            code, "}")),
+        ElementsAre(absl::StrCat("k fs/fuse/dir.c:form not derived: what it "
+                                 "stores and calls: `",
+                                 form, "` ", why)))
+        << code;
+  }
+}
+
+// No proof: what Clang makes of C has no model to prove against. None tried.
+TEST(UnseenFormsTest, WhatAPassSeesIsNone) {
+  EXPECT_THAT(RowsOf(R"(
+struct fuse_iqueue_ops table = {.send = takes};
+void fuse_fill_super(struct file *file) { void **at = &file->private_data; *at = 0; }
+struct inode first = {.number = 1};
+unsigned reads(const unsigned *at) { return *at; }
+int sees(struct fuse_conn *fc, struct fuse_args *args, struct iovec *vec,
+         struct fuse_copy_state *state) {
+  struct fuse_args none = {.opcode = 1};
+  struct fuse_forget_in in = {.nlookup = 9};
+  struct fuse_conn zero = {0}, same = {.limits = {0}};
+  unsigned local = 1, *at = &local, **to = &at;
+  struct fuse_conn **from = &fc;
+  args->end(args);
+  (*args->end)(args);
+  fc->ops->send(1);
+  table.send(1);
+  args->ops.send(1);
+  takes(*(unsigned *)&fc->root->number);
+  changes(&fc->root->number);
+  refcount_set(&fc->count, 1);
+  looks(&fc->minor);
+  memset(state, 0, sizeof(*state));
+  memcpy(vec, &fc->vec, sizeof(*vec));
+  fc->vec = *vec;
+  asm volatile("" : : "m"(*&fc->minor));
+  set_bit(1, &fc->state);
+  WRITE_ONCE(fc->congestion_threshold, 1);
+  HOOKED(fc);
+  return reads(&fc->minor) + READ_ONCE(fc->minor) + *&fc->minor + in.nlookup +
+         smp_load_acquire(&fc->minor) + (&fc->minor == at) + none.opcode +
+         zero.minor + same.minor + **to + (*from)->users[1] + -local;
+}
+)"),
+              IsEmpty());
+}
+
+// No proof: what Clang makes of C has no model to prove against. None tried.
+TEST(UnseenFormsTest, AVariableOfAFileIsAskedToo) {
+  EXPECT_THAT(
+      RowsOf("struct fuse_conn first = {.minor = 1}, none;\n"
+             "# 1 \"/src/include/linux/late.h\"\n"
+             "struct fuse_conn other = {.minor = 1};"),
+      ElementsAre(AllOf(StartsWith("k fs/fuse/dir.c:first not derived: "),
+                        HasSubstr("fills a struct at once"))));
+}
+
+}  // namespace
+}  // namespace dcfs
