@@ -97,6 +97,10 @@ class CountedCode {
   // Those in what `pointer` points to, and how many bytes into it.
   std::vector<std::pair<std::string, int64_t>> HoldersIn(
       clang::QualType pointer) const;
+  // Whether what `pointer` points to, of a unit of `context`, has none, but may
+  // be a part of a struct that has: then its type does not say what it is in.
+  bool IsPartOfHolder(clang::QualType pointer,
+                      const clang::ASTContext &context) const;
   bool IsHolder(std::string_view field) const {
     return holders_.contains(field);
   }

@@ -79,6 +79,10 @@ struct PathBase {
   bool given = false;
   bool may_hold = false;
   bool holds = false;
+  // Of other memory: whether this path stored one in it for who has it.
+  bool lent = false;
+  // The function that this path said is to end the request in this memory.
+  const clang::FunctionDecl *absl_nullable end = nullptr;
   bool was_read = false;  // on this path, which an error cannot be
   int sent_by = -1;       // of what such an object sends, that object
   // Where in memory that others have it was loaded from, and the field.

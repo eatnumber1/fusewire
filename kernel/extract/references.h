@@ -11,11 +11,13 @@
 // when it is dropped. It does end when
 //   no path ends with a reference that it took, or that the object was made
 //   with, which it neither dropped, nor left in memory that others have, nor
-//   in a file that is opened. Who is given memory, or is called with it and is
-//   not followed, has it from then on. That who has it drops the reference in
-//   it is not derived yet (G22): not where that one did not keep it, as a
-//   request that could not be sent, not of a request's `end`, and not where the
-//   memory is taken from a list; and
+//   in a file that is opened; and
+//   memory with a reference is followed into each function that is given it,
+//   but for the one that sends a request. What ends that has the memory then,
+//   and who sent it has where it could not be sent. Each of them, and who takes
+//   memory that may have one from a list, must drop it or give it on. That is
+//   not derived yet (G22) of who takes it from there in another way than by
+//   list_del or list_del_init, nor that anybody takes it at all; and
 //   memory that holds one is freed only once that one is dropped.
 // A path that comes to a call of what Clang knows not to return has no end.
 // Each path through each function that has to do with the count is run on
