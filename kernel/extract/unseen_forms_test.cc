@@ -5,16 +5,23 @@
 // No proof: what Clang makes of C has no model to prove against. None tried.
 #include "kernel/extract/unseen_forms.h"
 
+#include <array>
 #include <memory>
 #include <string>
 #include <string_view>
 #include <tuple>
 #include <vector>
 
+#include "absl/algorithm/container.h"
+#include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
+#include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
+#include "absl/strings/str_split.h"
+#include "bedrock/testonly/files.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/Frontend/ASTUnit.h"
+#include "fusewire/testonly/test_arguments.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "kernel/extract/analysis.h"
@@ -22,7 +29,9 @@
 namespace dcfs {
 namespace {
 
+using ::absl_testing::IsOk;
 using ::testing::AllOf;
+using ::testing::Each;
 using ::testing::ElementsAre;
 using ::testing::HasSubstr;
 using ::testing::IsEmpty;
@@ -201,6 +210,50 @@ TEST(UnseenFormsTest, AVariableOfAFileIsAskedToo) {
              "struct fuse_conn other = {.minor = 1};"),
       ElementsAre(AllOf(StartsWith("k fs/fuse/dir.c:first not derived: "),
                         HasSubstr("fills a struct at once"))));
+}
+
+// The fields of FieldsStoredUnseen that `source`, of a pass, names in a
+// literal.
+std::vector<std::string_view> NamedUnseen(std::string_view source) {
+  std::vector<std::string_view> named;
+  for (std::string_view each : FieldsStoredUnseen()) {
+    std::string_view field = each.substr(0, each.find(' '));
+    if (absl::StrContains(source, absl::StrCat("\"", field, "\"")) ||
+        absl::StrContains(source, absl::StrCat("\"", field, " "))) {
+      named.push_back(each);
+    }
+  }
+  return named;
+}
+
+// A pass that asks who stores a field is told of no store that has no name, so
+// it may name none of which UnseenForms lets one pass.
+// No proof: the text of C++ has no model to prove against. None tried.
+TEST(UnseenFormsTest, NoPassNamesAFieldThatIsStoredUnseen) {
+  EXPECT_THAT(NamedUnseen(R"(return name == "fuse_conn.ring";)"),
+              ElementsAre("fuse_conn.ring"));
+  EXPECT_THAT(NamedUnseen(R"(name == "fuse_conn.ring_of"; // fuse_conn.ring)"),
+              IsEmpty());
+  std::string sources = RequiredArgument("SOURCES");
+  EXPECT_THAT(sources, HasSubstr("/lookups.cc"));
+  for (std::string_view path :
+       absl::StrSplit(sources, ' ', absl::SkipEmpty())) {
+    absl::StatusOr<std::string> source = ReadFileToString(path);
+    ASSERT_THAT(source, IsOk()) << path;
+    // The file that the functions of `file.private_data in FUNC` store in is
+    // the /dev/fuse that is mounted, and these ask for the files of a mount.
+    bool of_files =
+        absl::c_any_of(std::to_array<std::string_view>(
+                           {"counted_code.h", "end_gate.cc", "opens.cc",
+                            "references.cc", "syntax_gate.cc"}),
+                       [&](std::string_view one) {
+                         return absl::EndsWith(path, absl::StrCat("/", one));
+                       });
+    EXPECT_THAT(NamedUnseen(*source),
+                Each(of_files ? StartsWith("file.private_data in ")
+                              : StartsWith("none may be named")))
+        << path;
+  }
 }
 
 }  // namespace

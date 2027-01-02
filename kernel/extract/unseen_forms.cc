@@ -56,7 +56,8 @@ constexpr auto kAsked =
 // The fields of the kernels of which an address goes where a store to it has no
 // name, or `FIELD in FUNC` where that is so in one function only, and why no
 // pass says less for it. One that is not here is refused, so a pass that begins
-// to ask who stores one of these by its name has to take it out.
+// to ask who stores one of these by its name has to take it out: a test says so
+// (FieldsStoredUnseen).
 constexpr auto kAddressed = std::to_array<std::string_view>({
     // init_flags.cc sees what WRITE_ONCE, smp_store_release and the assembly of
     // an architecture store in, and no other pass asks for these.
@@ -318,6 +319,8 @@ void Forms::Check(const Stmt *absl_nonnull s) {
 }
 
 }  // namespace
+
+std::span<const std::string_view> FieldsStoredUnseen() { return kAddressed; }
 
 std::vector<std::string> UnseenForms(std::string_view kernel,
                                      std::span<clang::ASTContext *const> units,

@@ -26,6 +26,11 @@ std::vector<std::string> UnseenForms(std::string_view kernel,
                                      std::span<clang::ASTContext *const> units,
                                      std::string_view root);
 
+// The fields, `STRUCT.FIELD`, that the kernels store in where no pass sees it,
+// and which are not refused: `FIELD in FUNC` where only that one does. No pass
+// may ask who stores one; unseen_forms_test.cc reads the passes for that.
+std::span<const std::string_view> FieldsStoredUnseen();
+
 }  // namespace dcfs
 
 #endif  // KERNEL_EXTRACT_UNSEEN_FORMS_H_

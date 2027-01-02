@@ -12,6 +12,18 @@ exports_files(
     visibility = ["//visibility:public"],
 )
 
+# What unseen_forms_test reads for the names of fields.
+_PASSES = glob(
+    [
+        "*.cc",
+        "*.h",
+    ],
+    exclude = [
+        "*_test.cc",
+        "unseen_forms.cc",
+    ],
+)
+
 # The kinds of C the analysis below has been written for (kinds.h).
 cc_library(
     name = "kinds_lib",
@@ -1382,16 +1394,25 @@ cc_test(
     size = "small",
     timeout = "short",
     srcs = ["unseen_forms_test.cc"],
+    args = ["'--SOURCES=%s'" % " ".join([
+        "$(rootpath %s)" % source
+        for source in _PASSES
+    ])],
+    data = _PASSES,
     tags = ["clang_libraries"],
     deps = [
         ":analysis_lib",
         ":unseen_forms_lib",
+        "//fusewire/testonly:test_arguments",
+        "//fusewire/testonly:test_arguments_main",
         "//third_party/clang:analysis",
         "//third_party/clang:tooling",
+        "@absl//absl/algorithm:container",
+        "@absl//absl/status:status_matchers",
         "@absl//absl/status:statusor",
         "@absl//absl/strings",
+        "@bedrock//bedrock/testonly:files",
         "@googletest//:gtest",
-        "@googletest//:gtest_main",
     ],
 )
 
