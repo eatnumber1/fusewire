@@ -17,14 +17,16 @@
 #define IS_ROOM(is_none, value, size)                                          \
   (((unsigned int)(is_none) | (unsigned int)bedrock_is_object(value, size)) != \
    0)
-/* A value of at most 65536 bytes is asked for with room for `size` bytes, and
- * how long it is with no room and the size 0. What is given a size and no room
- * may answer more than the size, as ext4's handler does.
+bool bedrock_has_object(const void *place, size_t size);
+/* `size` bytes may be written at `value`, or the size is 0 and nothing is known
+ * of `value`. Those bytes may be a part of more, as of a buffer with room for a
+ * 0 at its end. With || the prover has a way for each, and only so it knows a
+ * part of an object after a call. What is given a size and no room may answer
+ * more than the size, as ext4's handler does.
  */
-#define HAS_ROOM(value, size)                                          \
-  ((((value) == NULL) == ((size) == 0)) & ((size) <= XATTR_SIZE_MAX) & \
-   IS_NO_NOTE(value, size)) &&                                         \
-      IS_ROOM((size) == 0, value, size)
+#define HAS_ROOM(value, size)                                       \
+  ((size) == 0 || ((((value) != NULL) & IS_NO_NOTE(value, size)) && \
+                   bedrock_has_object(value, size)))
 /* How long the value is, which is at most the room that there was, if any was;
  * or an error. Nothing was copied to the caller of the system call.
  */

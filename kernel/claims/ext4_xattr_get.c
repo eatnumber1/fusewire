@@ -135,14 +135,12 @@ GIVES_NO_MEMORY(ext4_xattr_inode_verify_hashes, (OF_HASHES),
 COPIES_NOTHING(ext4_xattr_inode_verify_hashes, (OF_HASHES),
                (ea_inode, entry, buffer, size))
 
-/* A value that has an inode of its own. */
-bool bedrock_has_object(const void *place, size_t size);
+/* A value that has an inode of its own. Its caller looks at the size. */
 #define OF_READ struct inode *ea_inode, void *buf, size_t size
 bool ext4_xattr_inode_read_first(OF_READ);
 bool ext4_xattr_inode_read_first(OF_READ) {
-  return (begins() & has_blocks(ea_inode) & (size <= XATTR_SIZE_MAX) &
-          IS_NO_NOTE(buf, size)) &&
-         bedrock_has_object(buf, size);
+  return (begins() & has_blocks(ea_inode) & (size <= EXT4_XATTR_SIZE_MAX)) &&
+         HAS_ROOM(buf, size);
 }
 bool ext4_xattr_inode_read_then(OF_READ, int returned);
 bool ext4_xattr_inode_read_then(OF_READ, int returned) {
@@ -156,13 +154,32 @@ bool is_at_block(void *buf, size_t size, int blocksize, int bh_count,
                  int tail_size, int i);
 bool is_at_block(void *buf, size_t size, int blocksize, int bh_count,
                  int tail_size, int i) {
-  return (i >= 0) & (i <= bh_count) & (bh_count <= 64) & (blocksize >= 1024) &
-         (blocksize <= 65536) & ((blocksize & (blocksize - 1)) == 0) &
-         (tail_size > 0) & (tail_size <= blocksize) &
+  return (i >= 0) & (i <= bh_count) & (bh_count <= 1 << 14) &
+         (blocksize >= 1024) & (blocksize <= 65536) &
+         ((blocksize & (blocksize - 1)) == 0) & (tail_size > 0) &
+         (tail_size <= blocksize) &
          ((bh_count == 0) |
           ((long)blocksize * (bh_count - 1) + tail_size == (long)size));
 }
+/* With a way for each size of a block, as the solver has no answer about a
+ * product of two numbers that may be any.
+ */
+#define IF_OF(bits)                  \
+  if (ea_inode->i_blkbits == (bits)) \
+    return ext4_xattr_inode_read(ea_inode, buf, size);
+static __always_inline int reads_inode(OF_READ) {
+  IF_OF(10)
+  IF_OF(11)
+  IF_OF(12)
+  IF_OF(13)
+  IF_OF(14)
+  IF_OF(15)
+  return ext4_xattr_inode_read(ea_inode, buf, size);
+}
+#define ext4_xattr_inode_read(ea_inode, buf, size) \
+  reads_inode(ea_inode, buf, size)
 COPIES_NOTHING(ext4_xattr_inode_read, (OF_READ), (ea_inode, buf, size))
+#undef ext4_xattr_inode_read
 
 #define OF_EXT4                                                        \
   struct inode *inode, int name_index, const char *name, void *buffer, \
