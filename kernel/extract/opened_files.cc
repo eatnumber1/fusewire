@@ -50,6 +50,8 @@ constexpr std::string_view kMode = "file.f_mode";
 constexpr auto kHas = std::to_array<std::string_view>(
     {"address_space.a_ops", "address_space_operations.direct_IO"});
 
+constexpr std::string_view kRelease = "file_operations.release";
+
 // What finish_open does it by.
 constexpr auto kFollowed =
     std::to_array<std::string_view>({"do_dentry_open", "__BUG_ON"});
@@ -70,6 +72,34 @@ const FunctionDecl *absl_nullable DefinitionOf(
   return nullptr;
 }
 
+// Whether `all`, the statements of a function, do no more with the f_mode of a
+// file than load it and assign to it: nothing else is followed, as a pointer to
+// it.
+bool OnlyLoadsAndAssigns(std::span<const clang::Stmt *const> all) {
+  int others = 0;
+  for (const clang::Stmt *absl_nonnull s : all) {
+    if (const auto *member = llvm::dyn_cast<clang::MemberExpr>(s);
+        member != nullptr && NameOfLvalue(member) == kMode) {
+      ++others;
+    }
+    const auto *load = llvm::dyn_cast<clang::ImplicitCastExpr>(s);
+    const auto *assign = llvm::dyn_cast<BinaryOperator>(s);
+    const Expr *of = nullptr;
+    if (load != nullptr && load->getCastKind() == clang::CK_LValueToRValue) {
+      of = load->getSubExpr();
+    } else if (assign != nullptr && assign->isAssignmentOp()) {
+      of = assign->getLHS();
+    }
+    if (of != nullptr && NameOfLvalue(of) == kMode) {
+      --others;
+    }
+  }
+  return others == 0;
+}
+
+constexpr std::string_view kGivesRelease =
+    "it gives release to what is not followed";
+
 // Follows the bits of the f_mode of a file through a function of the VFS.
 class ModeRunner : private PathRunner {
  public:
@@ -89,6 +119,7 @@ class ModeRunner : private PathRunner {
   }
   // The same of __fput.
   std::string WhyNotPut(const FunctionDecl &fput) {
+    puts_ = true;
     From(fput);
     if (!releases_) {
       Refuse("it calls no release");
@@ -114,7 +145,16 @@ class ModeRunner : private PathRunner {
     }
     // As who calls it has the file, it is known to the end.
     s.frames.push_back({.returned = given[0]});
-    return Run(&f, given, std::move(s));
+    return Follow(&f, given, std::move(s));
+  }
+  Outcomes Follow(const FunctionDecl *absl_nonnull f,
+                  const std::vector<Val> &given, State s) {
+    Statements in;
+    in.TraverseStmt(f->getBody());
+    if (!OnlyLoadsAndAssigns(in.all)) {
+      Refuse("it uses the mode of a file in a way that is not followed");
+    }
+    return Run(f, given, std::move(s));
   }
   std::optional<bool> IsOpened(const State &s) const {
     std::optional<Val> held =
@@ -145,6 +185,10 @@ class ModeRunner : private PathRunner {
   static std::optional<PathCell> ModeOf(const State &s, const Val &v) {
     return v.kind == Kind::kPointer ? s.bases.at(v.base).from : std::nullopt;
   }
+  // Whether `v` is the release of some file.
+  static bool IsRelease(const State &s, const Val &v) {
+    return v.kind == Kind::kPointer && s.bases.at(v.base).field == kRelease;
+  }
   // The bit `number` of the mode at `at`.
   static Val BitOf(State &s, PathCell at, int64_t number);
   // Has the bits of the mode at `at` that `mask` has be `to`.
@@ -161,6 +205,7 @@ class ModeRunner : private PathRunner {
   int64_t mode_ = 0;  // where the f_mode is in a file
   bool changed_ = false;
   std::string why_;
+  bool puts_ = false;  // it runs __fput
   bool releases_ = false;
 };
 
@@ -176,6 +221,9 @@ Val ModeRunner::Load(State &s, const Val &address,
   }
   if (absl::c_linear_search(kHas, name)) {
     return s.New({.nonzero = true});
+  }
+  if (name == kRelease) {
+    return s.New({.field = name});
   }
   return is_followed && s.IsLocal(address.base)
              ? s.Held({address.base, address.n}, WidthOf(lvalue, Context()))
@@ -217,6 +265,9 @@ void ModeRunner::Store(State &s, const Val &address, Val v,
     return;
   }
   if (address.base < 0 || !s.IsLocal(address.base)) {
+    if (IsRelease(s, v)) {
+      Refuse(kGivesRelease);
+    }
     return;
   }
   if (address.kind == Kind::kWithin) {
@@ -279,10 +330,16 @@ ModeRunner::Outcomes ModeRunner::Call(State s, const CallExpr *absl_nonnull e) {
   const FunctionDecl *body =
       callee == nullptr ? nullptr : callee->getDefinition();
   if (body != nullptr && absl::c_linear_search(kFollowed, name)) {
-    return Run(body, given, std::move(s));
+    return Follow(body, given, std::move(s));
   }
-  if (NameOfLvalue(e->getCallee()->IgnoreParenImpCasts()) ==
-      "file_operations.release") {
+  if (absl::c_any_of(given, [&](const Val &v) { return IsRelease(s, v); })) {
+    Refuse(kGivesRelease);
+  }
+  std::string by = NameOfLvalue(e->getCallee()->IgnoreParenImpCasts());
+  if (puts_ && callee == nullptr && by.empty()) {
+    Refuse("it calls a pointer that it does not load from a field there");
+  }
+  if (by == kRelease) {
     releases_ = true;
     if (IsOpened(s) != true) {
       Refuse("it may call release for a file without the bit");
@@ -368,7 +425,8 @@ OpenedFiles ReadOpenedFiles(const FuseProgram &fuse,
   add("finish_open", ModeRunner(number).WhyNotFinish(*finish_open));
   add("__fput", ModeRunner(number).WhyNotPut(*fput));
   for (const auto &f : fuse.functions()) {
-    if (absl::c_any_of(f->stmts, [&](const clang::Stmt *absl_nonnull s) {
+    if (!OnlyLoadsAndAssigns(f->stmts) ||
+        absl::c_any_of(f->stmts, [&](const clang::Stmt *absl_nonnull s) {
           return Changes(s, files.bit, f->decl->getASTContext());
         })) {
       add(f->where, "it may change whether a file is opened");
