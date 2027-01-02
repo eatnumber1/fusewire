@@ -38,7 +38,10 @@ HEADERS = {
     "ext4_getattr": ["caller_memory.h"],
     "ext4_ioctl": ["caller_memory.h"],
     "fstatfs": ["caller_memory.h"],
-    "getxattr": ["caller_memory.h"],
+    "getxattr": [
+        "caller_memory.h",
+        "xattr_value.h",
+    ],
     "ioctl": ["caller_memory.h"],
     "proc_ns_readlink": ["caller_memory.h"],
     "proc_pid_readlink": ["caller_memory.h"],

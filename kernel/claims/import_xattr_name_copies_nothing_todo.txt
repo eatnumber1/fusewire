@@ -1,0 +1,7 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment any_answer
+alignment import_xattr_name_copies_nothing
+assembly_of_files
+requires import_xattr_name_copies_nothing begins
+trusted elsewhere

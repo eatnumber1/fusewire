@@ -1,0 +1,30 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment copies
+alignment do_getxattr
+alignment fdget
+alignment file_getxattr
+alignment fput
+alignment getxattr_of_a_file_sets_its_answer
+alignment kvfree
+assembly_of_files
+changes_nothing any_memory
+changes_nothing any_word
+changes_nothing gives_room
+changes_nothing leaves
+frees_none any_memory
+frees_none any_word
+frees_none elsewhere
+frees_none gives_room
+frees_none import_xattr_name
+memory file_getxattr
+requires getxattr_of_a_file_sets_its_answer asks_a_file
+trusted any_memory
+trusted any_word
+trusted elsewhere
+trusted ends
+trusted gives_acl
+trusted gives_room
+trusted import_xattr_name
+trusted leaves
+trusted vfs_getxattr
