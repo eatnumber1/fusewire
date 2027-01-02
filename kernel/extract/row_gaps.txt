@@ -61,6 +61,7 @@ refusals | G49 | a function with `at least these` refuses by nothing else
 release | G7 | a request that is taken from its list, as a signal ended the wait for it, is not read: nor is it asked that who takes it holds the lock of that list
 release | G8 | the VFS releases each handle once
 release | G8 | the VFS keeps a file while it calls fs/fuse for it, and the file of a kiocb until its I/O is complete: no request has the handle after its release
+refusers | G31 | a function that is made one of another type where its address is stored is under no pointer
 reply | G4 | a condition that is in reply_conditions.txt refuses nothing, where the `refusals` row has more than `else none`
 reply | G5 | what code outside fs/fuse refuses
 reply | G14 | with for=?, whose answer it is about

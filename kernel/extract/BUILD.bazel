@@ -2088,6 +2088,42 @@ cc_library(
     ],
 )
 
+# Who it is that refuses where a row says that somebody may (refusers.h).
+cc_library(
+    name = "refusers_lib",
+    srcs = ["refusers.cc"],
+    hdrs = ["refusers.h"],
+    tags = ["clang_libraries"],
+    visibility = ["//visibility:private"],
+    deps = [
+        ":outcomes_lib",
+        ":program_lib",
+        ":written_lib",
+        "//third_party/clang:analysis",
+        "@absl//absl/container:btree",
+        "@absl//absl/strings",
+    ],
+)
+
+cc_test(
+    name = "refusers_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["refusers_test.cc"],
+    tags = ["clang_libraries"],
+    deps = [
+        ":analysis_lib",
+        ":refusers_lib",
+        "//third_party/clang:analysis",
+        "//third_party/clang:tooling",
+        "@absl//absl/status:status_matchers",
+        "@absl//absl/status:statusor",
+        "@absl//absl/strings",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
 # What a function returns before it sends its request (before_send.h).
 cc_library(
     name = "before_send_lib",
@@ -2328,6 +2364,7 @@ cc_binary(
         ":end_once_lib",
         ":end_unproved_lib",
         ":gather_lib",
+        ":refusers_lib",
         ":replies_lib",
         ":header_fields_lib",
         ":inputs_lib",
