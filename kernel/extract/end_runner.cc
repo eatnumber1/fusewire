@@ -167,6 +167,24 @@ void FindMade(const CFGBlock &block, OperandUses &uses, RunIn &run_in) {
   }
 }
 
+// The link of a list that is `at` bytes into `outer`.
+std::string LinkIn(const clang::RecordDecl *absl_nonnull outer, int64_t at) {
+  return absl::StrCat(outer->getName().str(), "+", at);
+}
+
+// The link whose address `e` takes; empty where it takes that of none.
+std::string LinkAt(const Expr *absl_nonnull e) {
+  const Expr *link = AddressedBy(e);
+  const clang::FieldDecl *field = nullptr;
+  int64_t at = 0;
+  for (const clang::MemberExpr *m = link == nullptr ? nullptr : MemberOf(link);
+       m != nullptr; m = m->isArrow() ? nullptr : MemberOf(m->getBase())) {
+    field = FieldOf(m);
+    at += OffsetOf(field);
+  }
+  return field == nullptr ? "" : LinkIn(field->getParent(), at);
+}
+
 // Who uses what `e` makes: each statement around it that is run.
 void FindUsed(const Expr *absl_nonnull e, const RunIn &run_in,
               const ParentMap &parent, OperandUses &uses) {
@@ -811,7 +829,8 @@ class Walk {
   void PutInList(const CallExpr &call, const std::vector<EndValue> &args,
                  EndState &state);
   void GiveFlags(EndObject &object);
-  static void TakeFromList(const EndValue &value, EndState &state);
+  static void TakeFromList(const EndValue &value, std::string_view link,
+                           EndState &state);
 
   // `state` where `condition` came to `taken`; whether it can.
   bool Narrow(const Expr *absl_nonnull condition, bool taken,
@@ -1775,7 +1794,7 @@ EndValue Walk::AroundLink(const ContainerOfInfo &container,
   if (found.Is(Kind::kObject) &&
       (IsRecord(of, "list_head") || IsRecord(of, "rb_node"))) {
     // Whoever puts arguments in a list has not sent them (AddToList).
-    state.At(found).listed = true;
+    state.At(found).listed = LinkIn(container.outer, container.offset);
     state.At(found).flight = Flight::kHome;
     state.At(found).maybe_null = false;
     state.At(found).maybe_error = false;
@@ -3109,17 +3128,17 @@ void Walk::AddToList(const Stmt *absl_nonnull at, const EndValue &value,
   EscapeAll(at, TakeFields(value, state), state);
 }
 
-void Walk::TakeFromList(const EndValue &value, EndState &state) {
-  if (!state.At(value).listed) {
+// `value` is taken from the list that it is in by `link`. By another link it
+// stays in the one that it was found in.
+void Walk::TakeFromList(const EndValue &value, std::string_view link,
+                        EndState &state) {
+  if (state.At(value).listed.empty() || state.At(value).listed != link) {
     return;
   }
+  // Another one that was found in a list may be the same.
   for (EndObject &other : state.heap) {
-    // Another one that was found in a list may be the same.
-    if (other.listed && &other != &state.At(value)) {
-      other.listed = false;
-    }
+    other.listed.clear();
   }
-  state.At(value).listed = false;
   state.At(value).others = false;
 }
 
@@ -3153,8 +3172,8 @@ bool Walk::CallOnObject(const CallExpr &call, std::string_view name,
     ForgetLinks(args[0], call.getArg(0)->getType(), state);
     return true;
   }
-  if (name.starts_with("list_del") || name == "rb_erase") {
-    TakeFromList(args[0], state);
+  if (name == "list_del" || name == "list_del_init" || name == "rb_erase") {
+    TakeFromList(args[0], LinkAt(call.getArg(0)), state);
     ForgetLinks(args[0], call.getArg(0)->getType(), state);
     return true;
   }
