@@ -5,9 +5,10 @@ alignment moves_all
 alignment others
 alignment release_ends_each
 assembly_of_files
-changes_nothing any_node
 memory fuse_dev_release
+owed any_node
+owed changes_nothing any_node
+owed frees_none any_node
 requires release_ends_each is_released
-trusted any_node
 trusted elsewhere
 trusted fuse_dev_end_requests
