@@ -246,7 +246,37 @@ TEST(OpenedFiles, IsRefusedWhereItIsNotSo) {
            "finish_open asks for no one bit of f_mode"},
           {"__builtin_expect(!(file->f_mode & FMODE_OPENED), 0)", "ask()",
            "__fput: it may call release for a file without the bit"},
-          {kReleases, "", "__fput: it calls no release"},
+          {kReleases, "",
+           "__fput: it may call no release for a file with the bit"},
+          {kReleases,
+           "  if (ask()) return;\n  file->f_op->release(file->f_inode, "
+           "file);\n",
+           "__fput: it may call no release for a file with the bit"},
+          {kReleases,
+           "  if (file->f_op->release && ask())\n"
+           "    file->f_op->release(file->f_inode, file);\n",
+           "__fput: it may call no release for a file with the bit"},
+          {kReleases,
+           "  file->f_op->release(file->f_inode, file);\n"
+           "  if (ask()) file->f_op->release(file->f_inode, file);\n",
+           "__fput: it may call release twice"},
+          {"    error = open(inode, f);\n",
+           "    error = open(inode, f);\n    if (!error) open(inode, f);\n",
+           "finish_open: it may call open twice"},
+          {"    error = open(inode, f);\n",
+           "    error = open(inode, f);\n    if (error) open(inode, f);\n",
+           "finish_open: it may call open twice"},
+          {"  if (!open) open = f->f_op->open;\n", "",
+           "do_dentry_open: it calls no open"},
+          {"  if (!open) open = f->f_op->open;\n",
+           "  if (!open) {\n    f->f_mode |= FMODE_OPENED;\n"
+           "    return f->f_op->open(inode, f);\n  }\n",
+           "do_dentry_open: the file may have the bit where open failed, or "
+           "lack it"},
+          {"  if (!open) open = f->f_op->open;\n",
+           "  if (!open) return f->f_op->open(inode, f);\n",
+           "do_dentry_open: the file may have the bit where open failed, or "
+           "lack it"},
           {kReleases,
            "  int (*by)(struct inode *, struct file *) = file->f_op->release;\n"
            "  if (by) by(file->f_inode, file);\n",
@@ -279,6 +309,9 @@ TEST(OpenedFiles, IsRefusedWhereItIsNotSo) {
            "  by(file);\n",
            "__fput: it calls a pointer that it does not load from a field "
            "there"},
+          {kReleases, "  int (*by)(struct file *) = 0;\n  by(file);\n",
+           "__fput: it calls a pointer that it does not load from a field "
+           "there"},
           {kReleases,
            "  extern void later(void *); later(file->f_op->release);\n",
            kGives},
@@ -309,8 +342,13 @@ TEST(OpenedFiles, IsRefusedWhereItIsNotSo) {
           {"int finish_open(",
            "int finish_open(struct file *file, int (*open)("
            "struct inode *, struct file *));\nint finish(",
-           "finish_open or __fput is not read"},
-          {"void __fput(", "void fput(", "finish_open or __fput is not read"},
+           "finish_open, do_dentry_open or __fput is not read"},
+          {"static int do_dentry_open(",
+           "static int do_dentry_open(struct file *f, int (*open)("
+           "struct inode *, struct file *));\nint do_open(",
+           "finish_open, do_dentry_open or __fput is not read"},
+          {"void __fput(", "void fput(",
+           "finish_open, do_dentry_open or __fput is not read"},
       }) {
     EXPECT_THAT(Read(With(kVfs, from, to)).refused, ElementsAre(why))
         << from << " -> " << to;
@@ -322,9 +360,7 @@ TEST(OpenedFiles, TheReleaseMayBeAskedForInOtherWays) {
        {"  if (!file->f_op->release) return;\n"
         "  file->f_op->release(file->f_inode, file);\n",
         "  static const struct file_operations none = {};\n"
-        "  if (file->f_op->release && file->f_op != &none)\n"
-        "    file->f_op->release(file->f_inode, file);\n",
-        "  if (file->f_op->release && file->f_op)\n"
+        "  if (file->f_op->release)\n"
         "    (file->f_op->release)(file->f_inode, file);\n"}) {
     EXPECT_THAT(Read(With(kVfs,
                           "  if (file->f_op->release) "

@@ -222,6 +222,8 @@ int finish_open(struct file *file) {
   return do_dentry_open(file);
 }
 int do_dentry_open(struct file *f) {
+  int error = f->f_op->open(0, f);
+  if (error) return error;
   f->f_mode |= 524288;
   return 0;
 }
