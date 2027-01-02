@@ -563,11 +563,36 @@ EXT4_HANDLERS = [
     "ext4_xattr_user_get",
 ]
 
+_BTRFS_GETXATTR = _KEEPS_ALL + [
+    "requires fills fills_first",
+    "trusted fills fills_then",
+] + gives_and_keeps("any_memory") + gives_and_keeps("reads_name")
+
+_READ_EXTENT_BUFFER = [
+    "requires {claim} is_given_room",
+    "trusted in_folio is_in_folio",
+    "changes_nothing in_folio",
+    "frees_none in_folio",
+    "holds read_extent_buffer is_at_part while.cond",
+] + _KEEPS_ALL + gives_and_keeps("any_memory")
+
 # The functions with the claims of OF_VALUE in xattr_value.h: the program that
 # each is in, what the proofs have, and what the solver finds wrong if it may be
 # asked with a size and no room. Its caller is proven to ask it only with room
 # or for no bytes, but for the getxattr of a name (_GETXATTR).
 VALUES = {
+    "btrfs_getxattr": (
+        "btrfs_getxattr",
+        _BTRFS_GETXATTR,
+        "fills is not called as the specification says",
+    ),
+    "btrfs_handlers": (
+        "btrfs_getxattr",
+        _KEEPS_ALL + gives_and_keeps("any_memory") + gives_and_keeps(
+            "reads_name",
+        ) + gives_no_memory("btrfs_getxattr"),
+        "btrfs_getxattr is not called as the specification says",
+    ),
     "do_get_acl": ("do_get_acl", _DO_GET_ACL, "the results differ"),
     "ext4_xattr_block_get": (
         "ext4_xattr_get",
@@ -712,6 +737,10 @@ CLAIMS = {
         _NAMES_A_NAMESPACE,
     ),
     "passthrough_release_leaves_args": ("fuse_file_io_release", _LEAVES),
+    "read_extent_buffer_stays_within": (
+        "btrfs_read_extent_buffer",
+        _READ_EXTENT_BUFFER,
+    ),
     "readlink_copy_sets_its_answer": ("vfs_readlink", _READLINK_COPY),
     "readlink_of_a_file_sets_its_answer": (
         "proc_pid_readlink",
@@ -1246,6 +1275,18 @@ WRONG = {
         "fuse_file_io_release",
         _LEAVES[1:],
         _IS_KEPT,
+    ),
+    "read_extent_buffer_clears_one_more": (
+        "read_extent_buffer_clears_one_more",
+        "btrfs_read_extent_buffer",
+        _READ_EXTENT_BUFFER,
+        _DIFFERS,
+    ),
+    "read_extent_buffer_leaves_the_last": (
+        "read_extent_buffer_leaves_the_last",
+        "btrfs_read_extent_buffer",
+        _READ_EXTENT_BUFFER,
+        _DIFFERS,
     ),
     "readlink_answers_less_than_count": (
         "readlink_answers_less_than_count",

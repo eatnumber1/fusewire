@@ -791,9 +791,9 @@ bedrock's proofs about its own calls rest on them.
   for some and is given no room may answer more, as ext4 does. `vfs_getxattr` is
   proven to answer so if the handler does, and to ask it only so. `do_get_acl`
   is proven to answer so if `__get_acl` gives a list of less than 2^31 entries
-  that is no part of the room. So are ext4's handlers, for any disk. To do: a
-  claim about `__get_acl`, and one about each other handler with a `get`. First
-  those of XFS and btrfs, on 6.18 and 7.4. Then they are of 9p, AFS, bpffs,
+  that is no part of the room. So are the handlers of ext4 and btrfs, for any
+  disk. To do: a claim about `__get_acl`, and one about each other handler with
+  a `get`. First that of XFS, on 6.18 and 7.4. Then they are of 9p, AFS, bpffs,
   Ceph, eCryptfs, EROFS, ext2, F2FS, FUSE, GFS2, HFS, HFS+, JFFS2, JFS, kernfs,
   NFS, both NTFS, OCFS2, OrangeFS, overlayfs, pidfs, SMB, sockfs, SquashFS,
   tmpfs and UBIFS. The XFS of 6.18 before 6.18.61 does not keep this for a disk

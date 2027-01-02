@@ -100,9 +100,11 @@ _OUTSIDE = [
 # x86_64, and other architectures are configured without some of these.
 _CLAIMED = [
     "fs/bad_inode.c",
+    "fs/btrfs/extent_io.c",
     "fs/btrfs/file.c",
     "fs/btrfs/inode.c",
     "fs/btrfs/ioctl.c",
+    "fs/btrfs/xattr.c",
     "fs/ext4/",
     "fs/nsfs.c",
     "fs/proc/base.c",

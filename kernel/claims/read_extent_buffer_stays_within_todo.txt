@@ -1,0 +1,19 @@
+# What is left to prove (bedrock/equivalence/README.md of bedrock).
+# shrink-only: lines
+alignment check_eb_range
+alignment keeps_notes
+alignment read_extent_buffer
+alignment read_extent_buffer_stays_within
+alignment report_eb_range
+changes_nothing any_memory
+changes_nothing in_folio
+frees_none any_memory
+frees_none elsewhere
+frees_none in_folio
+memory check_eb_range
+memory get_eb_folio_index
+memory read_extent_buffer
+requires read_extent_buffer_stays_within is_given_room
+trusted any_memory
+trusted elsewhere
+trusted in_folio
